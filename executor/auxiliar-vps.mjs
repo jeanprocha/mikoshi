@@ -334,6 +334,113 @@ function moverArquivos(origem, destino) {
   andar(origem, '')
 }
 
+const REF_PARTE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$/
+const refOk = (r) =>
+  typeof r === 'string' &&
+  REF_PARTE.test(r) &&
+  !r.includes('..') &&
+  !r.includes('//') &&
+  !r.endsWith('/') &&
+  !r.endsWith('.lock')
+const SHA40 = /^[0-9a-f]{40}$/
+/** As únicas refs que o git a pedido mexe no clone: as remotas de `origin` e as temporárias de uma ação (nunca `refs/heads`). */
+const refDeAcaoOk = (r) => refOk(r) && /^refs\/(remotes\/origin|mikoshi\/acao)\/./.test(r)
+const SAIDA_MAXIMA = 64 * 1024
+
+/** O repositório de uma ação: `projetos/<apelido>[/...]` de verdade (o realpath também), com `.git`. Nada fora disso. */
+function repoDaAcao(a) {
+  const apelido = a.apelido
+  if (typeof apelido !== 'string' || !/^[a-z0-9][a-z0-9-]{0,40}$/.test(apelido))
+    throw new Error('apelido inválido')
+  const rel = relSeguro(a.repo, 'repositório')
+  const p = rel.split('/')
+  if (
+    p[0] !== 'projetos' ||
+    p[1] !== apelido ||
+    p.slice(2).some((x) => !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(x) || x === '.git')
+  )
+    throw new Error('repositório fora de projetos/<apelido>')
+  const repo = join(HOME, rel)
+  if (!existsSync(join(repo, '.git'))) throw new Error('não é um repositório git')
+  const raiz = realpathSync(join(HOME, 'projetos', apelido))
+  const real = realpathSync(repo)
+  if (real !== raiz && !real.startsWith(raiz + sep))
+    throw new Error('repositório fora de projetos/<apelido>')
+  return repo
+}
+
+/**
+ * As ÚNICAS formas de git remoto (o executor as valida e este auxiliar valida DE NOVO: o pedido nasce numa instância que não é
+ * confiável). O remoto é sempre literalmente `origin`. Devolve a forma ou null.
+ */
+function formaGit(args) {
+  if (
+    !Array.isArray(args) ||
+    args.length < 2 ||
+    args.length > 5 ||
+    args.some((x) => typeof x !== 'string')
+  )
+    return null
+  const [verbo, ...r] = args
+  if (verbo === 'fetch') {
+    const resto = r[0] === '-q' ? r.slice(1) : r
+    if (resto[0] !== 'origin' || resto.length > 2) return null
+    if (resto.length === 1) return { verbo }
+    const m = /^\+refs\/heads\/(.+):refs\/remotes\/origin\/(.+)$/.exec(resto[1])
+    if (m) return m[1] === m[2] && refOk(m[1]) ? { verbo } : null
+    return refOk(resto[1]) ? { verbo } : null
+  }
+  if (verbo === 'ls-remote') {
+    if (r[0] !== '--heads' || r[1] !== 'origin' || r.length > 3) return null
+    return r.length === 3 && !refOk(r[2]) ? null : { verbo }
+  }
+  if (verbo === 'push') {
+    if (r[0] === '-u')
+      return r.length === 3 && r[1] === 'origin' && refOk(r[2]) && !SHA40.test(r[2])
+        ? { verbo: 'push-u' }
+        : null
+    const resto = r[0] === '--no-verify' ? r.slice(1) : r
+    if (resto[0] !== 'origin') return null
+    if (resto.length === 3 && resto[1] === '--delete')
+      return refOk(resto[2]) && !SHA40.test(resto[2]) ? { verbo: 'push-delete' } : null
+    if (resto.length === 2) {
+      const m = /^([0-9a-f]{40}):refs\/heads\/(.+)$/.exec(resto[1])
+      if (m && refOk(m[2])) return { verbo: 'push-base' }
+    }
+  }
+  return null
+}
+
+/** `esquema://usuario[:senha]@` -> `esquema://`: nada que o git imprima leva credencial do remoto para a instância. */
+const semCredencial = (t) =>
+  String(t ?? '').replace(/([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/@\s]*@/g, '$1')
+
+/** Dos shas dados, os que são commits que este clone TEM (uma única chamada ao git). */
+function commitsQueExistem(repo, shas) {
+  const lista = [...new Set(shas.filter((x) => SHA40.test(x)))]
+  if (!lista.length) return []
+  const r = spawnSync('git', ['-C', repo, 'cat-file', '--batch-check'], {
+    input: lista.map((x) => `${x}^{commit}`).join('\n') + '\n',
+    encoding: 'utf8',
+    maxBuffer: 1 << 26
+  })
+  const linhas = String(r.stdout ?? '').split('\n')
+  return lista.filter(
+    (_, i) => linhas[i] && !/ missing$/.test(linhas[i]) && / commit /.test(linhas[i])
+  )
+}
+
+/** `{ nome: sha }` das refs de um prefixo, sem o prefixo no nome. */
+function refsDoPrefixo(repo, prefixo) {
+  const r = {}
+  const g = git(repo, ['for-each-ref', '--format=%(refname) %(objectname)', prefixo])
+  for (const linha of g.saida.split('\n')) {
+    const [ref, sha] = linha.split(' ')
+    if (ref && sha) r[ref.slice(prefixo.length + 1)] = sha
+  }
+  return r
+}
+
 async function main() {
   if (operacao === 'ciclo') {
     const sessoes = {}
@@ -895,6 +1002,159 @@ async function main() {
       rmSync(arq, { force: true })
     }
     saida(r)
+  } else if (operacao === 'git-remoto') {
+    // O git que fala com o remoto do cliente, rodado no clone da VPS (que tem a credencial) a pedido de uma instância. Forma fixa,
+    // `origin` literal, sem prompt de senha, com teto de tempo; a saída volta sem `usuario:senha@` e até 64 KB.
+    const repo = repoDaAcao(a)
+    if (!formaGit(a.args)) {
+      saida({ ok: false, saida: 'a forma do git não é aceita' })
+      return
+    }
+    const teto = Math.min(600_000, Math.max(5_000, Number(a.timeoutMs) || 60_000))
+    const r = spawnSync('git', ['-C', repo, ...a.args], {
+      encoding: 'utf8',
+      timeout: teto,
+      killSignal: 'SIGKILL',
+      maxBuffer: 32 << 20,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }
+    })
+    const estourou = r.error?.code === 'ETIMEDOUT'
+    const texto = [r.stdout, r.stderr, estourou ? `[tempo esgotado: ${teto / 1000} s]` : '']
+      .filter((x) => x && String(x).trim())
+      .join('\n')
+    saida({
+      ok: r.status === 0 && !r.error,
+      saida: semCredencial(texto).trim().slice(0, SAIDA_MAXIMA)
+    })
+  } else if (operacao === 'git-refs') {
+    const repo = repoDaAcao(a)
+    saida({
+      head: git(repo, ['symbolic-ref', '--short', '-q', 'HEAD']).saida,
+      heads: refsDoPrefixo(repo, 'refs/heads'),
+      remotas: refsDoPrefixo(repo, 'refs/remotes/origin')
+    })
+  } else if (operacao === 'bundle-refs') {
+    // As refs remotas que mudaram, como bundle no stdout, para a instância. Os shas que a instância já tem vêm no STDIN (um por
+    // linha) e entram como `^sha`, só os que este clone conhece.
+    const repo = repoDaAcao(a)
+    const refs = a.refs ?? []
+    if (!refs.length || !refs.every(refDeAcaoOk)) throw new Error('refs inválidas')
+    const excluir = commitsQueExistem(repo, lerTudoDoStdin().toString('utf8').split('\n'))
+    const r = spawnSync(
+      'git',
+      ['-C', repo, 'bundle', 'create', '-', ...refs, ...excluir.map((x) => `^${x}`)],
+      { maxBuffer: 1 << 30 }
+    )
+    if (r.status !== 0) {
+      const erro = String(r.stderr ?? '')
+      process.stderr.write(erro)
+      process.exit(/empty bundle/i.test(erro) ? 3 : 1)
+    }
+    process.stdout.write(r.stdout)
+  } else if (operacao === 'receber-bundle') {
+    // O bundle do stdin entra SÓ em refs temporárias de ação (`refs/mikoshi/acao/<id>`): é o sha que a instância quer publicar na base.
+    const repo = repoDaAcao(a)
+    const mapa = a.mapa ?? []
+    if (
+      !mapa.length ||
+      !mapa.every((m) => refOk(m.de) && refOk(m.para) && m.para.startsWith('refs/mikoshi/acao/'))
+    )
+      throw new Error('mapa de refs inválido')
+    mkdirSync(join(EXEC, 'tmp'), { recursive: true })
+    const arq = join(EXEC, 'tmp', `acao-${process.pid}-${Date.now()}`)
+    writeFileSync(arq, lerTudoDoStdin())
+    try {
+      const f = git(repo, [
+        'fetch',
+        '--no-tags',
+        '--no-write-fetch-head',
+        arq,
+        ...mapa.map((m) => `+${m.de}:${m.para}`)
+      ])
+      saida({ ok: f.ok, erro: f.erro.split('\n').slice(-1)[0] })
+    } finally {
+      rmSync(arq, { force: true })
+    }
+  } else if (operacao === 'definir-refs') {
+    // Põe (sha) ou apaga (null) refs remotas de `origin` e temporárias de ação. NUNCA `refs/heads`: a base do clone não é daqui.
+    const repo = repoDaAcao(a)
+    const erros = []
+    for (const [nome, sha] of Object.entries(a.refs ?? {})) {
+      if (!refDeAcaoOk(nome) || (sha !== null && !SHA40.test(sha))) throw new Error('ref inválida')
+      const u = git(repo, ['update-ref', ...(sha === null ? ['-d', nome] : [nome, sha])])
+      if (!u.ok) erros.push(`${nome}: ${u.erro.split('\n').slice(-1)[0]}`)
+    }
+    saida({ ok: erros.length === 0, erros })
+  } else if (operacao === 'ficha-sintetica') {
+    // A ficha de acessos SINTÉTICA (só a política) que o script da ponte gera para a instância: a de verdade nunca desce. O
+    // apelido é validado e o script roda SEM shell, com teto de 30 s. Devolve o JSON da última linha do stdout já interpretado.
+    const apelido = a.apelido
+    if (typeof apelido !== 'string' || !/^[a-z0-9][a-z0-9-]{0,40}$/.test(apelido))
+      throw new Error('apelido inválido')
+    const script = join(PONTE, 'ficha-para-instancia.mjs')
+    if (!existsSync(script)) {
+      saida({ estado: 'sem-script' })
+      return
+    }
+    const r = spawnSync(process.execPath, [script, apelido, '--home', HOME], {
+      encoding: 'utf8',
+      timeout: 30_000,
+      killSignal: 'SIGKILL',
+      maxBuffer: 1 << 20,
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+    if (r.error || r.status !== 0) {
+      saida({
+        estado: 'falhou',
+        motivo:
+          r.error?.code === 'ETIMEDOUT' ? 'passou de 30 s' : `o script saiu com código ${r.status}`
+      })
+      return
+    }
+    let o = null
+    try {
+      const linhas = String(r.stdout ?? '')
+        .split('\n')
+        .filter((l) => l.trim())
+      o = JSON.parse(linhas[linhas.length - 1])
+    } catch {
+      // ilegível
+    }
+    if (!o || typeof o !== 'object' || Array.isArray(o) || typeof o.estado !== 'string') {
+      saida({ estado: 'ilegivel' })
+      return
+    }
+    saida({
+      estado: o.estado,
+      ...(typeof o.motivo === 'string' ? { motivo: o.motivo.slice(0, 200) } : {}),
+      ...(o.markdown !== undefined ? { markdown: o.markdown } : {})
+    })
+  } else if (operacao === 'apagar-branch') {
+    // Tira `refs/heads/<branch>` do clone SÓ se ela está exatamente no sha dado (compare-and-swap do `update-ref -d`) e não é o HEAD
+    // do clone. É a limpeza da branch que a atividade devolveu e já apagou do remoto; NUNCA mexe em outra ref (por isso não é o
+    // `definir-refs`, que recusa `refs/heads` de propósito).
+    const repo = repoDaAcao(a)
+    if (!refOk(a.branch) || !SHA40.test(a.sha)) throw new Error('branch ou sha inválido')
+    const ref = `refs/heads/${a.branch}`
+    if (git(repo, ['symbolic-ref', '-q', 'HEAD']).saida === ref) {
+      saida({ ok: false, motivo: 'é a branch em uso (HEAD) do clone' })
+      return
+    }
+    const atual = git(repo, ['rev-parse', '-q', '--verify', ref]).saida
+    if (!atual) {
+      saida({ ok: true, motivo: 'já não existia' })
+      return
+    }
+    if (atual !== a.sha) {
+      saida({ ok: false, motivo: 'o clone mexeu na branch depois da devolução (outro sha)' })
+      return
+    }
+    const u = git(repo, ['update-ref', '-d', ref, a.sha])
+    saida({ ok: u.ok, ...(u.ok ? {} : { motivo: u.erro.split('\n').slice(-1)[0] }) })
+  } else if (operacao === 'casa') {
+    // O HOME (e o realpath dele): o executor converte as `pasta` absolutas do pedido em caminhos relativos à casa por aqui.
+    saida({ casa: HOME, real: realpathSync(HOME) })
   } else if (operacao === 'git-ref') {
     saida({ head: git(join(HOME, a.repo), ['symbolic-ref', '--short', '-q', 'HEAD']).saida })
   } else {

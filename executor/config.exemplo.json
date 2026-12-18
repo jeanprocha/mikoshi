@@ -22,7 +22,15 @@
       "memoria": "8GiB",
       "repositorios": ["projetos/laboratorio"],
       "branchBase": null,
+      "protegidos": {},
       "excluirDaPonte": ["sessoes", "executores"]
+    },
+    "_exemplo_varios_repositorios": {
+      "_nota": "Nome com _ nunca é atendido. Se o pedido da atividade traz projeto.repositorios, ele manda; esta configuração vale sem a lista. branchBase: texto (todos) ou mapa caminho -> base. protegidos: mapa caminho do repositório -> arquivos (relativos a ele) que nunca vão para a instância; soma-se ao que o pedido traz.",
+      "snapshot": "mk-exemplo/pronta",
+      "repositorios": ["projetos/exemplo/Core", "projetos/exemplo/Web"],
+      "branchBase": { "projetos/exemplo/Core": "6.6.1", "projetos/exemplo/Web": "master" },
+      "protegidos": { "projetos/exemplo/Core": ["app/config/config.php"] }
     }
   }
 }

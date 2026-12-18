@@ -23,8 +23,10 @@ import {
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { execFileSync } from 'node:child_process'
+import { buildSync } from 'esbuild'
+import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
 import { EXCLUIR_DA_PONTE, Executor } from '../executor/executor.mjs'
 import {
   ARQUIVOS_DA_VPS,
@@ -35,7 +37,15 @@ import {
   decidirLancamento,
   decidirPasta,
   decidirTeto,
+  exclusoesDoTar,
   LIMITES,
+  ACAO,
+  aparar,
+  aprovacaoVale,
+  interpretarGit,
+  limitarTimeout,
+  motivoDeNaoPublicar,
+  validarPedidoDeAcao,
   diffIncremental,
   diffReconciliar,
   executorNoAr,
@@ -47,6 +57,8 @@ import {
   planejarAcrescimo,
   refsADevolver,
   resolverRecusa,
+  resolverRepositorios,
+  semCredencial,
   sequenciaDoLancamento,
   sessaoViva,
   validarPedido
@@ -844,6 +856,7 @@ function criarDubles(m) {
   const instancias = new Map() // nome -> { rodando }
   const procs = new Set()
   const lento = {}
+  const gancho = {}
   const falhar = new Set()
   const sh = (cmd, home) => {
     const p = spawn('sh', ['-c', cmd], {
@@ -863,8 +876,13 @@ function criarDubles(m) {
   const vps = {
     spawnar(cmd) {
       const { op, args } = opDe(cmd)
-      ops.push({ lado: 'vps', op, args, ...(op === 'sh' ? { cmd } : {}) })
-      return sh(cmd, m.vpsReal)
+      const registro = { lado: 'vps', op, args, ini: Date.now(), ...(op === 'sh' ? { cmd } : {}) }
+      ops.push(registro)
+      // `lento.remotoA`: o git remoto do repositório A demora (uma ação lenta de uma sessão)
+      const atraso = op === 'git-remoto' && args?.repo?.endsWith('/A') ? (lento.remotoA ?? 0) : 0
+      const p = sh(atraso ? `sleep ${atraso / 1000}; ${cmd}` : cmd, m.vpsReal)
+      p.on('close', () => (registro.fim = Date.now()))
+      return p
     }
   }
   const casa = (nome) => join(m.instBase, nome)
@@ -888,6 +906,7 @@ function criarDubles(m) {
       if (args[0] === 'copy') {
         mkdirSync(casa(nome), { recursive: true })
         instancias.set(nome, { rodando: false })
+        gancho.plantar?.(casa(nome)) // o que a "imagem" já traz
         return ok()
       }
       if (args[0] === 'config') return ok()
@@ -914,7 +933,7 @@ function criarDubles(m) {
       return { codigo: 1, saida: Buffer.alloc(0), erro: 'comando desconhecido' }
     }
   }
-  return { vps, instancia, ops, instancias, procs, casa, lento, falhar }
+  return { vps, instancia, ops, instancias, procs, casa, lento, falhar, gancho }
 }
 
 function config(m, extra = {}) {
@@ -3894,6 +3913,1882 @@ await caso(
       await ate(ctx, () => existsSync(vpsAt(ctx.m, SLUG_A, 'pergunta.json')), 'o cartão')
       const dir = join(ctx.d.casa(nomeAt(SLUG_A)), 'backlog', 'laboratorio-2026-12-15-d')
       assert.ok(existsSync(join(dir, 'SPEC.md')) && !existsSync(join(dir, 'QA.md')))
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Vários repositórios por projeto: o pedido manda, a cópia sai limpa (sem protegido, sem credencial).
+// ---------------------------------------------------------------------------------------------------------------------
+const SEGREDO_URL = 'segredo-da-url-do-cliente'
+const SEGREDO_ARQ = 'SEGREDO-DO-ARQUIVO-PROTEGIDO'
+const REPOS_MULTI = [
+  { nome: 'A', base: '6.6.1' },
+  { nome: 'B', base: '6.6.1' },
+  { nome: 'C', base: 'master' }
+]
+const PROTEGIDOS_A = ['app/config/config.php', "segredos/chave com espaço's.pem"]
+// A ponte de mentira do mundo multi: de pé e quieta (o teste faz o papel dela, escrevendo no clone e nos pedidos de ação).
+const PONTE_PARADA = `setInterval(() => {}, 1000)\n`
+
+/** Um mundo com 3 repositórios em `projetos/laboratorio/{A,B,C}`, cada um com um `origin` bare local (o remoto do cliente). */
+function montarMundoMulti({
+  lista = true,
+  pastaDeA = null,
+  protegidosDeA = PROTEGIDOS_A,
+  slugs = [SLUG_A]
+} = {}) {
+  const m = montarMundoAt({ slugs, posFechamento: false })
+  rmSync(join(m.vpsHome, 'projetos', 'laboratorio'), { recursive: true, force: true })
+  writeFileSync(join(m.vpsHome, 'mikoshi-ponte', 'ponte-parada.mjs'), PONTE_PARADA)
+  const remotos = join(m.raiz, 'remotos')
+  mkdirSync(remotos)
+  const repos = {}
+  for (const { nome, base } of REPOS_MULTI) {
+    const bare = join(remotos, `${nome}.git`)
+    execFileSync('git', ['init', '-q', '--bare', '-b', base, bare])
+    const dir = join(m.vpsHome, 'projetos', 'laboratorio', nome)
+    mkdirSync(dir, { recursive: true })
+    const git = (...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8' }).trim()
+    git('init', '-q', '-b', base)
+    writeFileSync(join(dir, 'README.md'), `${nome}\n`)
+    if (nome === 'B') {
+      // rastreado em B com o MESMO caminho que é protegido em A: o padrão do tar é ancorado e não pode levar este junto
+      mkdirSync(join(dir, 'app', 'config'), { recursive: true })
+      writeFileSync(join(dir, 'app', 'config', 'config.php'), 'rastreado em B\n')
+    }
+    git('add', '.')
+    git('commit', '-q', '-m', 'inicio')
+    git('remote', 'add', 'origin', bare)
+    git('push', '-q', 'origin', base)
+    repos[nome] = { dir, git, bare, base }
+  }
+  const { A, B, C } = repos
+  // o que já existia antes da atividade: uma branch local (`legado`) e uma só no remoto do cliente (`ja-no-remoto`)
+  A.git('branch', 'legado')
+  A.git('push', '-q', 'origin', 'HEAD:refs/heads/ja-no-remoto')
+  A.git('fetch', '-q', 'origin')
+  // arquivos fora do git: os protegidos (de A pelo pedido, de C pela configuração) e a `.IA` local de dois repositórios
+  mkdirSync(join(A.dir, 'app', 'config'), { recursive: true })
+  writeFileSync(join(A.dir, 'app', 'config', 'config.php'), `senha=${SEGREDO_ARQ}\n`)
+  mkdirSync(join(A.dir, 'segredos'), { recursive: true })
+  writeFileSync(join(A.dir, 'segredos', "chave com espaço's.pem"), `${SEGREDO_ARQ}\n`)
+  writeFileSync(join(C.dir, '.env'), `TOKEN=${SEGREDO_ARQ}\n`)
+  for (const r of [A, B]) {
+    mkdirSync(join(r.dir, 'docs', '.IA'), { recursive: true })
+    writeFileSync(join(r.dir, 'docs', '.IA', 'local.md'), `ia local de ${r.dir.split('/').pop()}\n`)
+  }
+  // credencial no .git/config: helper, seção por URL, cabeçalho de autorização e usuário:senha@ nas URLs
+  A.git('config', 'credential.helper', 'store')
+  A.git('config', 'http.extraHeader', `Authorization: Bearer ${SEGREDO_URL}`)
+  B.git('config', 'credential.helper', 'store')
+  B.git('config', 'credential.https://exemplo.invalid.username', 'usuario')
+  B.git('remote', 'add', 'cliente', `https://usuario:${SEGREDO_URL}@exemplo.invalid/x.git`)
+  B.git('config', 'remote.cliente.pushurl', `https://usuario:${SEGREDO_URL}@exemplo.invalid/x.git`)
+  const pastaDe = (n) => join(m.vpsHome, 'projetos', 'laboratorio', n)
+  for (const slug of slugs) {
+    const pedidoArq = join(m.S, `${chaveAt(slug)}.pedido.json`)
+    const pedido = JSON.parse(readFileSync(pedidoArq, 'utf8'))
+    pedido.projeto = {
+      apelido: 'laboratorio',
+      ...(lista
+        ? {
+            repositorios: REPOS_MULTI.map((r) => ({
+              nome: r.nome,
+              pasta: r.nome === 'A' && pastaDeA ? pastaDeA(m) : pastaDe(r.nome),
+              branchBase: r.base,
+              protegidos: r.nome === 'A' ? protegidosDeA : []
+            }))
+          }
+        : {})
+    }
+    writeFileSync(pedidoArq, JSON.stringify(pedido))
+  }
+  return { ...m, repos, remotos }
+}
+
+const cfgMulti = (m, extra = {}) => ({
+  homeInstancia: join(m.instBase, '{instancia}'),
+  lancamento: {
+    comando:
+      '(node "$HOME/mikoshi-ponte/ponte-parada.mjs" {chave} </dev/null >/dev/null 2>&1 & echo $! > "$HOME/.ponte.pid")',
+    viva: 'kill -0 "$(cat "$HOME/.ponte.pid")"'
+  },
+  projetos: {
+    laboratorio: {
+      snapshot: 'mk-lab/pronta',
+      cpu: 2,
+      memoria: '1GiB',
+      // a configuração soma o protegido de C ao que o pedido traz
+      protegidos: { 'projetos/laboratorio/C': ['.env'] }
+    }
+  },
+  ...extra
+})
+
+function iniciarMulti(opcoes = {}, cfgExtra = {}) {
+  const m = montarMundoMulti(opcoes)
+  const d = criarDubles(m)
+  const logs = []
+  const ctx = { t: Date.parse('2026-12-18T10:00:00Z'), logs, m, d, snaps: {} }
+  ctx.exe = novoExecutor(m, d, () => ctx.t, { logs, cfg: cfgMulti(m, cfgExtra) })
+  return ctx
+}
+const repoInst = (ctx, nome, slug = SLUG_A) =>
+  join(ctx.d.casa(nomeAt(slug)), 'projetos', 'laboratorio', nome)
+const gitIn = (dir, ...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8' }).trim()
+const tentarGit = (dir, ...a) => {
+  try {
+    return execFileSync('git', ['-C', dir, ...a], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore']
+    }).trim()
+  } catch {
+    return null
+  }
+}
+/** Lança a atividade e espera a sessão ativa, com a ponte de pé, e um ciclo de espelho já feito. */
+async function lancarMulti(ctx, slug = SLUG_A) {
+  pedirAt(ctx.m, slug)
+  await ate(
+    ctx,
+    () =>
+      ctx.exe.estado.sessoes[chaveAt(slug)]?.fase === 'ativa' &&
+      ctx.exe.estado.sessoes[chaveAt(slug)]?.ponteDePe,
+    'a sessão ativa'
+  )
+  await ate(ctx, () => true, 'um ciclo')
+}
+/** Procura um texto em todo arquivo de uma árvore (inclusive `.git`): o que prova que o segredo não está na instância. */
+const acharTexto = (raiz, texto) => {
+  const achados = []
+  const anda = (dir) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const c = join(dir, e.name)
+      if (e.isDirectory()) anda(c)
+      else if (e.isFile() && readFileSync(c).includes(texto)) achados.push(c)
+    }
+  }
+  anda(raiz)
+  return achados
+}
+
+await caso(
+  'multi núcleo: o pedido manda; sem lista vale a configuração; protegidos são a união',
+  () => {
+    const casas = ['/h']
+    const cfgP = {
+      repositorios: ['projetos/lab'],
+      branchBase: { 'projetos/lab/X': 'dev' },
+      protegidos: { 'projetos/lab/A': ['.env'] }
+    }
+    const lista = [
+      {
+        nome: 'A',
+        pasta: '/h/projetos/lab/A',
+        branchBase: '6.6.1',
+        protegidos: ['app/c.php', '.env']
+      },
+      { pasta: '/h/projetos/lab/X', protegidos: [], somenteLeitura: true },
+      { pasta: '/h/projetos/lab' }
+    ]
+    const r = resolverRepositorios({ apelido: 'lab', cfgP, lista, casas })
+    igual(
+      r.repositorios.map((x) => [x.rel, x.nome, x.base, x.somenteLeitura]),
+      [
+        ['projetos/lab/A', 'A', '6.6.1', false],
+        ['projetos/lab/X', 'X', 'dev', true],
+        ['projetos/lab', 'lab', null, false]
+      ]
+    )
+    igual(r.protegidos, { 'projetos/lab/A': ['.env', 'app/c.php'] })
+    igual(exclusoesDoTar('lab', r.protegidos), ['lab/A/.env', 'lab/A/app/c.php'])
+    // sem lista: a configuração (texto vale para todos; mapa por caminho)
+    const antiga = resolverRepositorios({
+      apelido: 'lab',
+      cfgP: { repositorios: ['projetos/lab', 'projetos/lab/Y'], branchBase: 'main' }
+    })
+    igual(
+      antiga.repositorios.map((x) => [x.rel, x.base]),
+      [
+        ['projetos/lab', 'main'],
+        ['projetos/lab/Y', 'main']
+      ]
+    )
+    igual(
+      resolverRepositorios({ apelido: 'lab', cfgP: { branchBase: null } }).repositorios.map((x) => [
+        x.rel,
+        x.base
+      ]),
+      [['projetos/lab', null]]
+    )
+    igual(
+      resolverRepositorios({ apelido: 'lab', cfgP, lista: [], casas }).repositorios.map(
+        (x) => x.rel
+      ),
+      ['projetos/lab']
+    )
+    const ruim = (lista, cfg = {}) =>
+      resolverRepositorios({ apelido: 'lab', cfgP: cfg, lista, casas }).erro
+    assert.match(ruim([{ pasta: '/h/projetos/outro/A' }]), /dentro de projetos\/lab/)
+    assert.match(ruim([{ pasta: '/h/etc/passwd' }]), /dentro de projetos\/lab/)
+    assert.match(ruim([{ pasta: '/x/projetos/lab/A' }]), /casa da VPS/)
+    assert.match(ruim([{ pasta: '/h/projetos/lab/../outro' }]), /dentro de projetos\/lab/)
+    assert.match(ruim([{ pasta: '/h/projetos/lab/.git' }]), /dentro de projetos\/lab/)
+    assert.match(ruim([{ pasta: '/h/projetos/lab/A' }, { pasta: '/h/projetos/lab/A' }]), /repetido/)
+    assert.match(ruim([{ pasta: '/h/projetos/lab/A', branchBase: '../x' }]), /branchBase/)
+    for (const p of ['../x', '/etc/x', '-x', 'a\nb', 'a//b', 'a/./b', ''])
+      assert.match(ruim([{ pasta: '/h/projetos/lab/A', protegidos: [p] }]), /protegido inválido/, p)
+    assert.match(ruim([{ pasta: '/h/projetos/lab/A', protegidos: 'x' }]), /lista/)
+    assert.match(
+      ruim(null, { protegidos: { 'projetos/outro': ['x'] } }),
+      /não está em projetos\/lab/
+    )
+    assert.match(ruim(null, { branchBase: ['x'] }), /branchBase/)
+    igual(
+      semCredencial('fatal: https://usuario:segredo@host/x.git e ssh://git@h/y e git@h:z'),
+      'fatal: https://host/x.git e ssh://h/y e git@h:z'
+    )
+  }
+)
+
+await caso(
+  'multi: 3 repositórios do pedido (bases diferentes, branch com barra) voltam por repositório, a base não, o protegido não chega e a credencial some',
+  async () => {
+    const ctx = iniciarMulti()
+    const { m } = ctx
+    try {
+      await lancarMulti(ctx)
+      const s = sessaoAt(ctx, SLUG_A)
+      igual(
+        s.repositorios.map((r) => [r.rel, r.base]),
+        [
+          ['projetos/laboratorio/A', '6.6.1'],
+          ['projetos/laboratorio/B', '6.6.1'],
+          ['projetos/laboratorio/C', 'master']
+        ]
+      )
+      igual(s.protegidos, {
+        'projetos/laboratorio/C': ['.env'],
+        'projetos/laboratorio/A': PROTEGIDOS_A
+      })
+      igual(
+        Object.entries(s.refs).map(([rel, r]) => [rel, r.base]),
+        s.repositorios.map((r) => [r.rel, r.base])
+      )
+      // o protegido não chegou (em nenhum repositório); o de mesmo caminho em B, que não é protegido, chegou
+      const iA = repoInst(ctx, 'A')
+      assert.ok(!existsSync(join(iA, 'app', 'config', 'config.php')))
+      assert.ok(!existsSync(join(iA, 'segredos', "chave com espaço's.pem")))
+      assert.ok(!existsSync(join(repoInst(ctx, 'C'), '.env')))
+      igual(
+        readFileSync(join(repoInst(ctx, 'B'), 'app', 'config', 'config.php'), 'utf8'),
+        'rastreado em B\n'
+      )
+      assert.ok(existsSync(join(m.repos.A.dir, 'app', 'config', 'config.php')), 'na VPS segue lá')
+      igual(acharTexto(join(ctx.d.casa(nomeAt(SLUG_A)), 'projetos'), SEGREDO_ARQ), [])
+      // a `.IA` fora do git desceu nos dois repositórios que a têm
+      for (const n of ['A', 'B'])
+        assert.ok(existsSync(join(repoInst(ctx, n), 'docs', '.IA', 'local.md')), `.IA de ${n}`)
+      // a credencial: nenhum rastro do segredo na instância; a URL ficou sem usuário:senha@; a VPS não foi tocada
+      igual(acharTexto(join(ctx.d.casa(nomeAt(SLUG_A)), 'projetos'), SEGREDO_URL), [])
+      igual(
+        tentarGit(repoInst(ctx, 'B'), 'config', '--get', 'remote.cliente.url'),
+        'https://exemplo.invalid/x.git'
+      )
+      igual(
+        tentarGit(repoInst(ctx, 'B'), 'config', '--get', 'remote.cliente.pushurl'),
+        'https://exemplo.invalid/x.git'
+      )
+      igual(tentarGit(repoInst(ctx, 'A'), 'config', '--get', 'http.extraheader'), null)
+      igual(tentarGit(repoInst(ctx, 'A'), 'config', '--get', 'credential.helper'), null)
+      igual(tentarGit(repoInst(ctx, 'B'), 'config', '--get-regexp', '^credential'), null)
+      assert.ok(
+        readFileSync(join(m.repos.B.dir, '.git', 'config'), 'utf8').includes(SEGREDO_URL),
+        'o clone da VPS não muda'
+      )
+      // o lançador da ponte exporta onde ficam os pedidos de git remoto
+      const lanc = readFileSync(join(ctx.d.casa(nomeAt(SLUG_A)), 'lancar-ponte.sh'), 'utf8')
+      assert.ok(
+        lanc.includes('MIKOSHI_ACAO_BASE="$HOME/mikoshi-ponte/sessoes/$1"') &&
+          lanc.includes('export MIKOSHI_ACAO_BASE')
+      )
+      execFileSync('sh', ['-n', join(ctx.d.casa(nomeAt(SLUG_A)), 'lancar-ponte.sh')])
+      // cada repositório ganha uma branch com barra e a base ganha um commit: só as branches voltam
+      const antes = {}
+      for (const { nome, base } of REPOS_MULTI) {
+        const d = repoInst(ctx, nome)
+        antes[nome] = m.repos[nome].git('rev-parse', base)
+        gitIn(d, 'commit', '--allow-empty', '-q', '-m', 'na base')
+        gitIn(d, 'checkout', '-q', '-b', `mikoshi/feat/${nome}`)
+        writeFileSync(join(d, `${nome}.txt`), `${nome}\n`)
+        gitIn(d, 'add', `${nome}.txt`)
+        gitIn(d, 'commit', '-q', '-m', `feito em ${nome}`)
+        gitIn(d, 'checkout', '-q', base)
+      }
+      await ate(
+        ctx,
+        () =>
+          REPOS_MULTI.every(
+            ({ nome }) =>
+              tentarGit(
+                m.repos[nome].dir,
+                'rev-parse',
+                '--verify',
+                '-q',
+                `refs/heads/mikoshi/feat/${nome}`
+              ) === gitIn(repoInst(ctx, nome), 'rev-parse', `mikoshi/feat/${nome}`)
+          ),
+        'as três branches na VPS'
+      )
+      for (const { nome, base } of REPOS_MULTI)
+        igual(m.repos[nome].git('rev-parse', base), antes[nome], `a base de ${nome} não volta`)
+      // o segredo nunca aparece no registro nem no estado do executor
+      const todo = [ctx.logs.join('\n'), readFileSync(join(m.estado, 'estado.json'), 'utf8')].join(
+        '\n'
+      )
+      assert.ok(
+        !todo.includes(SEGREDO_URL) && !todo.includes(SEGREDO_ARQ),
+        'segredo no registro/estado'
+      )
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'multi: pedido com pasta fora de projetos/<apelido>/ ou protegido inválido falha o lançamento, sem criar instância',
+  async () => {
+    const casos = [
+      ['pasta fora da casa', { pastaDeA: () => '/etc' }, /casa da VPS/],
+      [
+        'pasta de outro projeto',
+        { pastaDeA: (m) => join(m.vpsHome, 'projetos', 'outro', 'A') },
+        /dentro de projetos\/laboratorio/
+      ],
+      [
+        'pasta com ..',
+        { pastaDeA: (m) => join(m.vpsHome, 'projetos', 'laboratorio', '..', 'outro') },
+        /dentro de projetos\/laboratorio/
+      ],
+      ['protegido com ..', { protegidosDeA: ['../x'] }, /protegido inválido/],
+      ['protegido absoluto', { protegidosDeA: ['/etc/passwd'] }, /protegido inválido/]
+    ]
+    for (const [rotulo, opcoes, motivo] of casos) {
+      const ctx = iniciarMulti(opcoes)
+      pedirAt(ctx.m, SLUG_A)
+      try {
+        await ate(ctx, () => falhasDaFila(ctx.m).length === 1, `a recusa (${rotulo})`)
+        const f = JSON.parse(
+          readFileSync(join(ctx.m.fila, 'falhas', falhasDaFila(ctx.m)[0]), 'utf8')
+        )
+        assert.match(f.erro, motivo, `${rotulo}: ${f.erro}`)
+        igual([...ctx.d.instancias.keys()], [], `${rotulo}: nada criado`)
+      } finally {
+        await limpar(ctx)
+      }
+    }
+  }
+)
+
+await caso(
+  'multi: a configuração antiga segue valendo (texto em branchBase, mapa por caminho, ou nada), sem lista no pedido',
+  async () => {
+    for (const [branchBase, esperada] of [
+      ['main', 'main'],
+      [{ 'projetos/laboratorio': 'main' }, 'main'],
+      [null, 'main']
+    ]) {
+      const ctx = iniciarAt(
+        { slugs: [SLUG_A] },
+        {
+          projetos: {
+            laboratorio: {
+              snapshot: 'mk-lab/pronta',
+              repositorios: ['projetos/laboratorio'],
+              branchBase
+            }
+          }
+        }
+      )
+      pedirAt(ctx.m, SLUG_A)
+      try {
+        await ate(ctx, () => existsSync(vpsAt(ctx.m, SLUG_A, 'pergunta.json')), 'o cartão')
+        const s = sessaoAt(ctx, SLUG_A)
+        igual(
+          s.repositorios.map((r) => [r.rel, r.base]),
+          [['projetos/laboratorio', esperada]]
+        )
+        igual(s.refs['projetos/laboratorio'].base, esperada)
+        igual(s.protegidos, {})
+        // o que está fora do git desceu como sempre
+        assert.ok(
+          existsSync(join(ctx.d.casa(nomeAt(SLUG_A)), 'projetos', 'laboratorio', 'fora-do-git.txt'))
+        )
+      } finally {
+        await limpar(ctx)
+      }
+    }
+  }
+)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// O git remoto a pedido da instância: a ponte pede (`<chave>.acao.json`), o executor executa no clone da VPS e devolve o resultado.
+// ---------------------------------------------------------------------------------------------------------------------
+const SHA_QUALQUER = 'a'.repeat(40)
+
+await caso('git a pedido núcleo: só as formas do contrato, nomes de ref e tempo limitados', () => {
+  const ok = (args, esperado) => {
+    const r = interpretarGit(args)
+    assert.ok(r.ok, `${args.join(' ')}: ${r.motivo}`)
+    for (const [k, v] of Object.entries(esperado)) igual(r[k], v, `${args.join(' ')} -> ${k}`)
+  }
+  ok(['fetch', 'origin'], { verbo: 'fetch', ref: null })
+  ok(['fetch', '-q', 'origin'], { verbo: 'fetch', ref: null })
+  ok(['fetch', 'origin', '6.6.1'], { verbo: 'fetch', ref: '6.6.1' })
+  ok(['fetch', '-q', 'origin', 'mikoshi/a/b'], { verbo: 'fetch', ref: 'mikoshi/a/b' })
+  ok(['fetch', 'origin', '+refs/heads/x:refs/remotes/origin/x'], { verbo: 'fetch', ref: 'x' })
+  ok(['ls-remote', '--heads', 'origin'], { verbo: 'ls-remote', ref: null })
+  ok(['ls-remote', '--heads', 'origin', 'refs/heads/6.6.1'], { verbo: 'ls-remote' })
+  ok(['push', '-u', 'origin', 'mikoshi/x'], { verbo: 'push-u', branch: 'mikoshi/x' })
+  ok(['push', 'origin', `${SHA_QUALQUER}:refs/heads/6.6.1`], {
+    verbo: 'push-base',
+    sha: SHA_QUALQUER,
+    base: '6.6.1'
+  })
+  ok(['push', '--no-verify', 'origin', `${SHA_QUALQUER}:refs/heads/master`], { base: 'master' })
+  ok(['push', 'origin', '--delete', 'mikoshi/x'], { verbo: 'push-delete', branch: 'mikoshi/x' })
+  ok(['push', '--no-verify', 'origin', '--delete', 'x'], { verbo: 'push-delete' })
+  const nao = [
+    [],
+    ['fetch'],
+    ['fetch', 'upstream'],
+    ['fetch', '--all'],
+    ['fetch', 'origin', '--upload-pack=x'],
+    ['fetch', 'origin', 'a..b'],
+    ['fetch', 'origin', 'a//b'],
+    ['fetch', 'origin', 'a/'],
+    ['fetch', 'origin', 'x.lock'],
+    ['fetch', 'origin', '-x'],
+    ['fetch', 'origin', `+refs/heads/a:refs/remotes/origin/b`],
+    ['fetch', 'origin', 'a', 'b'],
+    ['fetch', 'origin', 'a'.repeat(202)],
+    ['ls-remote', 'origin'],
+    ['ls-remote', '--tags', 'origin'],
+    ['ls-remote', '--heads', 'upstream'],
+    ['push', 'origin', 'x'],
+    ['push', '--force', 'origin', 'x'],
+    ['push', '-f', 'origin', `${SHA_QUALQUER}:refs/heads/x`],
+    ['push', '--force', 'origin', `${SHA_QUALQUER}:refs/heads/x`],
+    ['push', 'origin', `+${SHA_QUALQUER}:refs/heads/x`],
+    ['push', 'origin', `${SHA_QUALQUER}:refs/tags/x`],
+    ['push', 'origin', `abc:refs/heads/x`],
+    ['push', '-u', 'origin', '-f'],
+    ['push', '-u', 'origin', SHA_QUALQUER],
+    ['push', '-u', 'upstream', 'x'],
+    ['push', '-u', 'origin', 'a', 'b'],
+    ['push', 'origin', '--delete', SHA_QUALQUER],
+    ['push', 'origin', '--delete', '--force'],
+    ['config', 'user.name', 'x'],
+    ['clone', 'x'],
+    ['fetch', 'origin', 7],
+    'fetch origin',
+    null
+  ]
+  for (const args of nao) assert.ok(!interpretarGit(args).ok, JSON.stringify(args))
+  // o tempo: entre 5 s e 10 min; sem número, 60 s
+  igual(limitarTimeout(1), 5000)
+  igual(limitarTimeout(60_000), 60_000)
+  igual(limitarTimeout(99 * 60_000), 10 * 60_000)
+  igual(limitarTimeout(undefined), 60_000)
+  igual(limitarTimeout('x'), 60_000)
+  // o pedido
+  const bom = { id: 'abcd1234', tipo: 'git', repositorio: 'projetos/x', args: ['fetch', 'origin'] }
+  assert.ok(validarPedidoDeAcao(bom).ok)
+  for (const id of ['curto', 'a b c d e f g', 'a'.repeat(65), 'ábcdefgh', 7, undefined])
+    assert.ok(!validarPedidoDeAcao({ ...bom, id }).ok, String(id))
+  assert.ok(!validarPedidoDeAcao({ ...bom, tipo: 'sh' }).ok)
+  assert.ok(!validarPedidoDeAcao({ ...bom, repositorio: '' }).ok)
+  assert.ok(!validarPedidoDeAcao(null).ok && !validarPedidoDeAcao([]).ok)
+  // só publica branch nascida na atividade
+  const p = { base: '6.6.1', inicial: { legado: 'a' }, remotasIniciais: { remota: 'b' } }
+  assert.match(motivoDeNaoPublicar({ ...p, branch: '6.6.1' }), /base/)
+  assert.match(motivoDeNaoPublicar({ ...p, branch: 'legado' }), /já existia/)
+  assert.match(motivoDeNaoPublicar({ ...p, branch: 'remota' }), /já existia/)
+  igual(motivoDeNaoPublicar({ ...p, branch: 'nova' }), null)
+  igual(motivoDeNaoPublicar({ ...p, branch: 'legado', publicadas: { legado: 'x' } }), null)
+  assert.match(motivoDeNaoPublicar({ ...p, branch: '6.6.1', publicadas: { '6.6.1': 'x' } }), /base/)
+  // o ok vale por 30 min, e não antes de existir
+  assert.ok(aprovacaoVale({ emMs: 1000 }, 1000 + ACAO.APROVACAO_VALE_MS))
+  assert.ok(!aprovacaoVale({ emMs: 1000 }, 1001 + ACAO.APROVACAO_VALE_MS))
+  assert.ok(!aprovacaoVale({ emMs: 1000 }, 500) && !aprovacaoVale(null, 1))
+  // a saída: sem credencial e até 64 KB
+  igual(aparar('  fatal: https://u:s@h/x  \n'), 'fatal: https://h/x')
+  igual(aparar('x'.repeat(70_000)).length, 64 * 1024)
+})
+
+// --- as ferramentas do teste: a ponte falsa pede, o teste faz o papel da ponte lendo o resultado ----------------------------
+let seqDeAcao = 0
+const acaoArq = (ctx, slug, suf = 'acao.json') => join(sessoesDa(ctx, slug), `${CHAVE}.${suf}`)
+/** Grava um pedido no formato do contrato (atômico, como a ponte). Devolve o `id`. */
+function pedirAcao(ctx, slug, { repositorio, args, tipo = 'git', timeoutMs = 20_000, id = null }) {
+  id ??= `acao-${String(++seqDeAcao).padStart(4, '0')}-teste`
+  const arq = acaoArq(ctx, slug)
+  writeFileSync(
+    `${arq}.tmp`,
+    JSON.stringify({ id, em: new Date(ctx.t).toISOString(), tipo, repositorio, args, timeoutMs })
+  )
+  renameSync(`${arq}.tmp`, arq)
+  return id
+}
+/** Espera o resultado do pedido e o lê como a ponte: depois o apaga. O pedido já tem de ter sumido. */
+async function resultadoDeAcao(ctx, slug, id) {
+  const arq = acaoArq(ctx, slug, 'acao-resultado.json')
+  const e = () => {
+    try {
+      return JSON.parse(readFileSync(arq, 'utf8')).id === id
+    } catch {
+      return false
+    }
+  }
+  await ate(ctx, e, `o resultado de ${id}`)
+  const r = JSON.parse(readFileSync(arq, 'utf8'))
+  rmSync(arq)
+  assert.ok(!existsSync(acaoArq(ctx, slug)), 'o pedido some depois do resultado')
+  return r
+}
+const pedir = async (ctx, repo, args, { slug = SLUG_A, ...extra } = {}) =>
+  resultadoDeAcao(
+    ctx,
+    slug,
+    pedirAcao(ctx, slug, { repositorio: `projetos/laboratorio/${repo}`, args, ...extra })
+  )
+/** Outra pessoa empurra um commit para o `origin` (o remoto do cliente) de um repositório. Devolve o sha. */
+function outroEmpurra(ctx, repo, branch, arquivo) {
+  const dir = mkdtempSync(join(ctx.m.raiz, `outro-${repo}-`))
+  execFileSync('git', ['clone', '-q', ctx.m.repos[repo].bare, dir])
+  gitIn(dir, 'checkout', '-q', branch)
+  writeFileSync(join(dir, arquivo), `de outra pessoa ${arquivo}\n`)
+  gitIn(dir, 'add', arquivo)
+  gitIn(dir, 'commit', '-q', '-m', `de outra pessoa: ${arquivo}`)
+  gitIn(dir, 'push', '-q', 'origin', `HEAD:refs/heads/${branch}`)
+  return gitIn(dir, 'rev-parse', 'HEAD')
+}
+const refsDoOrigin = (ctx, repo) => gitIn(ctx.m.repos[repo].bare, 'for-each-ref', 'refs/heads')
+const refsTemporarias = (dir) => gitIn(dir, 'for-each-ref', 'refs/mikoshi')
+/** Faz um commit numa branch nova da instância (volta para a base) e devolve o sha. */
+function commitNaInstancia(ctx, repo, branch, arquivo = `${branch.replace(/\//g, '_')}.txt`) {
+  const d = repoInst(ctx, repo)
+  const base = REPOS_MULTI.find((r) => r.nome === repo).base
+  gitIn(d, 'checkout', '-q', '-b', branch)
+  writeFileSync(join(d, arquivo), `${branch}\n`)
+  gitIn(d, 'add', arquivo)
+  gitIn(d, 'commit', '-q', '-m', `feito em ${branch}`)
+  const sha = gitIn(d, 'rev-parse', 'HEAD')
+  gitIn(d, 'checkout', '-q', base)
+  return sha
+}
+/** Um commit SOLTO (em nenhuma branch) em cima da ponta de `origin/<base>` da instância: o que o merge publica. */
+function commitSolto(ctx, repo, arquivo = 'merge.txt') {
+  const d = repoInst(ctx, repo)
+  const base = REPOS_MULTI.find((r) => r.nome === repo).base
+  gitIn(d, 'checkout', '-q', '--detach', `refs/remotes/origin/${base}`)
+  writeFileSync(join(d, arquivo), 'o merge\n')
+  gitIn(d, 'add', arquivo)
+  gitIn(d, 'commit', '-q', '-m', 'o merge na base')
+  const sha = gitIn(d, 'rev-parse', 'HEAD')
+  gitIn(d, 'checkout', '-q', base)
+  return sha
+}
+/** O cartão de merge da ponte (pergunta na instância) chega à VPS pelo espelho. */
+async function abrirGateDeMerge(ctx, slug, id) {
+  const perg = acaoArq(ctx, slug, 'pergunta.json')
+  writeFileSync(`${perg}.tmp`, JSON.stringify({ id, tipo: 'gate-merge', texto: 'merge?' }))
+  renameSync(`${perg}.tmp`, perg)
+  await ate(
+    ctx,
+    () => {
+      try {
+        return JSON.parse(readFileSync(vpsAt(ctx.m, slug, 'pergunta.json'), 'utf8')).id === id
+      } catch {
+        return false
+      }
+    },
+    'o cartão de merge na VPS'
+  )
+}
+/** A web grava a resposta na VPS (atômica) e o espelho a leva à instância. */
+async function responderGate(ctx, slug, resposta) {
+  const tmp = join(ctx.m.S, `${chaveAt(slug)}.resposta.json.tmp`)
+  writeFileSync(tmp, JSON.stringify(resposta))
+  renameSync(tmp, vpsAt(ctx.m, slug, 'resposta.json'))
+  await ate(
+    ctx,
+    () => existsSync(acaoArq(ctx, slug, 'resposta.json')),
+    'a resposta do cartão na instância'
+  )
+  rmSync(acaoArq(ctx, slug, 'resposta.json')) // a ponte consome
+  await ate(ctx, () => !existsSync(vpsAt(ctx.m, slug, 'resposta.json')), 'a resposta consumida')
+}
+
+await caso(
+  'git a pedido: fetch traz para a instância o avanço que outra pessoa empurrou no origin (as três formas); ls-remote devolve a saída',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      const iA = repoInst(ctx, 'A')
+      const baseDaInstancia = gitIn(iA, 'rev-parse', '6.6.1')
+      const novo = outroEmpurra(ctx, 'A', '6.6.1', 'avanco.txt')
+      assert.notEqual(novo, baseDaInstancia)
+      assert.equal(
+        tentarGit(iA, 'cat-file', '-t', novo),
+        null,
+        'a instância ainda não tem o commit'
+      )
+      let r = await pedir(ctx, 'A', ['fetch', 'origin', '6.6.1'])
+      igual(r.ok, true, r.saida)
+      igual(gitIn(iA, 'rev-parse', 'refs/remotes/origin/6.6.1'), novo)
+      igual(tentarGit(iA, 'cat-file', '-t', novo), 'commit')
+      igual(
+        gitIn(ctx.m.repos.A.dir, 'rev-parse', 'refs/remotes/origin/6.6.1'),
+        novo,
+        'o clone da VPS também'
+      )
+      igual(gitIn(iA, 'rev-parse', '6.6.1'), baseDaInstancia, 'a base local da instância não anda')
+      igual(
+        gitIn(ctx.m.repos.A.dir, 'rev-parse', '6.6.1'),
+        baseDaInstancia,
+        'nem a do clone da VPS'
+      )
+      assert.match(r.id, /^acao-/)
+      assert.ok(Date.parse(r.em) > 0 && typeof r.saida === 'string')
+      // `fetch -q origin` (tudo) e a forma com `+refs/heads/<ref>:refs/remotes/origin/<ref>`
+      const outro = outroEmpurra(ctx, 'B', '6.6.1', 'avanco-b.txt')
+      r = await pedir(ctx, 'B', ['fetch', '-q', 'origin'])
+      igual(r.ok, true, r.saida)
+      igual(gitIn(repoInst(ctx, 'B'), 'rev-parse', 'refs/remotes/origin/6.6.1'), outro)
+      const emC = outroEmpurra(ctx, 'C', 'master', 'avanco-c.txt')
+      r = await pedir(ctx, 'C', [
+        'fetch',
+        '-q',
+        'origin',
+        '+refs/heads/master:refs/remotes/origin/master'
+      ])
+      igual(r.ok, true, r.saida)
+      igual(gitIn(repoInst(ctx, 'C'), 'rev-parse', 'refs/remotes/origin/master'), emC)
+      // um fetch sem novidade também termina bem
+      r = await pedir(ctx, 'C', ['fetch', 'origin', 'master'])
+      igual(r.ok, true, r.saida)
+      // ls-remote: a saída como veio
+      r = await pedir(ctx, 'A', ['ls-remote', '--heads', 'origin'])
+      igual(r.ok, true)
+      assert.ok(r.saida.includes(`${novo}\trefs/heads/6.6.1`), r.saida)
+      assert.ok(r.saida.includes('refs/heads/ja-no-remoto'))
+      r = await pedir(ctx, 'A', ['ls-remote', '--heads', 'origin', 'refs/heads/6.6.1'])
+      assert.ok(
+        r.saida.includes(`${novo}\trefs/heads/6.6.1`) && !r.saida.includes('ja-no-remoto'),
+        r.saida
+      )
+      // um fetch que falha (ref que não existe no remoto) volta ok:false com a mensagem do git
+      r = await pedir(ctx, 'A', ['fetch', 'origin', 'nao-existe-no-remoto'])
+      igual(r.ok, false)
+      assert.match(r.saida, /couldn't find remote ref|nao-existe-no-remoto/)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'git a pedido: push -u publica branch nova no origin e marca o upstream na instância; recusa a base, a que já existia, a inexistente e o nome inválido',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      const iA = repoInst(ctx, 'A')
+      const sha = commitNaInstancia(ctx, 'A', 'mikoshi/nova/x')
+      let r = await pedir(ctx, 'A', ['push', '-u', 'origin', 'mikoshi/nova/x'])
+      igual(r.ok, true, r.saida)
+      igual(gitIn(ctx.m.repos.A.bare, 'rev-parse', 'refs/heads/mikoshi/nova/x'), sha)
+      igual(gitIn(iA, 'rev-parse', 'refs/remotes/origin/mikoshi/nova/x'), sha)
+      igual(gitIn(iA, 'config', 'branch.mikoshi/nova/x.remote'), 'origin')
+      igual(gitIn(iA, 'config', 'branch.mikoshi/nova/x.merge'), 'refs/heads/mikoshi/nova/x')
+      igual(
+        gitIn(ctx.m.repos.A.dir, 'rev-parse', 'refs/heads/mikoshi/nova/x'),
+        sha,
+        'a VPS recebeu a branch antes do push'
+      )
+      igual(sessaoAt(ctx, SLUG_A).publicadas['projetos/laboratorio/A']['mikoshi/nova/x'], sha)
+      // a mesma branch, depois de mais um commit, publica de novo (foi esta sessão que a publicou)
+      gitIn(iA, 'checkout', '-q', 'mikoshi/nova/x')
+      writeFileSync(join(iA, 'mais.txt'), 'mais\n')
+      gitIn(iA, 'add', 'mais.txt')
+      gitIn(iA, 'commit', '-q', '-m', 'mais')
+      const sha2 = gitIn(iA, 'rev-parse', 'HEAD')
+      gitIn(iA, 'checkout', '-q', '6.6.1')
+      r = await pedir(ctx, 'A', ['push', '-u', 'origin', 'mikoshi/nova/x'])
+      igual(r.ok, true, r.saida)
+      igual(gitIn(ctx.m.repos.A.bare, 'rev-parse', 'refs/heads/mikoshi/nova/x'), sha2)
+      // as recusas: o origin não muda
+      const antes = refsDoOrigin(ctx, 'A')
+      commitNaInstancia(ctx, 'A', 'sem-vps-ainda')
+      const recusas = [
+        [['push', '-u', 'origin', '6.6.1'], /base do repositório/],
+        [['push', '-u', 'origin', 'legado'], /já existia/],
+        [['push', '-u', 'origin', 'ja-no-remoto'], /já existia/],
+        [['push', '-u', 'origin', 'nao-existe-na-instancia'], /não existe na instância/],
+        [['push', '-u', 'origin', 'a..b'], /não é aceita/],
+        [['push', '-u', 'origin', 'HEAD'], /HEAD/]
+      ]
+      for (const [args, motivo] of recusas) {
+        r = await pedir(ctx, 'A', args)
+        igual(r.ok, false, args.join(' '))
+        assert.match(r.saida, motivo, `${args.join(' ')}: ${r.saida}`)
+      }
+      igual(refsDoOrigin(ctx, 'A'), antes, 'o origin não mudou com as recusas')
+      // `legado` e `ja-no-remoto` não se publicam nem em outro repositório da lista: a base de B também
+      r = await pedir(ctx, 'B', ['push', '-u', 'origin', '6.6.1'])
+      igual(r.ok, false)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'git a pedido: push na base só com o ok do Jean visto pelo executor (pergunta gate-merge e resposta aprovada no espelho); sem ok, outra base, ok vencido, ok falso ou de outra origem: recusado e o origin não muda',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      const iA = repoInst(ctx, 'A')
+      const base0 = gitIn(ctx.m.repos.A.bare, 'rev-parse', 'refs/heads/6.6.1')
+      const vpsBase0 = gitIn(ctx.m.repos.A.dir, 'rev-parse', 'refs/heads/6.6.1')
+      // o commit do merge NÃO está em nenhuma branch da instância
+      const sha = commitSolto(ctx, 'A')
+      assert.equal(gitIn(iA, 'branch', '--contains', sha, '--format=%(refname:short)'), '')
+      const pushBase = (sha, base = '6.6.1', extra = []) => [
+        'push',
+        ...extra,
+        'origin',
+        `${sha}:refs/heads/${base}`
+      ]
+      // 1. sem nenhum cartão
+      let r = await pedir(ctx, 'A', pushBase(sha))
+      igual(r.ok, false)
+      assert.match(r.saida, /precisa do ok do Jean no cartão de merge/)
+      igual(gitIn(ctx.m.repos.A.bare, 'rev-parse', 'refs/heads/6.6.1'), base0)
+      // 2. a ponte (ou um agente) escreve uma resposta falsa DENTRO da instância: não prova nada
+      writeFileSync(
+        acaoArq(ctx, SLUG_A, 'resposta.json'),
+        JSON.stringify({ id: 'gm-falso-0001', aprovado: true })
+      )
+      await ate(ctx, () => true, 'um ciclo')
+      r = await pedir(ctx, 'A', pushBase(sha))
+      assert.match(r.saida, /precisa do ok do Jean/)
+      rmSync(acaoArq(ctx, SLUG_A, 'resposta.json'), { force: true })
+      // 3. cartão visto, mas as respostas que NÃO são o ok do Jean
+      await abrirGateDeMerge(ctx, SLUG_A, 'gm-0001-aaaa')
+      for (const resposta of [
+        { id: 'gm-0001-aaaa', texto: 'devolvido', aprovado: false },
+        { id: 'gm-0001-aaaa', texto: 'ok do dublê', aprovado: true, respondidoPor: 'duble' },
+        { id: 'gm-0001-aaaa', texto: 'ok do chat', aprovado: true, respondidoPor: 'chat' },
+        { id: 'gm-0001-aaaa', texto: 'venceu o prazo', aprovado: true, respondidoPor: 'prazo' },
+        { id: 'gm-9999-outro', texto: 'de outro cartão', aprovado: true }
+      ]) {
+        await responderGate(ctx, SLUG_A, resposta)
+        igual(sessaoAt(ctx, SLUG_A).aprovMerge, null, JSON.stringify(resposta))
+        r = await pedir(ctx, 'A', pushBase(sha))
+        assert.match(r.saida, /precisa do ok do Jean/, JSON.stringify(resposta))
+      }
+      igual(gitIn(ctx.m.repos.A.bare, 'rev-parse', 'refs/heads/6.6.1'), base0)
+      // 4. o ok do Jean (a web grava `{ id, texto, aprovado: true }`)
+      await responderGate(ctx, SLUG_A, {
+        id: 'gm-0001-aaaa',
+        texto: 'Aprovado pela tela.',
+        aprovado: true
+      })
+      igual(sessaoAt(ctx, SLUG_A).aprovMerge.id, 'gm-0001-aaaa')
+      // 4a. outra base que não a do repositório
+      r = await pedir(ctx, 'A', pushBase(sha, 'master'))
+      igual(r.ok, false)
+      assert.match(r.saida, /não é a base/)
+      // 4b. o push de verdade, com um sha que não está em nenhuma branch
+      r = await pedir(ctx, 'A', pushBase(sha, '6.6.1', ['--no-verify']))
+      igual(r.ok, true, r.saida)
+      igual(gitIn(ctx.m.repos.A.bare, 'rev-parse', 'refs/heads/6.6.1'), sha)
+      igual(gitIn(ctx.m.repos.A.dir, 'rev-parse', 'refs/remotes/origin/6.6.1'), sha)
+      igual(gitIn(iA, 'rev-parse', 'refs/remotes/origin/6.6.1'), sha)
+      igual(
+        gitIn(ctx.m.repos.A.dir, 'rev-parse', 'refs/heads/6.6.1'),
+        vpsBase0,
+        'refs/heads/<base> do clone da VPS não é tocada'
+      )
+      igual(gitIn(iA, 'rev-parse', '6.6.1'), vpsBase0, 'nem a da instância')
+      igual(refsTemporarias(ctx.m.repos.A.dir), '', 'sem ref temporária na VPS')
+      igual(refsTemporarias(iA), '', 'sem ref temporária na instância')
+      // 4d. sem força: outra pessoa avança o origin e o merge velho é recusado como o git o recusa, sem mexer em nada
+      const alheio = outroEmpurra(ctx, 'A', '6.6.1', 'alheio.txt')
+      const velho = commitSolto(ctx, 'A', 'velho.txt') // em cima do `origin/6.6.1` que a instância conhece (sha), não do alheio
+      r = await pedir(ctx, 'A', pushBase(velho))
+      igual(r.ok, false)
+      assert.match(r.saida, /rejected|non-fast-forward|fetch first|failed to push/i, r.saida)
+      igual(
+        gitIn(ctx.m.repos.A.bare, 'rev-parse', 'refs/heads/6.6.1'),
+        alheio,
+        'o origin ficou com o commit alheio'
+      )
+      igual(refsTemporarias(ctx.m.repos.A.dir), '', 'a ref temporária some também na falha (VPS)')
+      igual(refsTemporarias(iA), '', 'e na instância')
+      // 5. o ok vence em 30 min
+      ctx.t += ACAO.APROVACAO_VALE_MS + 60_000
+      const antes = refsDoOrigin(ctx, 'A')
+      r = await pedir(ctx, 'A', pushBase(velho))
+      igual(r.ok, false)
+      assert.match(r.saida, /precisa do ok do Jean/)
+      igual(refsDoOrigin(ctx, 'A'), antes)
+      // 6. um cartão de merge NOVO também desfaz o ok do anterior
+      ctx.t -= ACAO.APROVACAO_VALE_MS // de volta ao prazo: o ok de gm-0001 vale de novo
+      igual(sessaoAt(ctx, SLUG_A).aprovMerge.id, 'gm-0001-aaaa')
+      await abrirGateDeMerge(ctx, SLUG_A, 'gm-0002-bbbb')
+      igual(sessaoAt(ctx, SLUG_A).aprovMerge, null, 'cartão novo, ok novo')
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'git a pedido: --delete só da branch que ESTA sessão publicou; o que já existia no origin fica',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      const iA = repoInst(ctx, 'A')
+      commitNaInstancia(ctx, 'A', 'mikoshi/apagar')
+      let r = await pedir(ctx, 'A', ['push', '-u', 'origin', 'mikoshi/apagar'])
+      igual(r.ok, true, r.saida)
+      assert.ok(refsDoOrigin(ctx, 'A').includes('refs/heads/mikoshi/apagar'))
+      // as que ela não publicou: a que já existia no origin e uma que nem existe
+      for (const b of ['ja-no-remoto', 'legado', '6.6.1', 'qualquer-outra']) {
+        r = await pedir(ctx, 'A', ['push', 'origin', '--delete', b])
+        igual(r.ok, false, b)
+        assert.match(r.saida, /não foi publicada por esta atividade/, b)
+      }
+      assert.ok(refsDoOrigin(ctx, 'A').includes('refs/heads/ja-no-remoto'))
+      r = await pedir(ctx, 'A', ['push', '--no-verify', 'origin', '--delete', 'mikoshi/apagar'])
+      igual(r.ok, true, r.saida)
+      assert.ok(!refsDoOrigin(ctx, 'A').includes('mikoshi/apagar'))
+      igual(
+        tentarGit(iA, 'rev-parse', '--verify', '-q', 'refs/remotes/origin/mikoshi/apagar'),
+        null
+      )
+      igual(
+        tentarGit(
+          ctx.m.repos.A.dir,
+          'rev-parse',
+          '--verify',
+          '-q',
+          'refs/remotes/origin/mikoshi/apagar'
+        ),
+        null
+      )
+      // depois de apagada deixou de ser "publicada": apagar de novo é recusado
+      r = await pedir(ctx, 'A', ['push', 'origin', '--delete', 'mikoshi/apagar'])
+      igual(r.ok, false)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'git a pedido: forma fora da lista, tipo que não é git, repositório fora da lista e pedido mal formado são recusados; o auxiliar da VPS valida de novo',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      const antes = refsDoOrigin(ctx, 'A')
+      const formas = [
+        ['push', '--force', 'origin', 'x'],
+        ['push', 'origin', 'x'],
+        ['push', '-f', 'origin', 'x'],
+        ['push', 'origin', `+${SHA_QUALQUER}:refs/heads/6.6.1`],
+        ['fetch', 'upstream'],
+        ['fetch', 'origin', '--upload-pack=touch /tmp/x'],
+        ['fetch', 'origin', 'a..b'],
+        ['ls-remote', '--tags', 'origin'],
+        ['config', 'user.name', 'x'],
+        ['clone', 'https://exemplo.invalid/x.git'],
+        ['push', '-u', 'origin', 'x', '--force']
+      ]
+      for (const args of formas) {
+        const r = await pedir(ctx, 'A', args)
+        igual(r.ok, false, args.join(' '))
+        assert.match(r.saida, /não é aceita/, args.join(' '))
+      }
+      let r = await resultadoDeAcao(
+        ctx,
+        SLUG_A,
+        pedirAcao(ctx, SLUG_A, {
+          repositorio: 'projetos/laboratorio/A',
+          args: ['fetch', 'origin'],
+          tipo: 'sh'
+        })
+      )
+      igual(r.ok, false)
+      assert.match(r.saida, /só "git"/)
+      for (const repositorio of [
+        'projetos/laboratorio',
+        'projetos/laboratorio/D',
+        'projetos/laboratorio/A/docs',
+        '../../etc',
+        'projetos/outro/A',
+        '/etc'
+      ]) {
+        r = await resultadoDeAcao(
+          ctx,
+          SLUG_A,
+          pedirAcao(ctx, SLUG_A, { repositorio, args: ['fetch', 'origin'] })
+        )
+        igual(r.ok, false, repositorio)
+        assert.match(r.saida, /não é um dos desta atividade/, repositorio)
+      }
+      // o pedido tem `id` mas não é um objeto de ação (sem repositório): o resultado diz o motivo, com o mesmo id
+      writeFileSync(
+        `${acaoArq(ctx, SLUG_A)}.tmp`,
+        JSON.stringify({ id: 'sem-repo-0001', tipo: 'git' })
+      )
+      renameSync(`${acaoArq(ctx, SLUG_A)}.tmp`, acaoArq(ctx, SLUG_A))
+      r = await resultadoDeAcao(ctx, SLUG_A, 'sem-repo-0001')
+      igual(r.ok, false)
+      // a segunda validação, lá na VPS: o auxiliar recusa a forma, o repositório fora do projeto e o apelido com cara de caminho
+      const direto = (extra) =>
+        ctx.exe.vpsOp('git-remoto', {
+          repo: 'projetos/laboratorio/A',
+          apelido: 'laboratorio',
+          args: ['fetch', 'origin'],
+          timeoutMs: 5000,
+          ...extra
+        })
+      igual((await direto({ args: ['push', '--force', 'origin', 'x'] })).ok, false)
+      igual((await direto({ args: ['fetch', 'origin', '--upload-pack=x'] })).ok, false)
+      igual((await direto({})).ok, true)
+      for (const extra of [
+        { repo: 'projetos/outro/A' },
+        { repo: 'projetos/laboratorio/../outro/A' },
+        { repo: 'projetos/laboratorio/A/.git' },
+        { repo: '/etc' },
+        { apelido: '../laboratorio' },
+        { apelido: 'outro' }
+      ])
+        await assert.rejects(direto(extra), /vps git-remoto: código 2/, JSON.stringify(extra))
+      await assert.rejects(
+        ctx.exe.vpsOp('definir-refs', {
+          repo: 'projetos/laboratorio/A',
+          apelido: 'laboratorio',
+          refs: { 'refs/heads/6.6.1': SHA_QUALQUER }
+        }),
+        /código 2/
+      )
+      await assert.rejects(
+        ctx.exe.instS(sessaoAt(ctx, SLUG_A), 'definir-refs', {
+          repo: 'projetos/laboratorio/A',
+          refs: { 'refs/heads/6.6.1': null }
+        }),
+        /código 2/
+      )
+      igual(refsDoOrigin(ctx, 'A'), antes)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'git a pedido: o mesmo id não executa de novo (regrava o mesmo resultado); a URL com credencial nunca aparece no resultado nem no registro',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      commitNaInstancia(ctx, 'A', 'mikoshi/uma-vez')
+      const id = pedirAcao(ctx, SLUG_A, {
+        repositorio: 'projetos/laboratorio/A',
+        args: ['push', '-u', 'origin', 'mikoshi/uma-vez']
+      })
+      const r1 = await resultadoDeAcao(ctx, SLUG_A, id)
+      igual(r1.ok, true, r1.saida)
+      const conta = () => ctx.d.ops.filter((o) => o.op === 'git-remoto').length
+      const n1 = conta()
+      pedirAcao(ctx, SLUG_A, {
+        repositorio: 'projetos/laboratorio/A',
+        args: ['push', '-u', 'origin', 'mikoshi/uma-vez'],
+        id
+      })
+      const r2 = await resultadoDeAcao(ctx, SLUG_A, id)
+      igual(r2, r1, 'o mesmo resultado, sem executar')
+      igual(conta(), n1, 'nenhum git remoto a mais')
+      // sobrevive a um executor novo sobre o mesmo estado
+      const exe2 = novoExecutor(ctx.m, ctx.d, () => ctx.t, { logs: ctx.logs, cfg: cfgMulti(ctx.m) })
+      igual(exe2.estado.sessoes[chaveAt(SLUG_A)].acao.id, id)
+      // credencial: o clone da VPS de C passa a apontar para uma URL com usuário:senha@ que não conecta
+      ctx.m.repos.C.git(
+        'remote',
+        'set-url',
+        'origin',
+        `https://usuario:${SEGREDO_URL}@127.0.0.1:9/x.git`
+      )
+      const r3 = await pedir(ctx, 'C', ['ls-remote', '--heads', 'origin'], { timeoutMs: 8000 })
+      igual(r3.ok, false)
+      assert.ok(!r3.saida.includes(SEGREDO_URL), r3.saida)
+      const todo = [
+        ctx.logs.join('\n'),
+        readFileSync(join(ctx.m.estado, 'estado.json'), 'utf8')
+      ].join('\n')
+      assert.ok(!todo.includes(SEGREDO_URL), 'segredo no registro/estado')
+      // toda ação entra no registro: sessão, repositório, verbo, alvo e o resultado
+      assert.ok(
+        ctx.logs.some((l) =>
+          /at-.*: git a pedido push-u projetos\/laboratorio\/A mikoshi\/uma-vez: ok$/.test(l)
+        ),
+        ctx.logs.filter((l) => /git a pedido/.test(l)).join('\n')
+      )
+      assert.ok(ctx.logs.some((l) => /git a pedido ls-remote projetos\/laboratorio\/C -: /.test(l)))
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'git a pedido: uma ação lenta de uma sessão não trava as outras; duas sessões não fazem git remoto no mesmo clone ao mesmo tempo',
+  async () => {
+    const ctx = iniciarMulti({ slugs: [SLUG_A, SLUG_B] })
+    const { d } = ctx
+    try {
+      pedirAt(ctx.m, SLUG_A)
+      pedirAt(ctx.m, SLUG_B)
+      await ate(
+        ctx,
+        () =>
+          [SLUG_A, SLUG_B].every(
+            (x) => sessaoAt(ctx, x)?.fase === 'ativa' && sessaoAt(ctx, x)?.ponteDePe
+          ),
+        'as duas sessões ativas'
+      )
+      await ate(ctx, () => true, 'um ciclo')
+      d.lento.remotoA = 1500
+      // A pede um fetch do repositório A (lento, 1,5 s)
+      const idA = pedirAcao(ctx, SLUG_A, {
+        repositorio: 'projetos/laboratorio/A',
+        args: ['fetch', 'origin']
+      })
+      const t0 = Date.now()
+      const lenta = ctx.exe.ciclo()
+      while (!d.ops.some((o) => o.op === 'git-remoto')) await dormir(10)
+      // B pede um ls-remote de OUTRO repositório: sai enquanto A ainda está parada na ação lenta
+      const idB = pedirAcao(ctx, SLUG_B, {
+        repositorio: 'projetos/laboratorio/B',
+        args: ['ls-remote', '--heads', 'origin']
+      })
+      const arqB = acaoArq(ctx, SLUG_B, 'acao-resultado.json')
+      while (!existsSync(arqB) && Date.now() - t0 < 1400) {
+        await ctx.exe.ciclo()
+        await dormir(20)
+      }
+      assert.ok(existsSync(arqB), 'B respondida enquanto A ainda estava lenta')
+      assert.ok(ctx.exe.ocupadas.has(chaveAt(SLUG_A)), 'A ainda em andamento')
+      igual(JSON.parse(readFileSync(arqB, 'utf8')).id, idB)
+      rmSync(arqB)
+      await lenta
+      igual((await resultadoDeAcao(ctx, SLUG_A, idA)).ok, true)
+      // agora o MESMO clone: A faz outro fetch lento e B pede um ls-remote do repositório A: B só roda depois de A terminar
+      const idA2 = pedirAcao(ctx, SLUG_A, {
+        repositorio: 'projetos/laboratorio/A',
+        args: ['fetch', '-q', 'origin']
+      })
+      const lenta2 = ctx.exe.ciclo()
+      const noA = () => d.ops.filter((o) => o.op === 'git-remoto' && o.args.repo.endsWith('/A'))
+      while (noA().length < 2) await dormir(10)
+      const idB2 = pedirAcao(ctx, SLUG_B, {
+        repositorio: 'projetos/laboratorio/A',
+        args: ['ls-remote', '--heads', 'origin']
+      })
+      await resultadoDeAcao(ctx, SLUG_B, idB2)
+      await lenta2
+      await resultadoDeAcao(ctx, SLUG_A, idA2)
+      const ops = noA()
+      const iLs = ops.findIndex((o) => o.args.args[0] === 'ls-remote')
+      assert.ok(iLs >= 1)
+      const fetchAntes = ops[iLs - 1]
+      assert.ok(fetchAntes.args.args[0] === 'fetch' && fetchAntes.fim, 'o fetch lento terminou')
+      assert.ok(
+        ops[iLs].ini >= fetchAntes.fim,
+        `o ls-remote de B começou (${ops[iLs].ini}) antes de o fetch de A terminar (${fetchAntes.fim})`
+      )
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// O CONTRATO com o código de verdade dos dois lados: quem grava o pedido é o módulo REAL da ponte (`src/main/gitPorProcuracao.ts`,
+// empacotado na hora, num processo filho porque a espera dele é síncrona) e quem atende é a classe REAL do executor.
+// ---------------------------------------------------------------------------------------------------------------------
+const RAIZ_DO_CONTRATO = mkdtempSync(join(tmpdir(), 'mk-executor-contrato-'))
+raizesDestaRodada.add(RAIZ_DO_CONTRATO)
+process.on('exit', () => rmSync(RAIZ_DO_CONTRATO, { recursive: true, force: true }))
+const MODULO_DA_PONTE = join(RAIZ_DO_CONTRATO, 'gitPorProcuracao.mjs')
+const FILHO_DA_PONTE = join(RAIZ_DO_CONTRATO, 'filho.mjs')
+buildSync({
+  entryPoints: [fileURLToPath(new URL('../src/main/gitPorProcuracao.ts', import.meta.url))],
+  bundle: true,
+  format: 'esm',
+  platform: 'node',
+  external: EXTERNOS_DE_TESTE,
+  outfile: MODULO_DA_PONTE,
+  logLevel: 'error'
+})
+// O filho chama a função SEM as opções de teste (nem `casa`, nem `esperaMs`): o `homedir()` e a espera são os de produção.
+writeFileSync(
+  FILHO_DA_PONTE,
+  `import { gitPorProcuracao } from './gitPorProcuracao.mjs'
+const [pasta, args, timeoutMs] = process.argv.slice(2)
+const r = gitPorProcuracao(pasta, JSON.parse(args), { timeoutMs: Number(timeoutMs) })
+process.stdout.write(JSON.stringify(r))
+`
+)
+const temposDoContrato = []
+/** Um pedido de git pela ponte de verdade, com o executor atendendo pelos ciclos da suíte. Devolve `{ ok, saida, ms }`. */
+async function viaPonte(ctx, repo, args, { timeoutMs = 20_000, slug = SLUG_A } = {}) {
+  const casa = ctx.d.casa(nomeAt(slug))
+  const t0 = Date.now()
+  const filho = spawn(
+    process.execPath,
+    [
+      FILHO_DA_PONTE,
+      join(casa, 'projetos', 'laboratorio', repo),
+      JSON.stringify(args),
+      String(timeoutMs)
+    ],
+    {
+      env: {
+        ...process.env,
+        HOME: casa,
+        MIKOSHI_ACAO_BASE: join(casa, 'mikoshi-ponte', 'sessoes', CHAVE)
+      },
+      stdio: ['ignore', 'pipe', 'pipe']
+    }
+  )
+  ctx.d.procs.add(filho)
+  const partes = []
+  const erros = []
+  filho.stdout.on('data', (x) => partes.push(x))
+  filho.stderr.on('data', (x) => erros.push(x))
+  let codigo = null
+  filho.on('close', (c) => (codigo = c ?? -1))
+  await ate(ctx, () => codigo !== null, `o filho da ponte (${args.join(' ')})`)
+  const ms = Date.now() - t0
+  assert.equal(codigo, 0, Buffer.concat(erros).toString('utf8'))
+  const r = JSON.parse(Buffer.concat(partes).toString('utf8'))
+  temposDoContrato.push([`${repo} ${args.slice(0, 3).join(' ')}`, ms])
+  return { ...r, ms }
+}
+
+await caso(
+  'contrato: pela ponte de verdade, fetch traz o avanço do origin, ls-remote (com refs/heads/) devolve a saída, push -u publica e push --delete apaga',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      const iA = repoInst(ctx, 'A')
+      const novo = outroEmpurra(ctx, 'A', '6.6.1', 'contrato.txt')
+      let r = await viaPonte(ctx, 'A', ['fetch', 'origin', '6.6.1'])
+      igual(r.ok, true, r.saida)
+      igual(gitIn(iA, 'rev-parse', 'refs/remotes/origin/6.6.1'), novo)
+      igual(tentarGit(iA, 'cat-file', '-t', novo), 'commit')
+      r = await viaPonte(ctx, 'A', ['ls-remote', '--heads', 'origin', 'refs/heads/6.6.1'])
+      igual(r.ok, true, r.saida)
+      assert.ok(r.saida.includes(`${novo}\trefs/heads/6.6.1`), r.saida)
+      r = await viaPonte(ctx, 'A', ['ls-remote', '--heads', 'origin', 'mikoshi/ainda-nao-existe'])
+      igual([r.ok, r.saida], [true, ''], 'sem a branch no origin: ok e saída vazia')
+      const sha = commitNaInstancia(ctx, 'A', 'mikoshi/contrato')
+      r = await viaPonte(ctx, 'A', ['push', '-u', 'origin', 'mikoshi/contrato'])
+      igual(r.ok, true, r.saida)
+      igual(gitIn(ctx.m.repos.A.bare, 'rev-parse', 'refs/heads/mikoshi/contrato'), sha)
+      igual(gitIn(iA, 'config', 'branch.mikoshi/contrato.remote'), 'origin')
+      r = await viaPonte(ctx, 'A', [
+        'push',
+        '--no-verify',
+        'origin',
+        '--delete',
+        'mikoshi/contrato'
+      ])
+      igual(r.ok, true, r.saida)
+      assert.ok(!refsDoOrigin(ctx, 'A').includes('mikoshi/contrato'))
+      // um fetch que o git recusa volta ok:false com a mensagem dele, e a ponte não trava
+      r = await viaPonte(ctx, 'A', ['fetch', 'origin', 'nao-existe-no-remoto'])
+      igual(r.ok, false)
+      // forma que o contrato não aceita: o erro do executor volta pela ponte
+      r = await viaPonte(ctx, 'A', ['push', '--force', 'origin', 'x'])
+      igual(r.ok, false)
+      assert.match(r.saida, /não é aceita/)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'contrato: pela ponte de verdade, o push na base volta ok:false com a frase do ok do Jean sem a aprovação, e ok:true com a pergunta gate-merge e a resposta aprovada passando pelo espelho',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      const base0 = gitIn(ctx.m.repos.A.bare, 'rev-parse', 'refs/heads/6.6.1')
+      const sha = commitSolto(ctx, 'A', 'contrato-merge.txt')
+      const args = ['push', '--no-verify', 'origin', `${sha}:refs/heads/6.6.1`]
+      let r = await viaPonte(ctx, 'A', args, { timeoutMs: 300_000 })
+      igual(r.ok, false)
+      assert.match(r.saida, /o merge na base precisa do ok do Jean no cartão de merge/)
+      igual(gitIn(ctx.m.repos.A.bare, 'rev-parse', 'refs/heads/6.6.1'), base0, 'o origin não mudou')
+      await abrirGateDeMerge(ctx, SLUG_A, 'gm-contrato-0001')
+      await responderGate(ctx, SLUG_A, {
+        id: 'gm-contrato-0001',
+        texto: 'Aprovado pela tela.',
+        aprovado: true
+      })
+      r = await viaPonte(ctx, 'A', args, { timeoutMs: 300_000 })
+      igual(r.ok, true, r.saida)
+      igual(gitIn(ctx.m.repos.A.bare, 'rev-parse', 'refs/heads/6.6.1'), sha, 'o origin avançou')
+      igual(refsTemporarias(ctx.m.repos.A.dir), '')
+      igual(refsTemporarias(repoInst(ctx, 'A')), '')
+      const linhas = temposDoContrato.map(([n, ms]) => `${n}: ${ms} ms`)
+      console.log(`   · tempos do pedido (filho da ponte, ciclo da suíte): ${linhas.join(' | ')}`)
+    } finally {
+      await limpar(ctx)
+      rmSync(RAIZ_DO_CONTRATO, { recursive: true, force: true })
+    }
+  }
+)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A ficha de acessos SINTÉTICA: um dublê do script da ponte (`ficha-para-instancia.mjs`) imprime cada forma do contrato.
+// ---------------------------------------------------------------------------------------------------------------------
+const FICHA_SECRETA = 'FICHA-SECRETA-NAO-LOGAR'
+const FICHA_MD = `# Acessos de laboratorio\n\n- deploy: autonomo\n- identidade: sim\n${FICHA_SECRETA} ação\n`
+const SCRIPT_DA_FICHA = `
+import { readFileSync, writeFileSync } from 'node:fs'
+const [apelido, flag, casa] = process.argv.slice(2)
+const dir = casa + '/mikoshi-ponte/'
+writeFileSync(dir + 'ficha-args.txt', [apelido, flag, casa].join('|'))
+const modo = readFileSync(dir + 'ficha-modo.txt', 'utf8').trim()
+const md = ${JSON.stringify(FICHA_MD)}
+console.log('ruído antes: só a ÚLTIMA linha vale')
+if (modo === 'falha') process.exit(1)
+const resumo = { tipo: 'web', deploy: 'autonomo', identidade: true }
+const formas = {
+  ok: { estado: 'ok', markdown: md, resumo },
+  ausente: { estado: 'ausente' },
+  invalida: { estado: 'invalida', motivo: 'MOTIVO-MARCADO-NAO-LOGAR {json torto' },
+  grande: { estado: 'ok', markdown: 'x'.repeat(8193) + '${FICHA_SECRETA}', resumo },
+  nul: { estado: 'ok', markdown: 'a\\u0000b ${FICHA_SECRETA}', resumo },
+  vazio: { estado: 'ok', markdown: '  \\n', resumo },
+  naotexto: { estado: 'ok', markdown: 42, resumo }
+}
+if (modo === 'lixo') console.log('isto não é json ${FICHA_SECRETA}')
+else console.log(JSON.stringify(formas[modo]))
+`
+const acessosDaInstancia = (ctx) => join(ctx.d.casa(nomeAt(SLUG_A)), 'acessos')
+const arquivosDe = (raiz) => {
+  const r = []
+  const anda = (dir, pre) => {
+    if (!existsSync(dir)) return
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const c = pre ? `${pre}/${e.name}` : e.name
+      r.push(c + (e.isDirectory() ? '/' : ''))
+      if (e.isDirectory()) anda(join(dir, e.name), c)
+    }
+  }
+  anda(raiz, '')
+  return r.sort()
+}
+/** Mundo multi com o dublê do script (ou sem ele) e uma "imagem" que já traz `acessos/` cheio (inclusive uma ficha de verdade). */
+function iniciarComFicha(modo, { script = true } = {}) {
+  const ctx = iniciarMulti()
+  const ponte = join(ctx.m.vpsHome, 'mikoshi-ponte')
+  if (script) {
+    writeFileSync(join(ponte, 'ficha-para-instancia.mjs'), SCRIPT_DA_FICHA)
+    writeFileSync(join(ponte, 'ficha-modo.txt'), modo)
+  }
+  ctx.d.gancho.plantar = (casa) => {
+    for (const [c, t] of [
+      ['acessos/laboratorio/ACESSOS.md', 'FICHA-DE-VERDADE-NA-IMAGEM\n'],
+      ['acessos/laboratorio/extra.txt', 'x'],
+      ['acessos/_contas/conta.txt', 'senha'],
+      ['acessos/vpn/v.conf', 'vpn'],
+      ['acessos/bin/x.sh', 'x']
+    ]) {
+      mkdirSync(join(casa, c, '..'), { recursive: true })
+      writeFileSync(join(casa, c), t)
+    }
+  }
+  return ctx
+}
+const semFichaNoRegistro = (ctx) => {
+  const todo = [ctx.logs.join('\n'), readFileSync(join(ctx.m.estado, 'estado.json'), 'utf8')].join(
+    '\n'
+  )
+  assert.ok(
+    !todo.includes(FICHA_SECRETA) &&
+      !todo.includes('FICHA-DE-VERDADE') &&
+      !todo.includes('MOTIVO-MARCADO'),
+    'conteúdo da ficha (ou o motivo do validador) no registro'
+  )
+}
+
+await caso(
+  'ficha: estado ok grava a ficha sintética com o conteúdo exato (arquivo 600, pasta 700) e some todo o resto de acessos/ (inclusive uma ficha de verdade e _contas, vpn, bin da imagem)',
+  async () => {
+    const ctx = iniciarComFicha('ok')
+    try {
+      await lancarMulti(ctx)
+      const arq = join(acessosDaInstancia(ctx), 'laboratorio', 'ACESSOS.md')
+      igual(readFileSync(arq, 'utf8'), FICHA_MD)
+      igual(statSync(arq).mode & 0o777, 0o600)
+      igual(statSync(join(acessosDaInstancia(ctx), 'laboratorio')).mode & 0o777, 0o700)
+      igual(statSync(acessosDaInstancia(ctx)).mode & 0o777, 0o700)
+      igual(arquivosDe(acessosDaInstancia(ctx)), ['laboratorio/', 'laboratorio/ACESSOS.md'])
+      // o script recebeu o apelido e a casa da VPS, como no contrato
+      igual(
+        readFileSync(join(ctx.m.vpsHome, 'mikoshi-ponte', 'ficha-args.txt'), 'utf8'),
+        `laboratorio|--home|${ctx.m.vpsReal}`
+      )
+      semFichaNoRegistro(ctx)
+      assert.ok(ctx.logs.some((l) => /ficha de acessos sintética gravada/.test(l)))
+      igual(sessaoAt(ctx, SLUG_A).fase, 'ativa')
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'ficha: ausente, inválida, sem script, script que sai com código 1, JSON ilegível e markdown fora do padrão (8 KB, NUL, vazio, não texto) não gravam nada, apagam o que a imagem trouxe e o lançamento segue',
+  async () => {
+    const formas = [
+      ['ausente', {}, /ausente/, false],
+      [
+        'invalida',
+        {},
+        /invalida; a atividade roda sem ficha \(o motivo está na ficha, na VPS\)$/,
+        true
+      ],
+      ['sem-script', { script: false }, /sem-script/, true],
+      ['falha', {}, /falhou; a atividade roda sem ficha \(o script saiu com código 1\)/, true],
+      ['lixo', {}, /ilegivel/, true],
+      ['grande', {}, /markdown-fora-do-padrao; a atividade roda sem ficha \(passa de 8 KB\)/, true],
+      [
+        'nul',
+        {},
+        /markdown-fora-do-padrao; a atividade roda sem ficha \(tem caractere NUL\)/,
+        true
+      ],
+      ['vazio', {}, /markdown-fora-do-padrao/, true],
+      ['naotexto', {}, /markdown-fora-do-padrao/, true]
+    ]
+    for (const [modo, opcoes, padrao] of formas) {
+      const ctx = iniciarComFicha(modo, opcoes)
+      try {
+        await lancarMulti(ctx)
+        igual(arquivosDe(acessosDaInstancia(ctx)), [], `${modo}: nada em acessos/`)
+        assert.ok(!existsSync(join(acessosDaInstancia(ctx), 'laboratorio', 'ACESSOS.md')), modo)
+        igual(sessaoAt(ctx, SLUG_A).fase, 'ativa', `${modo}: o lançamento seguiu`)
+        const linha = ctx.logs.find((l) => /ficha de acessos/.test(l))
+        assert.ok(linha && padrao.test(linha), `${modo}: ${linha}`)
+        semFichaNoRegistro(ctx)
+      } finally {
+        await limpar(ctx)
+      }
+    }
+  }
+)
+
+await caso(
+  'ficha: o auxiliar da VPS recusa apelido com cara de caminho e devolve sem-script quando o script não existe',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await assert.rejects(ctx.exe.vpsOp('ficha-sintetica', { apelido: '../x' }), /código 2/)
+      await assert.rejects(ctx.exe.vpsOp('ficha-sintetica', { apelido: 'A B' }), /código 2/)
+      igual(
+        (await ctx.exe.vpsOp('ficha-sintetica', { apelido: 'laboratorio' })).estado,
+        'sem-script'
+      )
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'git a pedido: depois do --delete a branch devolvida some do clone da VPS só se está no sha devolvido e não é o HEAD; a devolução do ciclo seguinte não a recria',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      const vps = ctx.m.repos.A
+      const naVps = (b) => tentarGit(vps.dir, 'rev-parse', '--verify', '-q', `refs/heads/${b}`)
+      const base = vps.git('rev-parse', '6.6.1')
+      const publicar = async (b) => {
+        commitNaInstancia(ctx, 'A', b)
+        igual((await pedir(ctx, 'A', ['push', '-u', 'origin', b])).ok, true, b)
+        assert.ok(naVps(b), `${b} devolvida à VPS`)
+      }
+      const apagar = async (b) => {
+        const r = await pedir(ctx, 'A', ['push', 'origin', '--delete', b])
+        igual(r.ok, true, r.saida)
+        assert.ok(!refsDoOrigin(ctx, 'A').includes(`refs/heads/${b}`), `${b} saiu do origin`)
+      }
+      // 1. o sha bate: some, e os ciclos seguintes (a instância ainda tem a branch) não a recriam
+      await publicar('mikoshi/limpa-1')
+      await apagar('mikoshi/limpa-1')
+      igual(naVps('mikoshi/limpa-1'), null)
+      assert.ok(
+        tentarGit(repoInst(ctx, 'A'), 'rev-parse', '--verify', '-q', 'refs/heads/mikoshi/limpa-1'),
+        'a instância ainda a tem'
+      )
+      for (let i = 0; i < 4; i++) await ate(ctx, () => true, 'mais um ciclo')
+      igual(naVps('mikoshi/limpa-1'), null, 'não foi recriada')
+      assert.ok(ctx.logs.some((l) => /branch mikoshi\/limpa-1 apagada do clone da VPS/.test(l)))
+      // 2. alguém mexeu na branch da VPS (outro sha): fica, e o log diz
+      await publicar('mikoshi/limpa-2')
+      vps.git('update-ref', 'refs/heads/mikoshi/limpa-2', base)
+      await apagar('mikoshi/limpa-2')
+      igual(naVps('mikoshi/limpa-2'), base, 'ficou como estava')
+      assert.ok(
+        ctx.logs.some((l) => /branch mikoshi\/limpa-2 FICA no clone da VPS: .*outro sha/.test(l))
+      )
+      // 3. é o HEAD do clone: fica
+      await publicar('mikoshi/limpa-3')
+      vps.git('checkout', '-q', 'mikoshi/limpa-3')
+      await apagar('mikoshi/limpa-3')
+      assert.ok(naVps('mikoshi/limpa-3'), 'o HEAD não se apaga')
+      assert.ok(
+        ctx.logs.some((l) => /branch mikoshi\/limpa-3 FICA no clone da VPS: .*HEAD/.test(l))
+      )
+      vps.git('checkout', '-q', '6.6.1')
+      // a operação é estreita: outra ref, sha malformado ou repositório fora do projeto não passam
+      await assert.rejects(
+        ctx.exe.vpsOp('apagar-branch', {
+          repo: 'projetos/laboratorio/A',
+          apelido: 'laboratorio',
+          branch: 'a..b',
+          sha: base
+        }),
+        /código 2/
+      )
+      await assert.rejects(
+        ctx.exe.vpsOp('apagar-branch', {
+          repo: 'projetos/laboratorio/A',
+          apelido: 'laboratorio',
+          branch: 'x',
+          sha: 'abc'
+        }),
+        /código 2/
+      )
+      await assert.rejects(
+        ctx.exe.vpsOp('apagar-branch', {
+          repo: 'projetos/outro/A',
+          apelido: 'laboratorio',
+          branch: 'x',
+          sha: base
+        }),
+        /código 2/
+      )
+      igual(naVps('6.6.1'), base, 'a base intacta')
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// O contrato da ficha com o SCRIPT REAL da ponte (`ponte/ficha-para-instancia.mjs` + `ponte/arquiteta.bundle.mjs`) na VPS de mentira.
+// O bundle importa o SDK e o zod: precisam de um `node_modules` ao lado (aqui, um link para o do repositório).
+// ---------------------------------------------------------------------------------------------------------------------
+const PONTE_DO_REPO = fileURLToPath(new URL('../ponte/', import.meta.url))
+const S_SENHA = 'S3nh4-do-banco-ficticia'
+const S_HOST = 'srv-interno-ficticio.cliente.local'
+const S_TOKEN = 'tok_ficticio_9f8e7d'
+const S_PROJETO = 'projeto-secreto-da-vercel'
+const S_LIVRE = 'SEGREDO-DO-TEXTO-LIVRE-NAO-DESCE'
+const S_CONTAS = 'SEGREDO-DA-PASTA-CONTAS-NAO-DESCE'
+const SEGREDOS_DA_FICHA = [S_SENHA, S_HOST, S_TOKEN, S_PROJETO, S_LIVRE, S_CONTAS, 'outro-projeto']
+const FICHA_DE_VERDADE =
+  `# Acessos de laboratorio\n\nBanco em ${S_HOST}, senha ${S_SENHA}. ${S_LIVRE}\n\n` +
+  '```json\n' +
+  JSON.stringify(
+    {
+      tipo: 'trabalho',
+      conta: 'laboratorio',
+      integracoes: {
+        github: { nivel: 'total' },
+        vercel: { nivel: 'total', projetos: [S_PROJETO] },
+        railway: { nivel: 'total', projetos: ['outro-projeto'] }
+      },
+      deploy: 'autonomo',
+      criar: true,
+      token: S_TOKEN,
+      banco: { host: S_HOST, senha: S_SENHA },
+      git: { identidade: { nome: 'Fulana de Tal', email: 'fulana@cliente.com.br' } }
+    },
+    null,
+    2
+  ) +
+  '\n```\n'
+const FICHA_TORTA = `# Acessos\n\n${S_LIVRE} ${S_SENHA}\n\n\`\`\`json\n{ "tipo": "trabalho", "senha": "${S_SENHA}" \n\`\`\`\n`
+
+/** Põe o script e o bundle REAIS na VPS de mentira (e a ficha de verdade, quando dada), antes de lançar. */
+function comScriptReal(ctx, ficha) {
+  const ponte = join(ctx.m.vpsHome, 'mikoshi-ponte')
+  for (const arq of ['ficha-para-instancia.mjs', 'arquiteta.bundle.mjs'])
+    writeFileSync(join(ponte, arq), readFileSync(join(PONTE_DO_REPO, arq)))
+  symlinkSync(
+    fileURLToPath(new URL('../node_modules', import.meta.url)),
+    join(ponte, 'node_modules')
+  )
+  if (ficha !== null) {
+    const dir = join(ctx.m.vpsReal, 'acessos', 'laboratorio')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'ACESSOS.md'), ficha)
+    mkdirSync(join(ctx.m.vpsReal, 'acessos', '_contas'), { recursive: true })
+    writeFileSync(join(ctx.m.vpsReal, 'acessos', '_contas', 'x.env'), `TOKEN=${S_CONTAS}\n`)
+  }
+}
+/** Os arquivos (sem seguir link) de uma árvore que citam algum dos textos. */
+function citamAlgum(raiz, textos) {
+  const achados = []
+  const anda = (dir) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const c = join(dir, e.name)
+      if (e.isDirectory()) anda(c)
+      else if (e.isFile()) {
+        const b = readFileSync(c)
+        for (const t of textos) if (b.includes(t)) achados.push(`${c}: ${t}`)
+      }
+    }
+  }
+  anda(raiz)
+  return achados
+}
+const registroDoExecutor = (ctx) =>
+  [ctx.logs.join('\n'), readFileSync(join(ctx.m.estado, 'estado.json'), 'utf8')].join('\n')
+
+await caso(
+  'contrato: ficha com o script real: a instância recebe só a política (relida pelo lerFicha do bundle), nenhum segredo da ficha de verdade nem da pasta _contas aparece na casa da instância nem no registro',
+  async () => {
+    const ctx = iniciarMulti()
+    comScriptReal(ctx, FICHA_DE_VERDADE)
+    try {
+      await lancarMulti(ctx)
+      const casa = ctx.d.casa(nomeAt(SLUG_A))
+      igual(arquivosDe(join(casa, 'acessos')), ['laboratorio/', 'laboratorio/ACESSOS.md'])
+      const arq = join(casa, 'acessos', 'laboratorio', 'ACESSOS.md')
+      igual(statSync(arq).mode & 0o777, 0o600)
+      const bundle = await import(pathToFileURL(join(PONTE_DO_REPO, 'arquiteta.bundle.mjs')).href)
+      const r = bundle.lerFicha(casa, 'laboratorio', { existsSync, readFileSync })
+      igual(r.estado, 'ok', JSON.stringify(r))
+      const p = r.politica
+      igual([p.tipo, p.conta, p.deploy, p.criar], ['trabalho', 'laboratorio', 'autonomo', false])
+      igual(
+        [p.identidadeDosCommits.nome, p.identidadeDosCommits.email],
+        ['Fulana de Tal', 'fulana@cliente.com.br']
+      )
+      for (const i of ['github', 'vercel', 'railway'])
+        igual([p.integracoes[i].nivel, p.integracoes[i].projetos], ['nenhum', undefined], i)
+      igual(bundle.mergePeloCartao(p), true, 'a ficha sintética abre o cartão de merge')
+      // o script recebeu as duas coisas do contrato e a ficha de verdade ficou na VPS
+      assert.ok(existsSync(join(ctx.m.vpsReal, 'acessos', 'laboratorio', 'ACESSOS.md')))
+      // nada da ficha de verdade em arquivo nenhum da casa da instância nem no registro do executor
+      igual(citamAlgum(casa, SEGREDOS_DA_FICHA), [])
+      igual(
+        SEGREDOS_DA_FICHA.filter((t) => registroDoExecutor(ctx).includes(t)),
+        []
+      )
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'contrato: ficha com o script real: ficha de verdade inválida não grava nada (e o texto dela não vai ao registro); projeto sem ficha (o do Laboratório) dá ausente e acessos/ vazio',
+  async () => {
+    for (const [rotulo, ficha, padrao] of [
+      [
+        'inválida',
+        FICHA_TORTA,
+        /ficha de acessos: invalida; a atividade roda sem ficha \(o motivo está na ficha, na VPS\)$/
+      ],
+      ['sem ficha', null, /ficha de acessos: ausente/]
+    ]) {
+      const ctx = iniciarMulti()
+      comScriptReal(ctx, ficha)
+      try {
+        await lancarMulti(ctx)
+        const casa = ctx.d.casa(nomeAt(SLUG_A))
+        igual(arquivosDe(join(casa, 'acessos')), [], rotulo)
+        igual(sessaoAt(ctx, SLUG_A).fase, 'ativa', rotulo)
+        const linha = ctx.logs.find((l) => /ficha de acessos/.test(l))
+        assert.ok(linha && padrao.test(linha), `${rotulo}: ${linha}`)
+        igual(citamAlgum(casa, SEGREDOS_DA_FICHA), [], rotulo)
+        igual(
+          SEGREDOS_DA_FICHA.filter((t) => registroDoExecutor(ctx).includes(t)),
+          [],
+          rotulo
+        )
+      } finally {
+        await limpar(ctx)
+      }
+    }
+  }
+)
+
+await caso(
+  'multi: a pasta do pedido pode vir na casa da INSTÂNCIA (casa diferente da da VPS): resolve, copia e o git a pedido funciona; fora das duas casas e de outro projeto segue recusada',
+  async () => {
+    const ctx = iniciarMulti()
+    const casaInst = ctx.d.casa(nomeAt(SLUG_A))
+    assert.notEqual(casaInst, ctx.m.vpsHome, 'as duas casas diferem')
+    const arq = join(ctx.m.S, `${chaveAt(SLUG_A)}.pedido.json`)
+    const originais = JSON.parse(readFileSync(arq, 'utf8')).projeto.repositorios.map((r) => r.pasta)
+    const reescrever = (troca) => {
+      const p = JSON.parse(readFileSync(arq, 'utf8'))
+      p.projeto.repositorios.forEach((r, i) => (r.pasta = troca({ pasta: originais[i] }, i)))
+      writeFileSync(arq, JSON.stringify(p))
+    }
+    try {
+      // 1. fora das duas casas: recusada, sem criar instância
+      reescrever((r) => r.pasta.replace(ctx.m.vpsHome, '/home/outra'))
+      pedirAt(ctx.m, SLUG_A)
+      await ate(ctx, () => falhasDaFila(ctx.m).length === 1, 'a recusa fora das duas casas')
+      let f = JSON.parse(readFileSync(join(ctx.m.fila, 'falhas', falhasDaFila(ctx.m)[0]), 'utf8'))
+      assert.match(f.erro, /não está na casa da VPS nem na da instância/)
+      igual([...ctx.d.instancias.keys()], [])
+      // 2. na casa da instância, mas de outro projeto: recusada pela regra de sempre
+      semArquivoDeFalha(ctx.m)
+      reescrever((r) =>
+        r.pasta.replace(ctx.m.vpsHome, casaInst).replace('/laboratorio/', '/outro/')
+      )
+      pedirAt(ctx.m, SLUG_A, 'f-outro-projeto')
+      await ate(ctx, () => falhasDaFila(ctx.m).length === 1, 'a recusa de outro projeto')
+      f = JSON.parse(readFileSync(join(ctx.m.fila, 'falhas', falhasDaFila(ctx.m)[0]), 'utf8'))
+      assert.match(f.erro, /dentro de projetos\/laboratorio/)
+      // 3. na casa da instância, do projeto: lança
+      semArquivoDeFalha(ctx.m)
+      reescrever((r) => r.pasta.replace(ctx.m.vpsHome, casaInst))
+      await lancarMulti(ctx)
+      const s = sessaoAt(ctx, SLUG_A)
+      igual(
+        s.repositorios.map((r) => [r.rel, r.base]),
+        [
+          ['projetos/laboratorio/A', '6.6.1'],
+          ['projetos/laboratorio/B', '6.6.1'],
+          ['projetos/laboratorio/C', 'master']
+        ]
+      )
+      assert.ok(
+        !existsSync(join(repoInst(ctx, 'A'), 'app', 'config', 'config.php')),
+        'o protegido não chegou'
+      )
+      const novo = outroEmpurra(ctx, 'A', '6.6.1', 'casa-da-instancia.txt')
+      const r = await pedir(ctx, 'A', ['fetch', 'origin', '6.6.1'])
+      igual(r.ok, true, r.saida)
+      igual(gitIn(repoInst(ctx, 'A'), 'rev-parse', 'refs/remotes/origin/6.6.1'), novo)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Clone da VPS em uso por outra atividade (pista "vps"): a instância nasce NA BASE, sem a mudança rastreada dele, e o tar não
+// falha porque um arquivo mudou durante a leitura.
+// ---------------------------------------------------------------------------------------------------------------------
+/** O `tar` de origem do clone (`tar -c -C ".../projetos" ...`) passa a sair com `codigo` depois de fazer o trabalho de verdade. */
+function tarDoCloneSaiCom(ctx, codigo) {
+  const orig = ctx.d.vps.spawnar
+  ctx.d.vps.spawnar = (cmd) =>
+    orig(/^tar -c -C "[^"]*\/projetos" /.test(cmd) ? `(${cmd}); exit ${codigo}` : cmd)
+}
+
+await caso(
+  'clone em uso: A em branch de outra atividade (rastreado modificado + não rastreado) e B na base com rastreado modificado: a instância nasce com os dois na base, sem a mudança rastreada, com o não rastreado; o clone da VPS não muda',
+  async () => {
+    const ctx = iniciarMulti()
+    const { A, B } = ctx.m.repos
+    A.git('checkout', '-q', '-b', 'feat/outra-atividade')
+    writeFileSync(join(A.dir, 'README.md'), 'A mexido por outra atividade\n')
+    writeFileSync(join(A.dir, 'nao-rastreado.txt'), 'novo\n')
+    writeFileSync(join(B.dir, 'README.md'), 'B mexido por outra atividade\n')
+    const estadoDaVps = (r) => ({
+      branch: r.git('symbolic-ref', '--short', 'HEAD'),
+      status: r.git('status', '--porcelain'),
+      readme: readFileSync(join(r.dir, 'README.md'), 'utf8')
+    })
+    const antes = { A: estadoDaVps(A), B: estadoDaVps(B) }
+    try {
+      await lancarMulti(ctx)
+      for (const [nome, base] of [
+        ['A', '6.6.1'],
+        ['B', '6.6.1']
+      ]) {
+        const d = repoInst(ctx, nome)
+        igual(gitIn(d, 'symbolic-ref', '--short', 'HEAD'), base, `${nome} na base`)
+        igual(
+          gitIn(d, 'status', '--porcelain', '--untracked-files=no'),
+          '',
+          `${nome} sem mudança rastreada`
+        )
+        igual(
+          readFileSync(join(d, 'README.md'), 'utf8'),
+          `${nome}\n`,
+          `${nome}: o arquivo voltou ao da base`
+        )
+      }
+      assert.ok(existsSync(join(repoInst(ctx, 'A'), 'nao-rastreado.txt')), 'o não rastreado ficou')
+      assert.ok(
+        existsSync(join(repoInst(ctx, 'A'), 'docs', '.IA', 'local.md')),
+        'a .IA fora do git ficou'
+      )
+      // o clone da VPS exatamente como estava
+      igual({ A: estadoDaVps(A), B: estadoDaVps(B) }, antes)
+      assert.ok(existsSync(join(A.dir, 'nao-rastreado.txt')))
+      // o registro: de que branch saiu e quantos arquivos, sem conteúdo
+      assert.ok(
+        ctx.logs.some((l) =>
+          /projetos\/laboratorio\/A: a cópia saiu de feat\/outra-atividade \(1 arquivo\(s\) rastreado\(s\) com mudança\) e foi para a base 6\.6\.1/.test(
+            l
+          )
+        ),
+        ctx.logs.filter((l) => /a cópia saiu/.test(l)).join('\n')
+      )
+      assert.ok(
+        ctx.logs.some((l) =>
+          /projetos\/laboratorio\/B: a cópia saiu de 6\.6\.1 \(1 arquivo/.test(l)
+        )
+      )
+      assert.ok(
+        !ctx.logs.some((l) => /projetos\/laboratorio\/C: a cópia saiu/.test(l)),
+        'C estava limpo na base'
+      )
+      assert.ok(!ctx.logs.join('\n').includes('mexido por outra atividade'))
+      // a branch da outra atividade conta como "já existia": não se publica por push -u
+      const r = await pedir(ctx, 'A', ['push', '-u', 'origin', 'feat/outra-atividade'])
+      igual(r.ok, false)
+      assert.match(r.saida, /já existia/)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'clone em uso: base que não existe como branch no clone copiado falha o lançamento com o motivo, sem deixar a sessão ativa',
+  async () => {
+    const ctx = iniciarMulti()
+    // o pedido diz que a base de A é uma branch que o clone não tem
+    const arq = join(ctx.m.S, `${chaveAt(SLUG_A)}.pedido.json`)
+    const p = JSON.parse(readFileSync(arq, 'utf8'))
+    p.projeto.repositorios[0].branchBase = 'nao-existe-aqui'
+    writeFileSync(arq, JSON.stringify(p))
+    pedirAt(ctx.m, SLUG_A)
+    try {
+      await ate(ctx, () => falhasDaFila(ctx.m).length === 1, 'a recusa da base')
+      const f = JSON.parse(readFileSync(join(ctx.m.fila, 'falhas', falhasDaFila(ctx.m)[0]), 'utf8'))
+      assert.match(
+        f.erro,
+        /projetos\/laboratorio\/A: a base nao-existe-aqui não existe como branch no clone copiado/
+      )
+      assert.notEqual(sessaoAt(ctx, SLUG_A)?.fase, 'ativa')
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'clone em uso: tar da VPS que sai com 1 (arquivo mudou durante a leitura) segue com aviso no registro; com 2 o lançamento falha',
+  async () => {
+    const um = iniciarMulti()
+    tarDoCloneSaiCom(um, 1)
+    try {
+      await lancarMulti(um)
+      assert.ok(existsSync(join(repoInst(um, 'A'), 'README.md')), 'a cópia chegou')
+      assert.ok(
+        um.logs.some((l) => /cópia de projetos\/laboratorio: o tar da VPS saiu com 1/.test(l)),
+        um.logs.join('\n')
+      )
+    } finally {
+      await limpar(um)
+    }
+    const dois = iniciarMulti()
+    tarDoCloneSaiCom(dois, 2)
+    pedirAt(dois.m, SLUG_A)
+    try {
+      await ate(dois, () => falhasDaFila(dois.m).length === 1, 'a falha do tar com 2')
+      const f = JSON.parse(
+        readFileSync(join(dois.m.fila, 'falhas', falhasDaFila(dois.m)[0]), 'utf8')
+      )
+      assert.match(f.erro, /cópia de projetos\/laboratorio falhou \(vps 2, instância 0\)/)
+      assert.notEqual(sessaoAt(dois, SLUG_A)?.fase, 'ativa')
+    } finally {
+      await limpar(dois)
+    }
+  }
+)
+
+await caso(
+  'clone em uso: base nula (o Laboratório) fica como hoje: clone em branch qualquer e sujo desce como está',
+  async () => {
+    const ctx = iniciarAt(
+      { slugs: [SLUG_A] },
+      {
+        lancamento: {
+          comando:
+            '(node "$HOME/mikoshi-ponte/ponte-parada.mjs" {chave} </dev/null >/dev/null 2>&1 & echo $! > "$HOME/.ponte.pid")',
+          viva: 'kill -0 "$(cat "$HOME/.ponte.pid")"'
+        },
+        projetos: {
+          laboratorio: {
+            snapshot: 'mk-lab/pronta',
+            repositorios: ['projetos/laboratorio'],
+            branchBase: null
+          }
+        }
+      }
+    )
+    writeFileSync(join(ctx.m.vpsHome, 'mikoshi-ponte', 'ponte-parada.mjs'), PONTE_PARADA)
+    ctx.m.git('checkout', '-q', '-b', 'qualquer-branch')
+    writeFileSync(join(ctx.m.repo, 'README.md'), 'sujo de propósito\n')
+    pedirAt(ctx.m, SLUG_A)
+    try {
+      await ate(
+        ctx,
+        () => sessaoAt(ctx, SLUG_A)?.fase === 'ativa' && sessaoAt(ctx, SLUG_A)?.ponteDePe,
+        'a sessão ativa'
+      )
+      const d = join(ctx.d.casa(nomeAt(SLUG_A)), 'projetos', 'laboratorio')
+      igual(gitIn(d, 'symbolic-ref', '--short', 'HEAD'), 'qualquer-branch')
+      igual(readFileSync(join(d, 'README.md'), 'utf8'), 'sujo de propósito\n')
+      igual(sessaoAt(ctx, SLUG_A).refs['projetos/laboratorio'].base, 'qualquer-branch')
+      assert.ok(!ctx.logs.some((l) => /a cópia saiu/.test(l)))
     } finally {
       await limpar(ctx)
     }

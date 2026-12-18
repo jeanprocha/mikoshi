@@ -536,3 +536,256 @@ export function sequenciaDoLancamento({ criar = false, iniciar = false } = {}) {
 export function assinaturaDaLista(lista) {
   return JSON.stringify(Object.entries(lista).sort(([a], [b]) => (a < b ? -1 : 1)))
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Vários repositórios por projeto: quais são, a base de cada um e o que nunca vai para a instância.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Nome de branch/ref aceito em qualquer lugar do executor (o mesmo padrão do contrato do git a pedido). */
+export const REF_OK = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$/
+export const refValida = (r) =>
+  typeof r === 'string' &&
+  REF_OK.test(r) &&
+  !r.includes('..') &&
+  !r.includes('//') &&
+  !r.endsWith('/') &&
+  !r.endsWith('.lock')
+
+const SEGMENTO_OK = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+
+/** `projetos/<apelido>` ou algo debaixo dele. O caminho vira argumento de `tar` e de `cd` dos dois lados: nada fora do padrão. */
+export function repositorioDoProjeto(rel, apelido) {
+  if (typeof rel !== 'string') return false
+  const p = rel.split('/')
+  return (
+    p.length >= 2 &&
+    p[0] === 'projetos' &&
+    p[1] === apelido &&
+    p.slice(2).every((x) => SEGMENTO_OK.test(x) && x !== '.git')
+  )
+}
+
+/**
+ * Arquivo protegido: caminho relativo ao repositório que NÃO pode chegar à instância (credencial do cliente, config com senha).
+ * Entra num padrão de `tar` e numa conferência de shell, então a regra é estreita: nada de `..`, de raiz, de começo em `-` ou de
+ * caractere de controle. Devolve o motivo ou null.
+ */
+export function motivoProtegidoInvalido(p) {
+  if (typeof p !== 'string' || !p || p.length > 300) return 'vazio ou grande demais'
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f\\]/.test(p)) return 'tem caractere de controle ou barra invertida'
+  if (p.startsWith('/') || p.startsWith('-')) return 'começa por "/" ou "-"'
+  if (p.split('/').some((s) => !s || s === '.' || s === '..'))
+    return 'tem segmento vazio, "." ou ".."'
+  return null
+}
+
+/**
+ * Resolve os repositórios de uma atividade. Com a lista do pedido (`projeto.repositorios`, `pasta` ABSOLUTA na VPS) ela manda; sem
+ * ela vale a configuração do executor. Os protegidos efetivos são a UNIÃO do pedido e da configuração.
+ *  - `lista`: o que o pedido trouxe (ou null); `casas`: os caminhos absolutos que valem como "casa" da VPS (HOME e o realpath dele).
+ *  - `base` nula = "a branch em uso quando o clone chegar à instância" (o executor a lê depois da cópia).
+ * Devolve `{ erro }` ou `{ repositorios: [{ rel, nome, base, somenteLeitura }], protegidos: { rel: [..] } }`.
+ */
+export function resolverRepositorios({ apelido, cfgP, lista = null, casas = [] }) {
+  const cfgBase = cfgP.branchBase ?? null
+  const cfgProt = cfgP.protegidos ?? {}
+  if (
+    cfgBase != null &&
+    typeof cfgBase !== 'string' &&
+    (typeof cfgBase !== 'object' || Array.isArray(cfgBase))
+  )
+    return { erro: 'branchBase da configuração precisa ser texto ou um mapa caminho -> base' }
+  if (typeof cfgProt !== 'object' || Array.isArray(cfgProt) || cfgProt === null)
+    return { erro: 'protegidos da configuração precisa ser um mapa caminho -> lista' }
+  const baseDaConfig = (rel) => (typeof cfgBase === 'string' ? cfgBase : (cfgBase?.[rel] ?? null))
+  const protegidos = {}
+  const juntar = (rel, itens) => {
+    if (!Array.isArray(itens)) return `protegidos de ${rel} precisa ser uma lista`
+    for (const p of itens) {
+      const m = motivoProtegidoInvalido(p)
+      if (m) return `protegido inválido em ${rel} (${m})`
+      const l = (protegidos[rel] ??= [])
+      if (!l.includes(p)) l.push(p)
+    }
+    return null
+  }
+  for (const [rel, itens] of Object.entries(cfgProt)) {
+    if (!repositorioDoProjeto(rel, apelido))
+      return { erro: `protegidos da configuração: ${rel} não está em projetos/${apelido}` }
+    const e = juntar(rel, itens)
+    if (e) return { erro: e }
+  }
+  let repositorios
+  if (Array.isArray(lista) && lista.length) {
+    repositorios = []
+    for (const [i, it] of lista.entries()) {
+      if (it == null || typeof it !== 'object' || typeof it.pasta !== 'string')
+        return { erro: `repositório ${i + 1} do pedido sem "pasta"` }
+      const casa = casas.find((c) => c && it.pasta.startsWith(`${c.replace(/\/$/, '')}/`))
+      if (!casa)
+        return {
+          erro: `a pasta do repositório ${i + 1} do pedido não está na casa da VPS nem na da instância`
+        }
+      const rel = it.pasta.slice(casa.replace(/\/$/, '').length + 1)
+      if (!repositorioDoProjeto(rel, apelido))
+        return { erro: `a pasta ${rel} não fica dentro de projetos/${apelido}/` }
+      if (repositorios.some((r) => r.rel === rel))
+        return { erro: `repositório ${rel} repetido no pedido` }
+      if (it.branchBase != null && !refValida(it.branchBase))
+        return { erro: `branchBase do repositório ${rel} fora do padrão` }
+      const e = juntar(rel, it.protegidos ?? [])
+      if (e) return { erro: e }
+      repositorios.push({
+        rel,
+        nome: typeof it.nome === 'string' && it.nome ? it.nome.slice(0, 80) : rel.split('/').pop(),
+        base: it.branchBase ?? baseDaConfig(rel),
+        somenteLeitura: it.somenteLeitura === true
+      })
+    }
+  } else {
+    repositorios = (cfgP.repositorios ?? [`projetos/${apelido}`]).map((rel) => ({
+      rel,
+      nome: rel.split('/').pop(),
+      base: baseDaConfig(rel),
+      somenteLeitura: false
+    }))
+  }
+  for (const r of repositorios)
+    if (r.base != null && !refValida(r.base)) return { erro: `base de ${r.rel} fora do padrão` }
+  return { repositorios, protegidos }
+}
+
+/** Os padrões de exclusão do `tar` que copia `projetos/<apelido>` (os membros do arquivo começam por `<apelido>/`). */
+export function exclusoesDoTar(apelido, protegidos) {
+  return Object.entries(protegidos).flatMap(([rel, itens]) =>
+    itens.map((p) => [apelido, ...rel.split('/').slice(2), p].join('/'))
+  )
+}
+
+/** Tira `usuario[:senha]@` de toda URL `esquema://...` de um texto: nada que vá para log, resultado ou instância leva credencial. */
+export const semCredencial = (t) =>
+  String(t ?? '').replace(/([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/@\s]*@/g, '$1')
+
+// ---------------------------------------------------------------------------------------------------------------------
+// O git remoto a pedido da instância. A instância não tem credencial nem rede até o cliente: ela PEDE (arquivo `.acao.json`) e o
+// executor executa no clone da VPS, só nas formas abaixo. O auxiliar da VPS valida a forma de novo (a instância não é confiável).
+// ---------------------------------------------------------------------------------------------------------------------
+
+export const ACAO = {
+  /** O resultado devolvido à instância (stdout+stderr) cabe até aqui. */
+  SAIDA_MAXIMA: 64 * 1024,
+  TIMEOUT_MIN_MS: 5_000,
+  TIMEOUT_MAX_MS: 10 * 60_000,
+  TIMEOUT_PADRAO_MS: 60_000,
+  /** O ok do Jean no cartão de merge vale por este tempo, para os repositórios da sessão. */
+  APROVACAO_VALE_MS: 30 * 60_000
+}
+
+export const ID_DA_ACAO = /^[A-Za-z0-9-]{8,64}$/
+const SHA40 = /^[0-9a-f]{40}$/
+
+/** O teto de tempo de um git remoto: o `timeoutMs` do pedido, preso entre 5 s e 10 min (sem ele, 60 s). */
+export const limitarTimeout = (ms) =>
+  Number.isFinite(ms)
+    ? Math.min(ACAO.TIMEOUT_MAX_MS, Math.max(ACAO.TIMEOUT_MIN_MS, Math.round(ms)))
+    : ACAO.TIMEOUT_PADRAO_MS
+
+/**
+ * As ÚNICAS formas de git aceitas (o remoto é sempre literalmente `origin`). `{ ok: true, verbo, ... }` ou `{ ok: false, motivo }`:
+ *  fetch [-q] origin [<ref> | +refs/heads/<ref>:refs/remotes/origin/<ref>] · ls-remote --heads origin [<ref>]
+ *  push -u origin <branch> · push [--no-verify] origin <sha40>:refs/heads/<base> · push [--no-verify] origin --delete <branch>
+ */
+export function interpretarGit(args) {
+  const nao = { ok: false, motivo: 'a forma do git não é aceita' }
+  if (
+    !Array.isArray(args) ||
+    args.length < 2 ||
+    args.length > 5 ||
+    args.some((x) => typeof x !== 'string')
+  )
+    return nao
+  const [verbo, ...r] = args
+  if (verbo === 'fetch') {
+    const resto = r[0] === '-q' ? r.slice(1) : r
+    if (resto[0] !== 'origin' || resto.length > 2) return nao
+    if (resto.length === 1) return { ok: true, verbo: 'fetch', ref: null }
+    const m = /^\+refs\/heads\/(.+):refs\/remotes\/origin\/(.+)$/.exec(resto[1])
+    if (m) return m[1] === m[2] && refValida(m[1]) ? { ok: true, verbo: 'fetch', ref: m[1] } : nao
+    return refValida(resto[1]) ? { ok: true, verbo: 'fetch', ref: resto[1] } : nao
+  }
+  if (verbo === 'ls-remote') {
+    if (r[0] !== '--heads' || r[1] !== 'origin' || r.length > 3) return nao
+    if (r.length === 3 && !refValida(r[2])) return nao
+    return { ok: true, verbo: 'ls-remote', ref: r[2] ?? null }
+  }
+  if (verbo === 'push') {
+    if (r[0] === '-u')
+      return r.length === 3 && r[1] === 'origin' && refValida(r[2]) && !SHA40.test(r[2])
+        ? { ok: true, verbo: 'push-u', branch: r[2] }
+        : nao
+    const resto = r[0] === '--no-verify' ? r.slice(1) : r
+    if (resto[0] !== 'origin') return nao
+    if (resto.length === 3 && resto[1] === '--delete')
+      return refValida(resto[2]) && !SHA40.test(resto[2])
+        ? { ok: true, verbo: 'push-delete', branch: resto[2] }
+        : nao
+    if (resto.length === 2) {
+      const m = /^([0-9a-f]{40}):refs\/heads\/(.+)$/.exec(resto[1])
+      if (m && refValida(m[2])) return { ok: true, verbo: 'push-base', sha: m[1], base: m[2] }
+    }
+  }
+  return nao
+}
+
+/** O pedido gravado pela ponte em `<chave>.acao.json`. `{ ok, id, repositorio, args, timeoutMs }` ou `{ ok: false, motivo }`. */
+export function validarPedidoDeAcao(p) {
+  if (p == null || typeof p !== 'object' || Array.isArray(p))
+    return { ok: false, motivo: 'o pedido de ação não é um objeto' }
+  if (typeof p.id !== 'string' || !ID_DA_ACAO.test(p.id))
+    return { ok: false, motivo: 'o id do pedido de ação está fora do padrão' }
+  if (p.tipo !== 'git') return { ok: false, id: p.id, motivo: 'tipo de ação não aceito (só "git")' }
+  if (typeof p.repositorio !== 'string' || !p.repositorio)
+    return { ok: false, id: p.id, motivo: 'pedido de ação sem repositório' }
+  return {
+    ok: true,
+    id: p.id,
+    repositorio: p.repositorio,
+    args: p.args,
+    timeoutMs: limitarTimeout(p.timeoutMs)
+  }
+}
+
+/**
+ * Por que uma branch NÃO pode ser publicada por `push -u` (ou null se pode). Só vale branch que nasceu nesta atividade: a base
+ * nunca, e nenhuma que já existisse em `refs/heads` ou em `refs/remotes/origin` do clone quando a instância foi criada, a não ser
+ * que ESTA sessão a tenha publicado antes (aí é só mais um push da mesma).
+ */
+export function motivoDeNaoPublicar({
+  branch,
+  base,
+  inicial = {},
+  remotasIniciais = {},
+  publicadas = {}
+}) {
+  if (branch === base)
+    return `${branch} é a base do repositório: só o merge, com o ok do Jean, a altera`
+  if (branch === 'HEAD') return 'HEAD não é nome de branch'
+  if (branch in publicadas) return null
+  if (branch in inicial || branch in remotasIniciais)
+    return `${branch} já existia antes desta atividade: só se publica branch nascida nela`
+  return null
+}
+
+/** O ok do cartão de merge vale por 30 min a partir da hora em que o executor o viu. */
+export const aprovacaoVale = (aprov, agoraMs) =>
+  !!aprov &&
+  Number.isFinite(aprov.emMs) &&
+  agoraMs - aprov.emMs <= ACAO.APROVACAO_VALE_MS &&
+  agoraMs >= aprov.emMs
+
+/** Aparar a saída de um git: sem credencial na URL, até 64 KB. */
+export const aparar = (t) =>
+  semCredencial(String(t ?? ''))
+    .trim()
+    .slice(0, ACAO.SAIDA_MAXIMA)

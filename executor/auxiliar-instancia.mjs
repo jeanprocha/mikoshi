@@ -7,6 +7,7 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -20,7 +21,7 @@ import {
   statSync,
   writeFileSync
 } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 const [operacao, argsB64] = process.argv.slice(1)
@@ -181,7 +182,16 @@ function refsDe(rel) {
     const [ref, sha] = linha.split(' ')
     if (ref && sha) heads[ref.replace(/^refs\/heads\//, '')] = sha
   }
-  return { head: git(repo, ['symbolic-ref', '--short', '-q', 'HEAD']), heads }
+  // As remotas (`refs/remotes/origin/*`): o retrato inicial delas é o que diz se uma branch já existia no remoto do cliente quando
+  // a atividade nasceu, e o git a pedido as mantém iguais às do clone da VPS.
+  const remotas = {}
+  for (const linha of (
+    git(repo, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/remotes/origin']) ?? ''
+  ).split('\n')) {
+    const [ref, sha] = linha.split(' ')
+    if (ref && sha) remotas[ref.replace(/^refs\/remotes\/origin\//, '')] = sha
+  }
+  return { head: git(repo, ['symbolic-ref', '--short', '-q', 'HEAD']), heads, remotas }
 }
 
 function escreverAtomico(destino, dados) {
@@ -284,6 +294,91 @@ function retratoDaIA(rels) {
   return { repos: r, grandes, tamanhos }
 }
 
+/** `esquema://usuario[:senha]@` -> `esquema://` (a URL de remoto que carrega credencial). */
+const COM_CREDENCIAL = /^([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/@?#\s]*@/
+const URL_COM_CREDENCIAL = /[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/@?#\s]*@/
+
+/**
+ * Tira do `.git/config` do clone o que daria à instância acesso ao remoto do cliente: toda seção `credential.*`, os cabeçalhos
+ * `http.*.extraheader` (token em `Authorization`) e o `usuario[:senha]@` das URLs dos remotos. A instância não tem rede até o
+ * cliente: quem fala com ele é o executor, pelo clone da VPS. Nunca devolve nem imprime URL: só contagens.
+ * `insteadOf` com credencial não tem como ser reescrito (a credencial está no NOME da chave): vira aviso e o executor recusa.
+ */
+function sanearGit(repo) {
+  const cfg = (...args) =>
+    spawnSync('git', ['-C', repo, 'config', '--local', ...args], { encoding: 'utf8' })
+  const lista = cfg('-z', '--list')
+  if (lista.status !== 0) return { erro: 'não consegui ler o .git/config' }
+  const entradas = lista.stdout
+    .split('\0')
+    .filter(Boolean)
+    .map((e) => {
+      const i = e.indexOf('\n')
+      return i < 0 ? [e, ''] : [e.slice(0, i), e.slice(i + 1)]
+    })
+  const r = { credenciais: 0, cabecalhos: 0, urls: 0, insteadOfComCredencial: false }
+  const secoes = new Set()
+  for (const [k] of entradas)
+    if (k.startsWith('credential.')) secoes.add(k.slice(0, k.lastIndexOf('.')))
+  for (const sec of secoes) {
+    cfg('--remove-section', sec)
+    r.credenciais++
+  }
+  for (const k of new Set(entradas.map(([k]) => k))) {
+    if (/^http\..*extraheader$/i.test(k)) {
+      cfg('--unset-all', k)
+      r.cabecalhos++
+    }
+  }
+  const porChave = new Map()
+  for (const [k, v] of entradas) porChave.set(k, [...(porChave.get(k) ?? []), v])
+  for (const [k, valores] of porChave) {
+    if (
+      /^url\..*\.(pushinsteadof|insteadof)$/i.test(k) &&
+      (URL_COM_CREDENCIAL.test(k) || valores.some((v) => URL_COM_CREDENCIAL.test(v)))
+    )
+      r.insteadOfComCredencial = true
+    if (!/^remote\..+\.(url|pushurl)$/i.test(k)) continue
+    const limpos = valores.map((v) => v.replace(COM_CREDENCIAL, '$1'))
+    if (limpos.every((v, i) => v === valores[i])) continue
+    cfg('--unset-all', k)
+    for (const v of limpos) cfg('--add', k, v)
+    r.urls++
+  }
+  return r
+}
+
+const REF_PARTE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$/
+const refOk = (r) =>
+  typeof r === 'string' &&
+  REF_PARTE.test(r) &&
+  !r.includes('..') &&
+  !r.includes('//') &&
+  !r.endsWith('/') &&
+  !r.endsWith('.lock')
+const SHA40 = /^[0-9a-f]{40}$/
+/** As únicas refs que o git a pedido mexe na instância: as remotas de `origin` e as temporárias de uma ação. */
+const refDeAcaoOk = (r) => refOk(r) && /^refs\/(remotes\/origin|mikoshi\/acao)\/./.test(r)
+const repoDaAcao = (rel) => {
+  const repo = join(HOME, relSeguro(rel, 'repositório'))
+  if (!existsSync(join(repo, '.git'))) throw new Error('não é um repositório git')
+  return repo
+}
+/** Dos shas dados, os que são commits que este repositório TEM (uma única chamada ao git). */
+function commitsQueExistem(repo, shas) {
+  const lista = [...new Set(shas.filter((x) => SHA40.test(x)))]
+  if (!lista.length) return []
+  const r = spawnSync('git', ['-C', repo, 'cat-file', '--batch-check'], {
+    input: lista.map((x) => `${x}^{commit}`).join('\n') + '\n',
+    encoding: 'utf8',
+    maxBuffer: 1 << 26
+  })
+  const linhas = String(r.stdout ?? '').split('\n')
+  return lista.filter(
+    (_, i) => linhas[i] && !/ missing$/.test(linhas[i]) && / commit /.test(linhas[i])
+  )
+}
+
 try {
   if (operacao === 'retrato') {
     const chave = seguro(a.chave, 'chave')
@@ -294,9 +389,21 @@ try {
     const viva = a.vivaCmd
       ? spawnSync('sh', ['-c', a.vivaCmd], { stdio: 'ignore' }).status === 0
       : false
+    // O pedido de git a pedido da ponte (`<chave>.acao.json`) vem no MESMO retrato (sem um `incus exec` a mais por ciclo). É lido
+    // ANTES das refs: a ponte commita e só depois pede, então as refs lidas a seguir já têm o que ela quer publicar.
+    let acao = null
+    try {
+      const arqAcao = join(SESSOES, `${chave}.acao.json`)
+      const st = statSync(arqAcao)
+      if (st.isFile())
+        acao = st.size <= 64 * 1024 ? { texto: readFileSync(arqAcao, 'utf8') } : { grande: true }
+    } catch {
+      // sem pedido
+    }
     const repos = {}
     for (const rel of a.repos ?? []) repos[rel] = refsDe(rel)
     saida({
+      acao,
       arquivos,
       jsonl: { tam: tamanhoDe(join(SESSOES, `${chave}.jsonl`)) },
       err: { tam: tamanhoDe(join(SESSOES, `${chave}.err`)) },
@@ -388,6 +495,171 @@ try {
       if (!/^(\.IA|docs\/\.IA)\//.test(caminho)) throw new Error('caminho fora da .IA')
       const dados = readFileSync(join(raiz, caminho))
       r[caminho] = { b64: dados.toString('base64'), hash: sha1(dados) }
+    }
+    saida(r)
+  } else if (operacao === 'git-refs') {
+    const info = refsDe(relSeguro(a.repo, 'repositório'))
+    saida(
+      info ? { heads: info.heads, remotas: info.remotas } : { erro: 'não é um repositório git' }
+    )
+  } else if (operacao === 'bundle-refs') {
+    // Bundle de refs completas (para o `push` de um sha que não está em branch nenhuma e para o `fetch` que chega do clone da VPS).
+    // `criar` põe antes uma ref temporária `refs/mikoshi/acao/<id>` no sha pedido. Os shas que a outra ponta já tem vêm no STDIN
+    // (um por linha; lista grande não cabe na linha de comando do ssh) e entram como `^sha`, só os que este repositório conhece.
+    const repo = repoDaAcao(a.repo)
+    const refs = a.refs ?? []
+    if (!refs.length || !refs.every(refDeAcaoOk)) throw new Error('refs inválidas')
+    if (a.criar) {
+      const { ref, sha } = a.criar
+      if (!refDeAcaoOk(ref) || !ref.startsWith('refs/mikoshi/acao/') || !SHA40.test(sha))
+        throw new Error('ref temporária inválida')
+      if (!commitsQueExistem(repo, [sha]).length) {
+        process.stderr.write('a instância não tem esse commit')
+        process.exit(4)
+      }
+      spawnSync('git', ['-C', repo, 'update-ref', ref, sha])
+    }
+    const excluir = commitsQueExistem(repo, lerTudoDoStdin().toString('utf8').split('\n'))
+    const r = spawnSync(
+      'git',
+      ['-C', repo, 'bundle', 'create', '-', ...refs, ...excluir.map((x) => `^${x}`)],
+      { maxBuffer: 1 << 30 }
+    )
+    if (r.status !== 0) {
+      const erro = String(r.stderr ?? '')
+      process.stderr.write(erro)
+      process.exit(/empty bundle/i.test(erro) ? 3 : 1)
+    }
+    process.stdout.write(r.stdout)
+  } else if (operacao === 'aplicar-bundle') {
+    // Aplica o bundle do stdin: cada `{ de, para }` vira `+de:para` (só refs remotas de `origin` ou temporárias de ação).
+    const repo = repoDaAcao(a.repo)
+    const mapa = a.mapa ?? []
+    if (!mapa.length || !mapa.every((m) => refOk(m.de) && refDeAcaoOk(m.para)))
+      throw new Error('mapa de refs inválido')
+    const arq = join(tmpdir(), `mk-bundle-${process.pid}-${Date.now()}`)
+    writeFileSync(arq, lerTudoDoStdin())
+    try {
+      const r = spawnSync(
+        'git',
+        [
+          '-C',
+          repo,
+          'fetch',
+          '--no-tags',
+          '--no-write-fetch-head',
+          arq,
+          ...mapa.map((m) => `+${m.de}:${m.para}`)
+        ],
+        { encoding: 'utf8' }
+      )
+      saida({
+        ok: r.status === 0,
+        erro:
+          String(r.stderr ?? '')
+            .trim()
+            .split('\n')
+            .slice(-1)[0] ?? ''
+      })
+    } finally {
+      rmSync(arq, { force: true })
+    }
+  } else if (operacao === 'definir-refs') {
+    // Põe (sha) ou apaga (null) refs remotas/temporárias e marca o upstream das branches publicadas (`branch.<b>.remote/merge`).
+    const repo = repoDaAcao(a.repo)
+    const erros = []
+    for (const [nome, sha] of Object.entries(a.refs ?? {})) {
+      if (!refDeAcaoOk(nome) || (sha !== null && !SHA40.test(sha))) throw new Error('ref inválida')
+      const r = spawnSync(
+        'git',
+        ['-C', repo, 'update-ref', ...(sha === null ? ['-d', nome] : [nome, sha])],
+        { encoding: 'utf8' }
+      )
+      if (r.status !== 0)
+        erros.push(
+          `${nome}: ${
+            String(r.stderr ?? '')
+              .trim()
+              .split('\n')
+              .slice(-1)[0]
+          }`
+        )
+    }
+    for (const b of a.upstream ?? []) {
+      if (!refOk(b)) throw new Error('branch inválida')
+      spawnSync('git', ['-C', repo, 'config', `branch.${b}.remote`, 'origin'])
+      spawnSync('git', ['-C', repo, 'config', `branch.${b}.merge`, `refs/heads/${b}`])
+    }
+    saida({ ok: erros.length === 0, erros })
+  } else if (operacao === 'acao-gravar') {
+    // O resultado do pedido (atômico), e só DEPOIS o `.acao.json` some: a ponte espera o resultado, não o sumiço do pedido. O pedido
+    // só é apagado se ainda for o MESMO id (um novo pedido que a ponte já tenha escrito não pode ser perdido).
+    const base = join(SESSOES, seguro(a.chave, 'chave'))
+    escreverAtomico(`${base}.acao-resultado.json`, JSON.stringify(a.resultado))
+    try {
+      if (JSON.parse(readFileSync(`${base}.acao.json`, 'utf8')).id === a.resultado.id)
+        rmSync(`${base}.acao.json`, { force: true })
+    } catch {
+      // sem pedido, ou JSON ilegível (a ponte o reescreve)
+    }
+    saida({ ok: true })
+  } else if (operacao === 'ficha-gravar') {
+    // Em `acessos/` da instância só pode existir `acessos/<apelido>/ACESSOS.md` (a ficha sintética): TUDO o mais some (`_contas`,
+    // `vpn`, `bin`, uma ficha de verdade que a imagem trouxesse). Sem `markdown` não sobra nada. Atômico, arquivo 600 e pasta 700.
+    const apelido = seguro(a.apelido, 'apelido')
+    const raiz = join(HOME, 'acessos')
+    rmSync(raiz, { recursive: true, force: true })
+    if (typeof a.markdown === 'string') {
+      const dir = join(raiz, apelido)
+      mkdirSync(dir, { recursive: true, mode: 0o700 })
+      chmodSync(raiz, 0o700)
+      chmodSync(dir, 0o700)
+      const tmp = join(dir, `.ACESSOS.md.tmp-${process.pid}`)
+      writeFileSync(tmp, a.markdown, { mode: 0o600 })
+      chmodSync(tmp, 0o600)
+      renameSync(tmp, join(dir, 'ACESSOS.md'))
+    }
+    saida({ ok: true, gravada: typeof a.markdown === 'string' })
+  } else if (operacao === 'acertar-base') {
+    // A cópia do clone nasce na base: HEAD fora dela ou mudança em arquivo RASTREADO vira `checkout -f <base>` (descarta a mudança
+    // rastreada; arquivo não rastreado fica, sem `git clean`). Só mexe nesta cópia, dentro da instância.
+    // (`branchBase` e não `base`: o executor põe a raiz da instância em `base`)
+    const rel = relSeguro(a.repo, 'repositório')
+    const repo = join(HOME, rel)
+    if (!existsSync(join(repo, '.git')) || !refOk(a.branchBase)) {
+      saida({ ok: true, ausente: true })
+    } else if (git(repo, ['rev-parse', '-q', '--verify', `refs/heads/${a.branchBase}`]) === null) {
+      saida({ ok: false, motivo: `a base ${a.branchBase} não existe como branch no clone copiado` })
+    } else {
+      const head = git(repo, ['symbolic-ref', '--short', '-q', 'HEAD'])
+      const sujos = (git(repo, ['status', '--porcelain', '--untracked-files=no']) ?? '')
+        .split('\n')
+        .filter(Boolean).length
+      if (head === a.branchBase && sujos === 0) saida({ ok: true, mudou: false })
+      else {
+        const c = spawnSync('git', ['-C', repo, 'checkout', '-q', '-f', a.branchBase, '--'], {
+          encoding: 'utf8'
+        })
+        saida(
+          c.status === 0
+            ? { ok: true, mudou: true, de: head ?? '(HEAD solto)', arquivos: sujos }
+            : {
+                ok: false,
+                motivo: `git checkout -f ${a.branchBase} falhou: ${
+                  String(c.stderr ?? '')
+                    .trim()
+                    .split('\n')
+                    .slice(-1)[0]
+                }`
+              }
+        )
+      }
+    }
+  } else if (operacao === 'sanear-git') {
+    const r = {}
+    for (const rel of a.repos ?? []) {
+      const repo = join(HOME, relSeguro(rel, 'repositório'))
+      r[rel] = existsSync(join(repo, '.git')) ? sanearGit(repo) : null
     }
     saida(r)
   } else if (operacao === 'bundle') {

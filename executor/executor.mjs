@@ -18,6 +18,7 @@ import {
 import { dirname, join } from 'node:path'
 import { aspas, canalizar, comandoDoAuxiliar, executar } from './transportes.mjs'
 import {
+  ACAO,
   ARQUIVOS_DA_VPS,
   LIMITES,
   NOME_APELIDO,
@@ -30,6 +31,7 @@ import {
   decidirPasta,
   decidirTeto,
   decidirEspelho,
+  exclusoesDoTar,
   diffIncremental,
   diffReconciliar,
   cortarEmLinha,
@@ -42,8 +44,15 @@ import {
   planejarAcrescimo,
   refsADevolver,
   resolverRecusa,
+  resolverRepositorios,
   sequenciaDoLancamento,
-  validarPedido
+  validarPedido,
+  validarPedidoDeAcao,
+  aparar,
+  aprovacaoVale,
+  interpretarGit,
+  motivoDeNaoPublicar,
+  semCredencial
 } from './nucleo.mjs'
 
 /** Caminho de `.IA` que pode virar arquivo debaixo da pasta de base (nada de `..`, de caminho absoluto ou fora da `.IA`). */
@@ -102,6 +111,10 @@ unset ANTHROPIC_API_KEY
 # Quem lançou: a ponte usa isto para NÃO gravar fora da pasta da atividade o que o pós-fechamento fará na VPS.
 MIKOSHI_EXECUTOR='${executor}'
 export MIKOSHI_EXECUTOR
+# Onde a ponte deixa os pedidos de git remoto (<base>.acao.json) e recebe o resultado (<base>.acao-resultado.json): a instância
+# não tem credencial nem rede até o remoto do cliente, quem o executa é o executor, no clone da VPS.
+MIKOSHI_ACAO_BASE="$HOME/mikoshi-ponte/sessoes/$1"
+export MIKOSHI_ACAO_BASE
 exec "$HOME/mikoshi-ponte/rodar-arquiteta.sh" "$1" "$2" "$3"
 `
 
@@ -157,6 +170,8 @@ export class Executor {
     this.parando = false
     this.ocupadas = new Set()
     this.pendentes = new Set()
+    // O git remoto de cada repositório da VPS corre um por vez (a fila é por caminho do repositório, entre todas as sessões).
+    this.travasDeRepo = new Map()
     this.estado = this.lerEstado()
     const t = config.teto ?? {}
     this.teto = {
@@ -266,16 +281,21 @@ export class Executor {
   }
 
   // --- as chamadas aos dois lados ------------------------------------------------------------------------------------
-  async vpsOp(op, args = {}, { entrada = null, bruto = false, timeoutMs } = {}) {
+  async vpsOp(
+    op,
+    args = {},
+    { entrada = null, bruto = false, timeoutMs, aceita = [0], comCodigo = false } = {}
+  ) {
     const cmd = comandoDoAuxiliar('auxiliar-vps.mjs', op, {
       ...args,
       ...(this.raizVps ? { base: this.raizVps } : {})
     })
     const r = await executar(() => this.vps.spawnar(cmd), { entrada, timeoutMs })
-    if (r.codigo !== 0)
+    if (!aceita.includes(r.codigo))
       throw new Error(
         `vps ${op}: código ${r.codigo} ${r.erro.trim().split('\n').slice(-1)[0] ?? ''}`
       )
+    if (comCodigo) return { codigo: r.codigo, saida: r.saida }
     return bruto ? r.saida : JSON.parse(r.saida.toString('utf8') || '{}')
   }
   /**
@@ -629,6 +649,9 @@ export class Executor {
     if ((statSync(token).mode & 0o077) !== 0)
       throw new Error('o arquivo do token precisa estar em modo 600')
     let s = this.estado.sessoes[chave]
+    // Os repositórios, a base e os protegidos são resolvidos ANTES de gastar uma instância: pedido com `pasta` fora de
+    // `projetos/<apelido>/` ou protegido inválido falha o lançamento sem criar nada.
+    const resolvido = criar ? await this.resolverDaAtividade(v, req.apelido, cfgP, nome) : null
     const passos = sequenciaDoLancamento({ criar, iniciar: acao === 'iniciar-e-lancar' })
     for (const passo of passos) {
       if (passo === 'criar-instancia') {
@@ -653,8 +676,16 @@ export class Executor {
           backlog: {},
           backlogInicial: [],
           refs: {},
+          // O git a pedido: o último pedido respondido (o mesmo `id` não executa de novo), as branches que ESTA sessão publicou, os
+          // cartões de merge vistos e o ok do Jean neles. A prova do ok fica aqui, no estado do executor, nunca em arquivo da instância.
+          acao: null,
+          publicadas: {},
+          gatesMerge: {},
+          aprovMerge: null,
           ia: null,
-          pontos: {}
+          pontos: {},
+          repositorios: resolvido.repositorios,
+          protegidos: resolvido.protegidos
         }
         this.salvar() // o registro nasce ANTES do `incus copy`: uma queda no meio não deixa instância sem dono
         const inc = async (args) => {
@@ -730,23 +761,51 @@ export class Executor {
     const H = this.homeDe(nome)
     const vpsCmd = (cmd) => () => this.vps.spawnar(cmd)
     const instCmd = (cmd) => () => this.instancia.spawnarNa(nome, cmd)
-    const copiar = async (rotulo, cmdVps, cmdInst, opcoes) => {
+    // `aceitaOrigem`: códigos de saída do comando da VPS que ainda contam como cópia feita (só o `tar` do clone, ver abaixo).
+    const copiar = async (rotulo, cmdVps, cmdInst, { aceitaOrigem = [], ...opcoes } = {}) => {
       const r = await canalizar(vpsCmd(cmdVps), instCmd(cmdInst), opcoes)
-      if (!r.ok)
+      const origemOk = r.origem.codigo === 0 || aceitaOrigem.includes(r.origem.codigo)
+      if (!origemOk || r.destino.codigo !== 0)
         throw new Error(
           `cópia de ${rotulo} falhou (vps ${r.origem.codigo}, instância ${r.destino.codigo})`
+        )
+      if (r.origem.codigo !== 0)
+        this.log(
+          `${s.chave}: cópia de ${rotulo}: o tar da VPS saiu com ${r.origem.codigo} (arquivo mudou durante a leitura; seguiu)`
         )
     }
     await this.instSh(
       nome,
       `mkdir -p "${H}/atividades" "${H}/backlog" "${H}/regua" "${H}/mikoshi-ponte/sessoes" "${H}/projetos" "${H}/.config/mikoshi" && chmod 700 "${H}/.config/mikoshi"`
     )
-    // O clone: uma cópia fiel (com `.git` e os arquivos fora do git) no lugar do que a imagem trazia.
+    // Sessão que ficou em `criando` de antes desta mudança (ou pelo marco 1) ainda não tem a resolução: faz agora.
+    if (!s.repositorios) {
+      const r = await this.resolverDaAtividade(
+        { chaveVps: chaveVpsDe(s) },
+        apelido,
+        cfgP,
+        s.instancia
+      )
+      s.repositorios = r.repositorios
+      s.protegidos = r.protegidos
+    }
+    // O clone: uma cópia fiel (com `.git` e os arquivos fora do git) no lugar do que a imagem trazia, MENOS os arquivos protegidos
+    // (credencial do cliente, config com senha): eles nem saem da VPS. O padrão é ancorado e literal (`--no-wildcards`), entre aspas.
+    const protegidos = exclusoesDoTar(apelido, s.protegidos ?? {})
+    const semProtegidos = protegidos.length
+      ? `--no-wildcards --anchored ${protegidos.map((p) => `--exclude=${aspas(p)}`).join(' ')} `
+      : ''
     await copiar(
       `projetos/${apelido}`,
-      `tar -c -C "${R}/projetos" ${apelido}`,
-      `rm -rf "${H}/projetos/${apelido}" && tar -x --no-same-owner -C "${H}/projetos"`
+      `tar -c -C "${R}/projetos" ${semProtegidos}${apelido}`,
+      `rm -rf "${H}/projetos/${apelido}" && tar -x --no-same-owner -C "${H}/projetos"`,
+      // O clone pode estar em uso na VPS (uma atividade da pista "vps" editando): o GNU tar sai com 1 quando um arquivo muda durante
+      // a leitura, e isso não é erro de cópia. O 2 (erro de verdade) e o `tar -x` da instância continuam exigindo sucesso.
+      { aceitaOrigem: [1] }
     )
+    await this.conferirCopiaLimpa(s)
+    // A instância nasce NA BASE: o clone da VPS pode estar em branch de outra atividade, com mudança rastreada. Só mexe na cópia.
+    await this.acertarBasesDaCopia(s)
     // A ponte implantada e a metodologia viva: a instância roda o que está no ar na VPS. As exclusões seguras valem sempre e a
     // configuração só acrescenta; cada padrão vai entre aspas para o shell remoto não o expandir.
     const padroes = [...new Set([...EXCLUIR_DA_PONTE, ...(cfgP.excluirDaPonte ?? [])])]
@@ -763,6 +822,8 @@ export class Executor {
       `cat "${R}/metodologia.md"`,
       `cat > "${H}/metodologia.md.tmp" && mv "${H}/metodologia.md.tmp" "${H}/metodologia.md"`
     )
+    // A ficha de acessos SINTÉTICA (só a política): a de verdade, com o texto do ambiente do cliente, nunca desce.
+    await this.fichaSintetica(s)
     // A pasta da atividade (a web cria a `recebida` antes de pedir o lançamento) e os arquivos-ponto. Com slug desce SÓ a pasta dele:
     // a de outra atividade do mesmo apelido nunca vai para esta instância. Sem slug (marco 1, onboarding) valem as do apelido.
     const { slugs, estados } = await this.vpsOp(
@@ -834,15 +895,21 @@ export class Executor {
       { entrada: Buffer.from(lancarPonteSh(this.config.nome), 'utf8') }
     )
     // O ponto de partida do git (I7): o que a instância tinha ao nascer veio da VPS, então não precisa voltar.
-    const repos = cfgP.repositorios ?? [`projetos/${apelido}`]
+    const repos = s.repositorios.map((r) => r.rel)
     const ir = await this.instS(s, 'retrato', { vivaCmd: null, repos })
-    for (const rel of repos) {
-      const r = ir.repos[rel]
-      if (!r) continue
-      s.refs[rel] = {
-        base: cfgP.branchBase ?? r.head,
+    for (const R of s.repositorios) {
+      const r = ir.repos[R.rel]
+      if (!r) {
+        this.log(`${s.chave}: ${R.rel} não é um repositório git na instância (ignorado)`)
+        continue
+      }
+      R.base ??= r.head
+      s.refs[R.rel] = {
+        base: R.base,
         inicial: { ...r.heads },
-        devolvido: { ...r.heads }
+        devolvido: { ...r.heads },
+        // As remotas do clone ao nascer: uma branch que já existia no remoto do cliente nunca é "nova desta atividade".
+        remotasIniciais: { ...(r.remotas ?? {}) }
       }
     }
     s.backlogInicial = Object.keys(ir.pastas.backlog)
@@ -856,6 +923,55 @@ export class Executor {
         `${s.chave}: .IA com arquivo acima de 4 MB, que não será devolvido: ${ia.grandes.join(', ')}`
       )
     this.log(`${s.chave}: instância ${nome} preparada`)
+  }
+  /**
+   * `acessos/<apelido>/ACESSOS.md` da instância: só a ficha sintética que o script da ponte gera na VPS (estado `ok`), e NADA mais em
+   * `acessos/`. Sem ficha (ausente, inválida, sem script, script que falha, JSON ilegível, markdown fora do padrão) o arquivo não
+   * existe e a atividade roda assim mesmo (como o Laboratório). Nunca lança e nunca imprime o conteúdo do markdown.
+   * Nenhuma outra cópia deste executor leva `acessos/`: o `tar` do projeto é só `projetos/<apelido>`, a ponte copia `mikoshi-ponte`
+   * (a ficha mora em `~/acessos`, fora dela), e o resto é `metodologia.md`, `atividades/`, `backlog/` e arquivos de `sessoes/`.
+   */
+  async fichaSintetica(s) {
+    let estado = 'falhou'
+    let motivo = ''
+    let markdown = null
+    try {
+      const r = await this.vpsOp('ficha-sintetica', { apelido: s.apelido }, { timeoutMs: 45_000 })
+      estado = String(r.estado ?? 'ilegivel').slice(0, 40)
+      // O motivo de `invalida` vem do validador da ficha e pode citar um pedaço do json torto dela (texto do cliente): nunca vai
+      // para o registro. Os motivos que este executor mesmo produz (tempo, código de saída, markdown fora do padrão) aparecem.
+      motivo = estado === 'invalida' ? '' : motivoCurto(r.motivo ?? '')
+      if (estado === 'ok') {
+        const m = r.markdown
+        if (typeof m !== 'string' || !m.trim())
+          [estado, motivo] = ['markdown-fora-do-padrao', 'vazio ou não é texto']
+        else if (m.includes('\0'))
+          [estado, motivo] = ['markdown-fora-do-padrao', 'tem caractere NUL']
+        else if (Buffer.byteLength(m, 'utf8') > 8 * 1024)
+          [estado, motivo] = ['markdown-fora-do-padrao', 'passa de 8 KB']
+        else markdown = m
+      }
+    } catch (e) {
+      estado = 'falhou'
+      motivo = motivoCurto(semCredencial(e.message))
+    }
+    try {
+      await this.instS(s, 'ficha-gravar', { apelido: s.apelido, markdown })
+    } catch (e) {
+      this.logErro(
+        s.chave,
+        `${s.chave}: ficha de acessos: não consegui acertar acessos/ na instância: ${motivoCurto(e.message)}`
+      )
+      return
+    }
+    if (markdown !== null) this.log(`${s.chave}: ficha de acessos sintética gravada na instância`)
+    else if (estado === 'ausente')
+      this.log(`${s.chave}: ficha de acessos: ausente (a atividade roda sem ficha)`)
+    else
+      this.logErro(
+        s.chave,
+        `${s.chave}: ficha de acessos: ${estado}; a atividade roda sem ficha${estado === 'invalida' ? ' (o motivo está na ficha, na VPS)' : motivo ? ` (${motivo})` : ''}`
+      )
   }
   /**
    * Copia para o `~/backlog` da instância o recorte que a VPS lista (op `historico`). Arquivo que some entre a lista e a cópia não
@@ -978,11 +1094,90 @@ export class Executor {
         rmSync(join(raiz, n), { recursive: true, force: true })
     }
   }
+  /** Os repositórios da sessão: os resolvidos na criação (pedido ou configuração); sessão anterior a isso segue na configuração. */
+  reposDe(s, cfgP) {
+    return s.repositorios?.map((r) => r.rel) ?? cfgP.repositorios ?? [`projetos/${s.apelido}`]
+  }
   /** Onde procurar `.IA`: cada repositório do projeto e a pasta do projeto (que pode não ser um repositório). */
   raizesDaIA(s, cfgP) {
-    return [
-      ...new Set([...(cfgP.repositorios ?? [`projetos/${s.apelido}`]), `projetos/${s.apelido}`])
-    ]
+    return [...new Set([...this.reposDe(s, cfgP), `projetos/${s.apelido}`])]
+  }
+  /**
+   * Quais repositórios, que base e quais protegidos esta atividade tem: a lista do `pedido.json` da VPS (`projeto.repositorios`) manda;
+   * sem ela vale a configuração. Falha com motivo claro (lançamento recusado) em vez de adivinhar.
+   */
+  async resolverDaAtividade(v, apelido, cfgP, nomeInst) {
+    const lidos = await this.vpsOp('ler', { ids: ['c:pedido.json'], chave: v.chaveVps })
+    let lista = null
+    let casas = []
+    if (lidos['c:pedido.json']?.existe) {
+      let pedido
+      try {
+        pedido = JSON.parse(Buffer.from(lidos['c:pedido.json'].b64, 'base64').toString('utf8'))
+      } catch {
+        throw new Error('o pedido.json da atividade na VPS não é um JSON legível')
+      }
+      lista = pedido?.projeto?.repositorios ?? null
+      if (Array.isArray(lista) && lista.length) {
+        const c = await this.vpsOp('casa')
+        // A `pasta` do pedido pode ser o caminho da VPS ou o da INSTÂNCIA (a ponte, lá dentro, vê `<casa da instância>/projetos/...` e
+        // usa o que o pedido traz como está). Em produção as duas casas são `/home/jean`; com `vps.raiz` (árvore isolada) diferem.
+        // O caminho relativo à casa é o mesmo nos dois lados, e o resto da validação (dentro de `projetos/<apelido>/`) vale igual.
+        casas = [c.casa, c.real, this.homeDe(nomeInst)]
+      }
+    }
+    const r = resolverRepositorios({ apelido, cfgP, lista, casas })
+    if (r.erro) throw new Error(`repositórios da atividade: ${r.erro}`)
+    return r
+  }
+  /**
+   * Para cada repositório de base CONHECIDA (do pedido ou da configuração; base nula = "a branch em uso", como no Laboratório, não
+   * entra): na CÓPIA da instância, HEAD fora da base ou mudança em arquivo rastreado vira `git checkout -f <base>`. Sem `git clean`:
+   * arquivo não rastreado (a `.IA` fora do git, `node_modules`) fica. Base que não existe no clone copiado falha o lançamento.
+   * O que foi descartado entra no registro (branch de origem e quantos arquivos, nunca conteúdo). Roda ANTES do retrato inicial de
+   * refs, para `inicial` e `remotasIniciais` descreverem a instância já na base.
+   */
+  async acertarBasesDaCopia(s) {
+    for (const R of s.repositorios ?? []) {
+      if (R.base == null) continue
+      const r = await this.instS(s, 'acertar-base', { repo: R.rel, branchBase: R.base })
+      if (r.ausente) continue
+      if (!r.ok) throw new Error(`${R.rel}: ${r.motivo}`)
+      if (r.mudou)
+        this.log(
+          `${s.chave}: ${R.rel}: a cópia saiu de ${r.de} (${r.arquivos} arquivo(s) rastreado(s) com mudança) e foi para a base ${R.base}; o clone da VPS não foi tocado`
+        )
+    }
+  }
+  /**
+   * Depois da cópia do clone: (1) nenhum arquivo protegido pode existir na instância; (2) nenhum clone leva credencial do remoto
+   * (seções `credential.*`, cabeçalhos de autorização e `usuario:senha@` nas URLs). Qualquer falha aqui falha o lançamento.
+   */
+  async conferirCopiaLimpa(s) {
+    const H = this.homeDe(s.instancia)
+    const caminhos = Object.entries(s.protegidos ?? {}).flatMap(([rel, itens]) =>
+      itens.map((p) => `${rel}/${p}`)
+    )
+    if (caminhos.length) {
+      const script = caminhos
+        .map(
+          (c) =>
+            `if [ -e ${aspas(`${H}/${c}`)} ] || [ -L ${aspas(`${H}/${c}`)} ]; then echo ${aspas(c)}; fi`
+        )
+        .join('\n')
+      const r = await this.instSh(s.instancia, script)
+      const achados = r.saida.toString('utf8').split('\n').filter(Boolean)
+      if (achados.length)
+        throw new Error(`arquivo protegido chegou à instância: ${achados.join(', ')}`)
+    }
+    const sane = await this.instS(s, 'sanear-git', { repos: s.repositorios.map((r) => r.rel) })
+    for (const [rel, r] of Object.entries(sane ?? {})) {
+      if (r?.erro) throw new Error(`não consegui limpar a credencial do clone ${rel}: ${r.erro}`)
+      if (r?.insteadOfComCredencial)
+        throw new Error(
+          `o .git/config de ${rel} tem url.*.insteadOf com credencial: o executor não o copia (corrija o clone da VPS)`
+        )
+    }
   }
 
   // --- o espelho do ciclo --------------------------------------------------------------------------------------------
@@ -994,7 +1189,7 @@ export class Executor {
     const nome = s.instancia
     const cfgP = this.config.projetos?.[s.apelido]
     if (!cfgP) return
-    const repos = cfgP.repositorios ?? [`projetos/${s.apelido}`]
+    const repos = this.reposDe(s, cfgP)
     let ir
     try {
       ir = await this.instS(s, 'retrato', { vivaCmd: this.comandoDeVida(s), repos })
@@ -1016,9 +1211,15 @@ export class Executor {
     else if (s.paradaDesdeMs == null) s.paradaDesdeMs = agora
 
     const espelho = await this.espelhar(s, { vr, ir })
+    // O git a pedido vem DEPOIS do espelho: o ok do cartão de merge que chegou neste ciclo já vale. Uma falha aqui não derruba o resto.
+    try {
+      await this.servirAcao(s, ir)
+    } catch (e) {
+      this.logErro(s.chave, `${s.chave}: git a pedido: ${motivoCurto(semCredencial(e.message))}`)
+    }
     await this.acrescentarSessao(s, ir)
     await this.sincronizarPastas(s, vr, ir, espelho.cartaoNovo)
-    await this.devolverCodigo(s, ir, repos)
+    await this.devolverCodigo(s, ir)
     await this.cuidarDaInstancia(s, vr, ir, espelho)
     this.salvar()
   }
@@ -1074,6 +1275,7 @@ export class Executor {
             inst: { existe: !!r?.existe, hash: r?.hash ?? '' }
           }
           if (a.id === 'c:pergunta.json' && de === 'inst' && a.tipo === 'copiar') cartaoNovo = true
+          if (a.tipo === 'copiar') this.notarGateDeMerge(s, a.id, de, lidos[a.id]?.b64)
         }
         for (const a of mesclar) guardado[a.id] = await this.mesclarPonto(s, a, lidos[a.id])
         if (!prontos.length) continue
@@ -1310,8 +1512,9 @@ export class Executor {
   }
 
   /** I7: as branches novas da instância voltam para o clone da VPS (bundle -> fetch), sem tocar árvore de trabalho, HEAD nem a base. */
-  async devolverCodigo(s, ir) {
+  async devolverCodigo(s, ir, soRel = null) {
     for (const [rel, r] of Object.entries(s.refs)) {
+      if (soRel && rel !== soRel) continue
       const info = ir.repos[rel]
       if (!info) continue
       const refs = refsADevolver({ heads: info.heads, base: r.base, devolvido: r.devolvido })
@@ -1367,6 +1570,302 @@ export class Executor {
         this.bloquear(s, tipo, `devolução de código de ${rel} falhou: ${e.message}`)
         this.logErro(s.chave, `${s.chave}: devolução de código de ${rel}: ${e.message}`)
       }
+    }
+  }
+
+  // --- o git remoto a pedido da instância ---------------------------------------------------------------------------
+  /**
+   * O espelho viu passar o cartão de merge (pergunta `gate-merge` da instância) e a resposta do Jean (da VPS). A PROVA de que ele
+   * aprovou fica aqui, no estado do executor: um arquivo da instância (que a ponte e os agentes escrevem) não prova nada.
+   * Só vale resposta com o `id` de um `gate-merge` visto, `aprovado: true` e sem `respondidoPor` (o dublê da rodada de teste, o
+   * prazo e a conferência do chat gravam a marca e nunca são o ok dele).
+   */
+  notarGateDeMerge(s, id, de, b64) {
+    if (!b64 || (id !== 'c:pergunta.json' && id !== 'c:resposta.json')) return
+    let o
+    try {
+      o = JSON.parse(Buffer.from(b64, 'base64').toString('utf8'))
+    } catch {
+      return
+    }
+    if (typeof o?.id !== 'string' || !o.id) return
+    if (id === 'c:pergunta.json' && de === 'inst') {
+      if (o.tipo !== 'gate-merge') return
+      // Um cartão de merge novo desfaz o ok de um cartão anterior: a decisão é por cartão.
+      if (s.aprovMerge && s.aprovMerge.id !== o.id) s.aprovMerge = null
+      const g = (s.gatesMerge ??= {})
+      g[o.id] ??= this.agora()
+      for (const velho of Object.keys(g)
+        .sort((x, y) => g[x] - g[y])
+        .slice(0, -20))
+        delete g[velho]
+    } else if (id === 'c:resposta.json' && de === 'vps') {
+      if (!s.gatesMerge?.[o.id] || s.aprovMerge?.id === o.id) return
+      if (o.aprovado !== true || o.respondidoPor != null) return
+      s.aprovMerge = { id: o.id, emMs: this.agora() }
+      this.log(
+        `${s.chave}: o Jean aprovou o cartão de merge ${o.id}: o push na base vale por ${ACAO.APROVACAO_VALE_MS / 60_000} min`
+      )
+    }
+  }
+  /** O ok do cartão de merge está de pé (visto pelo executor, há menos de 30 min)? */
+  aprovacaoDoMerge(s) {
+    return aprovacaoVale(s.aprovMerge, this.agora())
+  }
+  /** Uma fila por repositório da VPS: duas sessões do mesmo projeto não fazem git remoto no mesmo clone ao mesmo tempo. */
+  comRepoDaVps(rel, fn) {
+    const fila = this.travasDeRepo.get(rel) ?? Promise.resolve()
+    const p = fila.then(fn)
+    const fim = p.catch(() => {})
+    this.travasDeRepo.set(rel, fim)
+    fim.then(() => {
+      if (this.travasDeRepo.get(rel) === fim) this.travasDeRepo.delete(rel)
+    })
+    return p
+  }
+  /** Grava o resultado dentro da instância (atômico) e só então o pedido some de lá. */
+  async gravarResultadoDeAcao(s, resultado) {
+    await this.instS(s, 'acao-gravar', { resultado })
+  }
+  /**
+   * O pedido de git que a ponte deixou na instância (`<chave>.acao.json`, vindo no retrato). Um pedido por vez. O mesmo `id` do último
+   * já respondido não executa de novo (regrava o mesmo resultado); a resposta é guardada no estado ANTES de ir para a instância.
+   */
+  async servirAcao(s, ir) {
+    if (!ir.acao) return
+    const texto = ir.acao.texto ?? ''
+    let pedido = null
+    try {
+      pedido = JSON.parse(texto)
+    } catch {
+      // ilegível (ou grande demais): sem `id` válido não há a quem responder
+    }
+    const v = validarPedidoDeAcao(pedido)
+    if (!v.ok) {
+      this.logErro(s.chave, `${s.chave}: pedido de git recusado: ${v.motivo}`)
+      if (v.id) await this.gravarResultadoDeAcao(s, this.resultadoDeAcao(v.id, false, v.motivo))
+      return
+    }
+    if (s.acao?.id === v.id) {
+      await this.gravarResultadoDeAcao(s, s.acao.resultado)
+      return
+    }
+    const r = await this.executarAcao(s, v, ir)
+    const resultado = this.resultadoDeAcao(v.id, r.ok, r.saida)
+    s.acao = { id: v.id, resultado }
+    this.salvar()
+    const f = interpretarGit(v.args)
+    const alvo = f.ok ? (f.branch ?? f.base ?? f.ref ?? '-') : '-'
+    this.log(
+      `${s.chave}: git a pedido ${f.ok ? f.verbo : '?'} ${v.repositorio} ${f.ok && f.sha ? `${f.sha.slice(0, 8)}->` : ''}${alvo}: ${r.ok ? 'ok' : motivoCurto(semCredencial(r.saida))}`
+    )
+    await this.gravarResultadoDeAcao(s, resultado)
+  }
+  resultadoDeAcao(id, ok, saida) {
+    return { id, ok: !!ok, saida: aparar(saida), em: new Date(this.agora()).toISOString() }
+  }
+  /** Valida o pedido contra a sessão e o executa. Nunca lança: qualquer falha vira `{ ok: false, saida }`. */
+  async executarAcao(s, p, ir) {
+    const recusa = (saida) => ({ ok: false, saida })
+    if (!s.repositorios)
+      return recusa('esta atividade nasceu antes do git a pedido: sem repositórios resolvidos')
+    const R = s.repositorios.find((x) => x.rel === p.repositorio)
+    if (!R || !s.refs[R.rel]) return recusa('o repositório não é um dos desta atividade')
+    const f = interpretarGit(p.args)
+    if (!f.ok) return recusa(f.motivo)
+    if (R.somenteLeitura && f.verbo.startsWith('push'))
+      return recusa(`${R.rel} é somente leitura nesta atividade: não recebe push`)
+    try {
+      return await this.comRepoDaVps(R.rel, () => this.gitDaAcao(s, R, p, f, ir))
+    } catch (e) {
+      return recusa(`o executor não conseguiu: ${motivoCurto(semCredencial(e.message))}`)
+    }
+  }
+  /** `git` remoto no clone da VPS (forma já validada aqui e validada de novo lá). */
+  remoto(s, rel, args, timeoutMs) {
+    return this.vpsOp(
+      'git-remoto',
+      { repo: rel, apelido: s.apelido, args, timeoutMs },
+      { timeoutMs: timeoutMs + 30_000 }
+    )
+  }
+  /** Deixa `refs/remotes/origin/*` da instância iguais às do clone da VPS nas refs que mudaram (bundle do que falta, aplicado com `+`). */
+  async levarRemotasParaInstancia(s, rel) {
+    const v = await this.vpsOp('git-refs', { repo: rel, apelido: s.apelido })
+    const i = await this.instS(s, 'git-refs', { repo: rel })
+    const mudou = Object.keys(v.remotas ?? {}).filter(
+      (n) => n !== 'HEAD' && v.remotas[n] !== i.remotas?.[n]
+    )
+    if (!mudou.length) return { ok: true }
+    const refs = mudou.map((n) => `refs/remotes/origin/${n}`)
+    // O que a instância já tem (as pontas dela) vai no stdin: o bundle leva só o que falta.
+    const conhecidos = [
+      ...new Set([...Object.values(i.heads ?? {}), ...Object.values(i.remotas ?? {})])
+    ]
+    const b = await this.vpsOp(
+      'bundle-refs',
+      { repo: rel, apelido: s.apelido, refs },
+      { entrada: Buffer.from(conhecidos.join('\n')), aceita: [0, 3], comCodigo: true }
+    )
+    if (b.codigo === 3) {
+      // Nada novo a levar (os commits já estão na instância): só as pontas mudam de lugar.
+      const novas = Object.fromEntries(mudou.map((n) => [`refs/remotes/origin/${n}`, v.remotas[n]]))
+      const d = await this.instS(s, 'definir-refs', { repo: rel, refs: novas })
+      return d.ok
+        ? { ok: true }
+        : { ok: false, nota: `a instância não recebeu as refs: ${d.erros.join('; ')}` }
+    }
+    const ap = await this.instS(
+      s,
+      'aplicar-bundle',
+      { repo: rel, mapa: refs.map((r) => ({ de: r, para: r })) },
+      { entrada: b.saida }
+    )
+    return ap.ok
+      ? { ok: true }
+      : { ok: false, nota: `a instância não recebeu as refs: ${motivoCurto(ap.erro)}` }
+  }
+  async gitDaAcao(s, R, p, f, ir) {
+    const rel = R.rel
+    const r = s.refs[rel]
+    const recusa = (saida) => ({ ok: false, saida })
+    if (f.verbo === 'ls-remote') return this.remoto(s, rel, p.args, p.timeoutMs)
+    if (f.verbo === 'fetch') {
+      const res = await this.remoto(s, rel, p.args, p.timeoutMs)
+      if (!res.ok) return res
+      const sync = await this.levarRemotasParaInstancia(s, rel)
+      return { ok: sync.ok, saida: sync.ok ? res.saida : `${res.saida}\n${sync.nota}`.trim() }
+    }
+    if (f.verbo === 'push-u') {
+      const branch = f.branch
+      const motivo = motivoDeNaoPublicar({
+        branch,
+        base: r.base,
+        inicial: r.inicial,
+        remotasIniciais: r.remotasIniciais ?? {},
+        publicadas: s.publicadas?.[rel] ?? {}
+      })
+      if (motivo) return recusa(motivo)
+      const sha = ir.repos[rel]?.heads?.[branch]
+      if (!sha) return recusa(`a branch ${branch} não existe na instância`)
+      // A branch da VPS tem de estar no mesmo sha da instância antes do push: é a devolução de código de sempre.
+      await this.devolverCodigo(s, ir, rel)
+      const v = await this.vpsOp('git-refs', { repo: rel, apelido: s.apelido })
+      if (v.heads?.[branch] !== sha)
+        return recusa(
+          `a branch ${branch} não chegou ao clone da VPS no mesmo commit (${sha.slice(0, 8)}); nada foi publicado`
+        )
+      const res = await this.remoto(s, rel, p.args, p.timeoutMs)
+      if (!res.ok) return res
+      // Publicada: daqui em diante é desta sessão (push de novo e `--delete` valem), mesmo que a instância ainda falhe em anotar.
+      ;((s.publicadas ??= {})[rel] ??= {})[branch] = sha
+      this.salvar()
+      const d = await this.instS(s, 'definir-refs', {
+        repo: rel,
+        refs: { [`refs/remotes/origin/${branch}`]: sha },
+        upstream: [branch]
+      })
+      return d.ok
+        ? res
+        : {
+            ok: false,
+            saida:
+              `${res.saida}\npublicada no remoto, mas a instância não anotou: ${d.erros.join('; ')}`.trim()
+          }
+    }
+    if (f.verbo === 'push-delete') {
+      if (!(f.branch in (s.publicadas?.[rel] ?? {})))
+        return recusa(
+          `${f.branch} não foi publicada por esta atividade: só se apaga o que ela publicou`
+        )
+      const res = await this.remoto(s, rel, p.args, p.timeoutMs)
+      if (!res.ok) return res
+      delete s.publicadas[rel][f.branch]
+      this.salvar()
+      await this.limparBranchDevolvida(s, rel, f.branch)
+      await this.instS(s, 'definir-refs', {
+        repo: rel,
+        refs: { [`refs/remotes/origin/${f.branch}`]: null }
+      })
+      return res
+    }
+    if (f.verbo === 'push-base') {
+      if (f.base !== r.base)
+        return recusa(`${f.base} não é a base de ${rel} (${r.base}): só a base recebe push direto`)
+      if (!this.aprovacaoDoMerge(s))
+        return recusa('o merge na base precisa do ok do Jean no cartão de merge')
+      return this.pushNaBase(s, R, p, f)
+    }
+    return recusa('a forma do git não é aceita')
+  }
+  /**
+   * Depois de apagar a branch no `origin`, tira também `refs/heads/<branch>` do clone da VPS (que a devolução de código criou): só se
+   * ela está no sha que ESTA sessão devolveu e não é o HEAD do clone. O `devolvido[branch]` fica: é ele que impede a devolução do ciclo
+   * seguinte de recriar a branch enquanto a instância ainda a tem no mesmo commit.
+   */
+  async limparBranchDevolvida(s, rel, branch) {
+    const sha = s.refs[rel]?.devolvido?.[branch]
+    if (!sha) {
+      this.log(`${s.chave}: ${rel}: ${branch} fica no clone da VPS (esta sessão não a devolveu)`)
+      return
+    }
+    try {
+      const r = await this.vpsOp('apagar-branch', { repo: rel, apelido: s.apelido, branch, sha })
+      this.log(
+        r.ok
+          ? `${s.chave}: ${rel}: branch ${branch} apagada do clone da VPS (${r.motivo ?? 'estava no sha devolvido'})`
+          : `${s.chave}: ${rel}: branch ${branch} FICA no clone da VPS: ${r.motivo}`
+      )
+    } catch (e) {
+      this.logErro(
+        s.chave,
+        `${s.chave}: ${rel}: limpeza da branch ${branch} na VPS falhou: ${motivoCurto(e.message)}`
+      )
+    }
+  }
+  /** O merge na base do cliente: o commit sobe da instância por bundle (pode não estar em branch nenhuma) numa ref temporária. */
+  async pushNaBase(s, R, p, f) {
+    const rel = R.rel
+    const temp = `refs/mikoshi/acao/${p.id}`
+    try {
+      const v0 = await this.vpsOp('git-refs', { repo: rel, apelido: s.apelido })
+      const conhecidos = [
+        ...new Set([...Object.values(v0.heads ?? {}), ...Object.values(v0.remotas ?? {})])
+      ]
+      const b = await this.instS(
+        s,
+        'bundle-refs',
+        { repo: rel, refs: [temp], criar: { ref: temp, sha: f.sha } },
+        { entrada: Buffer.from(conhecidos.join('\n')), bruto: true, aceita: [0, 3, 4] }
+      )
+      if (b.codigo === 4) return { ok: false, saida: 'a instância não tem esse commit' }
+      if (b.codigo === 0) {
+        const rec = await this.vpsOp(
+          'receber-bundle',
+          { repo: rel, apelido: s.apelido, mapa: [{ de: temp, para: temp }] },
+          { entrada: b.saida }
+        )
+        if (!rec.ok) return { ok: false, saida: `o clone da VPS não recebeu o commit: ${rec.erro}` }
+      }
+      // código 3: o bundle ficou vazio porque a VPS já tem tudo; o push segue direto pelo sha.
+      const res = await this.remoto(s, rel, p.args, p.timeoutMs)
+      if (!res.ok) return res
+      const pontas = { [`refs/remotes/origin/${f.base}`]: f.sha }
+      await this.vpsOp('definir-refs', { repo: rel, apelido: s.apelido, refs: pontas })
+      await this.instS(s, 'definir-refs', { repo: rel, refs: pontas })
+      return res
+    } finally {
+      // Com sucesso ou não, a ref temporária some dos dois lados.
+      const limpar = { [temp]: null }
+      await this.vpsOp('definir-refs', { repo: rel, apelido: s.apelido, refs: limpar }).catch((e) =>
+        this.logErro(s.chave, `${s.chave}: ref temporária ${temp} não saiu da VPS: ${e.message}`)
+      )
+      await this.instS(s, 'definir-refs', { repo: rel, refs: limpar }).catch((e) =>
+        this.logErro(
+          s.chave,
+          `${s.chave}: ref temporária ${temp} não saiu da instância: ${e.message}`
+        )
+      )
     }
   }
 
