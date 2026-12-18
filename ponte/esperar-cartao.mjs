@@ -8,6 +8,7 @@
 //   - a atividade acabou (concluída, cancelada) -> {"evento":"fim", ...}
 //   - passou o prazo sem nada                   -> {"evento":"tempo", ...}  (é só rodar de novo)
 //   - a atividade não existe                    -> {"evento":"sem-atividade", ...}
+//   - registrada, projeto com executor, sem a sessão dela de pé por 150 s -> {"evento":"nao-assumida", ...}
 // Só LÊ o disco da plataforma, de poucos em poucos segundos: não responde cartão, não liga nada. O cartão que ainda está na conferência
 // do chat da web (atividade que tem esse chat) não conta até a web soltá-lo, senão a sessão o mostraria antes de ele ser do Jean.
 //
@@ -21,9 +22,12 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { cartaoDoProjeto, lerAtividade, situacaoDe } from './mcp-leitura.mjs'
 import { chaveDe, executorDe } from './chave-da-sessao.mjs'
+import { contextoDe, sessaoRemotaViva } from './vigia.mjs'
 
 export const MINUTOS_PADRAO = 100
 const PASSO_MS = 3000
+/** Cobre a janela de 120 s em que o pedido na fila do executor conta como "subindo" (`PEDIDO_NA_FILA_MS` do vigia), com folga. */
+export const SEM_SESSAO_MS = 150 * 1000
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,159}$/
 
 /**
@@ -85,6 +89,23 @@ export function olhar({ casa, slug, agora = Date.now() }) {
   }
 }
 
+/**
+ * A atividade `registrada` de projeto com executor está sem a sessão `at-<slug>` de pé? Mesma regra de vida do vigia
+ * (`sessaoRemotaViva`: sinal `de-pe` fresco ou pedido fresco na fila). `null` quando não se aplica (não é registrada, ou o projeto não tem executor).
+ */
+function registradaSemSessao({ casa, slug, agora }) {
+  const achada = lerAtividade(casa, slug)
+  if (!achada || situacaoDe(achada.a, achada.raiz) !== 'registrada') return null
+  const apelido = achada.a.apelido
+  if (typeof apelido !== 'string' || !executorDe(casa, apelido)) return null
+  return !sessaoRemotaViva(chaveDe(apelido, slug, true), contextoDe(casa, { agora: () => agora }))
+}
+
+function registrada(casa, slug) {
+  const achada = lerAtividade(casa, slug)
+  return !!achada && situacaoDe(achada.a, achada.raiz) === 'registrada'
+}
+
 /** Espera até haver o que dizer ou o prazo acabar. `dormir` e `agora` só o teste troca. */
 export async function esperarCartao({
   casa,
@@ -95,16 +116,29 @@ export async function esperarCartao({
   dormir = (ms) => new Promise((ok) => setTimeout(ok, ms))
 }) {
   const fim = agora() + minutos * 60_000
+  // Desde quando, sem parar, a registrada está sem sessão (`null` = viva ou não se aplica): a janela do pedido na fila não conta como falha.
+  let semSessaoDesde = null
   for (;;) {
     const r = olhar({ casa, slug, agora: agora() })
     if (r) return r
+    const semSessao = registradaSemSessao({ casa, slug, agora: agora() })
+    if (semSessao === true) semSessaoDesde ??= agora()
+    else semSessaoDesde = null
+    if (semSessaoDesde !== null && agora() - semSessaoDesde >= SEM_SESSAO_MS)
+      return {
+        evento: 'nao-assumida',
+        atividade: slug,
+        oQueFazer:
+          'A atividade registrada não chegou a começar: a sessão dela não está de pé e ela continua registrada. Veja o motivo com ver_atividade e, se for o caso, chame assumir_atividade de novo.'
+      }
     if (agora() >= fim)
       return {
         evento: 'tempo',
         atividade: slug,
         minutos,
-        oQueFazer:
-          'Nenhum cartão abriu neste prazo e a atividade segue em curso. Veja o andamento com ver_atividade e rode este comando de novo, em segundo plano, para continuar esperando.'
+        oQueFazer: registrada(casa, slug)
+          ? 'Nenhum cartão abriu neste prazo e a atividade continua registrada, esperando ser assumida. Veja o andamento com ver_atividade e rode este comando de novo, em segundo plano, para continuar esperando.'
+          : 'Nenhum cartão abriu neste prazo e a atividade segue em curso. Veja o andamento com ver_atividade e rode este comando de novo, em segundo plano, para continuar esperando.'
       }
     await dormir(passoMs)
   }

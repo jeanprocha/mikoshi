@@ -88,6 +88,9 @@ export const FERRAMENTAS_POR_PAPEL = {
   po: [
     'estado_da_atividade',
     'iniciar_atividade',
+    // 18/12: o pedido "assuma a registrada X" (a web lança uma instância própria para ela, sob executor) chega à PO, não a uma
+    // Arquiteta de plano: sem a ferramenta aqui o pedido virava uma atividade nova qualquer.
+    'assumir_atividade',
     'observar_projeto',
     'ver_tela',
     'chamar_api',

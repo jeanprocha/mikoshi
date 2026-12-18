@@ -394,6 +394,9 @@ export function fecharRecebida(home, slug, resposta, custoUsd = 0) {
  * continua recusando, como sempre. Custo zero na casca: o gasto até aqui segue na conta da atividade assumida.
  */
 export function fecharRecebidaAoAssumir(home, apelido, slugAssumido, emitir) {
+  // Sob executor, assumir outra registrada que não a da abertura é recusado pela ferramenta; fechar a recebida antes dessa recusa
+  // deixaria a instância sem atividade por nada (mesma regra de `recusaDeAssumirSobExecutor`, em arquiteta.ts).
+  if (process.env.MIKOSHI_EXECUTOR && process.env.MIKOSHI_ASSUMIR_SLUG !== slugAssumido) return false
   const viva = atividadeViva(home, apelido)
   if (!viva || viva.estado !== 'recebida' || viva.slug === slugAssumido) return false
   const fechou = fecharRecebida(home, viva.slug, `Era um comando, não um trabalho novo: a Arquiteta assumiu a atividade registrada \`${slugAssumido}\`.`, 0)
@@ -4674,6 +4677,21 @@ async function carregarAgentes(contratos) {
   }
 }
 
+/** O `assumir.slug` do `pedido.json`, só se tiver a forma de um slug de atividade (a mesma de `mcp-escrita.mjs`); senão `''`. */
+export function slugParaAssumir(assumir) {
+  const slug = assumir && typeof assumir === 'object' ? assumir.slug : undefined
+  return typeof slug === 'string' && /^[a-z0-9][a-z0-9-]{0,159}$/.test(slug) ? slug : ''
+}
+
+/**
+ * O que a PO lê além do texto que a web escreveu quando a abertura é de uma registrada: a instrução não depende da redação da web.
+ * Vazio sem `MIKOSHI_ASSUMIR_SLUG`. `quando` só a PO recebe (as outras pernas não abrem registrada).
+ */
+export function blocoDeAssumirNaAbertura(slug) {
+  if (!slug) return ''
+  return `\n\n## Esta abertura é de uma atividade REGISTRADA\nAssuma a registrada \`${slug}\` com \`assumir_atividade\` (slug \`${slug}\`, declarando tipo e porte como em \`iniciar_atividade\`). NÃO abra atividade nova. O rascunho da SPEC está em \`~/atividades/${slug}/SPEC.md\`: leia-o depois de assumir e parta dele.`
+}
+
 createInterface({ input: process.stdin }).on('line', (linha) => {
   let msg
   try {
@@ -4716,6 +4734,8 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
       msg.modo === 'consulta' || msg.modo === 'exec-spec' || msg.modo === 'exec-plan' ? msg.modo : undefined
     main({
       pedido: de64(msg.pedidoBase64),
+      // Abertura de uma registrada sob executor: a web grava `assumir: { slug }` no `pedido.json` (a instância é dela, `at-<slug>`).
+      ...(slugParaAssumir(msg.assumir) ? { assumirSlug: slugParaAssumir(msg.assumir) } : {}),
       // O campo que nenhum modelo escreve (item 12). Ausente = gate sem o
       // bloco, e não o `pedido` no lugar dele.
       mensagemJean: de64(msg.mensagemJeanBase64),
@@ -4980,8 +5000,12 @@ export async function main({
   documentador: documentadorInjetado,
   // G30 §3: a marca de teste do pedido (`{ referencia, desde?, ate?, ritmoDoDubleMs?, rodada? }`); `null` = atividade de verdade.
   teste = null,
-  sair = (codigo) => process.exit(codigo)
+  sair = (codigo) => process.exit(codigo),
+  // A registrada que esta abertura deve assumir (`pedido.json` → `assumir.slug`, já validado). Vai para o ambiente ANTES de as ferramentas
+  // existirem: `assumir_atividade` (no bundle) e o hook do `PreToolUse` leem `MIKOSHI_ASSUMIR_SLUG` para a guarda sob executor.
+  assumirSlug = ''
 }) {
+  if (assumirSlug) process.env.MIKOSHI_ASSUMIR_SLUG = assumirSlug
   mensagemDoJean = mensagemJean || ''
   contextoPorSessao.limpar()
   modoTeste = null
@@ -5690,7 +5714,8 @@ export async function main({
       ...extrasDaAberturaDaTriagem(perna)
     })
     // 14/11 (ponto 6): o legado hoje (parâmetros lidos e fatos de ambiente) na abertura da PO e da Arquiteta do plano.
-    return comOCaderno(comOQueAcompanhou(`${abertura}${blocoDoLegadoNaAbertura(perna, home, projeto?.apelido)}`, { lancamento, literal }), perna)
+    const assumirNaAbertura = perna.papel === 'po' && lancamento ? blocoDeAssumirNaAbertura(process.env.MIKOSHI_ASSUMIR_SLUG) : ''
+    return comOCaderno(comOQueAcompanhou(`${abertura}${blocoDoLegadoNaAbertura(perna, home, projeto?.apelido)}${assumirNaAbertura}`, { lancamento, literal }), perna)
   }
   /** Avaliação de 30/10 (triagem): a sessão NOVA da triagem leva as decisões do gate do plano (jsonl) e os complementos do Jean nos cartões. */
   const extrasDaAberturaDaTriagem = (perna) => {

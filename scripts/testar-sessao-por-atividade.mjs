@@ -111,6 +111,31 @@ conferir('deveRetomarSessao: sessão que o jsonl não conhece, ou sem atividade 
   conferir('assumir_atividade: sem hook defeituoso — entrada estranha devolve {} e não lança', JSON.stringify(await hook(undefined)) === '{}')
 }
 
+// 18/12: sob executor o hook não fecha a casca `recebida` quando a ferramenta vai recusar (slug que não é o da abertura).
+{
+  const antes = { e: process.env.MIKOSHI_EXECUTOR, s: process.env.MIKOSHI_ASSUMIR_SLUG }
+  try {
+    process.env.MIKOSHI_EXECUTOR = '1'
+    delete process.env.MIKOSHI_ASSUMIR_SLUG
+    gravar('teste-casca-exec', 'recebida')
+    const hook = hookAssumirFechaRecebida(home, 'teste', () => {})
+    await hook({ tool_name: 'mcp__arquiteta__assumir_atividade', tool_input: { slug: 'teste-outra' } })
+    conferir('executor sem slug da abertura: o hook não fecha a recebida', existsSync(pasta('teste-casca-exec')))
+    process.env.MIKOSHI_ASSUMIR_SLUG = 'teste-da-abertura'
+    await hook({ tool_name: 'mcp__arquiteta__assumir_atividade', tool_input: { slug: 'teste-outra' } })
+    conferir('executor com slug divergente: o hook não fecha a recebida', existsSync(pasta('teste-casca-exec')))
+    const emitidos = []
+    await hookAssumirFechaRecebida(home, 'teste', (e) => emitidos.push(e))({ tool_name: 'mcp__arquiteta__assumir_atividade', tool_input: { slug: 'teste-da-abertura' } })
+    conferir('executor com o slug da abertura: o hook fecha a recebida, como sem executor', !existsSync(pasta('teste-casca-exec')) && emitidos.some((e) => e.event === 'atividade-respondida'))
+    delete process.env.MIKOSHI_EXECUTOR
+    gravar('teste-casca-sem', 'recebida')
+    await hook({ tool_name: 'mcp__arquiteta__assumir_atividade', tool_input: { slug: 'teste-outra' } })
+    conferir('sem executor o hook fecha a recebida com qualquer slug, como sempre', !existsSync(pasta('teste-casca-sem')))
+  } finally {
+    for (const [k, v] of [['MIKOSHI_EXECUTOR', antes.e], ['MIKOSHI_ASSUMIR_SLUG', antes.s]]) v === undefined ? delete process.env[k] : (process.env[k] = v)
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Item 1: o laço de pernas
 // ---------------------------------------------------------------------------

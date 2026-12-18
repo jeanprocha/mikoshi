@@ -4831,6 +4831,66 @@ L.limpar()
   ok('(15/12) com a nota: o documentador lê o cabeçalho, as notas e a nota da verdade, cada uma no seu lugar', D.lerParaDocumentar(comNota)?.repositorios?.[0]?.nome === 'Ctrle' && partes.notas === '## Notas da Arquiteta\n\nCtrle: a armadilha do total.' && partes.daVerdade === 'Base da verdade do Ctrle. Vale registrar: o total líquido soma só produto.', JSON.stringify(partes))
 }
 
+// 18/12: assumir_atividade sob executor. A instância roda UMA atividade e o canal leva o slug dela: só a registrada que a abertura
+// trouxe (MIKOSHI_ASSUMIR_SLUG) pode ser assumida; as outras recusam ANTES de qualquer efeito. Sem MIKOSHI_EXECUTOR nada muda.
+{
+  console.log('\n(18/12) assumir_atividade sob executor: a guarda e a lição da Arquiteta')
+  const { recusaDeAssumirSobExecutor } = await import(pathToFileURL(BUNDLE).href)
+  const env = (o) => ({ ...o })
+  ok('(18/12) recusaDeAssumirSobExecutor: sem executor nada muda (com ou sem slug da abertura)', recusaDeAssumirSobExecutor('x', env({})) === null && recusaDeAssumirSobExecutor('x', env({ MIKOSHI_ASSUMIR_SLUG: 'y' })) === null)
+  ok('(18/12) recusaDeAssumirSobExecutor: sob executor aceita só o slug da abertura; outro slug ou abertura sem slug recusam', recusaDeAssumirSobExecutor('x', env({ MIKOSHI_EXECUTOR: '1', MIKOSHI_ASSUMIR_SLUG: 'x' })) === null && /própria instância/.test(recusaDeAssumirSobExecutor('x', env({ MIKOSHI_EXECUTOR: '1', MIKOSHI_ASSUMIR_SLUG: 'y' })) ?? '') && /assumir_atividade no Claude Code ou pelo botão Assumir da web/.test(recusaDeAssumirSobExecutor('x', env({ MIKOSHI_EXECUTOR: '1' })) ?? ''))
+  const LE = await laboratorio({})
+  const antes = { e: process.env.MIKOSHI_EXECUTOR, s: process.env.MIKOSHI_ASSUMIR_SLUG }
+  try {
+    LE.papel({ papel: 'po' })
+    await LE.chamar('iniciar_atividade', { titulo: 'Origem sob executor', objetivo: 'a atividade que registra a outra', tipo: 'desenvolvimento', porte: 'medio' })
+    await LE.chamar('registrar_sub_atividade', { titulo: 'Esperando a vez', objetivo: 'registrada para provar a guarda do executor', motivo: 'achado no caminho', entrega_o_pedido: false })
+    const registrada = readdirSync(join(LE.base, 'atividades')).find((n) => JSON.parse(readFileSync(join(LE.base, 'atividades', n, 'atividade.json'), 'utf8')).estado === 'registrada')
+    const origem = readdirSync(join(LE.base, 'atividades')).find((n) => n !== registrada)
+    const estadoDe = (slug) => JSON.parse(readFileSync(join(LE.base, 'atividades', slug, 'atividade.json'), 'utf8')).estado
+    process.env.MIKOSHI_EXECUTOR = '1'
+    delete process.env.MIKOSHI_ASSUMIR_SLUG
+    const semSlug = await LE.chamarCompleto('assumir_atividade', { slug: registrada, tipo: 'investigacao', porte: 'pequeno' })
+    ok('(18/12) sob executor sem MIKOSHI_ASSUMIR_SLUG: recusa com a mensagem do executor e não muda nada (registrada segue registrada, origem segue viva)', semSlug.erro && semSlug.texto.includes('cada atividade roda na sua própria instância') && estadoDe(registrada) === 'registrada' && existsSync(join(LE.base, 'atividades', origem)), JSON.stringify(semSlug))
+    process.env.MIKOSHI_ASSUMIR_SLUG = 'outra-atividade'
+    const divergente = await LE.chamarCompleto('assumir_atividade', { slug: registrada, tipo: 'investigacao', porte: 'pequeno' })
+    ok('(18/12) sob executor com slug divergente: recusa do mesmo jeito', divergente.erro && divergente.texto.includes('não começa daqui') && estadoDe(registrada) === 'registrada')
+    // Igual ao slug da abertura passa da guarda (a ferramenta segue e recusa pelo que já recusava: há outra atividade viva — a origem).
+    process.env.MIKOSHI_ASSUMIR_SLUG = registrada
+    const igual = await LE.chamarCompleto('assumir_atividade', { slug: registrada, tipo: 'investigacao', porte: 'pequeno' })
+    ok('(18/12) sob executor com o slug da abertura: a guarda deixa passar (a recusa que sobra é a de sempre, a origem ainda viva)', igual.erro && !igual.texto.includes('própria instância') && igual.texto.includes('já existe uma atividade ativa'), JSON.stringify(igual))
+    delete process.env.MIKOSHI_EXECUTOR
+    delete process.env.MIKOSHI_ASSUMIR_SLUG
+    const semExecutor = await LE.chamarCompleto('assumir_atividade', { slug: registrada, tipo: 'investigacao', porte: 'pequeno' })
+    ok('(18/12) sem executor a guarda não existe: a recusa é só a de sempre', semExecutor.erro && !semExecutor.texto.includes('própria instância') && semExecutor.texto.includes('já existe uma atividade ativa'))
+  } finally {
+    if (antes.e === undefined) delete process.env.MIKOSHI_EXECUTOR
+    else process.env.MIKOSHI_EXECUTOR = antes.e
+    if (antes.s === undefined) delete process.env.MIKOSHI_ASSUMIR_SLUG
+    else process.env.MIKOSHI_ASSUMIR_SLUG = antes.s
+    LE.limpar()
+  }
+  // A lição da Arquiteta no fechamento: fora do executor vai para a fila da régua; sob executor, para a pasta da atividade (a fila morreria
+  // com a instância), no formato que o pós-fechamento lê, e sem repetir a linha na segunda chamada.
+  const homeL = mkdtempSync(join(tmpdir(), 'licoes-exec-'))
+  try {
+    const viva = join(homeL, 'atividades', 'rein-x')
+    mkdirSync(viva, { recursive: true })
+    const base = { home: homeL, apelido: 'rein', slug: 'rein-x', pastaViva: viva, pastaNoBacklog: join(homeL, 'backlog', 'rein-x'), teste: false, itens: [{ tipo: 'texto', texto: 'a ferramenta recusou sem dizer o porquê' }], agora: new Date(2026, 11, 18, 10) }
+    fechamento.gravarLicoesDaConclusao(base)
+    ok('(18/12) lição da conclusão sem executor: na fila da régua, como sempre, e nada na pasta da atividade', readFileSync(join(homeL, 'regua', 'licoes', 'rein.md'), 'utf8').includes('- 2026-12-18 · rein-x · fechamento: ') && !existsSync(join(viva, 'observacoes', 'licoes.md')))
+    rmSync(join(homeL, 'regua'), { recursive: true, force: true })
+    fechamento.gravarLicoesDaConclusao({ ...base, executor: true })
+    fechamento.gravarLicoesDaConclusao({ ...base, executor: true })
+    const doArquivo = readFileSync(join(viva, 'observacoes', 'licoes.md'), 'utf8')
+    ok('(18/12) lição da conclusão sob executor: em observacoes/licoes.md da atividade, uma linha no formato da fila, sem repetir, e a régua da instância fica sem nada', doArquivo.startsWith('- 2026-12-18 · rein-x · fechamento: ') && doArquivo.trim().split('\n').length === 1 && !existsSync(join(homeL, 'regua')), doArquivo)
+    const P = await import(pathToFileURL(join(process.cwd(), 'ponte', 'pos-fechamento.mjs')).href)
+    ok('(18/12) o pós-fechamento lê o mesmo arquivo (o nome é o que ele procura)', typeof P.posFechamento === 'function' && readFileSync(join(process.cwd(), 'ponte', 'pos-fechamento.mjs'), 'utf8').includes("'observacoes', 'licoes.md'"))
+  } finally {
+    rmSync(homeL, { recursive: true, force: true })
+  }
+}
+
 if (falhas) {
   console.log(`\n${falhas} falha(s)`)
   process.exit(1)

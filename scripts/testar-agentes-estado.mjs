@@ -183,7 +183,7 @@ console.log('\n(a) papelAtual — a tabela do §1, estado por estado')
   igual(
     FERRAMENTAS_POR_PAPEL.po,
     // Bloco 4 (item 16): o discovery da PO é pela experiência — ganhou ver_tela e chamar_api (esta só de leitura: GET/HEAD).
-    ['estado_da_atividade', 'iniciar_atividade', 'observar_projeto', 'ver_tela', 'chamar_api', 'ler_legado', 'escrever_spec', 'registrar_atividade', 'perguntar_ao_jean', 'anotar_no_caderno', 'aprovar_spec', 'cancelar_atividade'],
+    ['estado_da_atividade', 'iniciar_atividade', 'assumir_atividade', 'observar_projeto', 'ver_tela', 'chamar_api', 'ler_legado', 'escrever_spec', 'registrar_atividade', 'perguntar_ao_jean', 'anotar_no_caderno', 'aprovar_spec', 'cancelar_atividade'],
     'ferramentas da PO'
   )
   igual(

@@ -6928,6 +6928,17 @@ function avisoDoPartirDeSugerido(opts: OpcoesArquiteta, a: Atividade): string {
   )
 }
 
+/**
+ * Sob executor (`MIKOSHI_EXECUTOR` no ambiente da instância) a atividade roda NA instância dela, e o canal e a instância levam o slug
+ * dela. A registrada que a abertura trouxe vem em `MIKOSHI_ASSUMIR_SLUG`; assumir qualquer outra daqui a deixaria rodando num canal
+ * que a plataforma não olha. `null` = pode assumir (sem executor, nada muda).
+ */
+export function recusaDeAssumirSobExecutor(slug: string, env: Record<string, string | undefined>): string | null {
+  if (!env.MIKOSHI_EXECUTOR) return null
+  if (env.MIKOSHI_ASSUMIR_SLUG && env.MIKOSHI_ASSUMIR_SLUG === slug) return null
+  return 'Neste projeto cada atividade roda na sua própria instância, então a registrada não começa daqui. Diga ao Jean que ela está esperando e que ele a começa com assumir_atividade no Claude Code ou pelo botão Assumir da web.'
+}
+
 /** O bloco que `iniciar_atividade` e `assumir_atividade` acrescentam ao resultado: vazio quando todos os clones já estavam em dia. */
 function blocoDosClonesAtualizados(opts: OpcoesArquiteta, a: Atividade | undefined): string {
   if (!a) return ''
@@ -12586,7 +12597,7 @@ export function criarFerramentasArquiteta(
 
       tool(
         'assumir_atividade',
-        'Começa uma atividade que estava REGISTRADA esperando a vez (nasceu de um achado de outra), levando-a de "registrada" para "spec". Recusa se ainda houver atividade ativa neste projeto — uma de cada vez, sempre.',
+        'Começa uma atividade que estava REGISTRADA esperando a vez (nasceu de um achado de outra), levando-a de "registrada" para "spec". Recusa se ainda houver atividade ativa neste projeto — uma de cada vez, sempre. A PO também a usa, quando o pedido é começar uma registrada (declare tipo e porte como em iniciar_atividade). Em projeto com executor só vale para a registrada que a abertura trouxe: as outras o Jean começa em outro lugar.',
         {
           slug: z
             .string()
@@ -12603,6 +12614,10 @@ export function criarFerramentasArquiteta(
           partir_de: partirDeSchema
         },
         async ({ slug, tipo, porte, partir_de }) => {
+          // Sob executor cada atividade roda na sua instância e o canal é nomeado pelo slug dela: assumir OUTRA registrada daqui a faria
+          // rodar num canal que a plataforma não olha (cartões invisíveis). Recusa antes de qualquer efeito; a web lança a instância própria.
+          const recusaDoExecutor = recusaDeAssumirSobExecutor(slug, process.env)
+          if (recusaDoExecutor) return erro(recusaDoExecutor)
           // Bloco 6: igual a iniciar_atividade — conferido antes de assumir, para a ref que não existe não deixar a atividade pela metade.
           const partirDe = validarPartirDe(opts, partir_de)
           if (!partirDe.ok) return erro(partirDe.mensagem)
@@ -16145,7 +16160,7 @@ ${resp.resultado}`
             const noBacklog = join(opts.home, 'backlog', a.slug)
             try {
               if (gravarRecadosDaConclusao(a.pasta, noBacklog, recadosValidos.itens)) opts.emitir({ event: 'recado-ao-chat', slug: a.slug, repositorio: 'atividade (Arquiteta)', itens: recadosValidos.itens.map((i) => (i.tipo === 'texto' ? i.texto : i.relativo)) })
-              gravarLicoesDaConclusao({ home: opts.home, apelido: opts.projeto.apelido, slug: a.slug, pastaViva: a.pasta, pastaNoBacklog: noBacklog, teste: !!a.teste, itens: licoesValidas.itens })
+              gravarLicoesDaConclusao({ home: opts.home, apelido: opts.projeto.apelido, slug: a.slug, pastaViva: a.pasta, pastaNoBacklog: noBacklog, teste: !!a.teste, executor: !!process.env.MIKOSHI_EXECUTOR, itens: licoesValidas.itens })
             } catch (err) {
               opts.emitir({ event: 'aviso', tipo: 'recado-da-conclusao', texto: `não gravei o recado/a lição da conclusão: ${String((err as Error)?.message ?? err)}` })
             }

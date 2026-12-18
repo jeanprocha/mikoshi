@@ -1326,11 +1326,12 @@ function conversar(arquivo, linhas, ambiente = {}) {
 
   const anunciadas = msgs[1]?.result?.tools ?? []
   ok(
-    'stdio: o arquivo de verdade anuncia as dezessete que leem e as vinte que pedem o cartão, cada uma com a marca certa',
-    anunciadas.length === 37 &&
+    'stdio: o arquivo de verdade anuncia as dezessete que leem e as vinte e uma que pedem o cartão, cada uma com a marca certa',
+    anunciadas.length === 38 &&
       j(anunciadas.filter((t) => t.annotations.readOnlyHint === false).map((t) => t.name)) ===
         j([
           'iniciar_atividade',
+          'assumir_atividade',
           'responder_cartao',
           'mandar_recado',
           'cancelar_atividade',
@@ -1356,7 +1357,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
   )
   // É o que sai pelo fio que o cliente lê: a marca tem de sobreviver ao JSON como booleano.
   ok(
-    'stdio: só as vinte que pedem o ok do Jean saem com a marca que obriga o cartão de permissão, e ela é o booleano true',
+    'stdio: só as vinte e uma que pedem o ok do Jean saem com a marca que obriga o cartão de permissão, e ela é o booleano true',
     j(
       anunciadas
         .filter((t) => t._meta?.['anthropic/requiresUserInteraction'] === true)
@@ -1364,6 +1365,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
     ) ===
       j([
         'iniciar_atividade',
+        'assumir_atividade',
         'responder_cartao',
         'mandar_recado',
         'cancelar_atividade',
@@ -1383,7 +1385,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
         'mudar_itens_do_azure',
         'testar_rede',
         'testar_banco'
-      ]) && anunciadas.filter((t) => '_meta' in t).length === 20,
+      ]) && anunciadas.filter((t) => '_meta' in t).length === 21,
     j(anunciadas.map((t) => [t.name, t._meta]))
   )
   ok(
@@ -1417,6 +1419,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
     j(anunciadas.filter((t) => 'title' in t).map((t) => [t.name, t.title])) ===
       j([
         ['iniciar_atividade', 'Iniciar atividade'],
+        ['assumir_atividade', 'Assumir atividade'],
         ['responder_cartao', 'Responder cartão'],
         ['mandar_recado', 'Mandar recado'],
         ['cancelar_atividade', 'Cancelar atividade'],
@@ -1545,6 +1548,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
     j(quemGrava.map((t) => t.name)) ===
       j([
         'iniciar_atividade',
+        'assumir_atividade',
         'responder_cartao',
         'mandar_recado',
         'cancelar_atividade',
@@ -1568,7 +1572,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
       quemGrava.every(
         (t) => t.annotations.destructiveHint === false && t.annotations.openWorldHint === false
       ) &&
-      lista.result.tools.length === 37,
+      lista.result.tools.length === 38,
     j(lista.result.tools.map((t) => [t.name, t.annotations]))
   )
   // No modo `auto` do cliente a anotação não pede nada a ninguém (a chamada vai a um classificador). O que
@@ -2632,7 +2636,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
           ? new Response(j(mundo.vpnDoOutro), { status: 200 })
           : new Response(j({ erro: 'x', mensagem: 'falhou' }), { status: 500 })
       const daAtividade =
-        /^\/api\/atividades\/([a-z0-9-]+)\/(recado|pedir-cancelamento|cancelar|preview\/derrubar)$/.exec(
+        /^\/api\/atividades\/([a-z0-9-]+)\/(recado|pedir-cancelamento|cancelar|assumir|preview\/derrubar)$/.exec(
           caminho
         )
       const daConfiguracao =
@@ -2931,6 +2935,54 @@ function conversar(arquivo, linhas, ambiente = {}) {
           cancelarRegistrada.dados.cancelada === true &&
           cancelarRegistrada.dados.estava === 'registrada',
         j([cancelarRegistrada, feitas(n0)])
+      )
+      // 18/12: assumir_atividade — as recusas locais saem antes da web; a rota é a do contrato; a recusa da web é repassada; o slug
+      // que a web devolve (a instância própria, sob executor) é o do próximo passo.
+      n0 = desde()
+      const assumirViva = await gravar('assumir_atividade', { atividade: VIVA })
+      const assumirFechada = await gravar('assumir_atividade', { atividade: FECHADA })
+      const assumirInexistente = await gravar('assumir_atividade', { atividade: 'rein-2026-01-01-nao-existe' })
+      const assumirCaminho = await gravar('assumir_atividade', { atividade: '../x' })
+      ok(
+        'assumir_atividade: só a registrada passa; em andamento, fechada, inexistente ou com cara de caminho recusam sem chamar a web',
+        assumirViva.erro && assumirViva.texto.includes('não está registrada') &&
+          assumirFechada.erro && assumirFechada.texto.includes('não está registrada') &&
+          assumirInexistente.erro && assumirInexistente.texto.includes('não existe') &&
+          assumirCaminho.erro && assumirCaminho.texto.includes('atividade inválida') &&
+          desde() === n0,
+        j([assumirViva.texto, assumirFechada.texto, assumirInexistente.texto, assumirCaminho.texto])
+      )
+      mundo.atividade = (rota) =>
+        rota !== 'assumir'
+          ? new Response(j({ erro: 'rota-errada', mensagem: `Rota ${rota}.` }), { status: 404 })
+          : new Response(j({ ok: true, atividade: `at-${REGISTRADA}`, projeto: 'rein', titulo: 'Documento usado ainda resolve' }), { status: 200 })
+      const assumiu = await gravar('assumir_atividade', { atividade: REGISTRADA })
+      ok(
+        'assumir_atividade: chama a rota de assumir sem corpo, diz em nome de quem, e o próximo passo espera o cartão da registrada pedida (a casca devolvida pela web vai à parte)',
+        !assumiu.erro &&
+          j(feitas(n0)) === j([`POST /api/atividades/${REGISTRADA}/assumir`]) &&
+          j(corpoDaUltima()) === j({}) &&
+          assumiu.dados.iniciada === true &&
+          assumiu.dados.atividade === REGISTRADA &&
+          assumiu.dados.casca === `at-${REGISTRADA}` &&
+          assumiu.dados.oQueAconteceAgora.includes('atividade-casca') &&
+          assumiu.dados.autor === 'jean' &&
+          assumiu.dados.proximoPasso.includes('esperar-cartao.mjs') &&
+          assumiu.dados.proximoPasso.includes(`esperar-cartao.mjs ${REGISTRADA}`) &&
+          !assumiu.dados.proximoPasso.includes(`at-${REGISTRADA}`),
+        j([assumiu, feitas(n0)])
+      )
+      const codigosDaWeb = ['nao-registrada', 'origem-viva', 'sessao-viva', 'teto-do-projeto', 'teto-do-executor', 'executor-fora-do-ar']
+      const recusadas = []
+      for (const [i, codigo] of codigosDaWeb.entries()) {
+        mundo.atividade = () =>
+          new Response(j({ erro: codigo, mensagem: `Recusa ${codigo}.` }), { status: i % 2 ? 503 : 409 })
+        recusadas.push(await gravar('assumir_atividade', { atividade: REGISTRADA }))
+      }
+      ok(
+        'assumir_atividade: a recusa da plataforma (409 ou 503) chega com a mensagem dela e nada é dado como começado',
+        recusadas.every((r, i) => r.erro && r.texto.includes(`Recusa ${codigosDaWeb[i]}.`) && r.texto.includes('Nada foi começado')),
+        j(recusadas.map((r) => r.texto))
       )
       mundo.atividade = () =>
         new Response(
@@ -5312,6 +5364,79 @@ function conversar(arquivo, linhas, ambiente = {}) {
       venceu.evento === 'tempo' && venceu.oQueFazer.includes('rode este comando de novo'),
       j(venceu)
     )
+    // 18/12: atividade REGISTRADA. O `tempo` não diz que ela está em curso; e, em projeto com executor, a sessão `at-<slug>` fora do ar
+    // por 150 s seguidos é "nao-assumida" (a janela de 120 s do pedido na fila não conta como falha).
+    {
+      const SLUG = 'rein-2026-12-18-registrada-esperando'
+      const base0 = Date.parse('2026-12-18T12:00:00.000Z')
+      const montar = (comExecutor) => {
+        const c = mkdtempSync(join(tmpdir(), 'esperar-registrada-'))
+        mkdirSync(join(c, 'atividades', SLUG), { recursive: true })
+        writeFileSync(join(c, 'atividades', SLUG, 'atividade.json'), j({ apelido: 'rein', slug: SLUG, titulo: 'x', estado: 'registrada' }))
+        mkdirSync(join(c, 'mikoshi-web'), { recursive: true })
+        writeFileSync(join(c, 'mikoshi-web', 'projetos.json'), j([{ apelido: 'rein', pasta: '/x', ...(comExecutor ? { executor: 'nb' } : {}) }]))
+        mkdirSync(join(c, 'mikoshi-ponte', 'executores', 'fila'), { recursive: true })
+        mkdirSync(join(c, 'mikoshi-ponte', 'executores', 'vivas'), { recursive: true })
+        return c
+      }
+      const relogio = () => {
+        const r = { t: base0 }
+        r.agora = () => r.t
+        r.dormir = async () => void (r.t += 10_000)
+        return r
+      }
+      try {
+        const semExec = montar(false)
+        let r = relogio()
+        const tempo = await W.esperarCartao({ casa: semExec, slug: SLUG, minutos: 1, agora: r.agora, dormir: r.dormir })
+        ok(
+          'esperar-cartao: registrada (qualquer projeto) no prazo diz "tempo" com ela continuando registrada, esperando ser assumida, e não "em curso"',
+          tempo.evento === 'tempo' && tempo.oQueFazer.includes('continua registrada, esperando ser assumida') && !tempo.oQueFazer.includes('segue em curso'),
+          j(tempo)
+        )
+        r = relogio()
+        const longa = await W.esperarCartao({ casa: semExec, slug: SLUG, minutos: 10, agora: r.agora, dormir: r.dormir })
+        ok('esperar-cartao: registrada sem executor nunca vira "nao-assumida"', longa.evento === 'tempo', j(longa))
+
+        const comExec = montar(true)
+        r = relogio()
+        const naoAssumida = await W.esperarCartao({ casa: comExec, slug: SLUG, minutos: 10, agora: r.agora, dormir: r.dormir })
+        ok(
+          'esperar-cartao: registrada com executor e sem a sessão at-<slug> por 150 s seguidos: "nao-assumida" com o que fazer',
+          naoAssumida.evento === 'nao-assumida' && naoAssumida.atividade === SLUG && naoAssumida.oQueFazer.includes('chame assumir_atividade de novo') && r.t - base0 >= 150_000 && r.t - base0 < 170_000,
+          j([naoAssumida, r.t - base0])
+        )
+
+        // Pedido fresco na fila: a sessão está subindo (120 s); só depois disso a contagem dos 150 s fecha, e não antes.
+        writeFileSync(join(comExec, 'mikoshi-ponte', 'executores', 'fila', `at-${SLUG}.json`), j({ em: new Date(base0).toISOString() }))
+        r = relogio()
+        const aposFila = await W.esperarCartao({ casa: comExec, slug: SLUG, minutos: 10, agora: r.agora, dormir: r.dormir })
+        ok(
+          'esperar-cartao: o pedido na fila conta como sessão subindo: o aviso só vem 150 s DEPOIS de ele vencer',
+          aposFila.evento === 'nao-assumida' && r.t - base0 >= 120_000 + 150_000,
+          j([aposFila.evento, r.t - base0])
+        )
+
+        // Sessão de pé (sinal fresco regravado a cada passo): nunca é "nao-assumida"; vence o prazo como "tempo".
+        rmSync(join(comExec, 'mikoshi-ponte', 'executores', 'fila', `at-${SLUG}.json`))
+        r = relogio()
+        const viva = await W.esperarCartao({
+          casa: comExec,
+          slug: SLUG,
+          minutos: 10,
+          agora: r.agora,
+          dormir: async () => {
+            r.t += 10_000
+            writeFileSync(join(comExec, 'mikoshi-ponte', 'executores', 'vivas', `at-${SLUG}.json`), j({ ponte: 'de-pe', em: new Date(r.t).toISOString() }))
+          }
+        })
+        ok('esperar-cartao: com a sessão de pé a registrada não vira "nao-assumida"', viva.evento === 'tempo', j(viva))
+        rmSync(semExec, { recursive: true })
+        rmSync(comExec, { recursive: true })
+      } catch (e) {
+        ok('esperar-cartao: registrada (casos novos de 18/12) sem exceção', false, String(e?.stack || e))
+      }
+    }
     writeFileSync(arquivoDoCartao, j(CARTAO))
     const linha = spawnSync(
       process.execPath,

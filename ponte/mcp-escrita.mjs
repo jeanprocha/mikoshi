@@ -268,6 +268,65 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
       }
     },
     {
+      // 18/12: começar uma atividade REGISTRADA (anotada para depois pela Arquiteta). Em projeto com executor a web lança uma
+      // instância própria para ela e o slug que passa a rodar vem na resposta; por isso o próximo passo usa o slug DEVOLVIDO.
+      name: 'assumir_atividade',
+      title: 'Assumir atividade',
+      grava: true,
+      description:
+        'GRAVA em nome do Jean e COMEÇA uma atividade que estava só REGISTRADA (anotada para depois, esperando a vez): ela sai de "registrada" e passa a rodar e a gastar na hora, com a PO partindo do rascunho da SPEC. Use quando o Jean pedir para começá-la. Recusa o que não está registrada, o projeto que já tem atividade viva ou chegou ao teto, e o executor fora do ar; a recusa da plataforma vem no erro, e nada começa. `atividade` é o nome (slug) dela, como listar_atividades o devolve.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          atividade: {
+            type: 'string',
+            description: 'O nome (slug) da atividade REGISTRADA, como listar_atividades o devolve.'
+          }
+        },
+        required: ['atividade'],
+        additionalProperties: false
+      },
+      async executar({ atividade } = {}) {
+        exigirAtividade(atividade)
+        const achada = lerAtividade(casa, atividade)
+        if (!achada)
+          throw new Error(
+            `A atividade ${atividade} não existe. Veja os nomes com listar_atividades. Nada foi começado.`
+          )
+        const situacao = situacaoDe(achada.a, achada.raiz)
+        if (situacao !== 'registrada')
+          throw new Error(
+            `A atividade ${atividade} não está registrada (${situacao === 'viva' ? `já está em andamento, estado ${achada.a.estado}` : `está fechada, estado ${achada.a.estado}`}): só se assume a que está esperando. Nada foi começado.`
+          )
+        const { ok, corpo, mensagem } = await chamarAWeb(
+          `/api/atividades/${atividade}/assumir`,
+          {},
+          {
+            oQue: 'assumir a atividade registrada',
+            comoConferir: 'veja com listar_atividades se ela saiu de "registrada"'
+          }
+        )
+        if (!ok) throw new Error(`A atividade não foi começada: ${mensagem} Nada foi começado.`)
+        // O slug não muda ao assumir: o cartão é o da registrada PEDIDA. Sem executor a web pode devolver em `atividade` o slug da casca
+        // `recebida` (o pedido de assumir), que fecha como respondida em segundos: esperar por ela terminaria em `fim` e a sessão perderia a atividade.
+        const casca =
+          ehTexto(corpo.atividade) && SLUG_DE_ATIVIDADE_RE.test(corpo.atividade) && corpo.atividade !== atividade
+            ? corpo.atividade
+            : undefined
+        return soOQueTemNaResposta({
+          iniciada: true,
+          atividade,
+          projeto: ehTexto(corpo.projeto) ? corpo.projeto : undefined,
+          titulo: ehTexto(corpo.titulo) ? corpo.titulo : undefined,
+          casca,
+          autor: 'jean',
+          via: VIA,
+          oQueAconteceAgora: `A atividade registrada começou: a Arquiteta subiu, a PO parte do rascunho da SPEC e quem acompanha é esta sessão.${casca ? ` O pedido de assumir entrou como uma atividade-casca (${casca}) que fecha sozinha: ignore-a.` : ''}`,
+          proximoPasso: comoEsperarOCartao(atividade)
+        })
+      }
+    },
+    {
       // 05/12 (pedido do Jean em 02/12: os cartões da Mikoshi na conversa do Claude, com opções, comentário, aprovar e devolver, e a
       // recomendação da sessão). A resposta é gravada pela web (`POST /api/atividades/<slug>/responder`), com as mesmas conferências
       // do cartão da tela; aqui se confere antes o que dá para conferir sem ela, para a recusa sair ANTES do cartão de permissão.

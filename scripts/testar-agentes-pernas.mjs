@@ -323,7 +323,7 @@ try {
     // Item D7 (rodada 0 da REIN, forma final): a ferramenta de outro papel FICA em disallowedTools (esquema escondido do modelo); a
     // prevenção é a linha das ferramentas no fecho da abertura (teste 24).
     conferir('as ferramentas dos outros papéis estão negadas (techlead, QA, fechamento)', [...FERRAMENTAS_TECHLEAD, ...FERRAMENTAS_QA, ...prefixo(['definir_fases', 'concluir_atividade', 'registrar_pendencias'])].filter((n) => !FERRAMENTAS_PO.includes(n)).every((n) => p.disallowed.includes(n)))
-    conferir('D7: a abertura da PO termina com a lista das ferramentas dela e cita definir_fases como de outro papel', p.prompt.includes('Suas ferramentas nesta perna: estado_da_atividade, iniciar_atividade, observar_projeto, ver_tela, chamar_api, ler_legado, escrever_spec, registrar_atividade, perguntar_ao_jean, aprovar_spec, cancelar_atividade.') && p.prompt.includes('o que não está aqui (definir_fases, executar_fase…) é de outro papel e a chamada é negada'), p.prompt.slice(-400))
+    conferir('D7: a abertura da PO termina com a lista das ferramentas dela e cita definir_fases como de outro papel', p.prompt.includes('Suas ferramentas nesta perna: estado_da_atividade, iniciar_atividade, assumir_atividade, observar_projeto, ver_tela, chamar_api, ler_legado, escrever_spec, registrar_atividade, perguntar_ao_jean, aprovar_spec, cancelar_atividade.') && p.prompt.includes('o que não está aqui (definir_fases, executar_fase…) é de outro papel e a chamada é negada'), p.prompt.slice(-400))
     conferir('o contrato é o núcleo + o da PO', p.systemPrompt.startsWith(comporContrato(CONTRATOS, 'po')) && p.systemPrompt.includes('Você é a PO') && p.systemPrompt.includes(CONTRATOS.nucleo.slice(0, 60)))
     conferir('sem a regra de conduzir fase nem o resto do contrato da arquiteta', !p.systemPrompt.includes('Você é a arquiteta') && !p.systemPrompt.includes('### Momento: plano'))
     conferir('o contexto do projeto continua no prompt de sistema', p.systemPrompt.includes('[CONTEXTO DO PROJETO]'))
@@ -338,6 +338,28 @@ try {
     const uso = r.eventos.filter((e) => e.event === 'uso')
     const fi = r.eventos.find((e) => e.event === 'ferramenta-inicio')
     conferir('uso e ferramenta-inicio levam ator = po (e o uso repetido conta uma vez)', uso.length === 1 && uso[0].ator === 'po' && fi?.ator === 'po', JSON.stringify(uso))
+  }
+
+  // 18/12: a abertura de uma registrada (sob executor, `pedido.json` com `assumir: { slug }`): a PO assume, não abre outra.
+  limpar()
+  {
+    const { slugParaAssumir, blocoDeAssumirNaAbertura } = ponte
+    conferir('assumir: só slug de atividade passa (forma de pasta, sem caminho nem maiúscula)', slugParaAssumir({ slug: 'rein-2026-12-18-x' }) === 'rein-2026-12-18-x' && slugParaAssumir({ slug: '../x' }) === '' && slugParaAssumir({ slug: 'A b' }) === '' && slugParaAssumir({ slug: 7 }) === '' && slugParaAssumir(undefined) === '' && slugParaAssumir('x') === '')
+    const anterior = process.env.MIKOSHI_ASSUMIR_SLUG
+    try {
+      delete process.env.MIKOSHI_ASSUMIR_SLUG
+      const r = await rodar(ponte, { pedido: 'Assuma a registrada rein-2026-12-18-x', extras: { assumirSlug: 'rein-2026-12-18-x' } })
+      const p = r.pernas[0]
+      conferir('o slug do pedido.json chega à ferramenta pelo ambiente (MIKOSHI_ASSUMIR_SLUG), antes de ela existir', process.env.MIKOSHI_ASSUMIR_SLUG === 'rein-2026-12-18-x')
+      conferir('a PO recebe a instrução inequívoca: assumir_atividade com o slug, sem atividade nova, rascunho em ~/atividades/<slug>/SPEC.md', p.prompt.includes(blocoDeAssumirNaAbertura('rein-2026-12-18-x')) && p.prompt.includes('`assumir_atividade`') && p.prompt.includes('~/atividades/rein-2026-12-18-x/SPEC.md') && p.prompt.includes('NÃO abra atividade nova'))
+      conferir('a PO pode chamar assumir_atividade (está nas permitidas dela)', p.allowed.includes('mcp__arquiteta__assumir_atividade'), JSON.stringify(p.allowed))
+      delete process.env.MIKOSHI_ASSUMIR_SLUG
+      const sem = await rodar(ponte, { pedido: 'quero uma lista de itens' })
+      conferir('sem `assumir` no pedido nada muda: sem variável e sem o bloco na abertura', process.env.MIKOSHI_ASSUMIR_SLUG === undefined && !sem.pernas[0].prompt.includes('REGISTRADA') && blocoDeAssumirNaAbertura('') === '')
+    } finally {
+      if (anterior === undefined) delete process.env.MIKOSHI_ASSUMIR_SLUG
+      else process.env.MIKOSHI_ASSUMIR_SLUG = anterior
+    }
   }
 
   // =========================================================================

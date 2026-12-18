@@ -1643,10 +1643,14 @@ export function gravarRecadosDaConclusao(pastaViva: string, pastaNoBacklog: stri
  * `<home>/regua/licoes/<apelido>.md`, uma linha `- AAAA-MM-DD · slug · repositório: texto`, sem repetir a linha do mesmo dia. Em rodada de teste
  * a fila de verdade não é tocada: a linha fica em `observacoes/licoes-ensaio.md` da atividade, como no documentador. Lança em erro de disco.
  */
-export function gravarLicoesDaConclusao(args: { home: string; apelido: string; slug: string; pastaViva: string; pastaNoBacklog: string; teste: boolean; itens: ItemDeRecadoDaConclusao[]; agora?: Date }): void {
+export function gravarLicoesDaConclusao(args: { home: string; apelido: string; slug: string; pastaViva: string; pastaNoBacklog: string; teste: boolean; itens: ItemDeRecadoDaConclusao[]; agora?: Date; executor?: boolean }): void {
   if (!args.itens.length) return
-  const pasta = args.teste ? join(args.pastaViva, 'observacoes') : join(args.home, 'regua', 'licoes')
-  const arquivo = join(pasta, args.teste ? 'licoes-ensaio.md' : `${args.apelido.replace(/[^\p{L}\p{N}_.-]+/gu, '-').replace(/^-+|-+$/g, '') || 'geral'}.md`)
+  // Sob executor (a ponte roda DENTRO da instância da atividade) `<home>/regua` morre com a instância: a lição fica em
+  // `observacoes/licoes.md` da pasta da atividade, que o executor devolve, e o pós-fechamento a leva à fila da régua (o mesmo arquivo e
+  // o mesmo formato de linha do documentador, que dedupa pela linha inteira). O ensaio vem antes, como no documentador.
+  const naPastaDaAtividade = args.teste || args.executor === true
+  const pasta = naPastaDaAtividade ? join(args.pastaViva, 'observacoes') : join(args.home, 'regua', 'licoes')
+  const arquivo = join(pasta, args.teste ? 'licoes-ensaio.md' : args.executor === true ? 'licoes.md' : `${args.apelido.replace(/[^\p{L}\p{N}_.-]+/gu, '-').replace(/^-+|-+$/g, '') || 'geral'}.md`)
   mkdirSync(pasta, { recursive: true })
   const d = args.agora ?? new Date()
   const dois = (n: number): string => String(n).padStart(2, '0')

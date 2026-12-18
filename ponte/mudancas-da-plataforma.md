@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-18 04:00
+A PO agora tem `assumir_atividade`: quando a abertura traz uma atividade REGISTRADA, assuma-a (com tipo e porte) em vez de abrir outra. Em projeto com executor cada atividade roda na própria instância: ali `assumir_atividade` só aceita a registrada da abertura, e ao fechar você não assume outra; diga ao Jean que ela está esperando. A instância nasce com o histórico das 10 últimas atividades do projeto em `~/backlog`.
+
 ## 2026-12-15 08:00
 O documentador de fundo NÃO vê o diff: recebe só a lista de arquivos tocados e as suas notas. Ponha o fato inteiro em `para_documentar`, com arquivo e símbolo. Em projeto com a base da verdade dentro da `.IA` (`docs/.IA/verdade/`), o campo `documentacao` agora chega a ele e abre a sessão. Página nova posta no índice da verdade deixou de ser recusada, e documentação que falha vira pendência do projeto.
 
