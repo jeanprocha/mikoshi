@@ -108,6 +108,11 @@ export const LIMITES = {
   TRECHO_MAXIMO: 1024 * 1024,
   /** As etapas finais do fechamento (`.IA`, pós-fechamento) que falham não se repetem a cada ciclo de 2 s. */
   FECHAMENTO_TENTA_A_CADA_MS: 20_000,
+  /**
+   * Atividade lançada de uma `registrada` cuja ponte parou e a atividade continua `registrada` na instância: passado este tempo
+   * de ponte parada, vale como "ninguém a assumiu". Folga para um relançamento do vigia não ser tomado por abandono.
+   */
+  NAO_ASSUMIDA_APOS_MS: 30_000,
   /** Padrões do teto de atividades simultâneas (configuráveis em `config.teto`). */
   TETO_POR_PROJETO: 2,
   TETO_TOTAL: 4,

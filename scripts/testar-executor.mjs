@@ -9,6 +9,7 @@ import {
   appendFileSync,
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -54,6 +55,34 @@ import { caminhoDaTrava, inicioDoProcesso, tomarTrava, travaExiste } from '../ex
 
 let total = 0
 const falhas = []
+/**
+ * As pontes de mentira são lançadas por `(node ponte-falsa.mjs & echo $! > .ponte.pid)`: o subshell sai e elas viram órfãs do
+ * init, fora do `procs` do dublê (que só guarda o `sh`). Sem isto sobravam dezenas por rodada. Mata por CAMINHO: só processo cujo
+ * comando cita uma pasta temporária desta rodada, nunca a de outra suíte que rode em paralelo.
+ */
+const raizesDestaRodada = new Set()
+function matarDaRaiz(raiz) {
+  for (const nome of readdirSync('/proc')) {
+    if (!/^\d+$/.test(nome) || Number(nome) === process.pid) continue
+    try {
+      if (readFileSync(`/proc/${nome}/cmdline`, 'utf8').includes(`${raiz}/`))
+        process.kill(Number(nome), 'SIGKILL')
+    } catch {
+      // saiu no meio, ou não é nosso
+    }
+  }
+}
+const matarTodasAsDestaRodada = () => {
+  for (const r of raizesDestaRodada) matarDaRaiz(r)
+}
+// Cobre o fim normal, uma exceção que escapa e o SIGINT/SIGTERM (o `exit` não roda num sinal sem tratador).
+process.on('exit', matarTodasAsDestaRodada)
+for (const sinal of ['SIGINT', 'SIGTERM'])
+  process.on(sinal, () => {
+    matarTodasAsDestaRodada()
+    process.exit(130)
+  })
+
 function caso(nome, fn) {
   if (process.env.MK_SO && !nome.includes(process.env.MK_SO)) return Promise.resolve() // depuração: um caso só
   total++
@@ -693,6 +722,7 @@ jl({ event: 'processo-fim', code: 0 })
 // `sub`: a árvore da plataforma na VPS fica numa subpasta (vps.raiz), e o HOME de verdade da "VPS" fica vazio.
 function montarMundo({ comToken = true, sub = null, comIA = false } = {}) {
   const raiz = mkdtempSync(join(tmpdir(), 'mk-executor-'))
+  raizesDestaRodada.add(raiz)
   const vpsReal = join(raiz, 'vps')
   const vpsHome = sub ? join(vpsReal, sub) : vpsReal
   const instBase = join(raiz, 'inst')
@@ -991,6 +1021,7 @@ async function fluxoCompleto({ queda = false, falhaNoAcrescimo = false, sub = nu
     if (process.env.MK_DEBUG) console.log(`   · mundo em ${m.raiz}`)
     else {
       for (const p of d.procs) p.kill('SIGKILL')
+      matarDaRaiz(m.raiz)
       rmSync(m.raiz, { recursive: true, force: true })
     }
     throw e
@@ -1082,6 +1113,7 @@ async function conferirFluxo({ m, d, logs, snaps }, { falhaNoAcrescimo }) {
 async function limpar(ctx) {
   if (process.env.MK_DEBUG) console.log(`   · mundo em ${ctx.m.raiz}`)
   for (const p of ctx.d.procs) p.kill('SIGKILL')
+  matarDaRaiz(ctx.m.raiz)
   rmSync(ctx.m.raiz, { recursive: true, force: true })
 }
 
@@ -1151,6 +1183,7 @@ await caso('integração: um ciclo parado custa 1 chamada à VPS e 1 à instânc
       ['vps:ciclo']
     )
     for (const p of d2.procs) p.kill('SIGKILL')
+    matarDaRaiz(m2.raiz)
     rmSync(m2.raiz, { recursive: true, force: true })
   } finally {
     await limpar({ m, d })
@@ -1480,6 +1513,7 @@ const sessaoAtiva = (extra = {}) => ({
 /** Um mundo para rodar o `main.mjs` de verdade, com `ssh` e `incus` de mentira no PATH (acusam em `marcas` se foram chamados). */
 function mundoDoMain() {
   const raiz = mkdtempSync(join(tmpdir(), 'mk-executor-main-'))
+  raizesDestaRodada.add(raiz)
   const bin = join(raiz, 'bin')
   mkdirSync(bin)
   const marcas = join(raiz, 'marcas')
@@ -1536,7 +1570,10 @@ await caso(
       assert.ok(travaExiste(w.dirEstado))
     } finally {
       t.soltar()
-      rmSync(w.raiz, { recursive: true, force: true })
+      {
+        matarDaRaiz(w.raiz)
+        rmSync(w.raiz, { recursive: true, force: true })
+      }
     }
   }
 )
@@ -1622,7 +1659,10 @@ await caso('trava: o main.mjs toma a trava ao subir e a solta no SIGTERM (saída
     assert.ok(!travaExiste(w.dirEstado), 'a trava foi removida no desligamento limpo')
   } finally {
     r.p.kill('SIGKILL')
-    rmSync(w.raiz, { recursive: true, force: true })
+    {
+      matarDaRaiz(w.raiz)
+      rmSync(w.raiz, { recursive: true, force: true })
+    }
   }
 })
 
@@ -1642,7 +1682,10 @@ await caso(
         assert.ok(!travaExiste(w.dirEstado), 'a trava foi removida mesmo com o sinal na subida')
       } finally {
         r.p.kill('SIGKILL')
-        rmSync(w.raiz, { recursive: true, force: true })
+        {
+          matarDaRaiz(w.raiz)
+          rmSync(w.raiz, { recursive: true, force: true })
+        }
       }
     }
   }
@@ -3338,6 +3381,382 @@ await caso(
         )
       )
       igual(ctx.exe.estado.sessoes[CHAVE].fase, 'encerrada')
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Atividade `registrada` e histórico do backlog na instância.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Faz de uma pasta do mundo uma `registrada`, com SPEC e um anexo que NÃO pode sumir da VPS. */
+const registrarNaVps = (m, slug) => {
+  const pasta = join(m.vpsHome, 'atividades', slug)
+  writeFileSync(
+    join(pasta, 'atividade.json'),
+    JSON.stringify({ apelido: 'laboratorio', slug, estado: 'registrada' })
+  )
+  mkdirSync(join(pasta, 'anexos'), { recursive: true })
+  writeFileSync(join(pasta, 'anexos', 'ref.txt'), 'referência do pedido\n')
+  return pasta
+}
+/** `caminho relativo -> sha1 + mtime` de uma árvore: o que prova "não mudou" sem depender só do conteúdo. */
+const fotoDe = (raiz) => {
+  const r = {}
+  const anda = (rel) => {
+    for (const e of readdirSync(join(raiz, rel), { withFileTypes: true })) {
+      const c = rel ? `${rel}/${e.name}` : e.name
+      if (e.isDirectory()) anda(c)
+      else
+        r[c] = `${createHash('sha1')
+          .update(readFileSync(join(raiz, c)))
+          .digest('hex')}:${lstatSync(join(raiz, c)).mtimeMs}`
+    }
+  }
+  if (existsSync(raiz)) anda('')
+  return r
+}
+const falhasDaFila = (m) =>
+  existsSync(join(m.fila, 'falhas')) ? readdirSync(join(m.fila, 'falhas')) : []
+const semArquivoDeFalha = (m) => rmSync(join(m.fila, 'falhas'), { recursive: true, force: true })
+
+await caso(
+  'registrada: o pedido at-<slug> lança uma atividade registrada; a instância nasce com SPEC e atividade.json e a VPS não perde arquivo, nem na reconciliação',
+  async () => {
+    const ctx = iniciarAt({ slugs: [SLUG_A] })
+    const { m, d } = ctx
+    const pasta = registrarNaVps(m, SLUG_A)
+    const antes = fotoDe(pasta)
+    pedirAt(m, SLUG_A)
+    try {
+      await ate(ctx, () => existsSync(vpsAt(m, SLUG_A, 'pergunta.json')), 'o cartão')
+      const naInst = join(d.casa(nomeAt(SLUG_A)), 'atividades', SLUG_A)
+      assert.ok(existsSync(join(naInst, 'SPEC.md')))
+      assert.ok(existsSync(join(naInst, 'atividade.json')))
+      assert.ok(existsSync(join(naInst, 'anexos', 'ref.txt')))
+      // a ponte de mentira registra no evento de início se enxergava a SPEC ao subir
+      igual(eventosAt(m, SLUG_A).find((e) => e.event === 'inicio').spec, true)
+      // passa ao menos uma reconciliação (60 s do relógio de mentira) com a ponte esperando o cartão
+      const t0 = ctx.t
+      await ate(ctx, () => ctx.t > t0 + 70_000, 'uma reconciliação')
+      for (const arq of Object.keys(antes)) assert.ok(existsSync(join(pasta, arq)), `${arq} na VPS`)
+      igual(fotoDe(pasta), antes, 'a pasta registrada na VPS não mudou')
+      // nenhuma remoção na pasta da VPS, antes ou depois de a instância tê-la
+      const remocoes = d.ops.filter(
+        (o) => o.lado === 'vps' && o.op === 'receber' && o.args?.remover?.length
+      )
+      igual(remocoes, [], 'nada foi removido da pasta na VPS')
+      // a consulta de criação veio ANTES de qualquer envio da instância para a VPS
+      const iConsulta = d.ops.findIndex((o) => o.lado === 'vps' && o.op === 'atividades')
+      const iEnvio = d.ops.findIndex((o) => o.lado === 'vps' && o.op === 'receber')
+      assert.ok(iConsulta >= 0 && (iEnvio < 0 || iConsulta < iEnvio))
+      // o fechamento normal segue valendo: a pasta inteira, anexos incluídos, vai para o backlog
+      await fecharUma(ctx, SLUG_A)
+      assert.ok(existsSync(join(m.vpsHome, 'backlog', SLUG_A, 'anexos', 'ref.txt')))
+      assert.ok(!existsSync(pasta))
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'registrada: a consulta `atividades` sem slug continua excluindo a registrada; com slug ela entra',
+  async () => {
+    const ctx = iniciarAt({ slugs: [SLUG_A, SLUG_B] })
+    const { m } = ctx
+    registrarNaVps(m, SLUG_B)
+    try {
+      const sem = await ctx.exe.vpsOp('atividades', { apelido: 'laboratorio' })
+      assert.ok(sem.slugs.includes(SLUG_A) && !sem.slugs.includes(SLUG_B))
+      const com = await ctx.exe.vpsOp('atividades', { apelido: 'laboratorio', slug: SLUG_B })
+      igual(com.slugs, [SLUG_B])
+      igual(com.estados[SLUG_B], 'registrada')
+      // concluída e cancelada continuam fora, mesmo com slug
+      for (const estado of ['concluida', 'cancelada']) {
+        writeFileSync(
+          join(m.vpsHome, 'atividades', SLUG_B, 'atividade.json'),
+          JSON.stringify({ apelido: 'laboratorio', slug: SLUG_B, estado })
+        )
+        const r = await ctx.exe.vpsOp('atividades', { apelido: 'laboratorio', slug: SLUG_B })
+        igual(r.slugs, [])
+      }
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'registrada: a ponte para sem assumir (continua registrada): instância destruída, vivas e fila limpos, pasta da VPS intacta e uma linha diz que não foi assumida',
+  async () => {
+    // a "ponte" vive 1 s e some sem tocar na atividade
+    const lancamento = {
+      comando: '(sleep 1 </dev/null >/dev/null 2>&1 & echo $! > "$HOME/.ponte.pid")',
+      viva: 'kill -0 "$(cat "$HOME/.ponte.pid")"'
+    }
+    const ctx = iniciarAt(
+      { slugs: [SLUG_A, SLUG_B] },
+      { lancamento, teto: { porProjeto: 1, total: 4 } }
+    )
+    const { m, d } = ctx
+    const pasta = registrarNaVps(m, SLUG_A)
+    const antes = fotoDe(pasta)
+    pedirAt(m, SLUG_A)
+    try {
+      await ate(ctx, destruida(ctx, SLUG_A), 'a instância sem dono destruída', 600)
+      igual(sessaoAt(ctx, SLUG_A).fase, 'encerrada')
+      igual(lerVivas(m, chaveAt(SLUG_A)), null)
+      assert.ok(!existsSync(join(m.fila, `${chaveAt(SLUG_A)}.json`)), 'fila limpa')
+      igual(falhasDaFila(m), [])
+      // a pasta registrada: mesmos arquivos, mesmo conteúdo e mesmo mtime; o backlog da VPS não ganhou nada
+      igual(fotoDe(pasta), antes)
+      igual(JSON.parse(readFileSync(join(pasta, 'atividade.json'), 'utf8')).estado, 'registrada')
+      assert.ok(!existsSync(join(m.vpsHome, 'backlog', SLUG_A)))
+      assert.ok(
+        ctx.logs.some((l) => l.includes('não foi assumida') && l.includes(SLUG_A)),
+        'a linha de registro'
+      )
+      // não é um fechamento: sem remover-pasta, sem pós-fechamento
+      assert.ok(!d.ops.some((o) => o.op === 'remover-pasta'))
+      assert.ok(!d.ops.some((o) => o.cmd?.includes('pos-fechamento')))
+      // a vaga voltou (teto 1): um pedido novo do mesmo projeto passa
+      pedirAt(m, SLUG_B)
+      await ate(ctx, () => !!sessaoAt(ctx, SLUG_B), 'a vaga reaproveitada')
+      igual(falhasDaFila(m), [])
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'registrada: o teto conta a sessão lançada de uma registrada como as outras',
+  async () => {
+    const ctx = iniciarAt({ slugs: [SLUG_A, SLUG_B] }, { teto: { porProjeto: 1, total: 4 } })
+    const { m } = ctx
+    registrarNaVps(m, SLUG_A)
+    pedirAt(m, SLUG_A)
+    try {
+      await ate(ctx, () => existsSync(vpsAt(m, SLUG_A, 'pergunta.json')), 'o cartão da registrada')
+      pedirAt(m, SLUG_B)
+      await ate(ctx, () => falhasDaFila(m).length === 1, 'a recusa pelo teto')
+      const f = JSON.parse(readFileSync(join(m.fila, 'falhas', falhasDaFila(m)[0]), 'utf8'))
+      assert.match(f.erro, /teto de 1 atividade\(s\) simultânea\(s\) no projeto laboratorio/)
+      igual(sessaoAt(ctx, SLUG_B), undefined)
+      semArquivoDeFalha(m)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+// --- o histórico do backlog ---------------------------------------------------------------------------------------------
+const TODOS_OS_ARQUIVOS = ['atividade.json', 'historico.md', 'SPEC.md', 'QA.md', 'pendencias.json']
+/** Uma pasta de backlog da VPS com os cinco arquivos lidos pelos agentes e os que NÃO podem descer. */
+const pastaDeBacklog = (m, nome, json) => {
+  const dir = join(m.vpsHome, 'backlog', nome)
+  for (const sub of ['observacoes', 'prompts', 'provas'])
+    mkdirSync(join(dir, sub), { recursive: true })
+  writeFileSync(join(dir, 'atividade.json'), JSON.stringify(json))
+  for (const f of TODOS_OS_ARQUIVOS.slice(1)) writeFileSync(join(dir, f), `${f} de ${nome}\n`)
+  writeFileSync(join(dir, 'observacoes', 'o.md'), 'obs\n')
+  writeFileSync(join(dir, 'sessao.jsonl'), '{}\n')
+  writeFileSync(join(dir, 'prompts', 'p.txt'), 'p\n')
+  writeFileSync(join(dir, 'provas', 'x.png'), 'png')
+  writeFileSync(join(dir, 'extra.txt'), 'fora da lista')
+}
+/** O backlog da VPS: 4 do apelido, uma `-teste-N`, uma de outro apelido, uma sem JSON e a cadeia de origem da atividade. */
+function montarBacklog(m, slugProprio) {
+  const lab = (nome, extra) =>
+    pastaDeBacklog(m, nome, { apelido: 'laboratorio', slug: nome, ...extra })
+  lab('laboratorio-2026-12-01-a', { concluidaEm: '2026-12-01T10:00:00Z' })
+  lab('laboratorio-2026-12-05-b', { concluidaEm: '2026-12-05T10:00:00Z' })
+  lab('laboratorio-2026-12-10-c', { concluidaEm: '2026-12-10T10:00:00Z' })
+  lab('laboratorio-2026-12-15-d', {
+    criadaEm: '2026-12-14T10:00:00Z',
+    concluidaEm: '2026-12-15T10:00:00Z'
+  })
+  lab('laboratorio-2026-12-17-e-teste-3', { concluidaEm: '2026-12-17T10:00:00Z' })
+  pastaDeBacklog(m, 'laboratorio-2026-12-16-z', {
+    apelido: 'outro',
+    concluidaEm: '2026-12-16T10:00:00Z'
+  })
+  mkdirSync(join(m.vpsHome, 'backlog', 'laboratorio-sem-json'), { recursive: true })
+  writeFileSync(join(m.vpsHome, 'backlog', 'laboratorio-sem-json', 'SPEC.md'), 'x')
+  // a cadeia: própria -> orig-1 -> orig-2 -> orig-1 (ciclo); as duas são antigas demais para entrar pelo recorte
+  lab('laboratorio-orig-1', {
+    concluidaEm: '2026-10-01T10:00:00Z',
+    origem: { slug: 'laboratorio-orig-2' }
+  })
+  lab('laboratorio-orig-2', {
+    concluidaEm: '2026-09-01T10:00:00Z',
+    origem: { slug: 'laboratorio-orig-1' }
+  })
+  writeFileSync(
+    join(m.vpsHome, 'atividades', slugProprio, 'atividade.json'),
+    JSON.stringify({
+      apelido: 'laboratorio',
+      slug: slugProprio,
+      estado: 'recebida',
+      origem: { slug: 'laboratorio-orig-1' }
+    })
+  )
+}
+const cfgComHistorico = (historico) => ({
+  projetos: {
+    laboratorio: {
+      snapshot: 'mk-lab/pronta',
+      cpu: 2,
+      memoria: '1GiB',
+      repositorios: ['projetos/laboratorio'],
+      excluirDaPonte: ['extra-da-config'],
+      ...(historico ? { historico } : {})
+    }
+  }
+})
+
+await caso(
+  'histórico: o op devolve só os 5 arquivos das n mais recentes do apelido (sem -teste-N, sem o slug próprio, sem observacoes/) mais a cadeia de origem sem ciclo',
+  async () => {
+    const ctx = iniciarAt({ slugs: [SLUG_A] })
+    const { m } = ctx
+    montarBacklog(m, SLUG_A)
+    try {
+      const r = await ctx.exe.vpsOp('historico', { apelido: 'laboratorio', slug: SLUG_A, n: 2 })
+      igual(
+        [...r.pastas].sort(),
+        [
+          'laboratorio-2026-12-10-c',
+          'laboratorio-2026-12-15-d',
+          'laboratorio-orig-1',
+          'laboratorio-orig-2'
+        ].sort()
+      )
+      igual(r.arquivos.length, 4 * TODOS_OS_ARQUIVOS.length)
+      assert.ok(
+        r.arquivos.every(
+          (a) => TODOS_OS_ARQUIVOS.includes(a.split('/')[1]) && a.split('/').length === 2
+        )
+      )
+      // o slug da própria sessão nunca entra, mesmo sendo o mais recente
+      const propria = await ctx.exe.vpsOp('historico', {
+        apelido: 'laboratorio',
+        slug: 'laboratorio-2026-12-15-d',
+        n: 1
+      })
+      assert.ok(!propria.pastas.includes('laboratorio-2026-12-15-d'))
+      igual(propria.pastas[0], 'laboratorio-2026-12-10-c')
+      // sem pasta do apelido, ou sem backlog: lista vazia, não erro
+      const outro = await ctx.exe.vpsOp('historico', { apelido: 'vazio', slug: SLUG_A, n: 5 })
+      // sem pasta do apelido só resta a cadeia de origem da própria atividade
+      igual([...outro.pastas].sort(), ['laboratorio-orig-1', 'laboratorio-orig-2'])
+      rmSync(join(m.vpsHome, 'backlog'), { recursive: true, force: true })
+      const sem = await ctx.exe.vpsOp('historico', { apelido: 'laboratorio', slug: SLUG_A, n: 5 })
+      igual(sem.arquivos, [])
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'histórico: desce para a instância antes do retrato (ficam em backlogInicial), no fechamento só o slug próprio sobe e o backlog da VPS não muda nas outras pastas',
+  async () => {
+    const ctx = iniciarAt({ slugs: [SLUG_A] }, cfgComHistorico({ n: 2 }))
+    const { m, d } = ctx
+    montarBacklog(m, SLUG_A)
+    const raizVps = join(m.vpsHome, 'backlog')
+    const antes = fotoDe(raizVps)
+    pedirAt(m, SLUG_A)
+    try {
+      await ate(ctx, () => existsSync(vpsAt(m, SLUG_A, 'pergunta.json')), 'o cartão')
+      const naInst = join(d.casa(nomeAt(SLUG_A)), 'backlog')
+      const pastas = readdirSync(naInst).sort()
+      igual(pastas, [
+        'laboratorio-2026-12-10-c',
+        'laboratorio-2026-12-15-d',
+        'laboratorio-orig-1',
+        'laboratorio-orig-2'
+      ])
+      for (const p of pastas)
+        igual(readdirSync(join(naInst, p)).sort(), [...TODOS_OS_ARQUIVOS].sort())
+      igual([...sessaoAt(ctx, SLUG_A).backlogInicial].sort(), pastas)
+      assert.ok(ctx.logs.some((l) => /histórico desceu: 4 pasta\(s\), 20 arquivo\(s\)/.test(l)))
+      await fecharUma(ctx, SLUG_A)
+      const depois = fotoDe(raizVps)
+      const novas = Object.keys(depois).filter((c) => !(c in antes))
+      assert.ok(novas.length > 0 && novas.every((c) => c.startsWith(`${SLUG_A}/`)), novas.join(','))
+      for (const [c, v] of Object.entries(antes)) igual(depois[c], v, `${c} não mudou`)
+      assert.ok(
+        !d.ops.some(
+          (o) =>
+            o.lado === 'vps' &&
+            o.op === 'receber' &&
+            o.args?.raiz === 'backlog' &&
+            o.args.slug !== SLUG_A
+        )
+      )
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'histórico: `n: 0` desliga; VPS sem backlog do apelido (ou sem backlog) não derruba a criação',
+  async () => {
+    {
+      const ctx = iniciarAt({ slugs: [SLUG_A] }, cfgComHistorico({ n: 0 }))
+      montarBacklog(ctx.m, SLUG_A)
+      pedirAt(ctx.m, SLUG_A)
+      try {
+        await ate(ctx, () => existsSync(vpsAt(ctx.m, SLUG_A, 'pergunta.json')), 'o cartão')
+        igual(readdirSync(join(ctx.d.casa(nomeAt(SLUG_A)), 'backlog')), [])
+        assert.ok(!ctx.d.ops.some((o) => o.op === 'historico'), 'nem consultou a VPS')
+      } finally {
+        await limpar(ctx)
+      }
+    }
+    {
+      const ctx = iniciarAt({ slugs: [SLUG_A] })
+      rmSync(join(ctx.m.vpsHome, 'backlog'), { recursive: true, force: true })
+      pedirAt(ctx.m, SLUG_A)
+      try {
+        await ate(ctx, () => existsSync(vpsAt(ctx.m, SLUG_A, 'pergunta.json')), 'o cartão')
+        igual(readdirSync(join(ctx.d.casa(nomeAt(SLUG_A)), 'backlog')), [])
+        assert.ok(
+          ctx.d.ops.some((o) => o.op === 'historico'),
+          'o padrão é 10, não zero'
+        )
+        await fecharUma(ctx, SLUG_A)
+        assert.ok(existsSync(join(ctx.m.vpsHome, 'backlog', SLUG_A, 'atividade.json')))
+      } finally {
+        await limpar(ctx)
+      }
+    }
+  }
+)
+
+await caso(
+  'histórico: arquivo que some entre a lista e a cópia não derruba a criação',
+  async () => {
+    const ctx = iniciarAt({ slugs: [SLUG_A] }, cfgComHistorico({ n: 3 }))
+    montarBacklog(ctx.m, SLUG_A)
+    // a VPS de mentira apaga um arquivo logo depois de listar
+    const spawnar = ctx.d.vps.spawnar
+    ctx.d.vps.spawnar = (cmd) => {
+      if (cmd.includes('tar -c --ignore-failed-read'))
+        rmSync(join(ctx.m.vpsHome, 'backlog', 'laboratorio-2026-12-15-d', 'QA.md'), { force: true })
+      return spawnar(cmd)
+    }
+    pedirAt(ctx.m, SLUG_A)
+    try {
+      await ate(ctx, () => existsSync(vpsAt(ctx.m, SLUG_A, 'pergunta.json')), 'o cartão')
+      const dir = join(ctx.d.casa(nomeAt(SLUG_A)), 'backlog', 'laboratorio-2026-12-15-d')
+      assert.ok(existsSync(join(dir, 'SPEC.md')) && !existsSync(join(dir, 'QA.md')))
     } finally {
       await limpar(ctx)
     }

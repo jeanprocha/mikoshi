@@ -518,19 +518,72 @@ async function main() {
   } else if (operacao === 'atividades') {
     // As pastas de `~/atividades/` deste apelido que ainda não fecharam (o que a instância precisa receber na criação).
     // Com `slug` (atividade de projeto com executor) só a pasta dela: a de OUTRA atividade do mesmo apelido nunca desce.
+    // `registrada` (pasta com SPEC esperando alguém começá-la) só vale na consulta por slug, que é o lançamento dela: sem slug
+    // (marco 1, onboarding) a registrada continua fora, senão toda instância sem slug levaria o estoque de registradas do projeto.
     const raiz = join(HOME, 'atividades')
     const slugs = []
+    const estados = {}
+    const fora =
+      a.slug != null ? ['concluida', 'cancelada'] : ['concluida', 'cancelada', 'registrada']
     for (const e of existsSync(raiz) ? readdirSync(raiz, { withFileTypes: true }) : []) {
       if (!e.isDirectory() || e.name.startsWith('.')) continue
       if (a.slug != null && e.name !== seguro(a.slug, 'slug')) continue
       const at = lerJson(join(raiz, e.name, 'atividade.json'))
-      if (
-        at?.apelido === a.apelido &&
-        !['concluida', 'cancelada', 'registrada'].includes(at.estado)
-      )
+      if (at?.apelido === a.apelido && !fora.includes(at.estado)) {
         slugs.push(e.name)
+        estados[e.name] = at.estado ?? null
+      }
     }
-    saida({ slugs })
+    saida({ slugs, estados })
+  } else if (operacao === 'historico') {
+    // O recorte do `~/backlog` que desce para a instância na criação: as `n` atividades mais recentes do apelido mais a cadeia de
+    // origem da própria. O backlog da VPS tem GBs (sessao.jsonl, provas/, prompts/), por isso a lista é de ARQUIVOS e só dos cinco
+    // que os agentes leem. `observacoes/` fica de fora de propósito: o documentador "paga" as observações que encontra, e pagá-las
+    // só dentro da instância as perderia (a pasta do backlog da VPS não é reenviada para backlog que já estava ao nascer).
+    const apelido = seguro(a.apelido, 'apelido')
+    const proprio = seguro(a.slug, 'slug')
+    const n = Math.max(0, Math.floor(Number(a.n)) || 0)
+    const raiz = join(HOME, 'backlog')
+    const ARQUIVOS = ['atividade.json', 'historico.md', 'SPEC.md', 'QA.md', 'pendencias.json']
+    const escolhidas = []
+    if (n > 0 && existsSync(raiz)) {
+      const candidatas = []
+      for (const e of readdirSync(raiz, { withFileTypes: true })) {
+        if (!e.isDirectory() || !e.name.startsWith(`${apelido}-`) || !NOME_SEGURO.test(e.name))
+          continue
+        if (e.name === proprio || /-teste-\d+$/.test(e.name)) continue
+        const at = lerJson(join(raiz, e.name, 'atividade.json'))
+        // O prefixo do nome sozinho engana quando um apelido é prefixo de outro (`a-` casa `a-b-...`, do projeto `a-b`): o JSON decide.
+        if (at?.apelido !== apelido) continue
+        const t = Date.parse(at.concluidaEm ?? at.criadaEm ?? '')
+        candidatas.push({ nome: e.name, t: Number.isFinite(t) ? t : 0 })
+      }
+      candidatas.sort((x, y) => y.t - x.t || (x.nome < y.nome ? 1 : -1))
+      for (const c of candidatas.slice(0, n)) escolhidas.push(c.nome)
+      // A cadeia de origem: a partir da atividade desta sessão (que ainda mora em `atividades/`), até 5 níveis, sem ciclo.
+      const vistos = new Set([proprio, ...escolhidas])
+      let atual = lerJson(join(HOME, 'atividades', proprio, 'atividade.json'))
+      for (let nivel = 0; nivel < 5; nivel++) {
+        const o = atual?.origem?.slug
+        if (typeof o !== 'string' || !NOME_SEGURO.test(o) || o.includes('..') || vistos.has(o))
+          break
+        vistos.add(o)
+        const aj = lerJson(join(raiz, o, 'atividade.json'))
+        if (!aj) break
+        escolhidas.push(o)
+        atual = aj
+      }
+    }
+    const arquivos = []
+    for (const pasta of escolhidas)
+      for (const f of ARQUIVOS) {
+        try {
+          if (lstatSync(join(raiz, pasta, f)).isFile()) arquivos.push(`${pasta}/${f}`)
+        } catch {
+          // o arquivo não existe nesta pasta
+        }
+      }
+    saida({ pastas: escolhidas, arquivos })
   } else if (operacao === 'mesclar-ponto') {
     // O arquivo-ponto que a instância mudou entra no da VPS SÓ nas chaves de topo do apelido da sessão (`<apelido>` e `<apelido>/...`);
     // as de outros projetos ficam como estão. Com `baseDoPonto` ({ chave: hash do valor } do último sincronismo da instância) é por chave:

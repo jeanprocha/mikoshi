@@ -364,6 +364,19 @@ try {
   } else if (operacao === 'listar') {
     const raiz = a.raiz === 'backlog' ? 'backlog' : 'atividades'
     saida({ lista: listarPasta(join(HOME, raiz, seguro(a.slug, 'slug'))) })
+  } else if (operacao === 'estado-da-atividade') {
+    // O `estado` que a ponte deixou em `atividades/<slug>/atividade.json` (null: sem arquivo ou ilegível). O executor só o lê para
+    // saber se uma atividade `registrada` chegou a ser assumida; quem muda o estado é sempre a ponte.
+    let estado = null
+    try {
+      estado =
+        JSON.parse(
+          readFileSync(join(HOME, 'atividades', seguro(a.slug, 'slug'), 'atividade.json'), 'utf8')
+        ).estado ?? null
+    } catch {
+      // sem arquivo ou JSON quebrado
+    }
+    saida({ estado })
   } else if (operacao === 'ia-retrato') {
     saida(retratoDaIA(a.repos ?? []))
   } else if (operacao === 'ia-ler') {

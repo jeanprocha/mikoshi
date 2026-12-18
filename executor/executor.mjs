@@ -764,10 +764,12 @@ export class Executor {
     )
     // A pasta da atividade (a web cria a `recebida` antes de pedir o lançamento) e os arquivos-ponto. Com slug desce SÓ a pasta dele:
     // a de outra atividade do mesmo apelido nunca vai para esta instância. Sem slug (marco 1, onboarding) valem as do apelido.
-    const { slugs } = await this.vpsOp(
+    const { slugs, estados } = await this.vpsOp(
       'atividades',
       s.slug ? { apelido, slug: s.slug } : { apelido }
     )
+    // Lançada de uma `registrada`: a ponte é quem a assume (muda o estado); se ela parar sem isso, o fim é "não assumida".
+    s.registrada = !!s.slug && estados?.[s.slug] === 'registrada'
     for (const slug of slugs) {
       await copiar(
         `atividades/${slug}`,
@@ -785,6 +787,9 @@ export class Executor {
       if (!s.slugs.includes(slug)) s.slugs.push(slug)
     }
     if (s.slug && !s.slugs.includes(s.slug)) s.slugs.push(s.slug)
+    // O histórico pequeno do backlog, ANTES do retrato que vira `backlogInicial`: o que já estava lá ao nascer nunca sobe nem conta
+    // como fechamento. Só com slug (a cadeia de origem parte da atividade da sessão); `n: 0` desliga.
+    if (s.slug) await this.descerHistorico(s, cfgP)
     const ids = itensDoEspelho()
       .filter((i) => i.id.startsWith('p:'))
       .map((i) => i.id)
@@ -850,6 +855,34 @@ export class Executor {
         `${s.chave}: .IA com arquivo acima de 4 MB, que não será devolvido: ${ia.grandes.join(', ')}`
       )
     this.log(`${s.chave}: instância ${nome} preparada`)
+  }
+  /**
+   * Copia para o `~/backlog` da instância o recorte que a VPS lista (op `historico`). Arquivo que some entre a lista e a cópia não
+   * derruba a criação (`--ignore-failed-read` faz o `tar` avisar e sair com 0), e qualquer falha daqui só empobrece o contexto
+   * dos agentes: vira linha de registro, nunca impede a atividade de nascer.
+   */
+  async descerHistorico(s, cfgP) {
+    const n = cfgP.historico?.n ?? 10
+    if (!(n > 0)) return
+    try {
+      const { arquivos } = await this.vpsOp('historico', { apelido: s.apelido, slug: s.slug, n })
+      if (!arquivos?.length) {
+        this.log(`${s.chave}: histórico: nada no backlog da VPS para descer`)
+        return
+      }
+      const R = this.raizVpsSh
+      const H = this.homeDe(s.instancia)
+      const r = await canalizar(
+        () => this.vps.spawnar(`tar -c --ignore-failed-read -C "${R}/backlog" --null -T -`),
+        () => this.instancia.spawnarNa(s.instancia, `tar -x --no-same-owner -C "${H}/backlog"`),
+        { entradaOrigem: Buffer.from(arquivos.join('\0')) }
+      )
+      if (!r.ok) throw new Error(`vps ${r.origem.codigo}, instância ${r.destino.codigo}`)
+      const pastas = new Set(arquivos.map((a) => a.split('/')[0])).size
+      this.log(`${s.chave}: histórico desceu: ${pastas} pasta(s), ${arquivos.length} arquivo(s)`)
+    } catch (e) {
+      this.logErro(s.chave, `${s.chave}: histórico não desceu: ${e.message}`)
+    }
   }
   /** Onde fica a cópia de base da `.IA` de uma sessão: uma pasta por sessão dentro do estado do executor. */
   pastaDaBaseIA(s) {
@@ -1355,9 +1388,22 @@ export class Executor {
         `a pasta atividades/${s.slug} sumiu da instância sem aparecer em backlog: instância mantida`
       )
     else this.liberar(s, 'pasta-sumiu')
-    const atividadeFechada = s.slug ? fechados.includes(s.slug) : fechados.length > 0
     const agora = this.agora()
     const paradaHaMs = s.paradaDesdeMs == null ? 0 : agora - s.paradaDesdeMs
+    // Lançada de uma `registrada` e a ponte parou sem a assumir: não há o que fechar nem o que registrar, só uma instância a
+    // devolver. Tratada como fechamento (mesmas provas de que nada se perde) mas SEM backlog, SEM remover a pasta da VPS e SEM
+    // pós-fechamento: a `registrada` continua onde estava, esperando outro lançamento. Recalculada a cada ciclo (não fica marcada)
+    // porque um novo pedido pode religar a ponte e ela assumir a atividade.
+    const naoAssumida =
+      !!s.registrada &&
+      !ir.viva &&
+      paradaHaMs >= LIMITES.NAO_ASSUMIDA_APOS_MS &&
+      s.slug in ir.pastas.atividades &&
+      !(s.slug in ir.pastas.backlog) &&
+      (await this.instOp(s.instancia, 'estado-da-atividade', { slug: s.slug })).estado ===
+        'registrada'
+    const atividadeFechada =
+      naoAssumida || (s.slug ? fechados.includes(s.slug) : fechados.length > 0)
     const pendeCodigo = Object.entries(s.refs).some(
       ([rel, r]) =>
         ir.repos[rel] &&
@@ -1376,7 +1422,11 @@ export class Executor {
       'atividades removida da VPS': fechados.every(
         (slug) => s.backlog[slug]?.atividadeRemovida === true && vr.atividades?.[slug] === false
       ),
-      'código devolvido': !pendeCodigo
+      'código devolvido': !pendeCodigo,
+      // O que a instância tem da pasta já subiu: destruir sem isto perderia o que a ponte escreveu antes de parar.
+      ...(naoAssumida
+        ? { 'pasta enviada': s.pastas[s.slug]?.assinatura === ir.pastas.atividades[s.slug] }
+        : {})
     }
     const d = decidirInstancia({
       rodando: true,
@@ -1410,7 +1460,7 @@ export class Executor {
     if (d.acao === 'destruir') {
       // Antes de destruir: o que só existe na instância e não volta pelo git (a `.IA`), depois o pós-fechamento na VPS. Falha de
       // qualquer um adia a destruição com bloqueio visível; conflito de `.IA` não é falha (fica anotado e a instância cai).
-      if (!(await this.concluirFechamento(s, fechados))) return
+      if (!(await this.concluirFechamento(s, fechados, naoAssumida))) return
       await this.gancho('antes-de-destruir', { chave: s.chave, instancia: s.instancia })
       s.destruindo = true
       this.salvar()
@@ -1423,7 +1473,11 @@ export class Executor {
       this.apagarBaseIA(s)
       this.salvar()
       await this.vpsOp('escrever', { removerVivas: [chaveVpsDe(s)] })
-      this.log(`${s.chave}: atividade fechada e confirmada; instância ${s.instancia} destruída`)
+      this.log(
+        naoAssumida
+          ? `${s.chave}: a atividade ${s.slug} não foi assumida (a ponte parou com ela ainda registrada); instância ${s.instancia} destruída e a pasta segue registrada na VPS`
+          : `${s.chave}: atividade fechada e confirmada; instância ${s.instancia} destruída`
+      )
       await this.limparControle(s).catch((e) =>
         this.logErro(s.chave, `${s.chave}: limpeza dos arquivos de controle: ${e.message}`)
       )
@@ -1446,9 +1500,9 @@ export class Executor {
    * As etapas finais antes de destruir, uma vez por sessão (a marca fica no estado): `.IA` fora do git e pós-fechamento. Devolve
    * false quando algo falhou (bloqueio registrado, nada destruído) ou quando a nova tentativa ainda não é hora.
    */
-  async concluirFechamento(s, fechados) {
+  async concluirFechamento(s, fechados, naoAssumida = false) {
     const faltaIA = !!s.ia && !s.iaDevolvida
-    const faltaPos = !!s.slug && !s.posFechamento
+    const faltaPos = !!s.slug && !s.posFechamento && !naoAssumida // a pós-fechamento registra o que a atividade FEZ: aqui não fez nada
     if (!faltaIA && !faltaPos) return true
     const agora = this.agora()
     if (
