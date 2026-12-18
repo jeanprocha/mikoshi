@@ -5319,6 +5319,140 @@ await caso(
   }
 )
 
+// ---------------------------------------------------------------------------------------------------------------------
+// As DECISÕES REGISTRADAS do dono do projeto descem junto com a ficha (cada uma independente da outra).
+// ---------------------------------------------------------------------------------------------------------------------
+const DECISAO_MARCADA = 'DECISAO-MARCADA-NAO-LOGAR'
+const DECISOES_3 = {
+  decisoes: [
+    {
+      id: 'a',
+      texto: `Atividade de desenvolvimento não tem QA; o teste é depois do merge ${DECISAO_MARCADA}`,
+      desde: '2026-12-01'
+    },
+    { id: 'b', texto: 'Merge só com cartão', desde: '2026-12-02', extra: { aninhado: [1, 2] } },
+    { texto: 'Sem id', desde: '' }
+  ]
+}
+/** Planta o `decisoes.json` na "VPS" de mentira (texto cru, para poder plantar JSON torto) e devolve o caminho. */
+function plantarDecisoes(ctx, conteudo, { link = false } = {}) {
+  const dir = join(ctx.m.vpsHome, 'acessos', 'laboratorio')
+  mkdirSync(dir, { recursive: true })
+  const arq = join(dir, 'decisoes.json')
+  if (link) {
+    // um json BOM fora da pasta do projeto, com o link apontando para ele: o link não pode valer
+    const fora = join(ctx.m.vpsHome, 'fora-da-ficha.json')
+    writeFileSync(fora, conteudo)
+    symlinkSync(fora, arq)
+  } else writeFileSync(arq, conteudo)
+  return arq
+}
+const semDecisaoNoRegistro = (ctx) => {
+  const todo = [ctx.logs.join('\n'), readFileSync(join(ctx.m.estado, 'estado.json'), 'utf8')].join(
+    '\n'
+  )
+  assert.ok(!todo.includes(DECISAO_MARCADA), 'texto de uma decisão no registro do executor')
+}
+
+await caso(
+  'decisões: válido com 3 decisões e ficha ok grava os dois arquivos na instância (decisões iguais, arquivo 600), só o número no registro e o resto de acessos/ continua sumindo (inclusive _contas da imagem)',
+  async () => {
+    const ctx = iniciarComFicha('ok')
+    try {
+      // arquivo com espaços e quebra: o que desce é o JSON reserializado
+      plantarDecisoes(ctx, JSON.stringify(DECISOES_3, null, 4) + '\n')
+      await lancarMulti(ctx)
+      const dir = join(acessosDaInstancia(ctx), 'laboratorio')
+      igual(arquivosDe(acessosDaInstancia(ctx)), [
+        'laboratorio/',
+        'laboratorio/ACESSOS.md',
+        'laboratorio/decisoes.json'
+      ])
+      igual(JSON.parse(readFileSync(join(dir, 'decisoes.json'), 'utf8')), DECISOES_3)
+      igual(readFileSync(join(dir, 'decisoes.json'), 'utf8'), JSON.stringify(DECISOES_3))
+      igual(statSync(join(dir, 'decisoes.json')).mode & 0o777, 0o600)
+      igual(statSync(join(dir, 'ACESSOS.md')).mode & 0o777, 0o600)
+      igual(statSync(dir).mode & 0o777, 0o700)
+      igual(readFileSync(join(dir, 'ACESSOS.md'), 'utf8'), FICHA_MD)
+      assert.ok(
+        ctx.logs.some((l) => /decisões registradas do projeto: 3 desceram/.test(l)),
+        ctx.logs.join('\n')
+      )
+      semDecisaoNoRegistro(ctx)
+      semFichaNoRegistro(ctx)
+      igual(sessaoAt(ctx, SLUG_A).fase, 'ativa')
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'decisões: válido SEM ficha (script ausente) deixa só o decisoes.json; ficha ok sem decisões deixa só o ACESSOS.md',
+  async () => {
+    const ctx = iniciarComFicha('ausente')
+    try {
+      plantarDecisoes(ctx, JSON.stringify(DECISOES_3))
+      await lancarMulti(ctx)
+      igual(arquivosDe(acessosDaInstancia(ctx)), ['laboratorio/', 'laboratorio/decisoes.json'])
+      igual(
+        JSON.parse(
+          readFileSync(join(acessosDaInstancia(ctx), 'laboratorio', 'decisoes.json'), 'utf8')
+        ),
+        DECISOES_3
+      )
+      semDecisaoNoRegistro(ctx)
+      igual(sessaoAt(ctx, SLUG_A).fase, 'ativa')
+    } finally {
+      await limpar(ctx)
+    }
+    const ctx2 = iniciarComFicha('ok')
+    try {
+      await lancarMulti(ctx2)
+      igual(arquivosDe(acessosDaInstancia(ctx2)), ['laboratorio/', 'laboratorio/ACESSOS.md'])
+      assert.ok(ctx2.logs.some((l) => /decisões registradas do projeto: ausente/.test(l)))
+      igual(sessaoAt(ctx2, SLUG_A).fase, 'ativa')
+    } finally {
+      await limpar(ctx2)
+    }
+  }
+)
+
+await caso(
+  'decisões: JSON torto, forma errada ([] e decisoes que não é lista), mais de 256 KB e link simbólico não descem nada, o lançamento segue e o texto não vai ao registro nem ao estado',
+  async () => {
+    const grande = JSON.stringify({
+      decisoes: [{ texto: DECISAO_MARCADA + 'x'.repeat(256 * 1024) }]
+    })
+    const formas = [
+      ['torto', `{ "decisoes": [ { "texto": "${DECISAO_MARCADA}" `, {}, /invalido/],
+      ['lista na raiz', JSON.stringify([{ texto: DECISAO_MARCADA }]), {}, /invalido/],
+      ['decisoes string', JSON.stringify({ decisoes: DECISAO_MARCADA }), {}, /invalido/],
+      ['decisoes objeto', JSON.stringify({ decisoes: { texto: DECISAO_MARCADA } }), {}, /invalido/],
+      ['grande', grande, {}, /grande-demais/],
+      ['link', JSON.stringify(DECISOES_3), { link: true }, /invalido/]
+    ]
+    for (const [rotulo, conteudo, opcoes, padrao] of formas) {
+      const ctx = iniciarComFicha('ok')
+      try {
+        plantarDecisoes(ctx, conteudo, opcoes)
+        await lancarMulti(ctx)
+        igual(
+          arquivosDe(acessosDaInstancia(ctx)),
+          ['laboratorio/', 'laboratorio/ACESSOS.md'],
+          rotulo
+        )
+        igual(sessaoAt(ctx, SLUG_A).fase, 'ativa', `${rotulo}: o lançamento seguiu`)
+        const linha = ctx.logs.find((l) => /decisões registradas do projeto/.test(l))
+        assert.ok(linha && padrao.test(linha) && /roda sem elas/.test(linha), `${rotulo}: ${linha}`)
+        semDecisaoNoRegistro(ctx)
+      } finally {
+        await limpar(ctx)
+      }
+    }
+  }
+)
+
 await caso(
   'ficha: o auxiliar da VPS recusa apelido com cara de caminho e devolve sem-script quando o script não existe',
   async () => {

@@ -955,8 +955,28 @@ export class Executor {
       estado = 'falhou'
       motivo = motivoCurto(semCredencial(e.message))
     }
+    const decisoes = await this.decisoesDoProjeto(s)
     try {
-      await this.instS(s, 'ficha-gravar', { apelido: s.apelido, markdown })
+      // As decisões vão no stdin (até 256 KB não cabem num argumento); a ficha segue no argumento, como sempre. Cada uma é
+      // independente: projeto sem ficha pode ter decisões e vice-versa.
+      const r = await this.instS(
+        s,
+        'ficha-gravar',
+        { apelido: s.apelido, markdown, ...(decisoes ? { comDecisoes: true } : {}) },
+        decisoes ? { entrada: Buffer.from(decisoes, 'utf8') } : {}
+      )
+      if (decisoes) {
+        // Só o NÚMERO vai ao registro: o texto de uma decisão nunca.
+        if (typeof r.decisoes === 'number')
+          this.log(
+            `${s.chave}: decisões registradas do projeto: ${r.decisoes} desceram para a instância`
+          )
+        else
+          this.logErro(
+            s.chave,
+            `${s.chave}: decisões registradas do projeto: a instância recusou o arquivo; a atividade roda sem elas`
+          )
+      }
     } catch (e) {
       this.logErro(
         s.chave,
@@ -972,6 +992,49 @@ export class Executor {
         s.chave,
         `${s.chave}: ficha de acessos: ${estado}; a atividade roda sem ficha${estado === 'invalida' ? ' (o motivo está na ficha, na VPS)' : motivo ? ` (${motivo})` : ''}`
       )
+  }
+  /**
+   * As decisões registradas do dono do projeto (`acessos/<apelido>/decisoes.json` na VPS), como TEXTO JSON reserializado pelo
+   * auxiliar da VPS, ou null. Nunca lança e nunca registra o conteúdo: `ausente` não é erro; `invalido`, `grande-demais` e falha
+   * da operação vão por `logErro` só com o estado. Confere a forma de novo aqui, porque o que volta da VPS é dado, não confiança.
+   */
+  async decisoesDoProjeto(s) {
+    let r
+    try {
+      r = await this.vpsOp('decisoes-do-projeto', { apelido: s.apelido }, { timeoutMs: 45_000 })
+    } catch (e) {
+      this.logErro(
+        s.chave,
+        `${s.chave}: decisões registradas do projeto: falhou (${motivoCurto(semCredencial(e.message))}); a atividade roda sem elas`
+      )
+      return null
+    }
+    const estado = String(r?.estado ?? 'ilegivel').slice(0, 40)
+    if (estado === 'ausente') {
+      this.log(`${s.chave}: decisões registradas do projeto: ausente (nada a descer)`)
+      return null
+    }
+    let ok = false
+    if (
+      estado === 'ok' &&
+      typeof r.decisoes === 'string' &&
+      Buffer.byteLength(r.decisoes, 'utf8') <= 256 * 1024
+    ) {
+      try {
+        const o = JSON.parse(r.decisoes)
+        ok = !!o && typeof o === 'object' && !Array.isArray(o) && Array.isArray(o.decisoes)
+      } catch {
+        // torto
+      }
+    }
+    if (!ok) {
+      this.logErro(
+        s.chave,
+        `${s.chave}: decisões registradas do projeto: ${estado === 'ok' ? 'invalido' : estado}; a atividade roda sem elas`
+      )
+      return null
+    }
+    return r.decisoes
   }
   /**
    * Copia para o `~/backlog` da instância o recorte que a VPS lista (op `historico`). Arquivo que some entre a lista e a cópia não

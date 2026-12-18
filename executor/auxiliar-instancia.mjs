@@ -604,22 +604,45 @@ try {
     }
     saida({ ok: true })
   } else if (operacao === 'ficha-gravar') {
-    // Em `acessos/` da instância só pode existir `acessos/<apelido>/ACESSOS.md` (a ficha sintética): TUDO o mais some (`_contas`,
-    // `vpn`, `bin`, uma ficha de verdade que a imagem trouxesse). Sem `markdown` não sobra nada. Atômico, arquivo 600 e pasta 700.
+    // Em `acessos/` da instância só pode existir o que o executor pôs: `acessos/<apelido>/ACESSOS.md` (a ficha sintética) e
+    // `acessos/<apelido>/decisoes.json` (as decisões do dono, no stdin quando `comDecisoes`), cada um independente do outro. TUDO o
+    // mais some (`_contas`, `vpn`, `bin`, uma ficha de verdade que a imagem trouxesse). Atômico, arquivo 600 e pasta 700.
     const apelido = seguro(a.apelido, 'apelido')
     const raiz = join(HOME, 'acessos')
     rmSync(raiz, { recursive: true, force: true })
-    if (typeof a.markdown === 'string') {
+    // Revalida aqui também: o que chega no stdin passou pelo executor, mas a regra da forma é desta pasta. Inválido não grava.
+    let decisoes = null
+    let total = 0
+    if (a.comDecisoes === true) {
+      try {
+        const o = JSON.parse(lerTudoDoStdin().toString('utf8'))
+        if (o && typeof o === 'object' && !Array.isArray(o) && Array.isArray(o.decisoes)) {
+          decisoes = JSON.stringify(o)
+          total = o.decisoes.length
+        }
+      } catch {
+        // ilegível: sem decisões
+      }
+    }
+    const grava = (dir, nome, dados) => {
+      const tmp = join(dir, `.${nome}.tmp-${process.pid}`)
+      writeFileSync(tmp, dados, { mode: 0o600 })
+      chmodSync(tmp, 0o600)
+      renameSync(tmp, join(dir, nome))
+    }
+    if (typeof a.markdown === 'string' || decisoes !== null) {
       const dir = join(raiz, apelido)
       mkdirSync(dir, { recursive: true, mode: 0o700 })
       chmodSync(raiz, 0o700)
       chmodSync(dir, 0o700)
-      const tmp = join(dir, `.ACESSOS.md.tmp-${process.pid}`)
-      writeFileSync(tmp, a.markdown, { mode: 0o600 })
-      chmodSync(tmp, 0o600)
-      renameSync(tmp, join(dir, 'ACESSOS.md'))
+      if (typeof a.markdown === 'string') grava(dir, 'ACESSOS.md', a.markdown)
+      if (decisoes !== null) grava(dir, 'decisoes.json', decisoes)
     }
-    saida({ ok: true, gravada: typeof a.markdown === 'string' })
+    saida({
+      ok: true,
+      gravada: typeof a.markdown === 'string',
+      decisoes: decisoes !== null ? total : null
+    })
   } else if (operacao === 'acertar-base') {
     // A cópia do clone nasce na base: HEAD fora dela ou mudança em arquivo RASTREADO vira `checkout -f <base>` (descarta a mudança
     // rastreada; arquivo não rastreado fica, sem `git clean`). Só mexe nesta cópia, dentro da instância.

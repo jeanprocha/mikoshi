@@ -1130,6 +1130,35 @@ async function main() {
       ...(typeof o.motivo === 'string' ? { motivo: o.motivo.slice(0, 200) } : {}),
       ...(o.markdown !== undefined ? { markdown: o.markdown } : {})
     })
+  } else if (operacao === 'decisoes-do-projeto') {
+    // As DECISÕES REGISTRADAS do dono (`acessos/<apelido>/decisoes.json`, texto dele, sem credencial) que descem com a ficha: sem
+    // elas os agentes da instância rodam sem as regras do projeto. Quem lê e valida é ESTE auxiliar (não o script da ponte) e o que
+    // sai é o JSON reserializado, nunca o texto cru do arquivo. Sem conteúdo fora do estado `ok`: o motivo é só o estado.
+    const apelido = a.apelido
+    if (typeof apelido !== 'string' || !/^[a-z0-9][a-z0-9-]{0,40}$/.test(apelido))
+      throw new Error('apelido inválido')
+    const arq = join(HOME, 'acessos', apelido, 'decisoes.json')
+    let st = null
+    try {
+      st = lstatSync(arq)
+    } catch {
+      // sem arquivo
+    }
+    // lstat: um link (mesmo para um json bom) não vale, porque aponta para fora da ficha do projeto
+    if (!st) saida({ estado: 'ausente' })
+    else if (!st.isFile()) saida({ estado: 'invalido' })
+    else if (st.size > 256 * 1024) saida({ estado: 'grande-demais' })
+    else {
+      let o = null
+      try {
+        o = JSON.parse(readFileSync(arq, 'utf8'))
+      } catch {
+        // JSON torto
+      }
+      if (!o || typeof o !== 'object' || Array.isArray(o) || !Array.isArray(o.decisoes))
+        saida({ estado: 'invalido' })
+      else saida({ estado: 'ok', decisoes: JSON.stringify(o), total: o.decisoes.length })
+    }
   } else if (operacao === 'apagar-branch') {
     // Tira `refs/heads/<branch>` do clone SÓ se ela está exatamente no sha dado (compare-and-swap do `update-ref -d`) e não é o HEAD
     // do clone. É a limpeza da branch que a atividade devolveu e já apagou do remoto; NUNCA mexe em outra ref (por isso não é o
