@@ -1,0 +1,23 @@
+# Exemplo de unidade de usuário: copiar para ~/.config/systemd/user/mikoshi-executor.service e
+#   systemctl --user daemon-reload && systemctl --user enable --now mikoshi-executor
+#   loginctl enable-linger $USER      # para subir sem sessão aberta
+# O usuário precisa estar no grupo incus-admin (o serviço roda com os grupos do usuário).
+[Unit]
+Description=Executor da Mikoshi (liga a VPS às instâncias Incus)
+After=network-online.target incus.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# SIGTERM fecha limpo: termina o ciclo em curso e retira o batimento da VPS.
+ExecStart=/usr/bin/node %h/mikoshi/executor/main.mjs --config %h/.config/mikoshi-executor/config.json
+Restart=always
+# Código 3 = recusado porque já há um executor sobre o mesmo estado (trava): reiniciar a cada 5 s só encheria o diário.
+RestartPreventExitStatus=3
+RestartSec=5
+TimeoutStopSec=60
+# Estado em disco (retratos, deslocamentos, pedido atendido): ~/.local/state/mikoshi-executor/
+# O token do Claude e a chave do ssh ficam em arquivos 600 do usuário; este arquivo não leva segredo.
+
+[Install]
+WantedBy=default.target

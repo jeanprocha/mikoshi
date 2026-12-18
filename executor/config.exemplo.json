@@ -1,0 +1,28 @@
+{
+  "nome": "notebook",
+  "vps": {
+    "host": "vps.exemplo.invalido",
+    "usuario": "jean",
+    "porta": 22,
+    "raiz": null,
+    "chave": "/home/USUARIO/.ssh/mikoshi-executor",
+    "knownHosts": "/home/USUARIO/.ssh/known_hosts_mikoshi"
+  },
+  "incus": {
+    "prefixo": [],
+    "usarSg": false
+  },
+  "homeInstancia": "/home/jean",
+  "tokenArquivo": "/home/USUARIO/.config/mikoshi-instancias/claude-token",
+  "dirEstado": "/home/USUARIO/.local/state/mikoshi-executor",
+  "projetos": {
+    "laboratorio": {
+      "snapshot": "mk-lab/pronta",
+      "cpu": 4,
+      "memoria": "8GiB",
+      "repositorios": ["projetos/laboratorio"],
+      "branchBase": null,
+      "excluirDaPonte": ["sessoes", "executores"]
+    }
+  }
+}
