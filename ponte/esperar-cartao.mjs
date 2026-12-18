@@ -21,7 +21,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { cartaoDoProjeto, lerAtividade, situacaoDe } from './mcp-leitura.mjs'
-import { chaveDe, executorDe } from './chave-da-sessao.mjs'
+import { chaveDaSessao, chaveDe, executorEfetivoDe } from './chave-da-sessao.mjs'
 import { contextoDe, sessaoRemotaViva } from './vigia.mjs'
 
 export const MINUTOS_PADRAO = 100
@@ -37,7 +37,8 @@ const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,159}$/
  * resposta ilegível ainda conta (escrita no meio quer dizer que a resposta chegou).
  */
 function jaRespondido(casa, apelido, slug, cartao) {
-  const chave = chaveDe(apelido, slug, executorDe(casa, apelido))
+  // A chave do executor EFETIVO da atividade: a de pista `vps` num projeto com executor responde em `arq-<apelido>`.
+  const chave = chaveDaSessao(casa, apelido, slug)
   let texto
   try {
     texto = readFileSync(join(casa, 'mikoshi-ponte', 'sessoes', `${chave}.resposta.json`), 'utf8')
@@ -97,7 +98,8 @@ function registradaSemSessao({ casa, slug, agora }) {
   const achada = lerAtividade(casa, slug)
   if (!achada || situacaoDe(achada.a, achada.raiz) !== 'registrada') return null
   const apelido = achada.a.apelido
-  if (typeof apelido !== 'string' || !executorDe(casa, apelido)) return null
+  // O executor efetivo: registrada sem `pista` vale `instancia`; a que a pista manda para a VPS não tem sessão remota a conferir.
+  if (typeof apelido !== 'string' || !executorEfetivoDe(casa, apelido, slug)) return null
   return !sessaoRemotaViva(chaveDe(apelido, slug, true), contextoDe(casa, { agora: () => agora }))
 }
 

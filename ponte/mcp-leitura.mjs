@@ -33,7 +33,7 @@ import {
   listarTasks,
   statusAtual
 } from './tasks.mjs'
-import { chaveDe, executorDe } from './chave-da-sessao.mjs'
+import { chaveDe, executorDe, executorEfetivo, pistaEfetiva, pistaGravadaDe } from './chave-da-sessao.mjs'
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,199}$/
 // Só Markdown solto na pasta da atividade: os .json e os .jsonl de lá têm prompt, sessão e saída de comando.
@@ -259,9 +259,11 @@ export function atividadesVivas(casa, apelido) {
   )
 }
 
-function resumoDaAtividade({ a, slug, raiz }) {
+function resumoDaAtividade({ a, slug, raiz }, comExecutor = false) {
   return soOQueTem({
     atividade: slug,
+    // Só em projeto com executor: onde a atividade roda (`vps` ou `instancia`). Sem executor não há duas pistas.
+    pista: comExecutor ? pistaEfetiva(true, a.pista) : undefined,
     titulo: umaLinha(a.titulo, 160),
     estado: a.estado,
     situacao: situacaoDe(a, raiz),
@@ -585,6 +587,30 @@ export function cartaoComoPergunta(p) {
 }
 
 /**
+ * De quem é o cartão `arq-<apelido>` num projeto COM executor. Ele é o da sessão sem atividade (onboarding) E o da atividade da pista
+ * `vps` (que roda na VPS e usa a chave do projeto). Com `slug`: só é dele se a atividade é `vps` e está viva. Sem `slug`: a atividade
+ * `vps` viva (uma por vez; se houver mais de uma, a mais nova), ou ninguém, que é o cartão da sessão sem atividade.
+ */
+function donaDoCartaoDoProjetoComExecutor(casa, apelido, slug) {
+  const viva = (x) => x.raiz === 'atividades' && ESTADOS_ATIVOS.includes(x.a.estado) && x.a.pista === 'vps'
+  if (ehTexto(slug) && SLUG_RE.test(slug)) {
+    const achada = lerAtividade(casa, slug)
+    return achada && viva(achada) ? slug : null
+  }
+  let dona = null
+  let donaEm = ''
+  for (const x of atividadesDoProjeto(casa, apelido, ['atividades'])) {
+    if (!viva(x)) continue
+    const em = ehTexto(x.a.criadaEm) ? x.a.criadaEm : ''
+    if (dona === null || em > donaEm) {
+      dona = x.slug
+      donaEm = em
+    }
+  }
+  return dona
+}
+
+/**
  * O cartão aberto do projeto, inteiro: o que pede, o texto, as opções com o porquê, a recomendação de quem perguntou, as perguntas da PO
  * que vão junto no ok da SPEC, e o `id` (05/12: é com ele que `responder_cartao` garante que a resposta vai para o cartão que foi lido).
  * Exportado: quem responde (mcp-escrita.mjs) e quem espera o cartão (esperar-cartao.mjs) leem o mesmo cartão que a conversa viu.
@@ -593,14 +619,16 @@ export function cartaoDoProjeto(casa, apelido, agora = Date.now(), slug = undefi
   // Marco 2: projeto COM executor tem um cartão por atividade (`at-<slug>.pergunta.json`), e é a atividade que se pergunta:
   // sem `slug` só resta o cartão da sessão sem atividade (`arq-<apelido>`). Projeto SEM executor segue com um cartão só, do
   // projeto, cuja dona é a atividade ativa mais nova.
+  // As duas pistas: a chave é a do executor EFETIVO da atividade. A atividade `vps` de projeto com executor roda na VPS e o cartão
+  // dela está em `arq-<apelido>`, o mesmo arquivo da sessão sem atividade.
   const executor = executorDe(casa, apelido)
-  const chave = chaveDe(apelido, slug, executor)
+  const chave = chaveDe(apelido, slug, executorEfetivo(executor, pistaGravadaDe(casa, slug)))
   const p = lerJson(join(casa, 'mikoshi-ponte', 'sessoes', `${chave}.pergunta.json`))
   if (!ehObjeto(p) || !ehTexto(p.id) || !ehTexto(p.texto)) return null
   const dona = executor
     ? chave.startsWith('at-')
       ? slug
-      : null
+      : donaDoCartaoDoProjetoComExecutor(casa, apelido, slug)
     : contextoDasAtividades(casa, apelido).dona
   const atividade = dona ? lerAtividade(casa, dona) : null
   const gate = ehGate(p.tipo)
@@ -700,6 +728,8 @@ export function cartoesDoProjeto(casa, apelido, agora = Date.now()) {
   if (semAtividade) cartoes.push(semAtividade)
   for (const { a, slug } of atividadesDoProjeto(casa, apelido, ['atividades'])) {
     if (!ESTADOS_ATIVOS.includes(a.estado)) continue
+    // A da pista `vps` usa o cartão `arq-<apelido>`, que a chamada sem slug acima já trouxe (com ela como dona).
+    if (pistaEfetiva(true, a.pista) === 'vps') continue
     const c = cartaoDoProjeto(casa, apelido, agora, slug)
     if (c) cartoes.push(c)
   }
@@ -1214,7 +1244,7 @@ export function ferramentasDeLeitura({ casa }) {
           atividades: (t.atividades ?? []).map((slug) => {
             const achada = ehTexto(slug) && SLUG_RE.test(slug) ? lerAtividade(casa, slug) : null
             return achada
-              ? resumoDaAtividade({ ...achada, slug })
+              ? resumoDaAtividade({ ...achada, slug }, !!executorDe(casa, apelido))
               : { atividade: slug, situacao: 'pasta não encontrada' }
           }),
           // O nome da atividade sai sempre na chave `atividade`, a mesma que as outras ferramentas pedem:
@@ -1296,6 +1326,7 @@ export function ferramentasDeLeitura({ casa }) {
             : situacao === 'todas'
               ? ['atividades', 'backlog']
               : ['atividades']
+        const comExecutor = !!executorDe(casa, apelido)
         const todas = atividadesDoProjeto(casa, apelido, raizes)
           .filter((x) => QUAIS[situacao].includes(situacaoDe(x.a, x.raiz)))
           .filter((x) => comTestes || !x.a.teste)
@@ -1305,7 +1336,7 @@ export function ferramentasDeLeitura({ casa }) {
           situacao,
           total: todas.length,
           mostrando: Math.min(quantas, todas.length),
-          atividades: todas.slice(0, quantas).map(resumoDaAtividade)
+          atividades: todas.slice(0, quantas).map((x) => resumoDaAtividade(x, comExecutor))
         })
       }
     },
@@ -1360,6 +1391,7 @@ export function ferramentasDeLeitura({ casa }) {
           tipo: a.tipo,
           porte: a.porte,
           rodadaDeTeste: a.teste ? true : undefined,
+          pista: apelido && executorDe(casa, apelido) ? pistaEfetiva(true, a.pista) : undefined,
           criadaEm: a.criadaEm,
           concluidaEm: a.concluidaEm,
           canceladaEm: a.canceladaEm,

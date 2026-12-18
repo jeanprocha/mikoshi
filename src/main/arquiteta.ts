@@ -8,6 +8,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'path'
 import { iaVersionada, PARTES_LOCAIS_DA_IA, pastaIA } from './pastaIA'
 import { arquivosVersionadosComONome, avisoDoEscopoForaDaEscrita, conferirRepositorioDaFase, ehMultiRepo, escopoForaDaEscrita, mergePelaPlataforma, RAIZ_DO_PROJETO, repositorioPorNome, resumoRepositorios, type RepositorioDoProjeto } from './repositorios'
 import { tmpdir } from 'os'
+import { decidirProcuracao, gitPorProcuracao } from './gitPorProcuracao'
 import { z } from 'zod'
 import {
   ARQUIVO_PLANO,
@@ -1409,6 +1410,11 @@ export type Aviso = {
 export type EmitirEvento = (evt: Record<string, unknown>) => void
 
 export type OpcoesArquiteta = {
+  /**
+   * Esta ponte é a da pista `vps` de um projeto com executor (a VPS também guarda o espelho das atividades das instâncias): o serviço
+   * de atividades e a varredura de previews ignoram o que não é da pista `vps`. Ver `OpcoesAtividade.soPistaVps`. Ausente = como sempre.
+   */
+  soPistaVps?: boolean
   /** `/home/jean` — onde moram `atividades/`, `backlog/` e `mikoshi-ponte/`. */
   home: string
   /** `~/mikoshi-ponte` — onde estão a ponte do executor e o envelope compilado. */
@@ -1640,6 +1646,21 @@ export type OpcoesArquiteta = {
 
 function blocoTexto(t: string): { content: Array<{ type: 'text'; text: string }> } {
   return { content: [{ type: 'text' as const, text: t }] }
+}
+
+/**
+ * Quais pastas de `~/atividades` a varredura de previews pode derrubar: na ponte da pista `vps` de projeto com executor, só as que
+ * têm `pista: 'vps'` (as outras são o espelho de atividades das instâncias). `undefined` = todas, como sempre.
+ */
+function previewsDaMinhaPista(opts: OpcoesArquiteta): ((nome: string) => boolean) | undefined {
+  if (!opts.soPistaVps) return undefined
+  return (nome) => {
+    try {
+      return (JSON.parse(readFileSync(join(opts.home, 'atividades', nome, 'atividade.json'), 'utf8')) as { pista?: unknown }).pista === 'vps'
+    } catch {
+      return false
+    }
+  }
 }
 
 /**
@@ -2943,6 +2964,9 @@ export async function verificarProducaoAoConcluir(
 function git(pasta: string, args: string[], extra: { env?: Record<string, string>; entrada?: string; timeoutMs?: number } = {}): { ok: boolean; saida: string } {
   // 28/11: `status` e `add` são os dois pontos por onde árvore suja trava o fluxo ou arquivo entra em commit; o lixo de editor sai dos dois aqui, num lugar só.
   if (args.includes('status') || args.includes('add')) ignorarLixoDeEditor(pasta)
+  // Projeto com executor: a ponte roda na instância, sem credencial nem rede até o remoto; o que fala com ele é pedido ao executor (só com
+  // MIKOSHI_ACAO_BASE no ambiente — sem ela, VPS e projeto de hoje, nada muda). O resto do git segue local.
+  if (decidirProcuracao(args) === 'procuracao') return gitPorProcuracao(pasta, args, extra)
   try {
     const saida = execFileSync('git', args, {
       cwd: pasta,
@@ -7441,7 +7465,7 @@ export async function previewParaOGate(opts: OpcoesArquiteta, a: Atividade, espe
   // Um preview por projeto: o que sobrou de outra atividade ou sessão cai antes, INCLUSIVE o preview manual (`subir_preview`) desta atividade (rodada 9, 7b: a
   // pasta dela NÃO é poupada aqui, senão o processo vaza depois da conclusão). O ambiente do ciclo que ainda monta não chega até esta linha: o ramo do
   // `ambienteDaAtividade` acima já devolveu o cartão (de pé, ou sem o link se ainda monta) sem varrer nada.
-  await varrerPreviews(join(opts.home, 'atividades'), opts.projeto.apelido)
+  await varrerPreviews(join(opts.home, 'atividades'), opts.projeto.apelido, undefined, previewsDaMinhaPista(opts))
   const semVpn = await garantirVpnDoPreview(opts, config)
   if (semVpn) return `\n\n**Preview:** não subiu — ${semVpn}`
   const r = await subirPreview({ config, cwd: repo?.pasta ?? opts.projeto.pasta, pastaAtividade: a.pasta, slug: a.slug, refs })
@@ -7606,7 +7630,7 @@ async function subirAmbienteDaAtividade(opts: OpcoesArquiteta, a: Atividade, cop
   const repo = config.repositorio ? repositorioPorNome(opts.projeto, config.repositorio) : undefined
   if (config.repositorio && !repo) return { ok: false, motivo: `o repositório "${config.repositorio}" do preview.json não existe neste projeto` }
   // Um preview por projeto (2 CPUs não aguentam dois): o de outra atividade ou sessão cai antes.
-  await varrerPreviews(join(opts.home, 'atividades'), opts.projeto.apelido, basename(a.pasta))
+  await varrerPreviews(join(opts.home, 'atividades'), opts.projeto.apelido, basename(a.pasta), previewsDaMinhaPista(opts))
   const semVpn = await garantirVpnDoPreview(opts, config)
   if (semVpn) return { ok: false, motivo: semVpn }
   // 15/11 (Onda 0, item 0.2): a atividade que ainda não teve ambiente de pé monta o banco do zero (~5 min): teto de 12 min, não os 6 do reinício.
@@ -10146,7 +10170,9 @@ export function criarFerramentasArquiteta(
     cobertura: () => coberturaDoAmbienteDe(opts),
     provasInvalidadas: (a) => provasInvalidadasDaAtividade(opts, a).ids,
     // 15/11 (rodada 3 da REIN): as registradas de depois do corte não existem para a sessão de teste, nem antes de a atividade existir.
-    registradasEscondidas: () => new Set(rodadasEscondidasDaSessao(opts)?.posteriores ?? [])
+    registradasEscondidas: () => new Set(rodadasEscondidasDaSessao(opts)?.posteriores ?? []),
+    // As duas pistas: a ponte da VPS de projeto com executor só enxerga (e só cria) atividade da pista `vps`.
+    ...(opts.soPistaVps ? { soPistaVps: true } : {})
   })
 
   // G.29: o papel desta perna. Ausente (ponte antiga, relançamento sem papéis) = a Arquiteta de sempre; é o `ator` de todo evento
@@ -10197,7 +10223,7 @@ export function criarFerramentasArquiteta(
 
   // Preview que sobrou de uma sessão anterior (a ponte caiu com o gate do merge
   // aberto): ninguém mais espera aquela resposta, então ele cai aqui.
-  void varrerPreviews(join(opts.home, 'atividades'), opts.projeto.apelido).catch(() => {})
+  void varrerPreviews(join(opts.home, 'atividades'), opts.projeto.apelido, undefined, previewsDaMinhaPista(opts)).catch(() => {})
 
   // Discovery dentro da atividade (2026-10-19): chamadas do `observar_projeto`
   // desde que não há atividade aberta. Na terceira rodada da atividade da

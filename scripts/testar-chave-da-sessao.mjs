@@ -70,6 +70,51 @@ for (const [descricao, apelido, executor, slug, esperado] of TABELA) {
   ok(`${descricao}: ${esperado.length > 40 ? `${esperado.slice(0, 37)}...` : esperado}`, lida === esperado && pura === esperado, `leu ${lida}, regra pura ${pura}`)
 }
 
+// AS DUAS PISTAS (contrato da pista): com `atividade.json` de mentira no disco, a chave segue a pista efetiva da atividade.
+// [descrição, executor do projeto, onde mora o atividade.json (null = nenhum), conteúdo ('<texto>' cru ou objeto), slug, chave esperada]
+{
+  const { pistaDaAtividade, executorEfetivoDe, pistaEfetiva, executorEfetivo, pistaGravadaDe } = await import(pathToFileURL(resolve('ponte/chave-da-sessao.mjs')).href)
+  const S = 'rein-2026-12-18-x'
+  const PISTAS = [
+    ['sem executor, sem pista', null, 'atividades', { slug: S }, S, 'arq-rein', null],
+    ['sem executor, com pista "vps": o campo é ignorado', null, 'atividades', { pista: 'vps' }, S, 'arq-rein', null],
+    ['sem executor, com pista "instancia": ignorada', null, 'atividades', { pista: 'instancia' }, S, 'arq-rein', null],
+    ['com executor, sem pista', 'nb', 'atividades', { slug: S }, S, `at-${S}`, 'instancia'],
+    ['com executor, pista "instancia"', 'nb', 'atividades', { pista: 'instancia' }, S, `at-${S}`, 'instancia'],
+    ['com executor, pista "vps" em atividades/', 'nb', 'atividades', { pista: 'vps' }, S, 'arq-rein', 'vps'],
+    ['com executor, pista "vps" só em backlog/', 'nb', 'backlog', { pista: 'vps' }, S, 'arq-rein', 'vps'],
+    ['com executor, pista "VPS" (maiúscula) vale instancia', 'nb', 'atividades', { pista: 'VPS' }, S, `at-${S}`, 'instancia'],
+    ['com executor, pista 1 vale instancia', 'nb', 'atividades', { pista: 1 }, S, `at-${S}`, 'instancia'],
+    ['com executor, pista null vale instancia', 'nb', 'atividades', { pista: null }, S, `at-${S}`, 'instancia'],
+    ['com executor, atividade.json ilegível', 'nb', 'atividades', '{ quebrado', S, `at-${S}`, 'instancia'],
+    ['com executor, atividade.json é um array', 'nb', 'atividades', '[1,2]', S, `at-${S}`, 'instancia'],
+    ['com executor, sem atividade.json em lugar nenhum', 'nb', null, null, S, `at-${S}`, 'instancia'],
+    ['atividades/ ilegível NÃO cai para o backlog (dois lugares, duas chaves)', 'nb', 'duplo', '{ quebrado', S, `at-${S}`, 'instancia'],
+    ['atividades/ sem pista manda sobre o backlog com "vps"', 'nb', 'duplo2', { slug: S }, S, `at-${S}`, 'instancia'],
+    ['com executor, sem slug (sessão do projeto)', 'nb', 'atividades', { pista: 'vps' }, undefined, 'arq-rein', 'instancia'],
+    ['com executor, slug fora do padrão, mesmo com pista "vps"', 'nb', 'atividades', { pista: 'vps' }, '../x', 'arq-rein', 'instancia'],
+    ['executor de nome inválido, pista "vps"', '../x', 'atividades', { pista: 'vps' }, S, 'arq-rein', null],
+    ['executor de nome inválido, sem pista', '../x', 'atividades', { slug: S }, S, 'arq-rein', null]
+  ]
+  for (const [descricao, executor, onde, conteudo, slug, esperado, pistaEsperada] of PISTAS) {
+    const home = projetosDe('rein', executor)
+    const grava = (pasta, c) => {
+      mkdirSync(join(home, pasta, S), { recursive: true })
+      writeFileSync(join(home, pasta, S, 'atividade.json'), typeof c === 'string' ? c : JSON.stringify(c))
+    }
+    if (onde === 'duplo') { grava('atividades', conteudo); grava('backlog', { pista: 'vps' }) }
+    else if (onde === 'duplo2') { grava('atividades', conteudo); grava('backlog', { pista: 'vps' }) }
+    else if (onde) grava(onde, conteudo)
+    const lida = chaveDaSessao(home, 'rein', slug)
+    const efetivo = executorEfetivoDe(home, 'rein', slug)
+    ok(`pista: ${descricao}: ${esperado.length > 40 ? `${esperado.slice(0, 37)}...` : esperado}`, lida === esperado, `leu ${lida}`)
+    ok(`pista (pura, ${pistaEsperada ?? 'sem pista'}): ${descricao}`, pistaDaAtividade(home, 'rein', slug) === pistaEsperada && (pistaEsperada === 'vps' ? efetivo === null : true), `pista ${pistaDaAtividade(home, 'rein', slug)}, executor efetivo ${efetivo}`)
+  }
+  ok('pistaEfetiva: sem executor = null, com executor só "vps" exato é vps', pistaEfetiva(null, 'vps') === null && pistaEfetiva('nb', 'vps') === 'vps' && pistaEfetiva('nb', undefined) === 'instancia' && pistaEfetiva('nb', 'x') === 'instancia')
+  ok('executorEfetivo: o do projeto na instancia, nenhum na vps', executorEfetivo('nb', 'instancia') === 'nb' && executorEfetivo('nb', 'vps') === null && executorEfetivo(null, undefined) === null)
+  ok('pistaGravadaDe: slug fora do padrão nunca vira caminho', pistaGravadaDe(projetosDe('rein', 'nb'), '../../etc') === undefined)
+}
+
 // O executor vem do projeto certo: o de outro projeto da mesma lista não vale.
 {
   const home = projetosDe('rein', null)

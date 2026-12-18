@@ -44,7 +44,7 @@
 import { execFileSync } from 'child_process'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import { chaveDe } from './chave-da-sessao.mjs'
+import { chaveDe, executorEfetivo } from './chave-da-sessao.mjs'
 
 const HOME = process.env.HOME || '/home/jean'
 
@@ -675,7 +675,10 @@ export function main(opcoes = {}) {
     // O nome da pasta é o slug da atividade; `atividade.json` antigo pode não trazer o campo.
     if (!a.slug) a.slug = nome
 
-    const executor = executorDoProjeto(a.apelido, ctx)
+    // O executor EFETIVO da atividade, não o do projeto: no projeto com executor, a atividade da pista `vps` roda na VPS como num
+    // projeto sem executor (tmux `mikoshi-arq-<apelido>`, relançada pelo tmux, conta no teto de sessões, nunca vai à fila do executor
+    // nem gera o aviso de "executor fora do ar"). Sem `pista` (ou com outro valor) vale a pista `instancia`, o de sempre.
+    const executor = executorEfetivo(executorDoProjeto(a.apelido, ctx), a.pista)
     const chave = chaveArquiteta(a.apelido, a.slug, executor)
     const anterior = estado[nome] || { tentativas: 0, impressao: '' }
 

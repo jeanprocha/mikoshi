@@ -1133,6 +1133,12 @@ export type Atividade = {
    * objetivo da própria atividade (`pedidoDoGate`, ponte/ponte-arquiteta.mjs).
    */
   assumidaDeRegistrada?: true
+  /**
+   * AS DUAS PISTAS de um projeto com executor: onde esta atividade RODA. `'vps'` = na VPS, como projeto sem executor;
+   * `'instancia'` (ou ausente) = na instância do executor. Quem grava é a web, ao abrir; o serviço só a grava quando a ponte é a da
+   * pista `vps` de um projeto com executor (`OpcoesAtividade.soPistaVps`), para a atividade que ele cria ou adota. Ver `ponte/chave-da-sessao.mjs`.
+   */
+  pista?: 'vps' | 'instancia'
   /** Quando o Jean aprovou a SPEC. Ausente = ainda não aprovou (desde 14/11 o critério revisto depois do ok não derruba mais o ok). */
   specAprovadaEm?: string
   /** Os critérios (`id: texto`) que o Jean aprovou. Mudou depois do ok: `criteriosRevistosEm` (14/11), e o ok do plano os aprova. */
@@ -1761,6 +1767,14 @@ export type OpcoesAtividade = {
    * seguinte do techlead abre uma rodada normal da QA, sem cartão ao Jean. Ausente = nenhum.
    */
   provasInvalidadas?: (a: Atividade) => string[]
+  /**
+   * Esta ponte é a da pista `vps` de um projeto COM executor. A VPS guarda em `~/atividades` também o espelho das atividades que rodam
+   * nas instâncias (mesmo apelido, `atividade.json` ativo); sem este filtro a ponte da VPS recusaria abrir ("já existe uma ativa"),
+   * adotaria a `recebida` de outra atividade ou a fecharia. Ligada: `obterAtiva` ignora a que não é da pista `vps`, e toda atividade
+   * que o serviço cria ou adota fica com `pista: 'vps'`. Desligada/ausente (todo projeto sem executor e toda ponte dentro de uma
+   * instância): nada muda.
+   */
+  soPistaVps?: boolean
 }
 
 /**
@@ -2263,6 +2277,8 @@ export class AtividadeService {
       // mas ninguém está trabalhando nela. É o que permite registrar um achado
       // de outro objetivo no meio de uma atividade sem ter duas ativas.
       if (a.estado === 'registrada') continue
+      // Pista `vps` da VPS: a pasta espelhada de uma atividade de instância (sem `pista`, ou `instancia`) não é desta ponte.
+      if (this.opts.soPistaVps && a.pista !== 'vps') continue
       return a
     }
     return null
@@ -2549,7 +2565,8 @@ export class AtividadeService {
       ...(ambiente ? { ambiente } : {}),
       ...(branchPedida ? { branchPedida } : {}),
       ...(modo ? { modo } : { exigeOkSpec: true as const }),
-      ...(criterios && criterios.length > 0 ? { criterios } : {})
+      ...(criterios && criterios.length > 0 ? { criterios } : {}),
+      ...(this.opts.soPistaVps ? { pista: 'vps' as const } : {})
     }
     // G.29: o perfil ainda não existe aqui (vem de `definirPerfil`, logo depois); até lá vale o caminho normal, com PO, e
     // `definirPerfil` recalcula quando o perfil dispensar. A casca que a plataforma abriu pode ter perfil de uma tentativa anterior.
@@ -2642,7 +2659,8 @@ export class AtividadeService {
       ...(ambiente ? { ambiente } : {}),
       ...(branchPedida ? { branchPedida } : {}),
       ...(modo ? { modo } : { exigeOkSpec: true as const }),
-      ...(criterios && criterios.length > 0 ? { criterios } : {})
+      ...(criterios && criterios.length > 0 ? { criterios } : {}),
+      ...(this.opts.soPistaVps ? { pista: 'vps' as const } : {})
     }
     // G.29: ver o mesmo passo em `assumirRecebida` — o perfil chega depois, em `definirPerfil`.
     atividade.comPo = temPo(atividade)
@@ -6532,6 +6550,7 @@ export class AtividadeService {
     // A SPEC de uma registrada foi escrita pela Arquiteta: passa pelo ok do Jean (docs/PLANO-GATE-SPEC.md §2.1).
     a.exigeOkSpec = true
     a.assumidaDeRegistrada = true
+    if (this.opts.soPistaVps) a.pista = 'vps'
     // G.29: a registrada nasceu na Arquiteta, mas assumi-la abre o ciclo normal — com PO, salvo perfil que dispensa (tipo e
     // porte ficam do registro; `assumir_atividade` exige declará-los de novo e `definirPerfil` recalcula).
     a.comPo = temPo(a)

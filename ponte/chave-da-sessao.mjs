@@ -3,6 +3,7 @@
  *
  *   sessão sem atividade (onboarding) ou projeto sem executor: `arq-<apelido>`
  *   atividade de projeto com executor:                         `at-<slug>`
+ *   atividade de PISTA `vps` de projeto com executor:          `arq-<apelido>` (roda na VPS como se o projeto não tivesse executor)
  *
  * Por que existe: num projeto com executor várias atividades rodam ao mesmo tempo, e com a chave por projeto os cartões, os
  * pedidos e os recados de uma atividade pisariam nos da outra. Projeto sem executor continua com UMA sessão por projeto, e
@@ -56,5 +57,58 @@ export function executorDe(home, apelido, { projetosJson } = {}) {
 
 /** `chaveDaSessao(home, apelido, slug?)`: a chave da sessão que conduz esta atividade (ou o projeto, sem slug). */
 export function chaveDaSessao(home, apelido, slug, opcoes = {}) {
-  return chaveDe(apelido, slug, executorDe(home, apelido, opcoes))
+  return chaveDe(apelido, slug, executorEfetivoDe(home, apelido, slug, opcoes))
+}
+
+/**
+ * AS DUAS PISTAS de um projeto com executor. Cada atividade é da pista `instancia` (roda na instância do executor, como antes)
+ * ou da pista `vps` (roda na VPS, como projeto sem executor). A web grava `pista` no `atividade.json` ao abrir; ausente ou
+ * com outro valor vale `instancia`. Projeto sem executor não tem pista: o campo é ignorado.
+ *
+ * A pista efetiva: sem executor no projeto, `null`; com executor, `vps` só se a pista gravada for exatamente `"vps"`.
+ */
+export function pistaEfetiva(executorDoProjeto, pistaGravada) {
+  if (!executorDoProjeto) return null
+  return pistaGravada === 'vps' ? 'vps' : 'instancia'
+}
+
+/** O executor que conduz ESTA atividade: o do projeto na pista `instancia`, nenhum na pista `vps` ou sem executor. */
+export function executorEfetivo(executorDoProjeto, pistaGravada) {
+  return pistaEfetiva(executorDoProjeto, pistaGravada) === 'instancia' ? executorDoProjeto : null
+}
+
+/**
+ * Lê a `pista` gravada no `atividade.json` da atividade: em `atividades/<slug>` e, só se ele NÃO EXISTE lá, em `backlog/<slug>`
+ * (a web grava no backlog antes de a atividade começar). Arquivo que existe mas não se lê (JSON ruim) vale `undefined` e não
+ * cai para o backlog: dois lugares decidindo a mesma atividade dariam duas chaves. Slug fora do padrão nunca vira caminho.
+ * `undefined` vale `instancia`. Nunca lança.
+ */
+export function pistaGravadaDe(home, slug) {
+  if (typeof slug !== 'string' || !SLUG_DE_ATIVIDADE.test(slug)) return undefined
+  for (const pasta of ['atividades', 'backlog']) {
+    let texto
+    try {
+      texto = readFileSync(join(home, pasta, slug, 'atividade.json'), 'utf8')
+    } catch (e) {
+      if (e && e.code === 'ENOENT') continue
+      return undefined
+    }
+    try {
+      const a = JSON.parse(texto)
+      return a && typeof a === 'object' ? a.pista : undefined
+    } catch {
+      return undefined
+    }
+  }
+  return undefined
+}
+
+/** Pista efetiva da atividade lida do disco: `null` (projeto sem executor), `"vps"` ou `"instancia"`. */
+export function pistaDaAtividade(home, apelido, slug, opcoes = {}) {
+  return pistaEfetiva(executorDe(home, apelido, opcoes), pistaGravadaDe(home, slug))
+}
+
+/** O executor EFETIVO da atividade (item 3 do contrato das pistas): é ele que decide a chave e quem a vigia. */
+export function executorEfetivoDe(home, apelido, slug, opcoes = {}) {
+  return executorEfetivo(executorDe(home, apelido, opcoes), pistaGravadaDe(home, slug))
 }

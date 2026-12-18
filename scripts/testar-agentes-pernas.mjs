@@ -2696,15 +2696,16 @@ try {
       mkdirSync(join(raiz, 'mikoshi-web'), { recursive: true })
       if (typeof projetos === 'string') writeFileSync(join(raiz, 'mikoshi-web', 'projetos.json'), projetos)
       else if (projetos) writeFileSync(join(raiz, 'mikoshi-web', 'projetos.json'), JSON.stringify(projetos))
-      atividades.forEach(({ nome, apelido }, i) => {
+      atividades.forEach(({ nome, apelido, pista }, i) => {
         const pasta = join(raiz, 'atividades', nome)
         mkdirSync(pasta, { recursive: true })
-        writeFileSync(join(pasta, 'atividade.json'), JSON.stringify({ apelido, titulo: `Atividade ${nome}`, slug: nome, estado: 'executando', fases: [], comPo: true, agente: 'techlead' }))
+        writeFileSync(join(pasta, 'atividade.json'), JSON.stringify({ apelido, titulo: `Atividade ${nome}`, slug: nome, estado: 'executando', fases: [], comPo: true, agente: 'techlead', ...(pista ? { pista } : {}) }))
         // mtimes diferentes e estáveis: a ordem de "quem espera há mais tempo" é a da lista.
         const t = new Date(Date.now() - (60 - i) * MIN)
         utimesSync(join(pasta, 'atividade.json'), t, t)
         // Marco 2: projeto com executor tem a chave da ATIVIDADE (`at-<slug>`); sem executor segue `arq-<apelido>`.
-        const comExecutor = Array.isArray(projetos) && projetos.some((x) => x.apelido === apelido && x.executor)
+        // A pista `vps` de projeto com executor roda na VPS: a chave é a do projeto, como sem executor.
+        const comExecutor = Array.isArray(projetos) && projetos.some((x) => x.apelido === apelido && x.executor) && pista !== 'vps'
         const chave = comExecutor ? `at-${nome}` : `arq-${apelido}`
         writeFileSync(join(raiz, 'mikoshi-ponte', 'sessoes', `${chave}.pedido.json`), JSON.stringify({ cmd: 'x', projeto: '/p', home: '/h', pedidoBase64: 'velho', respostaPrevia: 'velha' }))
       })
@@ -2927,6 +2928,43 @@ try {
       writeFileSync(sess(r2, 'at-rein-a.pergunta.json'), JSON.stringify({ id: 'p', tipo: 'pergunta' }))
       const t2 = tique(r2)
       conferir('marco 2: o cartão aberto de uma não segura a outra: a de cartão espera o Jean, a outra é enfileirada', t2.linhas.find((x) => x.atividade === 'rein-a')?.situacao === 'aguardando-jean' && t2.linhas.find((x) => x.atividade === 'rein-b')?.situacao === 'retomada' && !existsSync(exe(r2, 'fila', 'at-rein-a.json')) && !!lerJ(exe(r2, 'fila', 'at-rein-b.json')))
+    }
+
+    // --- as duas pistas: no MESMO projeto com executor, a atividade `vps` é vigiada pelo tmux e as de instância pelo sinal remoto
+    {
+      const atividades = [{ nome: 'rein-vps', apelido: 'rein', pista: 'vps' }, { nome: 'rein-i1', apelido: 'rein' }, { nome: 'rein-i2', apelido: 'rein', pista: 'instancia' }]
+      const r = montar({ projetos: PROJ_EXEC, atividades })
+      batimento(r)
+      for (const nome of ['rein-i1', 'rein-i2']) writeFileSync(exe(r, 'vivas', `at-${nome}.json`), JSON.stringify({ chave: `at-${nome}`, apelido: 'rein', slug: nome, instancia: 'i', ponte: 'de-pe', em: iso(-10_000), pedidoId: 'p', executor: 'notebook' }))
+      const t = tique(r, { tmuxVivo: (s) => s === 'mikoshi-arq-rein' })
+      conferir('pistas: a vps viva no tmux e duas de instância vivas pelo sinal remoto: nada é relançado, nada vai à fila', t.linhas.filter((x) => x.situacao === 'viva').length === 3 && !t.linhas.some((x) => x.situacao === 'retomada') && t.tmuxChamado.length === 0 && !existsSync(exe(r, 'fila')), JSON.stringify(t.linhas))
+      // a vps sem tmux: relançada pelo tmux, com a chave do projeto, e NUNCA enfileirada
+      const r2 = montar({ projetos: PROJ_EXEC, atividades })
+      batimento(r2)
+      for (const nome of ['rein-i1', 'rein-i2']) writeFileSync(exe(r2, 'vivas', `at-${nome}.json`), JSON.stringify({ chave: `at-${nome}`, apelido: 'rein', slug: nome, instancia: 'i', ponte: 'de-pe', em: iso(-10_000), pedidoId: 'p', executor: 'notebook' }))
+      const t2 = tique(r2)
+      conferir('pistas: a vps sem tmux é relançada pelo tmux (mikoshi-arq-rein) e não é enfileirada', t2.tmuxChamado.length === 1 && t2.tmuxChamado[0].includes('mikoshi-arq-rein') && !existsSync(exe(r2, 'fila', 'at-rein-vps.json')) && !existsSync(exe(r2, 'fila', 'arq-rein.json')) && t2.linhas.some((x) => x.atividade === 'rein-vps' && x.situacao === 'retomada' && x.executor === undefined), JSON.stringify([t2.linhas, t2.tmuxChamado]))
+      conferir('pistas: as duas de instância seguem vivas, sem retomada', t2.linhas.filter((x) => x.situacao === 'viva').length === 2)
+      // sem sinal de vida das de instância: elas vão para a fila do executor e a vps para o tmux
+      const r3 = montar({ projetos: PROJ_EXEC, atividades })
+      batimento(r3)
+      const t3 = tique(r3)
+      conferir('pistas: sem sinal remoto, as de instância entram na fila e a vps vai ao tmux (cada uma pela sua chave)', !!lerJ(exe(r3, 'fila', 'at-rein-i1.json')) && !!lerJ(exe(r3, 'fila', 'at-rein-i2.json')) && !existsSync(exe(r3, 'fila', 'at-rein-vps.json')) && t3.tmuxChamado.length === 1 && t3.tmuxChamado[0].includes('mikoshi-arq-rein'), JSON.stringify([t3.linhas, t3.tmuxChamado]))
+      // executor fora do ar: as de instância avisam e esperam; a vps segue pelo tmux e não gera aviso
+      const r4 = montar({ projetos: PROJ_EXEC, atividades: [{ nome: 'rein-vps', apelido: 'rein', pista: 'vps' }] })
+      batimento(r4, -10 * MIN)
+      const t4 = tique(r4)
+      conferir('pistas: executor fora do ar, só a vps parada: sobe pelo tmux, sem "executor-fora-do-ar" e sem aviso', t4.tmuxChamado.length === 1 && !t4.linhas.some((x) => x.situacao === 'executor-fora-do-ar') && !existsSync(sess(r4, 'at-rein-vps.aviso.json')) && !existsSync(sess(r4, 'arq-rein.aviso.json')), JSON.stringify(t4.linhas))
+      T += 40 * MIN
+      const t5 = tique(r4)
+      conferir('pistas: executor fora do ar há mais de meia hora, a vps nunca gera o aviso do executor', !t5.linhas.some((x) => x.situacao === 'executor-fora-do-ar') && !readdirSync(sess(r4, '.')).some((n) => n.endsWith('.aviso.json')), JSON.stringify(t5.linhas))
+      T -= 40 * MIN
+      // o teto de sessões do tmux: a vps conta nele (as de instância não)
+      const r6 = montar({ projetos: PROJ_EXEC, atividades })
+      batimento(r6)
+      const t6 = tique(r6, { exec: () => 'mikoshi-arq-x\nmikoshi-arq-y' })
+      const vps6 = t6.linhas.find((x) => x.atividade === 'rein-vps')
+      conferir('pistas: com o teto do tmux cheio a vps fica "na-fila" (conta no teto) e as de instância seguem para a fila do executor', vps6?.situacao === 'na-fila' && t6.tmuxChamado.length === 0 && !!lerJ(exe(r6, 'fila', 'at-rein-i1.json')), JSON.stringify(t6.linhas))
     }
 
     // --- projeto sem executor, ao lado: exatamente como sempre

@@ -84,6 +84,7 @@
     "test:becos-2011": "node scripts/testar-becos-2011.mjs",
     "test:ambiente-da-atividade": "node scripts/testar-ambiente-da-atividade.mjs",
     "test:ambiente-do-projeto": "node scripts/testar-ambiente-do-projeto.mjs",
+    "test:git-por-procuracao": "node scripts/testar-git-por-procuracao.mjs",
     "test:lote-2911": "node scripts/testar-lote-2911.mjs",
     "test:ambiente-etapa3": "node scripts/testar-ambiente-etapa3.mjs",
     "test:merge-de-ensaio": "node scripts/testar-merge-de-ensaio.mjs",
@@ -197,6 +198,7 @@
     "test:contexto-projeto": "node scripts/testar-contexto-projeto.mjs",
     "test:chats-codigo-antigo": "node scripts/testar-chats-com-codigo-antigo.mjs",
     "test:contexto-arquiteta": "node scripts/testar-contexto-arquiteta.mjs",
+    "test:ficha-para-instancia": "node scripts/testar-ficha-para-instancia.mjs",
     "test:texto-vira-pergunta": "node scripts/testar-texto-vira-pergunta.mjs",
     "test:agentes-estado": "node scripts/testar-agentes-estado.mjs",
     "test:agentes-ferramentas": "node scripts/testar-agentes-ferramentas.mjs",
@@ -209,6 +211,7 @@
     "teste": "node scripts/teste-regua.mjs",
     "test:teste-regua": "node scripts/testar-teste-regua.mjs",
     "test:chave-da-sessao": "node scripts/testar-chave-da-sessao.mjs",
+    "test:pistas-do-servico": "node scripts/testar-pistas-do-servico.mjs",
     "test:executor": "node scripts/testar-executor.mjs"
   },
   "dependencies": {

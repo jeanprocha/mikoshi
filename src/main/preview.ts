@@ -556,11 +556,14 @@ export async function derrubarPreview(pastaAtividade: string, opcoes: OpcoesDaDe
  * mais espera) — só os das atividades deste projeto, cuja pasta começa pelo
  * apelido. Um por projeto: subir outro também passa por aqui.
  */
-export async function varrerPreviews(pastaAtividades: string, apelido: string, exceto?: string): Promise<string[]> {
+export async function varrerPreviews(pastaAtividades: string, apelido: string, exceto?: string, daMinhaPista?: (nome: string) => boolean): Promise<string[]> {
   if (!existsSync(pastaAtividades)) return []
   const derrubados: string[] = []
   for (const nome of readdirSync(pastaAtividades)) {
     if (!nome.startsWith(`${apelido}-`)) continue
+    // `daMinhaPista`: na VPS de projeto com executor, a pasta de uma atividade de instância é só o espelho dela — o `preview.json` ali
+    // aponta pids de OUTRA máquina, e derrubá-los aqui mataria um processo qualquer da VPS. Ausente = todas, como sempre.
+    if (daMinhaPista && !daMinhaPista(nome)) continue
     // `exceto`: a pasta da atividade que vai subir o próprio preview — ela reinicia por conta dela (`subirPreviewDaArvore`).
     if (exceto && nome === exceto) continue
     if ((await derrubarPreview(join(pastaAtividades, nome))).achou) derrubados.push(nome)

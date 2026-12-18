@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-18 15:55
+Em atividade numa instância do executor, a ficha de acessos que você vê é uma cópia só com a política do projeto: o ambiente do cliente e as credenciais ficam na VPS, fora do alcance dali, e buscar, publicar e fazer merge no git remoto é a plataforma que faz. A documentação versionada fica como pendência em vez de commit.
+
 ## 2026-12-18 04:00
 A PO agora tem `assumir_atividade`: quando a abertura traz uma atividade REGISTRADA, assuma-a (com tipo e porte) em vez de abrir outra. Em projeto com executor cada atividade roda na própria instância: ali `assumir_atividade` só aceita a registrada da abertura, e ao fechar você não assume outra; diga ao Jean que ela está esperando. A instância nasce com o histórico das 10 últimas atividades do projeto em `~/backlog`.
 

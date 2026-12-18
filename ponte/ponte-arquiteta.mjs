@@ -38,6 +38,7 @@ import { dirname, join, resolve as resolverCaminho, sep } from 'path'
 import { fileURLToPath } from 'url'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { iniciarHistoriador } from './historiador.mjs'
+import { executorDe } from './chave-da-sessao.mjs'
 // FLUXO-V3 F5 (docs/FLUXO-V3.md §4) — o documentador de fundo: a `.IA` de cada repositório tocado, escrita e commitada DEPOIS do
 // merge, no mesmo molde do historiador (fila de um por vez, erro nunca derruba esta ponte, `fechar()` antes do `processo-fim`).
 import { iniciarDocumentador } from './documentador.mjs'
@@ -291,6 +292,16 @@ const MAX_TEXTO_VIRA_PERGUNTA = 5
 const MAX_CUTUCADAS_SEM_ENTREGA = 1
 
 /**
+ * Esta ponte é a da pista `vps` de um projeto COM executor? Só então ela precisa ignorar, em `~/atividades`, o espelho das atividades
+ * que rodam nas instâncias. Dentro da instância `MIKOSHI_EXECUTOR` existe (e não há `projetos.json`): lá nada muda, como em todo projeto
+ * sem executor. Lê o `projetos.json` a cada chamada de propósito: a ponte é um processo longo e a web edita o arquivo.
+ */
+export function ehPontePistaVps(home, apelido) {
+  if (!home || !apelido || process.env.MIKOSHI_EXECUTOR) return false
+  return !!executorDe(home, apelido)
+}
+
+/**
  * A atividade viva do projeto, lida direto do disco — a mesma regra de
  * `AtividadeService.obterAtiva` (src/main/atividades.ts): a pasta em
  * `~/atividades` com `atividade.json` deste apelido, fora de `concluida`,
@@ -298,6 +309,7 @@ const MAX_CUTUCADAS_SEM_ENTREGA = 1
  */
 export function atividadeViva(home, apelido) {
   if (!home || !apelido) return null
+  const soPistaVps = ehPontePistaVps(home, apelido)
   const raiz = join(home, 'atividades')
   let pastas = []
   try {
@@ -311,6 +323,8 @@ export function atividadeViva(home, apelido) {
       // A lista é a dos estados que NÃO têm sessão a conduzir. Os do G.29 (`plano`, `aguardando-ok`, `qa`, `revisao`,
       // `aguardando-merge`) ficam de fora dela de propósito: são todos vivos, e `scripts/testar-agentes-pernas.mjs` confere.
       if (a?.apelido !== apelido || ['concluida', 'cancelada', 'registrada'].includes(a.estado)) continue
+      // Pista `vps` de projeto com executor: a pasta espelhada de uma atividade de instância não é desta ponte (nem para conduzir, nem para fechar).
+      if (soPistaVps && a.pista !== 'vps') continue
       // `pasta` entrou com o G.29: a decisão da perna (`decidirPerna`) lê `triagem.json` e `atividade.json` da pasta viva.
       return { slug: a.slug ?? nome, titulo: String(a.titulo ?? nome), estado: String(a.estado ?? ''), pasta: join(raiz, nome) }
     } catch {
@@ -4590,6 +4604,18 @@ async function carregarContratosDaVps(home) {
   }
 }
 
+/**
+ * O `deploy` que o documentador de fundo recebe. Fora do executor vale o da ficha de acessos (`autonomo` commita a `.IA` na base e faz
+ * `git push origin <base>`; sem ficha, `jean`). SOB EXECUTOR vale sempre `jean`: a instância tem a ficha sintética (`autonomo` para o
+ * cartão de merge), mas o git remoto ali é da plataforma, o `push` do documentador falha e deixaria um commit na base local que nunca
+ * volta para a VPS. Com `jean` ele só abre uma worktree local, deixa o diff como pendência na pasta da atividade e a `.IA` fora do git
+ * segue voltando pelo executor. Exportada para o teste.
+ */
+export function deployDoDocumentador(estadoFicha, env = process.env) {
+  if (env.MIKOSHI_EXECUTOR) return 'jean'
+  return estadoFicha?.estado === 'ok' ? estadoFicha.politica.deploy : 'jean'
+}
+
 async function carregarFerramentas() {
   try {
     const mod = await import('./arquiteta.bundle.mjs')
@@ -5199,7 +5225,7 @@ export async function main({
           : iniciarDocumentador({
               home,
               emitir: enviar,
-              deploy: estadoFicha.estado === 'ok' ? estadoFicha.politica.deploy : 'jean',
+              deploy: deployDoDocumentador(estadoFicha),
               // 20/11: o custo do documentador cai DEPOIS do `custo-final` e nunca entrava no custo gravado da atividade (US$ 7,46 em 17 a 20/11).
               // Soma no `atividade.json` já arquivado, pelo slug de origem da passada, com o papel `documentador` (a conta por papel mostra o fundo
               // à parte da Arquiteta). `atividadesSvc` e `registrar` nascem abaixo: só são lidos quando uma passada termina, bem depois.
@@ -5405,6 +5431,8 @@ export async function main({
   const servidor = criar({
     home,
     base: BASE,
+    // As duas pistas: projeto com executor visto da VPS — o serviço só enxerga e só cria atividade da pista `vps`.
+    ...(projeto?.apelido && ehPontePistaVps(home, projeto.apelido) ? { soPistaVps: true } : {}),
     // G.29: quem está com a bola nesta perna — `{ papel, momento? }`. As ferramentas que dependem do papel (a triagem só vale
     // para quem pediu, o veredito só para a QA) leem daqui; o estado em si, elas leem do `atividade.json`.
     papelAtual: () => ({ papel: pernaCorrente.papel, ...(pernaCorrente.momento ? { momento: pernaCorrente.momento } : {}) }),

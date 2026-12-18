@@ -3240,7 +3240,7 @@ console.log('\n(37) Rodada 9 da REIN (16/11): o revisor não roda a suíte que a
   const cartaoCod = await A37.previewParaOGate({ ...opts7, base: undefined }, atCod, 400)
   ok('37.7a: com código e o ambiente ainda montando, o cartão sai depois da espera curta SEM link e diz por quê, sem subir outro nem derrubar o que monta', cartaoCod.includes('ainda está sendo montado') && cartaoCod.includes('sem o link por ora') && Date.now() - inicio8 < 8000 && AM37.lerRegistroDoAmbiente(pastaCod).estado === 'subindo', cartaoCod)
   const NL37 = String.fromCharCode(10)
-  const varreSemPoupar = "await varrerPreviews(join(opts.home, 'atividades'), opts.projeto.apelido)" + NL37 + '  const semVpn = await garantirVpnDoPreview(opts, config)'
+  const varreSemPoupar = "await varrerPreviews(join(opts.home, 'atividades'), opts.projeto.apelido, undefined, previewsDaMinhaPista(opts))" + NL37 + '  const semVpn = await garantirVpnDoPreview(opts, config)'
   ok('37.7: a fiação: o cartão do merge varre os previews SEM poupar a pasta da própria atividade (o preview manual dela cai; o ambiente do ciclo que monta é protegido pelo retorno antecipado), e o ciclo grava a queda "pedido de parar" como parada da plataforma', fonteArquiteta37.includes(varreSemPoupar) && AM37.motivoDaQueda('o comando saiu (código -1) antes de ficar pronto: [preview] pedido de parar — derrubando contêiner e build…').paradaPelaPlataforma === true && AM37.motivoDaQueda('o comando saiu (código 1)').paradaPelaPlataforma === false)
   // o ambiente do ciclo em `subindo` com um processo VIVO de verdade: o cartão não o toca (nem o derruba)
   const filhoDoCiclo = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' })

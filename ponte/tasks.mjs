@@ -34,7 +34,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { pastaDaMemoria } from './memoria-do-projeto.mjs'
-import { chaveDe, executorDe } from './chave-da-sessao.mjs'
+import { chaveDaSessao, chaveDe, executorDe } from './chave-da-sessao.mjs'
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Contratos e limites
@@ -407,7 +407,7 @@ export function contextoDasAtividades(home, apelido) {
   // Marco 2: projeto com executor tem um cartão POR atividade (`at-<slug>.pergunta.json`) e várias rodam ao mesmo tempo; a "dona"
   // (a mais recente) só vale sem executor, onde o projeto inteiro tem um cartão só. `perguntaDe` diz se ESTA atividade tem cartão.
   if (executorDe(home, apelido)) {
-    return { dona, temPergunta: false, comExecutor: true, perguntaDe: (slug) => abertaEm(chaveDe(apelido, slug, true)) }
+    return { dona, temPergunta: false, comExecutor: true, perguntaDe: (slug) => abertaEm(chaveDaSessao(home, apelido, slug)) }
   }
   return { dona, temPergunta: abertaEm(chaveDe(apelido, undefined, null)), comExecutor: false, perguntaDe: () => false }
 }

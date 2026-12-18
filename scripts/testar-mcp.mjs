@@ -5947,6 +5947,189 @@ function conversar(arquivo, linhas, ambiente = {}) {
   rmSync(sess('arq-outro.resposta.json'))
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// As duas pistas: no projeto COM executor, a atividade `vps` roda na VPS e o cartão dela é `arq-<apelido>`
+// ---------------------------------------------------------------------------------------------------------------------
+{
+  const casa3 = join(raiz, 'casa-pistas')
+  for (const p of ['mikoshi-web', 'atividades', 'backlog', join('mikoshi-ponte', 'sessoes')])
+    mkdirSync(join(casa3, p), { recursive: true })
+  writeFileSync(
+    join(casa3, 'mikoshi-web', 'projetos.json'),
+    j([
+      { apelido: 'rein', pasta: '/proj/rein', nome: 'REIN', executor: 'notebook' },
+      { apelido: 'outro', pasta: '/proj/outro', nome: 'Outro' }
+    ])
+  )
+  const SV = 'rein-2026-12-18-na-vps'
+  const SI = 'rein-2026-12-18-na-instancia'
+  const SR = 'rein-2026-12-17-registrada'
+  const SO = 'outro-2026-12-18-sem-executor'
+  const fazer = (slug, criadaEm, extra = {}, estado = 'executando') => {
+    const pasta = join(casa3, 'atividades', slug)
+    mkdirSync(pasta, { recursive: true })
+    writeFileSync(join(pasta, 'atividade.json'), j({ apelido: slug.split('-')[0], slug, titulo: `Título de ${slug}`, estado, criadaEm, fases: [], pasta, ...extra }))
+  }
+  fazer(SV, '2026-12-18T10:00:00.000Z', { pista: 'vps' })
+  fazer(SI, '2026-12-18T11:00:00.000Z')
+  fazer(SR, '2026-12-17T11:00:00.000Z', {}, 'registrada')
+  fazer(SO, '2026-12-18T11:30:00.000Z', { pista: 'vps' })
+  const sess = (nome) => join(casa3, 'mikoshi-ponte', 'sessoes', nome)
+  const cartao = (id, tipo = 'gate-plano') => ({ id, tipo, texto: `Cartão ${id}`, ator: 'arquiteta', em: '2026-12-18T12:00:00.000Z' })
+  writeFileSync(sess('arq-rein.pergunta.json'), j(cartao('cv')))
+  writeFileSync(sess(`at-${SI}.pergunta.json`), j(cartao('ci')))
+  writeFileSync(sess('arq-outro.pergunta.json'), j(cartao('co')))
+
+  const web3 = { chamadas: [], responder: () => new Response(j({ ok: true, em: '2026-12-18T12:01:00.000Z' }), { status: 202 }) }
+  const fetchFn = async (url, init) => {
+    web3.chamadas.push({ url, corpo: init?.body ? JSON.parse(init.body) : null })
+    return web3.responder(url, init)
+  }
+  const servidor = M.criarServidor(
+    [
+      ...L.ferramentasDeLeitura({ casa: casa3 }),
+      ...E.ferramentasDeEscrita({ casa: casa3, fetchFn, pastaDaSessao: '/proj/rein/Ctrle7Api', chaveDaConversa: () => 'c0de'.repeat(16) })
+    ],
+    { instrucoes: L.INSTRUCOES_DO_SERVIDOR }
+  )
+  let idp = 9000
+  const chamar = async (name, args) => {
+    const r = await servidor.atender({ jsonrpc: '2.0', id: ++idp, method: 'tools/call', params: { name, arguments: args } })
+    let dados = null
+    try {
+      dados = JSON.parse(r.result?.content?.[0]?.text)
+    } catch {
+      // erro de ferramenta vem em texto corrido
+    }
+    return { dados, erro: r.result?.isError === true, texto: r.result?.content?.[0]?.text ?? '' }
+  }
+
+  // --- leitura: o cartão da atividade vps é dela, não "do projeto sem atividade"
+  ok(
+    'pistas: cartaoDoProjeto com o slug da atividade vps devolve o arq-<apelido> COMO cartão dela',
+    L.cartaoDoProjeto(casa3, 'rein', Date.now(), SV)?.id === 'cv' && L.cartaoDoProjeto(casa3, 'rein', Date.now(), SV)?.atividade === SV,
+    j(L.cartaoDoProjeto(casa3, 'rein', Date.now(), SV))
+  )
+  ok(
+    'pistas: sem o slug, o arq-<apelido> também é da atividade vps viva (e respondível por responder_cartao)',
+    L.cartaoDoProjeto(casa3, 'rein')?.id === 'cv' && L.cartaoDoProjeto(casa3, 'rein')?.atividade === SV && /responder_cartao/.test(L.cartaoDoProjeto(casa3, 'rein')?.ondeResponder ?? '')
+  )
+  ok(
+    'pistas: a atividade de instância segue com o at-<slug>',
+    L.cartaoDoProjeto(casa3, 'rein', Date.now(), SI)?.id === 'ci' && L.cartaoDoProjeto(casa3, 'rein', Date.now(), SI)?.atividade === SI
+  )
+  ok(
+    'pistas: slug de atividade vps que NÃO está viva (fechada) não herda o cartão do arq-<apelido>',
+    (() => {
+      const FEC = 'rein-2026-12-10-fechada-vps'
+      mkdirSync(join(casa3, 'backlog', FEC), { recursive: true })
+      writeFileSync(join(casa3, 'backlog', FEC, 'atividade.json'), j({ apelido: 'rein', slug: FEC, estado: 'concluida', pista: 'vps' }))
+      return L.cartaoDoProjeto(casa3, 'rein', Date.now(), FEC)?.atividade === undefined
+    })()
+  )
+  const esp = await chamar('esperando_voce', { projeto: 'rein' })
+  ok(
+    'pistas: esperando_voce lista o cartão da vps UMA vez (como dela) e o da instância',
+    esp.dados?.cartoes?.length === 2 && esp.dados.cartoes.find((c) => c.id === 'cv')?.atividade === SV && esp.dados.cartoes.find((c) => c.id === 'ci')?.atividade === SI,
+    j(esp.dados?.cartoes?.map((c) => [c.id, c.atividade]))
+  )
+  const vv = await chamar('ver_atividade', { atividade: SV })
+  const vi = await chamar('ver_atividade', { atividade: SI })
+  const vo = await chamar('ver_atividade', { atividade: SO })
+  ok(
+    'pistas: ver_atividade mostra a pista e o cartão certo (vps → cv, instância → ci); sem executor não há pista',
+    vv.dados?.pista === 'vps' && vv.dados?.cartaoAberto?.id === 'cv' && vi.dados?.pista === 'instancia' && vi.dados?.cartaoAberto?.id === 'ci' && vo.dados?.pista === undefined && vo.dados?.cartaoAberto?.id === 'co',
+    j([vv.dados?.pista, vi.dados?.pista, vo.dados?.pista, vo.dados?.cartaoAberto?.id])
+  )
+  const lr = await chamar('listar_atividades', { projeto: 'rein', situacao: 'todas' })
+  const lo = await chamar('listar_atividades', { projeto: 'outro', situacao: 'todas' })
+  ok(
+    'pistas: listar_atividades mostra a pista só em projeto com executor',
+    lr.dados?.atividades?.find((x) => x.atividade === SV)?.pista === 'vps' && lr.dados?.atividades?.find((x) => x.atividade === SI)?.pista === 'instancia' && lo.dados?.atividades?.every((x) => x.pista === undefined),
+    j([lr.dados?.atividades?.map((x) => [x.atividade, x.pista]), lo.dados?.atividades?.map((x) => [x.atividade, x.pista])])
+  )
+  // --- tasks: o status "espera você" da atividade vps vem do arq-<apelido>
+  const ctx = T.contextoDasAtividades(casa3, 'rein')
+  ok('pistas: tasks vê o cartão da vps (arq) e o da instância (at), cada uma pelo seu', ctx.perguntaDe(SV) === true && ctx.perguntaDe(SI) === true && ctx.perguntaDe('rein-2026-12-18-outra') === false)
+  rmSync(sess(`at-${SI}.pergunta.json`))
+  ok('pistas: tasks, sem o at-<slug> a instância não tem cartão e a vps segue com o arq', T.contextoDasAtividades(casa3, 'rein').perguntaDe(SI) === false && T.contextoDasAtividades(casa3, 'rein').perguntaDe(SV) === true)
+  writeFileSync(sess(`at-${SI}.pergunta.json`), j(cartao('ci')))
+
+  // --- esperar-cartao: o cartão da vps acorda quem espera por ELA; a resposta ao lado esconde
+  const W3 = await import(pathToFileURL(resolve('ponte/esperar-cartao.mjs')).href)
+  ok('pistas: esperar-cartao da atividade vps acorda com o arq-<apelido>', W3.olhar({ casa: casa3, slug: SV })?.cartao?.id === 'cv' && W3.olhar({ casa: casa3, slug: SI })?.cartao?.id === 'ci')
+  writeFileSync(sess('arq-rein.resposta.json'), j({ id: 'cv', texto: 'ok', aprovado: true }))
+  ok('pistas: esperar-cartao da vps: a resposta em arq-<apelido>.resposta.json esconde o cartão (e não o da instância)', W3.olhar({ casa: casa3, slug: SV }) === null && W3.olhar({ casa: casa3, slug: SI })?.cartao?.id === 'ci')
+  rmSync(sess('arq-rein.resposta.json'))
+
+  // --- responder_cartao com a atividade vps: confere o cartão arq e vai à rota dela
+  const porque = 'O cartão pede o ok do plano e a recomendação é aprovar, porque cobre o pedido inteiro.'
+  const r1 = await chamar('responder_cartao', { atividade: SV, cartao: 'cv', decisao: 'aprovar', porque })
+  ok(
+    'pistas: responder_cartao da atividade vps confere o cartão arq-<apelido> e chega à rota dela',
+    !r1.erro && web3.chamadas.length === 1 && web3.chamadas[0].url.includes(`/api/atividades/${SV}/responder`),
+    j([r1.texto, web3.chamadas.map((c) => c.url)])
+  )
+  web3.chamadas.length = 0
+
+  // --- iniciar_atividade e assumir_atividade: `onde`
+  const PEDIDO = 'Duplicar a tarefa\n\nO Jean quer duplicar uma tarefa pela tela, com os mesmos campos, porque hoje refaz tudo à mão.'
+  const semOnde = await chamar('iniciar_atividade', { projeto: 'rein', pedido: PEDIDO })
+  ok(
+    'pistas: iniciar_atividade em projeto com executor sem `onde` recusa SEM chamar a web, dizendo as duas opções e quando usar cada uma',
+    semOnde.erro && web3.chamadas.length === 0 && /instancia/.test(semOnde.texto) && /vps/.test(semOnde.texto) && /desenvolvimento/.test(semOnde.texto) && /ambiente do cliente/.test(semOnde.texto) && /Nada foi aberto/.test(semOnde.texto),
+    semOnde.texto
+  )
+  const ondeRuim = await chamar('iniciar_atividade', { projeto: 'rein', pedido: PEDIDO, onde: 'nuvem' })
+  ok('pistas: iniciar_atividade com `onde` inválido recusa sem chamar a web', ondeRuim.erro && web3.chamadas.length === 0 && /inválido/.test(ondeRuim.texto), ondeRuim.texto)
+  web3.responder = () => new Response(j({ ok: true, onboarding: false, slug: 'rein-2026-12-18-duplicar-a-tarefa', pista: 'vps', pistaPor: 'executor-fora-do-ar' }), { status: 202 })
+  const comOnde = await chamar('iniciar_atividade', { projeto: 'rein', pedido: PEDIDO, onde: 'instancia' })
+  ok(
+    'pistas: iniciar_atividade com `onde` manda no corpo e mostra a pista que a web devolveu (e por quê)',
+    !comOnde.erro && web3.chamadas.length === 1 && web3.chamadas[0].corpo.onde === 'instancia' && comOnde.dados?.pista === 'vps' && comOnde.dados?.pistaPor === 'executor-fora-do-ar' && /fora do ar/.test(comOnde.dados?.oQueAconteceAgora) && /Conte ao Jean/.test(comOnde.dados?.oQueAconteceAgora),
+    j([web3.chamadas, comOnde.texto])
+  )
+  web3.chamadas.length = 0
+  web3.responder = () => new Response(j({ ok: true, onboarding: false, slug: 'outro-2026-12-18-duplicar-a-tarefa' }), { status: 202 })
+  const semExec = await chamar('iniciar_atividade', { projeto: 'outro', pedido: PEDIDO, onde: 'vps', confirmar_outro_projeto: true })
+  ok(
+    'pistas: em projeto SEM executor o `onde` é ignorado: não vai no corpo e a resposta não ganha pista',
+    !semExec.erro && web3.chamadas.length === 1 && !('onde' in web3.chamadas[0].corpo) && semExec.dados?.pista === undefined,
+    j([web3.chamadas, semExec.texto])
+  )
+  const semExec2 = await chamar('iniciar_atividade', { projeto: 'outro', pedido: PEDIDO, confirmar_outro_projeto: true })
+  ok('pistas: projeto sem executor continua abrindo sem `onde`', !semExec2.erro && web3.chamadas.length === 2 && !('onde' in web3.chamadas[1].corpo), semExec2.texto)
+  web3.chamadas.length = 0
+
+  const assSemOnde = await chamar('assumir_atividade', { atividade: SR })
+  ok(
+    'pistas: assumir_atividade em projeto com executor sem `onde` recusa sem chamar a web',
+    assSemOnde.erro && web3.chamadas.length === 0 && /instancia/.test(assSemOnde.texto) && /vps/.test(assSemOnde.texto) && /Nada foi começado/.test(assSemOnde.texto),
+    assSemOnde.texto
+  )
+  web3.responder = () => new Response(j({ ok: true, atividade: SR, projeto: 'rein', titulo: 'Registrada', pista: 'vps', pistaPor: 'modo-teste' }), { status: 202 })
+  const assVps = await chamar('assumir_atividade', { atividade: SR, onde: 'vps' })
+  ok(
+    'pistas: assumir_atividade com `onde` manda `{ onde }` e mostra a pista devolvida',
+    !assVps.erro && web3.chamadas.length === 1 && web3.chamadas[0].url.includes(`/api/atividades/${SR}/assumir`) && web3.chamadas[0].corpo.onde === 'vps' && assVps.dados?.pista === 'vps' && assVps.dados?.pistaPor === 'modo-teste' && /modo teste/.test(assVps.dados?.oQueAconteceAgora),
+    j([web3.chamadas, assVps.texto])
+  )
+  web3.chamadas.length = 0
+  fazer('outro-2026-12-16-reg', '2026-12-16T10:00:00.000Z', {}, 'registrada')
+  web3.responder = () => new Response(j({ ok: true, atividade: 'outro-2026-12-16-reg', projeto: 'outro' }), { status: 202 })
+  const assSem = await chamar('assumir_atividade', { atividade: 'outro-2026-12-16-reg', onde: 'vps' })
+  ok('pistas: assumir_atividade em projeto sem executor ignora o `onde` (corpo vazio)', !assSem.erro && web3.chamadas.length === 1 && j(web3.chamadas[0].corpo) === '{}', j([web3.chamadas, assSem.texto]))
+  // --- as descrições contam o que importa, e cabem no que o cliente mostra
+  const tools = (await servidor.atender({ jsonrpc: '2.0', id: ++idp, method: 'tools/list' })).result.tools
+  const di = tools.find((t) => t.name === 'iniciar_atividade')
+  const da = tools.find((t) => t.name === 'assumir_atividade')
+  ok(
+    'pistas: as descrições das duas ferramentas explicam as pistas (quando usar cada uma, executor fora do ar, contar ao Jean) e cabem em 2048',
+    [di, da].every((t) => /onde/.test(t.description) && /instancia/.test(t.description) && /vps/.test(t.description) && /fora do ar/.test(t.description) && /ao Jean/.test(t.description) && t.description.length <= 2048 && t.inputSchema.properties.onde?.enum?.join() === 'vps,instancia'),
+    j([di?.description.length, da?.description.length])
+  )
+}
+
 rmSync(raiz, { recursive: true, force: true })
 console.log(`\n${total - falhas}/${total} conferências ok${falhas ? `, ${falhas} FALHARAM` : ''}`)
 process.exit(falhas ? 1 : 0)
