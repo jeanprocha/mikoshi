@@ -42,14 +42,46 @@
  * sessão), e um segundo caminho para a mesma coisa é onde a divergência nasce.
  */
 import { execFileSync } from 'child_process'
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 
 const HOME = process.env.HOME || '/home/jean'
-const BASE = join(HOME, 'mikoshi-ponte')
-const SESSOES = join(BASE, 'sessoes')
-const ATIVIDADES = join(HOME, 'atividades')
-const ESTADO = join(BASE, 'vigia.json')
+
+/**
+ * Onde o vigia lê e grava, por raiz. Só `contextoDe(HOME)` roda de verdade; o teste seco passa outra raiz (e o relógio) para
+ * provar a decisão sem tmux, sem cron e sem tocar no `~/` de quem roda a suíte.
+ */
+export function contextoDe(home, { agora = () => Date.now(), projetosJson } = {}) {
+  const base = join(home, 'mikoshi-ponte')
+  return {
+    base,
+    sessoes: join(base, 'sessoes'),
+    atividades: join(home, 'atividades'),
+    estado: join(base, 'vigia.json'),
+    executores: join(base, 'executores'),
+    // O mesmo arquivo e o mesmo override que `ambiente.mjs` usa para achar o projeto (`AMBIENTE_PROJETOS_JSON`).
+    projetosJson:
+      projetosJson ||
+      process.env.AMBIENTE_PROJETOS_JSON ||
+      join(home, 'mikoshi-web', 'projetos.json'),
+    agora
+  }
+}
+const CTX_PADRAO = contextoDe(HOME)
+
+/**
+ * EXECUTOR REMOTO. O projeto com `"executor": "<nome>"` em `projetos.json` roda a sessão noutra máquina (um notebook atrás
+ * de NAT) e o vigia, que continua na VPS, NÃO fala com ela: só lê e grava arquivos de `executores/`, que o executor espelha.
+ * Os dois tempos abaixo são o contrato com o executor (ele regrava batimento e sinal de vida a cada 10 s).
+ */
+const EXECUTOR_NO_AR_MS = 45 * 1000
+/** Pedido na fila há menos que isto conta como "a sessão está subindo": sem isso o tique seguinte enfileiraria outra por cima. */
+const PEDIDO_NA_FILA_MS = 120 * 1000
+/**
+ * Há quanto tempo o executor fora do ar vira notícia para o dono. Meia hora, o mesmo número da sessão viva que não anda
+ * (`TIQUES_ATE_PARADA` x `MINUTOS_POR_TIQUE`): um notebook que fecha a tampa por alguns minutos não merece um aviso; um que sumiu a noite toda, sim.
+ */
+const EXECUTOR_FORA_AVISA_MS = 30 * 60 * 1000
 
 /** Quantas retomadas sem NENHUMA mudança no estado da atividade antes de desistir e chamar o Jean. */
 const TETO_TENTATIVAS = 3
@@ -131,6 +163,8 @@ export function sessoesVivas(exec = execFileSync) {
 function anotar(obj) {
   process.stdout.write(`${JSON.stringify({ em: new Date().toISOString(), ...obj })}\n`)
 }
+/** `main` tem o seu próprio `anotar` (injetável no teste seco); este é o que escreve no log. */
+const anotarNoLog = anotar
 
 function tmuxVivo(nome) {
   try {
@@ -147,6 +181,66 @@ function lerJson(caminho) {
   } catch {
     return null
   }
+}
+
+/** Nome que cabe num caminho: o do executor vira nome de arquivo, e `projetos.json` é arquivo editável pela web. */
+const NOME_DE_EXECUTOR = /^[A-Za-z0-9._-]{1,40}$/
+
+/**
+ * O executor do projeto (`"executor"` na entrada de `projetos.json`), ou `null`. Nunca lança: arquivo ausente, JSON inválido,
+ * lista que não é lista, campo que não é texto ou nome com barra = projeto sem executor, que é o comportamento de sempre.
+ */
+export function executorDoProjeto(apelido, ctx = CTX_PADRAO) {
+  const lista = lerJson(ctx.projetosJson)
+  if (!Array.isArray(lista)) return null
+  const p = lista.find((x) => x && x.apelido === apelido)
+  const nome = p?.executor
+  return typeof nome === 'string' && NOME_DE_EXECUTOR.test(nome) ? nome : null
+}
+
+/** Idade em ms de um `em` ISO; `null` se faltar ou for ilegível (arquivo estragado nunca conta como recente). */
+function idadeDe(em, ctx) {
+  const t = Date.parse(em ?? '')
+  return Number.isFinite(t) ? ctx.agora() - t : null
+}
+
+/** O executor está no ar? O batimento (`executores/<nome>.json`) tem menos de 45 s. Relógio do notebook adiantado conta como no ar (não há contrato para corrigir a diferença). */
+export function executorNoAr(nome, ctx = CTX_PADRAO) {
+  const b = lerJson(join(ctx.executores, `${nome}.json`))
+  const idade = idadeDe(b?.em, ctx)
+  return { noAr: idade !== null && idade < EXECUTOR_NO_AR_MS, idadeMs: idade }
+}
+
+/**
+ * A sessão do projeto com executor está viva? (sinal de vida com `ponte: "de-pe"` e menos de 45 s) OU (pedido de lançamento
+ * na fila com menos de 120 s). O segundo ramo cobre o intervalo entre enfileirar e a sessão subir.
+ */
+export function sessaoRemotaViva(chave, ctx = CTX_PADRAO) {
+  const viva = lerJson(join(ctx.executores, 'vivas', `${chave}.json`))
+  const idadeViva = idadeDe(viva?.em, ctx)
+  if (viva?.ponte === 'de-pe' && idadeViva !== null && idadeViva < EXECUTOR_NO_AR_MS) return true
+  const idadePedido = idadeDe(lerJson(join(ctx.executores, 'fila', `${chave}.json`))?.em, ctx)
+  return idadePedido !== null && idadePedido < PEDIDO_NA_FILA_MS
+}
+
+/** Pedido de lançamento na fila do executor: temporário + rename (ele nunca lê meio escrito); o mais novo sobrescreve. */
+export function enfileirarLancamento(ctx, { chave, apelido, modelo, sessao }) {
+  const fila = join(ctx.executores, 'fila')
+  mkdirSync(fila, { recursive: true })
+  const agora = ctx.agora()
+  const pedido = {
+    id: `vigia-${agora}-${Math.random().toString(36).slice(2, 8)}`,
+    chave,
+    apelido,
+    modelo,
+    sessao: sessao || '',
+    em: new Date(agora).toISOString(),
+    origem: 'vigia'
+  }
+  const tmp = join(fila, `.${chave}.json.tmp`)
+  writeFileSync(tmp, `${JSON.stringify(pedido)}\n`, 'utf8')
+  renameSync(tmp, join(fila, `${chave}.json`))
+  return pedido
 }
 
 /**
@@ -311,7 +405,19 @@ export function ehPedidoDeCancelamentoNoArquivo(arquivo) {
   }
 }
 
-export function lancarSessao(chave, { modelo, sessao = '', pedido = null, tmux = (args) => execFileSync('tmux', args, { stdio: 'ignore' }) } = {}) {
+export function lancarSessao(
+  chave,
+  {
+    modelo,
+    sessao = '',
+    pedido = null,
+    tmux = (args) => execFileSync('tmux', args, { stdio: 'ignore' }),
+    ctx = CTX_PADRAO,
+    enfileirar = null
+  } = {}
+) {
+  const SESSOES = ctx.sessoes
+  const BASE = ctx.base
   const pedidoArq = join(SESSOES, `${chave}.pedido.json`)
   const argumentos = ['new-session', '-d', '-s', `mikoshi-${chave}`, `${BASE}/rodar-arquiteta.sh ${chave} '${modelo}' '${sessao}'`]
   const comando = `tmux ${argumentos.slice(0, -1).join(' ')} "${argumentos.at(-1)}"`
@@ -327,14 +433,18 @@ export function lancarSessao(chave, { modelo, sessao = '', pedido = null, tmux =
       if (sufixo === 'recado.json' && ehPedidoDeCancelamentoNoArquivo(arq)) continue
       rmSync(arq, { force: true })
     }
-    tmux(argumentos)
+    // Projeto com executor: o pedido e os sentinelas são os mesmos de sempre, só o último passo muda — em vez de subir o tmux
+    // aqui, entra na fila que o executor lê. O tmux nunca é chamado.
+    if (enfileirar) enfileirar()
+    else tmux(argumentos)
     return { ok: true, sessao, modelo, comando, pedido: pedidoArq }
   } catch (err) {
     return { ok: false, motivo: String(err?.message || err), comando, pedido: pedidoArq }
   }
 }
 
-function retomar(chave, a, tentativa) {
+function retomar(chave, a, tentativa, ctx = CTX_PADRAO, executor = null) {
+  const SESSOES = ctx.sessoes
   const pedidoArq = join(SESSOES, `${chave}.pedido.json`)
   const anterior = lerJson(pedidoArq)
   if (!anterior || !anterior.projeto || !anterior.home) {
@@ -366,7 +476,19 @@ function retomar(chave, a, tentativa) {
   // O `.aviso.json` NÃO entra: ele é o outbox, e some só quando for entregue.
   // Sem truncar o `.jsonl`: ele é a história desta atividade, e o
   // `rodar-arquiteta.sh` já abre em modo append. Tudo isso mora em `lancarSessao`.
-  const r = lancarSessao(chave, { modelo, sessao, pedido })
+  const r = lancarSessao(chave, {
+    modelo,
+    sessao,
+    pedido,
+    ctx,
+    ...(executor
+      ? {
+          enfileirar: () =>
+            enfileirarLancamento(ctx, { chave, apelido: a.apelido, modelo, sessao })
+        }
+      : {}),
+    ...(ctx.tmux ? { tmux: ctx.tmux } : {})
+  })
   return r.ok ? { ok: true, sessao, modelo } : { ok: false, motivo: r.motivo }
 }
 
@@ -376,7 +498,7 @@ function retomar(chave, a, tentativa) {
  * relança a sessão — então o que o Jean responder aqui volta para a arquiteta
  * pelo mesmo caminho de sempre.
  */
-function desistir(chave, a, tentativas) {
+function desistir(chave, a, tentativas, SESSOES = CTX_PADRAO.sessoes) {
   const perguntaArq = join(SESSOES, `${chave}.pergunta.json`)
   const texto =
     `Retomei a atividade "${a.titulo}" (\`${a.slug}\`, estado "${a.estado}") ${tentativas} vezes ` +
@@ -418,7 +540,7 @@ function desistir(chave, a, tentativas) {
  * escrever por cima de uma conclusão ainda não lida seria perder a notícia mais
  * importante das duas.
  */
-function avisarParada(chave, a, tiques, pulso) {
+function avisarParada(chave, a, tiques, pulso, SESSOES = CTX_PADRAO.sessoes) {
   const arq = join(SESSOES, `${chave}.aviso.json`)
   if (existsSync(arq)) return false
   const minutos = tiques * MINUTOS_POR_TIQUE
@@ -455,7 +577,54 @@ function avisarParada(chave, a, tiques, pulso) {
   }
 }
 
-function main() {
+/**
+ * O executor do projeto está fora do ar há tempo demais: o dono precisa saber que a atividade não anda por falta de máquina,
+ * não por defeito dela. Mesmo outbox e mesmo `tipo` do aviso de parada (a web já entrega esse formato), e pelo mesmo motivo
+ * não sobrescreve aviso ainda não entregue. Não cancela nada nem vira pergunta: não há decisão a tomar, só ligar o notebook.
+ */
+function avisarExecutorFora(chave, a, executor, foraMs, ctx) {
+  const arq = join(ctx.sessoes, `${chave}.aviso.json`)
+  if (existsSync(arq)) return false
+  const minutos = Math.round(foraMs / 60000)
+  const texto =
+    `A atividade "${a.titulo}" (\`${a.slug}\`) está sem quem a conduza: o executor "${executor}", a máquina onde a sessão ` +
+    `deste projeto roda, está fora do ar há ~${minutos} minutos (sem batimento).\n\n` +
+    `Não retomei nada e não gastei tentativa: a atividade continua no estado "${a.estado}", em ${a.pasta}. ` +
+    `Quando o executor voltar, o vigia a retoma sozinho no tique seguinte.`
+  try {
+    writeFileSync(
+      arq,
+      JSON.stringify(
+        {
+          id: `vigia-${ctx.agora()}`,
+          tipo: 'parada',
+          em: new Date(ctx.agora()).toISOString(),
+          atividade: { titulo: a.titulo, slug: a.slug },
+          texto
+        },
+        null,
+        2
+      ),
+      'utf8'
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * `opcoes` é só para o teste seco: `home` (a raiz), `agora` (o relógio), `projetosJson`, `tmuxVivo`, `tmux`, `exec` (do
+ * `sessoesVivas`) e `anotar`. O cron chama `main()` sem nada.
+ */
+export function main(opcoes = {}) {
+  const ctx = {
+    ...contextoDe(opcoes.home ?? HOME, { agora: opcoes.agora, projetosJson: opcoes.projetosJson }),
+    ...(opcoes.tmux ? { tmux: opcoes.tmux } : {})
+  }
+  const { sessoes: SESSOES, atividades: ATIVIDADES, estado: ESTADO } = ctx
+  const vivaNoTmux = opcoes.tmuxVivo ?? tmuxVivo
+  const anotar = opcoes.anotar ?? anotarNoLog
   let pastas
   try {
     pastas = readdirSync(ATIVIDADES, { withFileTypes: true })
@@ -467,7 +636,7 @@ function main() {
 
   const estado = lerJson(ESTADO) || {}
   const novoEstado = {}
-  let vagas = TETO_SESSOES - sessoesVivas()
+  let vagas = TETO_SESSOES - sessoesVivas(opcoes.exec)
 
   // Ordem por quem esta parada ha MAIS tempo, e nao alfabetica: com teto, a
   // ordem deixou de ser detalhe — ela decide quem anda e quem espera, e a
@@ -498,6 +667,7 @@ function main() {
     a.pasta = pasta
 
     const chave = chaveArquiteta(a.apelido)
+    const executor = executorDoProjeto(a.apelido, ctx)
     const anterior = estado[nome] || { tentativas: 0, impressao: '' }
 
     /**
@@ -518,7 +688,7 @@ function main() {
       continue
     }
 
-    if (tmuxVivo(`mikoshi-${chave}`)) {
+    if (executor ? sessaoRemotaViva(chave, ctx) : vivaNoTmux(`mikoshi-${chave}`)) {
       /**
        * O PULSO (2026-09-04, decisao do Jean).
        *
@@ -548,7 +718,7 @@ function main() {
       } catch {
         birthDaPasta = null
       }
-      const idadeMin = idadeDaAtividadeMin(a, Date.now(), birthDaPasta)
+      const idadeMin = idadeDaAtividadeMin(a, ctx.agora(), birthDaPasta)
       // A DERIVA DO PLANO (2026-09-04) — o plano aprovado versus o executado.
       //
       // Cinco das nove fases do aceite do laboratório nasceram DEPOIS do gate,
@@ -610,7 +780,7 @@ function main() {
       const { tiquesParada } = liveness
       let avisouParada = liveness.avisouParada
       if (liveness.avisar) {
-        avisouParada = avisarParada(chave, a, tiquesParada, pulso)
+        avisouParada = avisarParada(chave, a, tiquesParada, pulso, SESSOES)
         anotar({ atividade: nome, situacao: 'parada', tiques: tiquesParada, avisou: avisouParada })
       }
       anotar({ atividade: nome, situacao: esperandoJean ? 'aguardando-jean' : 'viva', ...(esperandoJean ? { sessao: 'viva' } : {}), ...pulso, event: undefined })
@@ -632,7 +802,7 @@ function main() {
       continue
     }
     try {
-      if (Date.now() - statSync(arquivo).mtimeMs < CARENCIA_MS) {
+      if (ctx.agora() - statSync(arquivo).mtimeMs < CARENCIA_MS) {
         novoEstado[nome] = anterior
         continue
       }
@@ -641,6 +811,43 @@ function main() {
     }
 
     const agora = impressao(a)
+
+    /**
+     * EXECUTOR FORA DO AR (projeto com executor): sem máquina para subir a sessão, retomar seria gravar o pedido e esperar à
+     * toa. Fica antes do teto de tentativas de propósito, como a fila: não gasta tentativa nem vira "desisti" por falta de
+     * notebook. O que o vigia faz é anotar (a cada tique, como `na-fila`) e, passada meia hora, avisar o dono UMA vez; o
+     * `foraDesde` e o `avisouForaDoAr` moram no estado do vigia e somem sozinhos quando a atividade volta a ser retomada.
+     */
+    if (executor) {
+      const { noAr, idadeMs } = executorNoAr(executor, ctx)
+      if (!noAr) {
+        const foraDesde = Number.isFinite(Date.parse(anterior.foraDesde ?? ''))
+          ? anterior.foraDesde
+          : new Date(ctx.agora()).toISOString()
+        const foraMs = ctx.agora() - Date.parse(foraDesde)
+        let avisou = anterior.avisouForaDoAr === true
+        if (!avisou && foraMs >= EXECUTOR_FORA_AVISA_MS) {
+          avisou = avisarExecutorFora(chave, a, executor, foraMs, ctx)
+        }
+        anotar({
+          atividade: nome,
+          estado: a.estado,
+          situacao: 'executor-fora-do-ar',
+          executor,
+          foraHaMin: Math.round(foraMs / 60000),
+          semBatimentoHaMin: idadeMs === null ? null : Math.round(idadeMs / 60000),
+          avisou
+        })
+        novoEstado[nome] = {
+          ...anterior,
+          impressao: agora,
+          foraDesde,
+          avisouForaDoAr: avisou,
+          em: new Date(ctx.agora()).toISOString()
+        }
+        continue
+      }
+    }
     // Andou desde a última retomada? Então aquelas tentativas serviram, e a
     // contagem recomeça — o teto é para retomada ESTÉRIL, não para atividade
     // longa que anda devagar.
@@ -649,25 +856,27 @@ function main() {
     // A FILA (8.7b): o que nao cabe no teto espera o proximo tique. Fica ANTES
     // do teto de tentativas de proposito — nao gastar a tentativa de uma
     // atividade so porque a maquina estava cheia.
-    if (vagas <= 0) {
+    // Sessão remota não gasta a VPS: o teto e a fila são só de tmux local.
+    if (!executor && vagas <= 0) {
       novoEstado[nome] = { ...anterior, impressao: agora, em: new Date().toISOString() }
       anotar({ atividade: nome, estado: a.estado, situacao: 'na-fila', motivo: 'teto de sessoes' })
       continue
     }
 
     if (tentativas >= TETO_TENTATIVAS) {
-      const perguntou = desistir(chave, a, tentativas)
+      const perguntou = desistir(chave, a, tentativas, SESSOES)
       anotar({ atividade: nome, estado: a.estado, situacao: 'desisti', tentativas, perguntou })
       novoEstado[nome] = { ...anterior, impressao: agora, em: new Date().toISOString() }
       continue
     }
 
-    const r = retomar(chave, a, tentativas + 1)
-    if (r.ok) vagas -= 1
+    const r = retomar(chave, a, tentativas + 1, ctx, executor)
+    if (r.ok && !executor) vagas -= 1
     anotar({
       atividade: nome,
       estado: a.estado,
       situacao: r.ok ? 'retomada' : 'falhei-ao-retomar',
+      ...(executor ? { executor } : {}),
       tentativa: tentativas + 1,
       ...(r.ok ? { sessao: r.sessao || '(nova)' } : { motivo: r.motivo })
     })
