@@ -210,6 +210,79 @@ function lerTudoDoStdin() {
 }
 
 const saida = (obj) => process.stdout.write(JSON.stringify(obj))
+const sha1 = (dados) => createHash('sha1').update(dados).digest('hex')
+
+/** Caminho relativo seguro dentro do HOME da instância (repositório ou arquivo da `.IA`). */
+function relSeguro(rel, o = 'caminho') {
+  if (
+    typeof rel !== 'string' ||
+    !rel ||
+    rel.startsWith('/') ||
+    rel.includes('\\') ||
+    rel.includes('\0') ||
+    rel.split('/').some((p) => !p || p === '.' || p === '..')
+  )
+    throw new Error(`${o} inválido`)
+  return rel
+}
+
+const LIMITE_IA = 4 * 1024 * 1024
+const PASTAS_IA = ['.IA', 'docs/.IA']
+
+/**
+ * Os arquivos da base de conhecimento que NÃO estão no git, por repositório: `{ rel: { 'caminho': sha1 } }`. Num repositório são os
+ * "outros" do git (inclusive os ignorados) debaixo de `.IA` e `docs/.IA`; fora de repositório (a pasta do projeto), tudo que está
+ * debaixo de `.IA`. Arquivo comum só (nada de link) e até 4 MB: o maior não é devolvido e vem em `grandes`.
+ */
+function retratoDaIA(rels) {
+  const r = {}
+  const grandes = []
+  const tamanhos = {} // o executor decide por aqui quais cabem na cópia de base (mescla), sem ler arquivo à toa
+  for (const rel of rels) {
+    const raiz = join(HOME, relSeguro(rel, 'repositório'))
+    if (!existsSync(raiz)) continue
+    let nomes
+    if (existsSync(join(raiz, '.git'))) {
+      const g = spawnSync('git', ['-C', raiz, 'ls-files', '--others', '-z', '--', ...PASTAS_IA], {
+        maxBuffer: 1 << 26
+      })
+      if (g.status !== 0) continue
+      nomes = g.stdout.toString('utf8').split('\0').filter(Boolean)
+    } else {
+      nomes = []
+      const andar = (dir, prefixo) => {
+        let entradas = []
+        try {
+          entradas = readdirSync(dir, { withFileTypes: true })
+        } catch {
+          return
+        }
+        for (const e of entradas) {
+          if (e.isDirectory()) andar(join(dir, e.name), `${prefixo}/${e.name}`)
+          else nomes.push(`${prefixo}/${e.name}`)
+        }
+      }
+      andar(join(raiz, '.IA'), '.IA')
+    }
+    const arquivos = {}
+    tamanhos[rel] = {}
+    for (const caminho of nomes) {
+      try {
+        const st = lstatSync(join(raiz, caminho))
+        if (!st.isFile()) continue
+        if (st.size > LIMITE_IA) grandes.push(`${rel}/${caminho}`)
+        else {
+          arquivos[caminho] = sha1(readFileSync(join(raiz, caminho)))
+          tamanhos[rel][caminho] = st.size
+        }
+      } catch {
+        // sumiu no meio
+      }
+    }
+    r[rel] = arquivos
+  }
+  return { repos: r, grandes, tamanhos }
+}
 
 try {
   if (operacao === 'retrato') {
@@ -291,6 +364,19 @@ try {
   } else if (operacao === 'listar') {
     const raiz = a.raiz === 'backlog' ? 'backlog' : 'atividades'
     saida({ lista: listarPasta(join(HOME, raiz, seguro(a.slug, 'slug'))) })
+  } else if (operacao === 'ia-retrato') {
+    saida(retratoDaIA(a.repos ?? []))
+  } else if (operacao === 'ia-ler') {
+    // O conteúdo dos arquivos da `.IA` pedidos (só os que `ia-retrato` listaria: debaixo de `.IA` ou `docs/.IA`).
+    const raiz = join(HOME, relSeguro(a.repo, 'repositório'))
+    const r = {}
+    for (const caminho of a.caminhos ?? []) {
+      relSeguro(caminho)
+      if (!/^(\.IA|docs\/\.IA)\//.test(caminho)) throw new Error('caminho fora da .IA')
+      const dados = readFileSync(join(raiz, caminho))
+      r[caminho] = { b64: dados.toString('base64'), hash: sha1(dados) }
+    }
+    saida(r)
   } else if (operacao === 'bundle') {
     // O que o repositório da instância ganhou em branches que não são a base, como bundle no stdout. `excluir` são os shas que a
     // VPS já tem (os de quando a instância nasceu): o bundle leva só o que é novo.

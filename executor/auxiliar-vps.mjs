@@ -16,10 +16,11 @@ import {
   statSync,
   writeFileSync,
   lstatSync,
-  readSync
+  readSync,
+  realpathSync
 } from 'node:fs'
-import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { homedir, tmpdir } from 'node:os'
+import { dirname, join, sep } from 'node:path'
 
 const [operacao, argsB64] = process.argv.slice(1)
 const a = argsB64 ? JSON.parse(Buffer.from(argsB64, 'base64').toString('utf8')) : {}
@@ -103,6 +104,90 @@ function escreverAtomico(destino, dados) {
   writeFileSync(tmp, dados)
   renameSync(tmp, destino)
 }
+// Marcadores longos para que uma linha do próprio texto (um `=======` de título em markdown) nunca passe por marcador.
+const MARCA_MESCLA = 40
+/**
+ * Mescla de três vias com `git merge-file` (o git existe nas duas máquinas). Devolve o texto mesclado ou null (binário, erro do git
+ * ou conflito de verdade). Um conflito em que os DOIS lados só ACRESCENTARAM no mesmo ponto (a base do trecho está vazia) não é
+ * disputa por uma linha: é o caso de duas atividades acrescentando cada uma o seu trecho ao fim do mesmo arquivo, que o git
+ * trata como conflito. Esse fica com os dois trechos, o da VPS primeiro. Trecho em que alguém mexeu numa linha da base continua conflito.
+ * O texto passa como latin1 para os bytes não serem mexidos (UTF-8 inválido incluído).
+ */
+function mesclarTresVias(baseD, nossaD, delesD) {
+  if ([baseD, nossaD, delesD].some((d) => d.includes(0))) return null
+  const dir = mkdtempSync(join(tmpdir(), 'mk-mescla-'))
+  try {
+    const [pn, pb, pd] = ['nossa', 'base', 'deles'].map((n) => join(dir, n))
+    writeFileSync(pn, nossaD)
+    writeFileSync(pb, baseD)
+    writeFileSync(pd, delesD)
+    const g = spawnSync(
+      'git',
+      [
+        'merge-file',
+        '-p',
+        '--diff3',
+        `--marker-size=${MARCA_MESCLA}`,
+        '-L',
+        'vps',
+        '-L',
+        'base',
+        '-L',
+        'instancia',
+        pn,
+        pb,
+        pd
+      ],
+      { maxBuffer: 1 << 28 }
+    )
+    if (g.error || g.status === null || g.status > 127) return null
+    if (g.status === 0) return g.stdout
+    const m = (c) => c.repeat(MARCA_MESCLA)
+    const saida = []
+    let modo = 'fora'
+    let nossa = []
+    let base = []
+    let deles = []
+    for (const linha of g.stdout.toString('latin1').split(/(?<=\n)/)) {
+      const t = linha.replace(/\r?\n$/, '')
+      if (modo === 'fora') {
+        if (t === `${m('<')} vps`) {
+          modo = 'nossa'
+          nossa = []
+          base = []
+        } else saida.push(linha)
+      } else if (modo === 'nossa') {
+        if (t === `${m('|')} base`) modo = 'base'
+        else nossa.push(linha)
+      } else if (modo === 'base') {
+        if (t === m('=')) {
+          if (base.length) return null
+          modo = 'deles'
+          deles = []
+        } else base.push(linha)
+      } else if (t === `${m('>')} instancia`) {
+        modo = 'fora'
+        if (nossa.length && !nossa.at(-1).endsWith('\n')) nossa[nossa.length - 1] += '\n'
+        saida.push(...nossa, ...deles)
+      } else deles.push(linha)
+    }
+    return modo === 'fora' ? Buffer.from(saida.join(''), 'latin1') : null
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+/**
+ * Gancho SÓ de teste: com `MIKOSHI_TESTE_PAUSA_MESCLA=<prefixo>` o auxiliar avisa que leu (`<prefixo>.lido-<n>`) e espera o teste
+ * liberar (`<prefixo>.liberar-<n>`) entre a leitura do arquivo da VPS e a gravação, para provar a mudança nessa janela.
+ */
+function pausaDeTeste(n) {
+  const p = process.env.MIKOSHI_TESTE_PAUSA_MESCLA
+  if (!p) return
+  writeFileSync(`${p}.lido-${n}`, '')
+  const fim = Date.now() + 20_000
+  while (!existsSync(`${p}.liberar-${n}`) && Date.now() < fim)
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)
+}
 function lerTudoDoStdin() {
   const partes = []
   const buf = Buffer.alloc(1 << 16)
@@ -165,6 +250,56 @@ const arqDe = (chave, arquivo) =>
   join(SESSOES, `${seguro(chave, 'chave')}.${arquivo === 'err' ? 'err' : 'jsonl'}`)
 
 const saida = (obj) => process.stdout.write(JSON.stringify(obj))
+const sha1 = (dados) => createHash('sha1').update(dados).digest('hex')
+const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
+
+/**
+ * Trava de arquivo por diretório (`mkdir` é atômico): duas instâncias do mesmo projeto mesclam o mesmo arquivo-ponto ao mesmo tempo,
+ * e leitura+troca+gravação sem trava perderia a chave de uma delas. Trava velha (um processo que morreu) é retomada após 30 s.
+ */
+async function comTrava(caminho, fn) {
+  const trava = `${caminho}.trava`
+  for (let i = 0; ; i++) {
+    try {
+      mkdirSync(trava)
+      break
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e
+      try {
+        if (Date.now() - statSync(trava).mtimeMs > 30_000)
+          rmSync(trava, { recursive: true, force: true })
+      } catch {
+        // sumiu: tenta de novo
+      }
+      if (i > 200) throw new Error('trava do arquivo ocupada')
+      await esperar(50)
+    }
+  }
+  try {
+    return await fn()
+  } finally {
+    rmSync(trava, { recursive: true, force: true })
+  }
+}
+
+const ehObjeto = (v) => v != null && typeof v === 'object' && !Array.isArray(v)
+/** O dono de uma chave de topo de arquivo-ponto: `<apelido>` ou `<apelido>/...` (a regra é do contrato do marco 2). */
+const doApelido = (chave, apelido) => chave === apelido || chave.startsWith(`${apelido}/`)
+const hashDoValor = (v) => sha1(JSON.stringify(v))
+
+/** Caminho relativo seguro (`rel/de/um/repo`): segmentos comuns, nada de `..`, raiz ou barra invertida. */
+function relSeguro(rel, o = 'caminho') {
+  if (
+    typeof rel !== 'string' ||
+    !rel ||
+    rel.startsWith('/') ||
+    rel.includes('\\') ||
+    rel.includes('\0') ||
+    rel.split('/').some((p) => !p || p === '.' || p === '..')
+  )
+    throw new Error(`${o} inválido`)
+  return rel
+}
 
 /** Extrai o tar do stdin num diretório temporário dentro do HOME (mesmo sistema de arquivos: o rename é atômico). */
 function extrairTar(entrada) {
@@ -382,10 +517,12 @@ async function main() {
     saida({ ok: true, recebido: novo })
   } else if (operacao === 'atividades') {
     // As pastas de `~/atividades/` deste apelido que ainda não fecharam (o que a instância precisa receber na criação).
+    // Com `slug` (atividade de projeto com executor) só a pasta dela: a de OUTRA atividade do mesmo apelido nunca desce.
     const raiz = join(HOME, 'atividades')
     const slugs = []
     for (const e of existsSync(raiz) ? readdirSync(raiz, { withFileTypes: true }) : []) {
       if (!e.isDirectory() || e.name.startsWith('.')) continue
+      if (a.slug != null && e.name !== seguro(a.slug, 'slug')) continue
       const at = lerJson(join(raiz, e.name, 'atividade.json'))
       if (
         at?.apelido === a.apelido &&
@@ -394,6 +531,157 @@ async function main() {
         slugs.push(e.name)
     }
     saida({ slugs })
+  } else if (operacao === 'mesclar-ponto') {
+    // O arquivo-ponto que a instância mudou entra no da VPS SÓ nas chaves de topo do apelido da sessão (`<apelido>` e `<apelido>/...`);
+    // as de outros projetos ficam como estão. Com `baseDoPonto` ({ chave: hash do valor } do último sincronismo da instância) é por chave:
+    // o que a instância não mexeu não pisa no que outra instância do mesmo apelido gravou. Sem `base`, as do apelido são trocadas.
+    // O stdin traz o arquivo da instância (vazio com `ausente`). Lado que não é objeto JSON: não mescla, diz por quê.
+    const nome = String(a.nome)
+    if (!PONTOS.includes(nome)) throw new Error('arquivo-ponto fora da lista')
+    const apelido = seguro(a.apelido, 'apelido')
+    const bruto = lerTudoDoStdin()
+    const arq = join(HOME, 'atividades', nome)
+    await comTrava(arq, () => {
+      const existe = retratoDe(arq).existe
+      const estadoVps = () => {
+        const r = retratoDe(arq)
+        return r.existe ? { existe: true, hash: r.hash } : { existe: false, hash: '' }
+      }
+      let inst = {}
+      if (!a.ausente) {
+        try {
+          inst = JSON.parse(bruto.toString('utf8'))
+        } catch {
+          inst = null
+        }
+        if (!ehObjeto(inst)) {
+          saida({
+            ok: false,
+            motivo: 'o arquivo da instância não é um objeto JSON',
+            ...estadoVps()
+          })
+          return
+        }
+      }
+      let vps = {}
+      if (existe) {
+        try {
+          vps = JSON.parse(readFileSync(arq, 'utf8'))
+        } catch {
+          vps = null
+        }
+        if (!ehObjeto(vps)) {
+          saida({ ok: false, motivo: 'o arquivo da VPS não é um objeto JSON', ...estadoVps() })
+          return
+        }
+      }
+      const base = ehObjeto(a.baseDoPonto) ? a.baseDoPonto : null
+      const out = {}
+      for (const [k, v] of Object.entries(vps)) {
+        if (!doApelido(k, apelido)) out[k] = v
+        else if (!base) {
+          if (k in inst) out[k] = inst[k]
+        } else if (k in inst) {
+          out[k] = base[k] === hashDoValor(inst[k]) ? v : inst[k]
+        } else if (!(k in base)) out[k] = v // a instância nunca a teve: é de outra instância do mesmo apelido
+      }
+      for (const [k, v] of Object.entries(inst)) {
+        if (!doApelido(k, apelido) || k in out) continue
+        if (base && base[k] === hashDoValor(v)) continue // a instância não mexeu e a VPS a tirou: não ressuscita
+        out[k] = v
+      }
+      if (!(existe === false && Object.keys(out).length === 0)) {
+        const texto = JSON.stringify(out, null, 2)
+        if (!existe || JSON.stringify(vps) !== JSON.stringify(out)) escreverAtomico(arq, texto)
+      }
+      saida({ ok: true, ...estadoVps() })
+    })
+  } else if (operacao === 'aplicar-ia') {
+    // A `.IA` que o documentador mudou na instância e não está no git. O stdin traz `{ itens: [{ caminho, b64, base, baseB64? }] }`;
+    // `base` é o hash que o arquivo tinha quando a instância nasceu (null = não existia) e `baseB64`, quando o executor guardou, o
+    // conteúdo dele. Resultado por arquivo: `igual`, `gravado` (o da VPS ainda era o do nascimento), `mesclado` (a VPS mudou no
+    // meio-tempo e a mescla de três vias, base x VPS x instância, saiu limpa) ou `conflito`: NÃO sobrescreve, grava
+    // `<arquivo>.conflito-<slug>` ao lado, anota em `backlog/<slug>/observacoes/ia-em-conflito.md` e deixa o do clone intacto.
+    // A mescla roda AQUI (o `git merge-file` da VPS) e não no notebook: é onde o "nossa" mora, então ler, mesclar e gravar só se ele
+    // não mudou acontece num processo só, sem trazer o arquivo e levá-lo de volta por ssh (outra janela para a corrida).
+    const slug = seguro(a.slug, 'slug')
+    const repo = relSeguro(a.repo, 'repositório')
+    const raizRepo = join(HOME, repo)
+    if (!existePasta(raizRepo)) throw new Error('repositório inexistente na VPS')
+    const real = realpathSync(raizRepo)
+    const { itens } = JSON.parse(lerTudoDoStdin().toString('utf8') || '{"itens":[]}')
+    const r = {}
+    for (const { caminho, b64, base, baseB64 } of itens) {
+      relSeguro(caminho)
+      if (!/^(\.IA|docs\/\.IA)\//.test(caminho)) throw new Error('caminho fora da .IA')
+      const alvo = join(raizRepo, caminho)
+      // Nada de escrever por um link: o caminho tem de sair debaixo do repositório de verdade.
+      let pai = dirname(alvo)
+      while (!existsSync(pai)) pai = dirname(pai)
+      if (!(realpathSync(pai) + sep).startsWith(real + sep))
+        throw new Error('caminho sai do repositório')
+      const dados = Buffer.from(b64, 'base64')
+      // Base sem o hash que o executor registrou na criação não é base: sem mescla.
+      let baseDados = baseB64 != null ? Buffer.from(baseB64, 'base64') : null
+      if (baseDados && sha1(baseDados) !== base) baseDados = null
+      const lerAtual = () => {
+        try {
+          const st = lstatSync(alvo)
+          if (st.isSymbolicLink() || !st.isFile()) return { ehLink: true, dados: null, hash: null }
+          const d = readFileSync(alvo)
+          return { ehLink: false, dados: d, hash: sha1(d) }
+        } catch {
+          return { ehLink: false, dados: null, hash: null } // não existe
+        }
+      }
+      let at = lerAtual()
+      let resultado = null
+      if (at.hash === sha1(dados)) resultado = 'igual'
+      else if (!at.ehLink && at.hash === (base ?? null)) {
+        escreverAtomico(alvo, dados)
+        resultado = 'gravado'
+      } else if (!at.ehLink && at.dados && baseDados) {
+        // Duas tentativas: se a VPS mudou entre ler e gravar, mescla de novo sobre o novo "nossa"; mudando outra vez, é conflito.
+        for (let tentativa = 0; tentativa < 2 && !at.ehLink && at.dados; tentativa++) {
+          if (at.hash === sha1(dados)) {
+            resultado = 'igual'
+            break
+          }
+          const mesclado = mesclarTresVias(baseDados, at.dados, dados)
+          if (!mesclado) break
+          pausaDeTeste(tentativa)
+          const agora = lerAtual()
+          if (agora.hash === at.hash) {
+            if (!mesclado.equals(at.dados)) escreverAtomico(alvo, mesclado)
+            resultado = 'mesclado'
+            break
+          }
+          at = agora
+        }
+      }
+      if (!resultado) {
+        escreverAtomico(`${alvo}.conflito-${slug}`, dados)
+        const nota = join(HOME, 'backlog', slug, 'observacoes', 'ia-em-conflito.md')
+        const ja = existsSync(nota) ? readFileSync(nota, 'utf8') : ''
+        const marca = `- \`${repo}/${caminho}\``
+        if (!ja.includes(marca))
+          escreverAtomico(
+            nota,
+            `${ja}${ja && !ja.endsWith('\n') ? '\n' : ''}${marca} (${new Date().toISOString()}): o arquivo mudou na VPS durante a atividade; a versão da atividade ficou em \`${caminho}.conflito-${slug}\`\n`
+          )
+        resultado = 'conflito'
+      }
+      r[caminho] = resultado
+    }
+    saida(r)
+  } else if (operacao === 'limpar-controle') {
+    // Depois de a instância ser destruída: tira da VPS os arquivos de controle de uma chave `at-<slug>` (cada atividade tem os seus e
+    // eles se acumulariam). O `.jsonl` FICA: é o histórico. Só vale para `at-`: a `arq-<apelido>` é reaproveitada pela próxima.
+    const chave = seguro(a.chave, 'chave')
+    if (!chave.startsWith('at-')) throw new Error('só se limpa chave at-<slug>')
+    const sufixos = [...SUFIXOS, 'jsonl.visto', 'err', 'jsonl.elo', 'err.elo']
+    for (const s of sufixos) rmSync(join(SESSOES, `${chave}.${s}`), { force: true })
+    saida({ ok: true })
   } else if (operacao === 'listar') {
     saida({ lista: listarPasta(join(raizDe(a.raiz), seguro(a.slug, 'slug'))) })
   } else if (operacao === 'receber') {

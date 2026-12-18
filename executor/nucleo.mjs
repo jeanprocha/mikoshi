@@ -3,6 +3,68 @@
 // em scripts/testar-executor.mjs. Quem executa as ações, e grava o estado, é executor.mjs.
 //
 // Vocabulário: "vps" é o lado da VPS (onde a web e o vigia escrevem), "inst" é a instância Incus (onde a ponte roda).
+// Duas chaves por sessão: a `chaveVps` (`at-<slug>` numa atividade de projeto com executor, `arq-<apelido>` na sessão sem atividade)
+// e a `chaveLocal` (DENTRO da instância é sempre `arq-<apelido>`, porque a ponte de lá não muda). Só o executor traduz entre as duas.
+import { createHash } from 'node:crypto'
+
+export const NOME_APELIDO = /^[a-z0-9][a-z0-9-]{0,40}$/
+export const SLUG_OK = /^[a-z0-9][a-z0-9-]{0,159}$/
+
+/** A chave da VPS e a local de uma sessão. Estado do marco 1 não tem os campos: lá a mesma chave valia nos dois lados. */
+export const chaveVpsDe = (s) => s.chaveVps ?? s.chave
+export const chaveLocalDe = (s) => s.chaveLocal ?? s.chave
+
+/**
+ * O pedido da fila, conferido contra a regra de chaves. `{ ok, erro }` ou `{ ok, chaveVps, chaveLocal, slug }`.
+ * `nomeDoArquivo` é a chave do arquivo da fila (a VPS lista por nome): o conteúdo não pode dizer outra.
+ */
+export function validarPedido(req, nomeDoArquivo) {
+  const apelido = req?.apelido
+  if (typeof apelido !== 'string' || !NOME_APELIDO.test(apelido))
+    return { ok: false, erro: `apelido "${String(apelido).slice(0, 60)}" fora do padrão` }
+  const slug = req.slug ?? null
+  if (slug != null && (typeof slug !== 'string' || !SLUG_OK.test(slug)))
+    return { ok: false, erro: 'slug fora do padrão (a-z, 0-9 e hífen, até 160 caracteres)' }
+  const chaveVps = slug ? `at-${slug}` : `arq-${apelido}`
+  if (req.chave !== chaveVps)
+    return {
+      ok: false,
+      erro: `a chave "${String(req.chave).slice(0, 80)}" não bate com ${slug ? `o slug (esperada ${chaveVps})` : `o apelido (esperada ${chaveVps})`}`
+    }
+  if (nomeDoArquivo != null && nomeDoArquivo !== req.chave)
+    return { ok: false, erro: 'a chave do pedido não é a do arquivo da fila' }
+  return { ok: true, chaveVps, chaveLocal: `arq-${apelido}`, slug }
+}
+
+/** `at-<slug>` -> `mk-at-<apelido>-<8 hex do sha1 do slug>` (cabe em 63); sem slug (marco 1 e onboarding) -> `mk-at-<apelido>`. */
+export function nomeDaInstancia({ apelido, slug = null }) {
+  if (!slug) return `mk-at-${apelido}`
+  return `mk-at-${apelido}-${createHash('sha1').update(slug).digest('hex').slice(0, 8)}`
+}
+
+/**
+ * O teto de sessões simultâneas. Conta as que estão criando ou ativas; só um pedido NOVO (chave sem registro, ou de sessão já
+ * encerrada) passa por aqui, o relançamento de chave registrada já está na conta. `sessoes`: o registro do executor.
+ */
+export function decidirTeto({ sessoes, apelido, teto }) {
+  const contam = Object.values(sessoes).filter((s) => ['criando', 'ativa'].includes(s.fase))
+  const doProjeto = contam.filter((s) => s.apelido === apelido).length
+  if (doProjeto >= teto.porProjeto)
+    return {
+      ok: false,
+      motivo: `teto de ${teto.porProjeto} atividade(s) simultânea(s) no projeto ${apelido} atingido (${doProjeto} em andamento); tente de novo quando uma fechar`
+    }
+  if (contam.length >= teto.total)
+    return {
+      ok: false,
+      motivo: `teto de ${teto.total} atividade(s) simultânea(s) neste executor atingido (${contam.length} em andamento); tente de novo quando uma fechar`
+    }
+  return { ok: true }
+}
+
+/** O dono de uma chave de topo do arquivo-ponto: `<apelido>` ou `<apelido>/...`. */
+export const chaveDoApelido = (chave, apelido) =>
+  chave === apelido || chave.startsWith(`${apelido}/`)
 
 /** Os arquivos de controle da sessão (`sessoes/<chave>.<sufixo>`) e quem vence quando os dois lados mudam no mesmo ciclo. */
 export const CONTROLE = [
@@ -43,7 +105,15 @@ export const LIMITES = {
   /** Pedido na fila mais novo que isto conta como "sessão viva" para a VPS. */
   PEDIDO_NA_FILA_VALE_MS: 120_000,
   /** O máximo de bytes do `.jsonl` por acréscimo. */
-  TRECHO_MAXIMO: 1024 * 1024
+  TRECHO_MAXIMO: 1024 * 1024,
+  /** As etapas finais do fechamento (`.IA`, pós-fechamento) que falham não se repetem a cada ciclo de 2 s. */
+  FECHAMENTO_TENTA_A_CADA_MS: 20_000,
+  /** Padrões do teto de atividades simultâneas (configuráveis em `config.teto`). */
+  TETO_POR_PROJETO: 2,
+  TETO_TOTAL: 4,
+  /** A cópia de base da `.IA` (para a mescla de três vias no fechamento): o maior arquivo guardado e o total por sessão. Acima disso, sem mescla. */
+  IA_BASE_POR_ARQUIVO: 1024 * 1024,
+  IA_BASE_POR_SESSAO: 20 * 1024 * 1024
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -319,9 +389,27 @@ export function decidirInstancia({
 // A vida, do ponto de vista da VPS (o contrato com a web e o vigia).
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** `bloqueadas`: quantas sessões estão com `bloqueio` visível agora (o vigia olha só o batimento para saber se vale abrir as `vivas`). */
-export function montarBatimento({ nome, agoraIso, ativas, bloqueadas = 0 }) {
-  return { nome, em: agoraIso, versao: 1, ativas, bloqueadas }
+/**
+ * `bloqueadas`: quantas sessões estão com `bloqueio` visível agora (o vigia olha só o batimento para saber se vale abrir as `vivas`).
+ * Versão 2: o teto e a contagem por projeto (`porProjeto: { <apelido>: { ativas, bloqueadas } }`), para a web saber se cabe mais uma.
+ */
+export function montarBatimento({
+  nome,
+  agoraIso,
+  ativas,
+  bloqueadas = 0,
+  teto = { porProjeto: LIMITES.TETO_POR_PROJETO, total: LIMITES.TETO_TOTAL },
+  porProjeto = {}
+}) {
+  return {
+    nome,
+    em: agoraIso,
+    versao: 2,
+    ativas,
+    bloqueadas,
+    teto: { porProjeto: teto.porProjeto, total: teto.total },
+    porProjeto
+  }
 }
 
 /**
@@ -331,6 +419,7 @@ export function montarBatimento({ nome, agoraIso, ativas, bloqueadas = 0 }) {
 export function montarSinalDeVida({
   chave,
   apelido,
+  slug = null,
   instancia,
   ponteDePe,
   agoraIso,
@@ -341,6 +430,7 @@ export function montarSinalDeVida({
   return {
     chave,
     apelido,
+    ...(slug ? { slug } : {}),
     instancia,
     ponte: ponteDePe ? 'de-pe' : 'parada',
     em: agoraIso,

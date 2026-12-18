@@ -4,15 +4,30 @@
 //
 // Todo ciclo é idempotente (I8): o que importa fica em disco (`estado.json`, atômico) e o que o estado não sabe o executor
 // reaprende olhando os dois lados. Nada aqui imprime token nem conteúdo de arquivo de `sessoes/` (I9): só nomes, tamanhos e decisões.
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { canalizar, comandoDoAuxiliar, executar } from './transportes.mjs'
+import { createHash } from 'node:crypto'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
+import { dirname, join } from 'node:path'
+import { aspas, canalizar, comandoDoAuxiliar, executar } from './transportes.mjs'
 import {
   LIMITES,
+  NOME_APELIDO,
+  chaveDoApelido,
+  chaveLocalDe,
+  chaveVpsDe,
   decidirFechamento,
   decidirInstancia,
   decidirLancamento,
   decidirPasta,
+  decidirTeto,
   decidirEspelho,
   diffIncremental,
   diffReconciliar,
@@ -22,22 +37,59 @@ import {
   montarBatimento,
   motivoCurto,
   montarSinalDeVida,
+  nomeDaInstancia,
   planejarAcrescimo,
   refsADevolver,
   resolverRecusa,
-  sequenciaDoLancamento
+  sequenciaDoLancamento,
+  validarPedido
 } from './nucleo.mjs'
 
-const NOME_APELIDO = /^[a-z0-9][a-z0-9-]{0,40}$/
-const NOME_SEGURO = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+/** Caminho de `.IA` que pode virar arquivo debaixo da pasta de base (nada de `..`, de caminho absoluto ou fora da `.IA`). */
+const caminhoDeIASeguro = (c) =>
+  typeof c === 'string' &&
+  /^(\.IA|docs\/\.IA)\//.test(c) &&
+  !c.includes('\0') &&
+  !c.includes('\\') &&
+  c.split('/').every((p) => p && p !== '.' && p !== '..')
+
 const MODELO_OK = /^[A-Za-z0-9._:[\]-]+$/
 const SESSAO_OK = /^[A-Za-z0-9-]*$/
 
 const COMANDO_LANCAR = `tmux new-session -d -s {sessaoTmux} "$HOME/lancar-ponte.sh {chave} '{modelo}' '{sessao}'" </dev/null >/dev/null 2>&1`
 const COMANDO_VIVA = 'tmux has-session -t {sessaoTmux}'
 
+/**
+ * O que NUNCA vai para a instância na cópia da ponte, qualquer que seja a configuração (que só ACRESCENTA): estado vivo da VPS,
+ * conversas, logs, certificados, cópias de segurança e arquivos de uso. Antes disso dependia de cada máquina lembrar de configurar.
+ */
+export const EXCLUIR_DA_PONTE = [
+  'sessoes',
+  'executores',
+  'sessoes-antigas',
+  'backup*',
+  'lixeira',
+  'conversas',
+  'logs',
+  '*.log',
+  'indice.db*',
+  'certs',
+  'vigias',
+  'integracoes',
+  'conferencias-de-ficha',
+  'mesa',
+  '.entrada',
+  'worktrees',
+  'vigia.json',
+  'uso-do-plano.json',
+  'po-das-tasks.json',
+  '*.bak-*',
+  '*.backup-*'
+]
+const PADRAO_EXCLUSAO = /^[A-Za-z0-9._*?-]+$/
+
 /** O que lança a ponte dentro da instância (a prova manual): token do arquivo, sem chave de API, `exec` do rodar-arquiteta.sh. */
-const LANCAR_PONTE_SH = `#!/bin/sh
+const lancarPonteSh = (executor) => `#!/bin/sh
 # Lança a ponte desta instância: o mesmo que \`rodar-arquiteta.sh <chave> <modelo> <sessao>\`, com a credencial vinda do arquivo.
 set -eu
 arq="$HOME/.config/mikoshi/claude-token"
@@ -46,12 +98,29 @@ CLAUDE_CODE_OAUTH_TOKEN="$(tr -d '\\r\\n' < "$arq")"
 export CLAUDE_CODE_OAUTH_TOKEN
 # Sem chave de API: o claude a prefere ao token do plano quando as duas existem.
 unset ANTHROPIC_API_KEY
+# Quem lançou: a ponte usa isto para NÃO gravar fora da pasta da atividade o que o pós-fechamento fará na VPS.
+MIKOSHI_EXECUTOR='${executor}'
+export MIKOSHI_EXECUTOR
 exec "$HOME/mikoshi-ponte/rodar-arquiteta.sh" "$1" "$2" "$3"
 `
 
 const preencher = (modelo, valores) =>
   modelo.replace(/\{(\w+)\}/g, (_, k) => String(valores[k] ?? ''))
-const nomeDaInstancia = (apelido) => `mk-at-${apelido}`
+const sha1 = (d) => createHash('sha1').update(d).digest('hex')
+/** `{ chave: hash do valor }` das chaves de topo do apelido num arquivo-ponto (o que a instância sabe, para a mescla por chave). */
+const hashesDoApelido = (texto, apelido) => {
+  try {
+    const o = JSON.parse(texto)
+    if (o == null || typeof o !== 'object' || Array.isArray(o)) return null
+    return Object.fromEntries(
+      Object.entries(o)
+        .filter(([k]) => chaveDoApelido(k, apelido))
+        .map(([k, v]) => [k, sha1(JSON.stringify(v))])
+    )
+  } catch {
+    return null
+  }
+}
 
 export class Executor {
   /**
@@ -80,21 +149,44 @@ export class Executor {
     this.ganchos = ganchos
     this.logBruto = log
     this.errosVistos = new Map()
+    // `emCiclo` só cobre a chamada à VPS que traz os retratos; o trabalho de cada sessão corre por conta própria (`ocupadas`), para
+    // uma transferência lenta de uma atividade não prender o espelho das outras.
     this.emCiclo = false
     this.emTick = false
     this.parando = false
+    this.ocupadas = new Set()
+    this.pendentes = new Set()
     this.estado = this.lerEstado()
+    const t = config.teto ?? {}
+    this.teto = {
+      porProjeto: t.porProjeto ?? LIMITES.TETO_POR_PROJETO,
+      total: t.total ?? LIMITES.TETO_TOTAL
+    }
+    for (const n of Object.values(this.teto))
+      if (!Number.isInteger(n) || n < 1)
+        throw new Error('config.teto precisa de inteiros positivos')
     // A raiz do lado da VPS (padrão: o HOME remoto) e o home da instância (padrão: /home/jean). Entram em comandos de shell entre
     // aspas duplas, então só aceitam caracteres de caminho comum: nada de `$`, aspas ou crase.
+    // `{instancia}` no home é só para os testes (cada instância de mentira mora numa pasta); em produção é `/home/jean` em todas.
     const raizVps = config.vps?.raiz ?? null
-    this.homeInst = config.homeInstancia ?? '/home/jean'
-    for (const c of [raizVps, this.homeInst])
+    this.homeInstModelo = config.homeInstancia ?? '/home/jean'
+    for (const c of [raizVps, this.homeInstModelo.replaceAll('{instancia}', 'x')])
       if (c != null && !/^(~\/)?[A-Za-z0-9._/-]+$/.test(c))
         throw new Error(`caminho de configuração inválido: ${c}`)
     this.raizVps = raizVps
     this.raizVpsSh =
       raizVps == null ? '$HOME' : raizVps.startsWith('~/') ? `$HOME/${raizVps.slice(2)}` : raizVps
-    this.homeInstSh = this.homeInst
+  }
+  /** O home de UMA instância (os nomes de instância vêm do `nomeDaInstancia`, só `[a-z0-9-]`). */
+  homeDe(nome) {
+    return this.homeInstModelo.replaceAll('{instancia}', nome)
+  }
+  /** As chaves traduzidas: a da VPS (arquivos de `sessoes/` de lá, fila, vivas) e a local (tudo DENTRO da instância). */
+  chaveVps(s) {
+    return chaveVpsDe(s)
+  }
+  chaveLocal(s) {
+    return chaveLocalDe(s)
   }
 
   // --- bloqueios -----------------------------------------------------------------------------------------------------
@@ -121,10 +213,11 @@ export class Executor {
       const bloqueio = bloqueioVisivel(s.bloqueios, agoraMs)
       if (bloqueio) bloqueadas++
       return {
-        chave: s.chave,
+        chave: chaveVpsDe(s),
         json: montarSinalDeVida({
-          chave: s.chave,
+          chave: chaveVpsDe(s),
           apelido: s.apelido,
+          slug: s.slug ?? null,
           instancia: s.instancia,
           ponteDePe: s.fase === 'ativa' && !!s.ponteDePe && !!s.instRodando,
           agoraIso,
@@ -184,6 +277,23 @@ export class Executor {
       )
     return bruto ? r.saida : JSON.parse(r.saida.toString('utf8') || '{}')
   }
+  /**
+   * OS ÚNICOS caminhos para as operações que levam chave de sessão: `vpsS` traduz para a chave da VPS e `instS` para a local, e quem
+   * chama não passa `chave` (uma chave trocada não dá erro, só grava no arquivo errado; por isso a tradução mora aqui e em mais lugar nenhum).
+   */
+  vpsS(s, op, args = {}, opcoes) {
+    if ('chave' in args) throw new Error(`vpsS ${op}: a chave vem da sessão`)
+    return this.vpsOp(op, { ...args, chave: chaveVpsDe(s) }, opcoes)
+  }
+  instS(s, op, args = {}, opcoes) {
+    if ('chave' in args) throw new Error(`instS ${op}: a chave vem da sessão`)
+    return this.instOp(s.instancia, op, { ...args, chave: chaveLocalDe(s) }, opcoes)
+  }
+  /** O retrato da VPS de uma sessão (arquivos, tamanhos, pastas) sem passar pelo ciclo geral. */
+  async retratoVps(s) {
+    const r = await this.vpsOp('ciclo', { chaves: [{ chave: chaveVpsDe(s), slugs: [] }] })
+    return r.sessoes[chaveVpsDe(s)]
+  }
   async vpsSh(cmd, { entrada = null } = {}) {
     const r = await executar(() => this.vps.spawnar(cmd), { entrada })
     if (r.codigo !== 0)
@@ -191,7 +301,13 @@ export class Executor {
     return r.saida
   }
   async instOp(nome, op, args = {}, { entrada = null, bruto = false, aceita = [0] } = {}) {
-    const cmd = comandoDoAuxiliar('auxiliar-instancia.mjs', op, { ...args, base: this.homeInst })
+    // A chave da VPS (`at-<slug>`) nunca existe dentro da instância: chegar aqui com ela é a tradução que falhou.
+    if (typeof args.chave === 'string' && args.chave.startsWith('at-'))
+      throw new Error(`chave da VPS (${args.chave}) usada dentro da instância ${nome}`)
+    const cmd = comandoDoAuxiliar('auxiliar-instancia.mjs', op, {
+      ...args,
+      base: this.homeDe(nome)
+    })
     const r = await executar(() => this.instancia.spawnarNa(nome, cmd), { entrada })
     if (!aceita.includes(r.codigo))
       throw new Error(
@@ -219,7 +335,8 @@ export class Executor {
     return { existe: false, rodando: false }
   }
   comandoDe(modelo, s, extras = {}) {
-    return preencher(modelo, { sessaoTmux: `mikoshi-${s.chave}`, chave: s.chave, ...extras })
+    const chave = chaveLocalDe(s) // o tmux e o lançador vivem dentro da instância
+    return preencher(modelo, { sessaoTmux: `mikoshi-${chave}`, chave, ...extras })
   }
   comandoDeVida(s) {
     return this.comandoDe(this.config.lancamento?.viva ?? COMANDO_VIVA, s)
@@ -267,13 +384,14 @@ export class Executor {
       if (!Object.values(this.estado.sessoes).some((s) => s.instancia === n))
         this.log(`instância ${n} sem registro neste executor: deixada como está`)
     this.salvar()
+    this.varrerBasesIA()
     // Sinais de vida que este executor escreveu (campo `executor`) e que não correspondem a nenhuma sessão viva do registro: uma
     // queda no meio da destruição, ou um estado apagado à mão, os deixa para sempre com `ponte: "parada"`. Os de outro executor e os
     // sem o campo ficam como estão.
     try {
       const manter = Object.values(this.estado.sessoes)
         .filter((s) => s.fase !== 'encerrada')
-        .map((s) => s.chave)
+        .map((s) => chaveVpsDe(s))
       const r = await this.vpsOp('escrever', {
         varrerVivas: { executor: this.config.nome, manter }
       })
@@ -286,31 +404,52 @@ export class Executor {
     }
   }
 
-  /** Um ciclo de fila e espelho (a cada 2 s). Sem sobreposição: se o anterior não acabou, este não roda. */
+  /**
+   * Trabalho de UMA chave (sessão ou pedido da fila), sem sobreposição com outro da mesma chave e sem prender as demais: uma sessão
+   * lenta continua em andamento enquanto os próximos ciclos cuidam das outras. Falha só entra no log: nunca derruba o resto.
+   */
+  tocar(chave, fn) {
+    if (this.ocupadas.has(chave)) return null
+    this.ocupadas.add(chave)
+    const p = fn()
+      .catch((e) => this.logErro(chave, `${chave}: ${e.message}`))
+      .finally(() => {
+        this.ocupadas.delete(chave)
+        this.pendentes.delete(p)
+      })
+    this.pendentes.add(p)
+    return p
+  }
+
+  /** Um ciclo de fila e espelho (a cada 2 s). Uma chamada à VPS traz tudo; cada sessão e cada pedido seguem em paralelo. */
   async ciclo() {
     if (this.emCiclo || this.parando) return
     this.emCiclo = true
+    let r
     try {
-      const ativas = this.sessoesAtivas()
-      const r = await this.vpsOp('ciclo', {
-        chaves: ativas.map((s) => ({ chave: s.chave, slugs: s.slugs ?? [] }))
+      r = await this.vpsOp('ciclo', {
+        chaves: this.sessoesAtivas().map((s) => ({ chave: chaveVpsDe(s), slugs: s.slugs ?? [] }))
       })
-      for (const entrada of r.fila ?? [])
-        await this.atenderFila(entrada).catch((e) =>
-          this.logErro(entrada.chave, `fila ${entrada.chave}: ${e.message}`)
-        )
-      for (const s of this.sessoesAtivas()) {
-        const vr = r.sessoes?.[s.chave]
-        if (!vr) continue
-        await this.cicloDaSessao(s, vr).catch((e) =>
-          this.logErro(s.chave, `${s.chave}: ${e.message}`)
-        )
-      }
     } catch (e) {
       this.logErro('ciclo', `ciclo: ${e.message}`)
+      return
     } finally {
       this.emCiclo = false
     }
+    const tarefas = []
+    const iniciar = (chave, fn) => {
+      const t = this.tocar(chave, fn)
+      if (t) tarefas.push(t)
+    }
+    for (const entrada of r.fila ?? []) iniciar(entrada.chave, () => this.atenderFila(entrada))
+    for (const s of this.sessoesAtivas()) {
+      const vr = r.sessoes?.[chaveVpsDe(s)]
+      if (vr) iniciar(chaveVpsDe(s), () => this.cicloDaSessao(s, vr))
+    }
+    for (const s of Object.values(this.estado.sessoes))
+      if (s.fase === 'encerrada' && this.faltaLimpar(s))
+        iniciar(chaveVpsDe(s), () => this.limparControle(s))
+    await Promise.all(tarefas)
   }
 
   /** O batimento do executor e o sinal de vida das sessões, a cada 10 s, num laço PRÓPRIO: não espera transferência do ciclo. */
@@ -319,16 +458,31 @@ export class Executor {
     this.emTick = true
     try {
       const { vivas, bloqueadas, agoraIso } = this.montarVivas()
+      const visiveis = this.sessoesVisiveis()
       const ativas = this.sessoesAtivas().filter((s) => s.pedidoId).length
+      const agoraMs = this.agora()
+      const porProjeto = {}
+      for (const s of visiveis) {
+        const p = (porProjeto[s.apelido] ??= { ativas: 0, bloqueadas: 0 })
+        if (s.fase === 'ativa') p.ativas++
+        if (bloqueioVisivel(s.bloqueios, agoraMs)) p.bloqueadas++
+      }
       // Uma sessão encerrada tem o sinal retirado AQUI, na mesma chamada que grava os outros e depois deles: o tick é serializado
       // (`emTick`), então nenhuma gravação atrasada dele pode ressuscitar o arquivo de uma sessão que a destruição já retirou.
       const retirar = Object.values(this.estado.sessoes)
         .filter((s) => s.fase === 'encerrada' && !s.vivaRetirada)
-        .map((s) => s.chave)
+        .map((s) => chaveVpsDe(s))
       await this.vpsOp('escrever', {
         batimento: {
           nome: this.config.nome,
-          json: montarBatimento({ nome: this.config.nome, agoraIso, ativas, bloqueadas })
+          json: montarBatimento({
+            nome: this.config.nome,
+            agoraIso,
+            ativas,
+            bloqueadas,
+            teto: this.teto,
+            porProjeto
+          })
         },
         vivas,
         ...(retirar.length ? { removerVivas: retirar } : {})
@@ -344,26 +498,35 @@ export class Executor {
     }
   }
 
-  /** Liga os dois laços. Devolve uma função que os para e espera o ciclo em curso. */
+  /** Liga os dois laços. Devolve uma função que os para e espera o trabalho em curso. */
   iniciar({ cicloMs = 2000, tickMs = LIMITES.BATIMENTO_A_CADA_MS } = {}) {
     let vivo = true
-    const laco = (fn, ms) => {
+    const emVoo = new Set()
+    const laco = (fn, ms, { esperar = true } = {}) => {
       const volta = async () => {
         while (vivo) {
-          await fn().catch(() => {})
+          // O ciclo não é esperado: o trabalho lento de uma sessão não pode atrasar o início do próximo ciclo das outras.
+          const p = fn().catch(() => {})
+          if (esperar) await p
+          else {
+            emVoo.add(p)
+            p.finally(() => emVoo.delete(p))
+          }
           await this.dormir(ms)
         }
       }
       return volta()
     }
     const lacos = Promise.all([
-      laco(() => this.ciclo(), cicloMs),
+      laco(() => this.ciclo(), cicloMs, { esperar: false }),
       laco(() => this.tickDeVida(), tickMs)
     ])
     return async () => {
       vivo = false
       this.parando = true
       await lacos
+      await Promise.allSettled([...emVoo])
+      while (this.pendentes.size) await Promise.allSettled([...this.pendentes])
       // Desligamento limpo: sem batimento a VPS sabe já que este executor saiu, sem esperar os 45 s.
       await this.vpsOp('escrever', { removerBatimento: this.config.nome }).catch(() => {})
     }
@@ -380,16 +543,25 @@ export class Executor {
     const cfgP = this.config.projetos?.[req?.apelido]
     // Só atende o que tem configurado; o resto fica na fila para quem for (ou para a VPS lançar como sempre).
     if (!cfgP || !NOME_APELIDO.test(req.apelido)) return
-    if (!NOME_SEGURO.test(String(req.chave ?? '')) || typeof req.id !== 'string' || !req.id) return
-    const nome = nomeDaInstancia(req.apelido)
-    const sessao = this.estado.sessoes[req.chave] ?? null
+    if (typeof req.id !== 'string' || !req.id) return
+    // Chave, apelido e slug têm de bater com a regra: a chave vira nome de arquivo e de instância, e uma que não bate (ou que aponta
+    // para a atividade de outro) não pode nem chegar a criar nada.
+    const v = validarPedido(req, entrada.chave)
+    if (!v.ok) {
+      this.log(`pedido ${entrada.chave} recusado: ${v.erro}`)
+      await this.vpsOp('fila-falha', { chave: entrada.chave, id: req.id, erro: v.erro })
+      return
+    }
+    const { chaveVps, slug } = v
+    const nome = nomeDaInstancia({ apelido: req.apelido, slug })
+    const sessao = this.estado.sessoes[chaveVps] ?? null
     const info = await this.infoDaInstancia(nome)
     let ponteDePe = false
     if (info.rodando && sessao)
       ponteDePe =
         (await this.instSh(nome, this.comandoDeVida(sessao), { aceita: [0, 1] })).codigo === 0
     const d = decidirLancamento({ instancia: info, sessao, pedidoId: req.id, ponteDePe })
-    this.log(`pedido ${req.chave} (${req.origem ?? '?'}): ${d.acao} — ${d.motivo}`)
+    this.log(`pedido ${chaveVps} (${req.origem ?? '?'}): ${d.acao} — ${d.motivo}`)
     if (d.acao === 'apagar-pedido') {
       if (sessao && ponteDePe) {
         sessao.pedidoId = req.id
@@ -397,18 +569,42 @@ export class Executor {
         this.salvar()
         await this.gravarVivas()
       }
-      await this.vpsOp('fila-apagar', { chave: req.chave, id: req.id })
+      await this.vpsOp('fila-apagar', { chave: chaveVps, id: req.id })
       return
     }
     if (d.acao === 'recusar') {
-      await this.vpsOp('fila-falha', { chave: req.chave, id: req.id, erro: d.motivo })
+      await this.vpsOp('fila-falha', { chave: chaveVps, id: req.id, erro: d.motivo })
       return
     }
+    if (d.acao === 'criar-e-lancar') {
+      // A pasta da atividade tem de existir na VPS antes de gastar uma instância (conferido ANTES do teto: do teto até o registro
+      // da sessão (`lancar`) não pode haver espera, senão dois pedidos simultâneos passariam juntos pelo mesmo vão).
+      if (slug) {
+        const { slugs } = await this.vpsOp('atividades', { apelido: req.apelido, slug })
+        if (!slugs.includes(slug)) {
+          await this.vpsOp('fila-falha', {
+            chave: chaveVps,
+            id: req.id,
+            erro: `a pasta atividades/${slug} não existe na VPS (ou já fechou)`
+          })
+          return
+        }
+      }
+      const novo = !sessao || sessao.fase === 'encerrada'
+      const t = novo
+        ? decidirTeto({ sessoes: this.estado.sessoes, apelido: req.apelido, teto: this.teto })
+        : { ok: true }
+      if (!t.ok) {
+        this.log(`pedido ${chaveVps} recusado pelo teto: ${t.motivo}`)
+        await this.vpsOp('fila-falha', { chave: chaveVps, id: req.id, erro: t.motivo })
+        return
+      }
+    }
     try {
-      await this.lancar(req, cfgP, nome, d.acao)
+      await this.lancar(req, cfgP, nome, d.acao, v)
     } catch (e) {
-      this.log(`lançamento de ${req.chave} falhou: ${e.message}`)
-      await this.vpsOp('fila-falha', { chave: req.chave, id: req.id, erro: e.message })
+      this.log(`lançamento de ${chaveVps} falhou: ${e.message}`)
+      await this.vpsOp('fila-falha', { chave: chaveVps, id: req.id, erro: e.message })
     }
   }
 
@@ -418,10 +614,12 @@ export class Executor {
     await this.vpsOp('escrever', { vivas })
   }
 
-  async lancar(req, cfgP, nome, acao) {
-    const chave = req.chave
+  async lancar(req, cfgP, nome, acao, v) {
+    const chave = v.chaveVps
     if (!MODELO_OK.test(String(req.modelo ?? '')) || !SESSAO_OK.test(String(req.sessao ?? '')))
       throw new Error('modelo ou sessão do pedido com caracteres inválidos')
+    if (!/^[A-Za-z0-9._-]+$/.test(String(this.config.nome)))
+      throw new Error('nome do executor com caracteres inválidos')
     const criar = acao === 'criar-e-lancar'
     const token = this.config.tokenArquivo
     // O token é conferido ANTES de criar qualquer coisa: sem ele a atividade real nem deve nascer. Só existência e modo, nunca o conteúdo.
@@ -435,6 +633,9 @@ export class Executor {
       if (passo === 'criar-instancia') {
         s = this.estado.sessoes[chave] = {
           chave,
+          chaveVps: v.chaveVps,
+          chaveLocal: v.chaveLocal,
+          slug: v.slug,
           apelido: req.apelido,
           instancia: nome,
           fase: 'criando',
@@ -450,7 +651,9 @@ export class Executor {
           pastas: {},
           backlog: {},
           backlogInicial: [],
-          refs: {}
+          refs: {},
+          ia: null,
+          pontos: {}
         }
         this.salvar() // o registro nasce ANTES do `incus copy`: uma queda no meio não deixa instância sem dono
         const inc = async (args) => {
@@ -523,7 +726,7 @@ export class Executor {
     const nome = s.instancia
     const apelido = s.apelido
     const R = this.raizVpsSh
-    const H = this.homeInstSh
+    const H = this.homeDe(nome)
     const vpsCmd = (cmd) => () => this.vps.spawnar(cmd)
     const instCmd = (cmd) => () => this.instancia.spawnarNa(nome, cmd)
     const copiar = async (rotulo, cmdVps, cmdInst, opcoes) => {
@@ -543,10 +746,12 @@ export class Executor {
       `tar -c -C "${R}/projetos" ${apelido}`,
       `rm -rf "${H}/projetos/${apelido}" && tar -x --no-same-owner -C "${H}/projetos"`
     )
-    // A ponte implantada e a metodologia viva: a instância roda o que está no ar na VPS.
-    const fora = (cfgP.excluirDaPonte ?? ['sessoes', 'executores'])
-      .map((e) => `--exclude=./${e}`)
-      .join(' ')
+    // A ponte implantada e a metodologia viva: a instância roda o que está no ar na VPS. As exclusões seguras valem sempre e a
+    // configuração só acrescenta; cada padrão vai entre aspas para o shell remoto não o expandir.
+    const padroes = [...new Set([...EXCLUIR_DA_PONTE, ...(cfgP.excluirDaPonte ?? [])])]
+    for (const p of padroes)
+      if (!PADRAO_EXCLUSAO.test(p)) throw new Error(`padrão de exclusão inválido: ${p}`)
+    const fora = padroes.map((e) => `--exclude=${aspas(`./${e}`)}`).join(' ')
     await copiar(
       'mikoshi-ponte',
       `tar -c -C "${R}/mikoshi-ponte" ${fora} .`,
@@ -557,8 +762,12 @@ export class Executor {
       `cat "${R}/metodologia.md"`,
       `cat > "${H}/metodologia.md.tmp" && mv "${H}/metodologia.md.tmp" "${H}/metodologia.md"`
     )
-    // A(s) pasta(s) da atividade (a web cria a `recebida` antes de pedir o lançamento) e os arquivos-ponto.
-    const { slugs } = await this.vpsOp('atividades', { apelido })
+    // A pasta da atividade (a web cria a `recebida` antes de pedir o lançamento) e os arquivos-ponto. Com slug desce SÓ a pasta dele:
+    // a de outra atividade do mesmo apelido nunca vai para esta instância. Sem slug (marco 1, onboarding) valem as do apelido.
+    const { slugs } = await this.vpsOp(
+      'atividades',
+      s.slug ? { apelido, slug: s.slug } : { apelido }
+    )
     for (const slug of slugs) {
       await copiar(
         `atividades/${slug}`,
@@ -566,35 +775,45 @@ export class Executor {
         `tar -x --no-same-owner -C "${H}/atividades"`
       )
       const { lista } = await this.instOp(nome, 'listar', { raiz: 'atividades', slug })
-      s.pastas[slug] = { assinatura: null, enviado: lista, ultimaReconciliacaoMs: this.agora() }
+      s.pastas[slug] = {
+        assinatura: null,
+        enviado: lista,
+        ultimaReconciliacaoMs: this.agora(),
+        propria: true,
+        vista: true
+      }
       if (!s.slugs.includes(slug)) s.slugs.push(slug)
     }
+    if (s.slug && !s.slugs.includes(s.slug)) s.slugs.push(s.slug)
     const ids = itensDoEspelho()
       .filter((i) => i.id.startsWith('p:'))
       .map((i) => i.id)
-    const lidos = await this.vpsOp('ler', { chave: s.chave, ids })
+    const lidos = await this.vpsS(s, 'ler', { ids })
     const itens = ids.map((id) => ({ id, b64: lidos[id]?.existe ? lidos[id].b64 : null }))
-    const gravados = await this.instOp(nome, 'aplicar', { chave: s.chave, itens })
-    for (const id of ids)
+    const gravados = await this.instS(s, 'aplicar', { itens })
+    for (const id of ids) {
       s.guardado[id] = {
         vps: { existe: !!lidos[id]?.existe, hash: lidos[id]?.hash ?? '' },
         inst: { existe: !!gravados[id]?.existe, hash: gravados[id]?.hash ?? '' }
       }
+      // O que a instância sabe do arquivo ao nascer: base da mescla por chave quando ele subir (item "mesclar-ponto").
+      if (lidos[id]?.existe)
+        s.pontos[id] = hashesDoApelido(
+          Buffer.from(lidos[id].b64, 'base64').toString('utf8'),
+          apelido
+        )
+    }
     // O .jsonl e o .err: a instância nasce com a cópia do que a VPS tem AGORA, e o deslocamento começa no tamanho dela (o `.elo` da
     // VPS nasce junto, dizendo o mesmo). A ponte lê o próprio .jsonl inteiro (copiarSessaoParaAtividade, lerEventosDoJsonl), então a
-    // história que veio da VPS precisa estar lá.
+    // história que veio da VPS precisa estar lá. O arquivo da VPS é o da chave da VPS e o da instância o da chave local.
     for (const arq of ['jsonl', 'err']) {
-      const dados = await this.vpsOp(
+      const dados = await this.vpsS(
+        s,
         'jsonl-completo',
-        { chave: s.chave, arquivo: arq, pedidoId: s.eloId },
+        { arquivo: arq, pedidoId: s.eloId },
         { bruto: true }
       )
-      await this.instOp(
-        nome,
-        'escrever-bruto',
-        { chave: s.chave, arquivo: arq },
-        { entrada: dados }
-      )
+      await this.instS(s, 'escrever-bruto', { arquivo: arq }, { entrada: dados })
       s[arq] = { offset: dados.length }
     }
     // O token: do arquivo do host para um arquivo 600 do `jean`, sem passar por argumento, tela ou log.
@@ -606,11 +825,11 @@ export class Executor {
     await this.instSh(
       nome,
       `cat > "${H}/lancar-ponte.sh.tmp" && chmod 700 "${H}/lancar-ponte.sh.tmp" && mv "${H}/lancar-ponte.sh.tmp" "${H}/lancar-ponte.sh"`,
-      { entrada: Buffer.from(LANCAR_PONTE_SH, 'utf8') }
+      { entrada: Buffer.from(lancarPonteSh(this.config.nome), 'utf8') }
     )
     // O ponto de partida do git (I7): o que a instância tinha ao nascer veio da VPS, então não precisa voltar.
     const repos = cfgP.repositorios ?? [`projetos/${apelido}`]
-    const ir = await this.instOp(nome, 'retrato', { chave: s.chave, vivaCmd: null, repos })
+    const ir = await this.instS(s, 'retrato', { vivaCmd: null, repos })
     for (const rel of repos) {
       const r = ir.repos[rel]
       if (!r) continue
@@ -621,7 +840,115 @@ export class Executor {
       }
     }
     s.backlogInicial = Object.keys(ir.pastas.backlog)
+    // O retrato da base de conhecimento que não está no git (`.IA`): o documentador a altera dentro da instância e, sem isto, a
+    // mudança morreria com ela. No fechamento o que mudou volta para o clone da VPS (devolverIA).
+    const ia = await this.instOp(nome, 'ia-retrato', { repos: this.raizesDaIA(s, cfgP) })
+    s.ia = ia.repos
+    await this.guardarBaseIA(s, ia)
+    if (ia.grandes?.length)
+      this.log(
+        `${s.chave}: .IA com arquivo acima de 4 MB, que não será devolvido: ${ia.grandes.join(', ')}`
+      )
     this.log(`${s.chave}: instância ${nome} preparada`)
+  }
+  /** Onde fica a cópia de base da `.IA` de uma sessão: uma pasta por sessão dentro do estado do executor. */
+  pastaDaBaseIA(s) {
+    return join(this.dirEstado, 'ia-base', s.chave)
+  }
+  /**
+   * Guarda o CONTEÚDO que a `.IA` tinha quando a instância nasceu (igual ao da VPS naquele momento): sem ele o fechamento só sabe
+   * "mudou na VPS" e cada atividade paralela que toca o mesmo arquivo vira conflito manual; com ele há mescla de três vias. Só arquivo
+   * de até IA_BASE_POR_ARQUIVO e até IA_BASE_POR_SESSAO no total; o que ficar de fora (ou qualquer falha aqui) mantém o comportamento
+   * sem mescla, e uma falha nunca impede a instância de nascer.
+   */
+  async guardarBaseIA(s, ia) {
+    s.iaBase = false
+    const pasta = this.pastaDaBaseIA(s)
+    rmSync(pasta, { recursive: true, force: true }) // restos de uma sessão anterior com a mesma chave
+    try {
+      let total = 0
+      let guardados = 0
+      let fora = 0
+      for (const [rel, arquivos] of Object.entries(ia.repos ?? {})) {
+        const tam = ia.tamanhos?.[rel] ?? {}
+        const quero = []
+        for (const c of Object.keys(arquivos).sort()) {
+          const t = tam[c]
+          if (
+            !caminhoDeIASeguro(c) ||
+            typeof t !== 'number' ||
+            t > LIMITES.IA_BASE_POR_ARQUIVO ||
+            total + t > LIMITES.IA_BASE_POR_SESSAO
+          ) {
+            fora++
+            continue
+          }
+          total += t
+          quero.push(c)
+        }
+        for (let i = 0; i < quero.length; i += 50) {
+          const caminhos = quero.slice(i, i + 50)
+          const lidos = await this.instOp(s.instancia, 'ia-ler', { repo: rel, caminhos })
+          for (const c of caminhos) {
+            if (lidos[c]?.hash !== arquivos[c]) {
+              fora++ // mudou entre o retrato e a leitura: não é a base que o retrato diz
+              continue
+            }
+            const destino = join(pasta, encodeURIComponent(rel), c)
+            mkdirSync(dirname(destino), { recursive: true })
+            writeFileSync(destino, Buffer.from(lidos[c].b64, 'base64'))
+            guardados++
+          }
+        }
+      }
+      s.iaBase = guardados > 0
+      this.log(
+        `${s.chave}: base da .IA guardada para a mescla: ${guardados} arquivo(s)${fora ? `, ${fora} fora (acima do limite por arquivo ou do total da sessão)` : ''}`
+      )
+    } catch (e) {
+      s.iaBase = false
+      rmSync(pasta, { recursive: true, force: true })
+      this.logErro(
+        s.chave,
+        `${s.chave}: base da .IA não guardada (sem mescla no fechamento): ${e.message}`
+      )
+    }
+  }
+  /** O conteúdo de base de um arquivo, em base64, ou null (sem cópia, apagada, ou que não confere com o hash do nascimento). */
+  lerBaseIA(s, rel, caminho, hash) {
+    if (!s.iaBase || !hash || !caminhoDeIASeguro(caminho)) return null
+    try {
+      const dados = readFileSync(join(this.pastaDaBaseIA(s), encodeURIComponent(rel), caminho))
+      return createHash('sha1').update(dados).digest('hex') === hash
+        ? dados.toString('base64')
+        : null
+    } catch {
+      return null
+    }
+  }
+  apagarBaseIA(s) {
+    rmSync(this.pastaDaBaseIA(s), { recursive: true, force: true })
+  }
+  /** Pastas de base de sessões que já não precisam delas (encerrada, perdida, devolvida ou sem registro): sobras de queda. */
+  varrerBasesIA() {
+    const raiz = join(this.dirEstado, 'ia-base')
+    let nomes = []
+    try {
+      nomes = readdirSync(raiz)
+    } catch {
+      return
+    }
+    for (const n of nomes) {
+      const s = this.estado.sessoes[n]
+      if (!s || !['ativa', 'criando'].includes(s.fase) || s.iaDevolvida)
+        rmSync(join(raiz, n), { recursive: true, force: true })
+    }
+  }
+  /** Onde procurar `.IA`: cada repositório do projeto e a pasta do projeto (que pode não ser um repositório). */
+  raizesDaIA(s, cfgP) {
+    return [
+      ...new Set([...(cfgP.repositorios ?? [`projetos/${s.apelido}`]), `projetos/${s.apelido}`])
+    ]
   }
 
   // --- o espelho do ciclo --------------------------------------------------------------------------------------------
@@ -636,11 +963,7 @@ export class Executor {
     const repos = cfgP.repositorios ?? [`projetos/${s.apelido}`]
     let ir
     try {
-      ir = await this.instOp(nome, 'retrato', {
-        chave: s.chave,
-        vivaCmd: this.comandoDeVida(s),
-        repos
-      })
+      ir = await this.instS(s, 'retrato', { vivaCmd: this.comandoDeVida(s), repos })
     } catch (e) {
       // A instância pode ter parado por fora (reinício do notebook): o Incus diz.
       const info = await this.infoDaInstancia(nome).catch(() => null)
@@ -668,10 +991,8 @@ export class Executor {
 
   /** I1. Sem `ctx`, busca os dois retratos (o lançamento usa assim, antes da ponte subir). */
   async espelhar(s, { forcarVps = false, vr = null, ir = null } = {}) {
-    if (!vr)
-      vr = (await this.vpsOp('ciclo', { chaves: [{ chave: s.chave, slugs: [] }] })).sessoes[s.chave]
-    if (!ir)
-      ir = await this.instOp(s.instancia, 'retrato', { chave: s.chave, vivaCmd: null, repos: [] })
+    if (!vr) vr = await this.retratoVps(s)
+    if (!ir) ir = await this.instS(s, 'retrato', { vivaCmd: null, repos: [] })
     const { acoes, novoGuardado, conflitos } = decidirEspelho({
       itens: itensDoEspelho(),
       guardado: s.guardado,
@@ -695,21 +1016,24 @@ export class Executor {
         const copiar = lote.filter((a) => a.tipo === 'copiar').map((a) => a.id)
         const lidos = copiar.length
           ? await (de === 'vps'
-              ? this.vpsOp('ler', { chave: s.chave, ids: copiar })
-              : this.instOp(s.instancia, 'ler', { chave: s.chave, ids: copiar }))
+              ? this.vpsS(s, 'ler', { ids: copiar })
+              : this.instS(s, 'ler', { ids: copiar }))
           : {}
         // Quem sumiu entre o retrato e a leitura fica para o próximo ciclo.
         const prontos = lote.filter((a) => a.tipo === 'apagar' || lidos[a.id]?.existe)
-        const itens = prontos.map((a) => ({
+        // O arquivo-ponto que sobe NÃO substitui o da VPS (outra instância e outros projetos têm chaves nele): é mesclado.
+        const mesclar = para === 'vps' ? prontos.filter((a) => a.id.startsWith('p:')) : []
+        const diretos = prontos.filter((a) => !mesclar.includes(a))
+        const itens = diretos.map((a) => ({
           id: a.id,
           b64: a.tipo === 'copiar' ? lidos[a.id].b64 : null
         }))
-        if (!itens.length) continue
-        const args = { chave: s.chave, itens }
-        const gravados = await (para === 'vps'
-          ? this.vpsOp('aplicar', args)
-          : this.instOp(s.instancia, 'aplicar', args))
-        for (const a of prontos) {
+        const gravados = itens.length
+          ? await (para === 'vps'
+              ? this.vpsS(s, 'aplicar', { itens })
+              : this.instS(s, 'aplicar', { itens }))
+          : {}
+        for (const a of diretos) {
           const r = gravados[a.id]
           guardado[a.id] = {
             vps: { existe: !!r?.existe, hash: r?.hash ?? '' },
@@ -717,6 +1041,8 @@ export class Executor {
           }
           if (a.id === 'c:pergunta.json' && de === 'inst' && a.tipo === 'copiar') cartaoNovo = true
         }
+        for (const a of mesclar) guardado[a.id] = await this.mesclarPonto(s, a, lidos[a.id])
+        if (!prontos.length) continue
         this.log(
           `${s.chave}: espelho ${de}->${para}: ${prontos.map((a) => `${a.tipo === 'apagar' ? '-' : '+'}${a.id}`).join(' ')}`
         )
@@ -726,6 +1052,35 @@ export class Executor {
     }
     s.guardado = guardado
     return { cartaoNovo, emDia: acoes.length === 0 }
+  }
+
+  /**
+   * O arquivo-ponto da instância entra no da VPS só nas chaves do apelido da sessão (operação `mesclar-ponto`). Devolve o retrato
+   * guardado do arquivo. Quando a VPS recusa a mescla (um dos lados não é objeto JSON) nada muda lá, o retrato guardado passa a
+   * valer como "em dia" para não repetir a tentativa a cada ciclo, e o motivo vai para o log.
+   */
+  async mesclarPonto(s, acao, lido) {
+    const id = acao.id
+    const copiar = acao.tipo === 'copiar'
+    const entrada = copiar ? Buffer.from(lido.b64, 'base64') : null
+    const r = await this.vpsOp(
+      'mesclar-ponto',
+      // `baseDoPonto` e não `base`: `vpsOp` põe a raiz da VPS em `base`, e o mesmo nome apagava os hashes e trocava a mescla por chave pela troca simples.
+      {
+        nome: id.slice(2),
+        apelido: s.apelido,
+        ausente: !copiar,
+        baseDoPonto: s.pontos?.[id] ?? null
+      },
+      { entrada }
+    )
+    if (r.ok)
+      (s.pontos ??= {})[id] = copiar ? hashesDoApelido(entrada.toString('utf8'), s.apelido) : {}
+    else this.logErro(s.chave, `${s.chave}: ${id} não mesclado: ${r.motivo}`)
+    return {
+      vps: { existe: !!r.existe, hash: r.hash ?? '' },
+      inst: { existe: copiar, hash: copiar ? (lido.hash ?? '') : '' }
+    }
   }
 
   /** I2: o `.jsonl` e o `.err`, da instância para a VPS, por acréscimo. */
@@ -749,20 +1104,16 @@ export class Executor {
         if (!plano) break
         const max = plano.ate - plano.de
         const trecho = (
-          await this.instOp(
-            s.instancia,
-            'trecho',
-            { chave: s.chave, arquivo: arq, de: plano.de, max },
-            { bruto: true }
-          )
+          await this.instS(s, 'trecho', { arquivo: arq, de: plano.de, max }, { bruto: true })
         ).saida
         // Com a ponte parada o que sobrar sem quebra de linha também sobe (o .err pode acabar no meio de uma linha).
         const corte = cortarEmLinha(trecho, trecho.length >= max || !s.ponteDePe)
         if (corte === 0) break
         const chunk = trecho.subarray(0, corte)
-        const res = await this.vpsOp(
+        const res = await this.vpsS(
+          s,
           'acrescentar',
-          { chave: s.chave, arquivo: arq, esperado: estadoArq.offset, pedidoId: s.eloId },
+          { arquivo: arq, esperado: estadoArq.offset, pedidoId: s.eloId },
           { entrada: chunk }
         )
         if (res.ok) {
@@ -796,7 +1147,7 @@ export class Executor {
   async sincronizarPastas(s, vr, ir, cartaoNovo) {
     const agora = this.agora()
     const nome = s.instancia
-    const H = this.homeInstSh
+    const H = this.homeDe(nome)
     const tar = (slug, raiz, lista) =>
       lista
         ? {
@@ -825,7 +1176,34 @@ export class Executor {
     }
     for (const [slug, assinatura] of Object.entries(ir.pastas.atividades)) {
       if (!s.slugs.includes(slug)) s.slugs.push(slug)
-      const p = (s.pastas[slug] ??= { assinatura: null, enviado: {}, ultimaReconciliacaoMs: 0 })
+      const p = (s.pastas[slug] ??= {
+        assinatura: null,
+        enviado: {},
+        ultimaReconciliacaoMs: 0,
+        nova: true
+      })
+      if (slug === s.slug) p.vista = true
+      // Só a pasta da própria atividade é reconciliada com remoção. Uma pasta NOVA que a instância criou (uma sub-atividade
+      // registrada) sobe uma vez e quando mudar, mas nunca é comparada com a VPS nem reenviada por faltar lá: alguém pode tê-la
+      // cancelado de lá, e remover (ou ressuscitar) pasta de outra atividade não é decisão deste executor.
+      const propria = s.slug ? slug === s.slug : !p.nova
+      if (!propria) {
+        if (assinatura === p.assinatura) continue
+        try {
+          const { lista } = await this.instOp(nome, 'listar', { raiz: 'atividades', slug })
+          if (!Object.keys(lista).length) continue
+          const diff = diffIncremental(lista, p.enviado)
+          if (diff.enviar.length) {
+            await enviar(slug, 'atividades', 'incremental', diff.enviar, [])
+            this.log(`${s.chave}: pasta nova ${slug}: +${diff.enviar.length} arquivo(s)`)
+          }
+          p.enviado = lista
+          p.assinatura = assinatura
+        } catch (e) {
+          this.logErro(s.chave, `${s.chave}: pasta nova ${slug}: ${e.message}`)
+        }
+        continue
+      }
       const d = decidirPasta({
         assinaturaInst: assinatura,
         assinaturaEnviada: p.assinatura,
@@ -962,7 +1340,22 @@ export class Executor {
     const fechados = Object.keys(ir.pastas.backlog).filter(
       (slug) => !s.backlogInicial.includes(slug)
     )
-    const atividadeFechada = fechados.length > 0
+    // Com slug, a atividade fechou quando A PASTA DELA foi para o backlog (pasta de sub-atividade fechando não encerra a sessão). Se a
+    // própria pasta sumiu de `atividades/` sem aparecer em `backlog/` (a ponte a renomeou?), não se adivinha: bloqueio visível e a
+    // instância fica.
+    const propriaSumiu =
+      !!s.slug &&
+      s.pastas[s.slug]?.vista === true &&
+      !(s.slug in ir.pastas.atividades) &&
+      !(s.slug in ir.pastas.backlog)
+    if (propriaSumiu)
+      this.bloquear(
+        s,
+        'pasta-sumiu',
+        `a pasta atividades/${s.slug} sumiu da instância sem aparecer em backlog: instância mantida`
+      )
+    else this.liberar(s, 'pasta-sumiu')
+    const atividadeFechada = s.slug ? fechados.includes(s.slug) : fechados.length > 0
     const agora = this.agora()
     const paradaHaMs = s.paradaDesdeMs == null ? 0 : agora - s.paradaDesdeMs
     const pendeCodigo = Object.entries(s.refs).some(
@@ -1015,6 +1408,9 @@ export class Executor {
       return
     }
     if (d.acao === 'destruir') {
+      // Antes de destruir: o que só existe na instância e não volta pelo git (a `.IA`), depois o pós-fechamento na VPS. Falha de
+      // qualquer um adia a destruição com bloqueio visível; conflito de `.IA` não é falha (fica anotado e a instância cai).
+      if (!(await this.concluirFechamento(s, fechados))) return
       await this.gancho('antes-de-destruir', { chave: s.chave, instancia: s.instancia })
       s.destruindo = true
       this.salvar()
@@ -1024,9 +1420,161 @@ export class Executor {
       s.instRodando = false
       s.ponteDePe = false
       s.encerradaEm = new Date(agora).toISOString()
+      this.apagarBaseIA(s)
       this.salvar()
-      await this.vpsOp('escrever', { removerVivas: [s.chave] })
+      await this.vpsOp('escrever', { removerVivas: [chaveVpsDe(s)] })
       this.log(`${s.chave}: atividade fechada e confirmada; instância ${s.instancia} destruída`)
+      await this.limparControle(s).catch((e) =>
+        this.logErro(s.chave, `${s.chave}: limpeza dos arquivos de controle: ${e.message}`)
+      )
     }
+  }
+
+  /** Os arquivos de controle `at-<slug>.*` de uma sessão encerrada ainda estão na VPS? (`arq-<apelido>` nunca é limpa.) */
+  faltaLimpar(s) {
+    return chaveVpsDe(s).startsWith('at-') && !s.controleLimpo
+  }
+  /** Depois de a instância cair e o sinal de vida sair: apaga os arquivos de controle da chave `at-<slug>`. O `.jsonl` fica. */
+  async limparControle(s) {
+    if (!this.faltaLimpar(s)) return
+    await this.vpsOp('limpar-controle', { chave: chaveVpsDe(s) })
+    s.controleLimpo = true
+    this.salvar()
+  }
+
+  /**
+   * As etapas finais antes de destruir, uma vez por sessão (a marca fica no estado): `.IA` fora do git e pós-fechamento. Devolve
+   * false quando algo falhou (bloqueio registrado, nada destruído) ou quando a nova tentativa ainda não é hora.
+   */
+  async concluirFechamento(s, fechados) {
+    const faltaIA = !!s.ia && !s.iaDevolvida
+    const faltaPos = !!s.slug && !s.posFechamento
+    if (!faltaIA && !faltaPos) return true
+    const agora = this.agora()
+    if (
+      s.fechamentoTentouEm != null &&
+      agora - s.fechamentoTentouEm < LIMITES.FECHAMENTO_TENTA_A_CADA_MS
+    )
+      return false
+    s.fechamentoTentouEm = agora
+    if (faltaIA) {
+      try {
+        await this.devolverIA(s, fechados)
+        s.iaDevolvida = true
+        this.apagarBaseIA(s) // devolvida uma vez: a base não serve mais
+        this.liberar(s, 'ia')
+        this.salvar()
+      } catch (e) {
+        this.bloquear(s, 'ia', `devolução da .IA falhou: ${e.message}`)
+        this.logErro(s.chave, `${s.chave}: devolução da .IA: ${e.message}`)
+        return false
+      }
+    }
+    if (faltaPos) {
+      try {
+        await this.posFechamento(s)
+        this.liberar(s, 'posfechamento')
+        this.salvar()
+      } catch (e) {
+        this.bloquear(s, 'posfechamento', e.message)
+        this.logErro(s.chave, `${s.chave}: ${e.message}`)
+        return false
+      }
+    }
+    return true
+  }
+
+  /**
+   * A `.IA` que está só no disco da instância (fora do git) e mudou desde que ela nasceu volta para o clone da VPS. A VPS decide por
+   * arquivo: grava se o de lá ainda é o do nascimento; se mudou no meio-tempo, mescla em três vias (base guardada na criação, VPS
+   * de agora, instância) e grava o resultado quando limpo; se a mescla não é possível ou tem conflito, grava ao lado
+   * `<arquivo>.conflito-<slug>` e anota em `backlog/<slug>/observacoes/ia-em-conflito.md` (o do clone fica intacto, sem marcadores).
+   * O que está no git volta pela branch, como sempre.
+   */
+  async devolverIA(s, fechados) {
+    const slug = s.slug ?? fechados[0]
+    if (!slug) return
+    const agora = await this.instOp(s.instancia, 'ia-retrato', { repos: Object.keys(s.ia) })
+    for (const [rel, arquivos] of Object.entries(agora.repos)) {
+      const base = s.ia[rel] ?? {}
+      const mudados = Object.keys(arquivos)
+        .filter((c) => base[c] !== arquivos[c])
+        .sort()
+      for (let i = 0; i < mudados.length; i += 50) {
+        const caminhos = mudados.slice(i, i + 50)
+        const lidos = await this.instOp(s.instancia, 'ia-ler', { repo: rel, caminhos })
+        const itens = caminhos.map((caminho) => {
+          const baseB64 = this.lerBaseIA(s, rel, caminho, base[caminho])
+          return {
+            caminho,
+            b64: lidos[caminho].b64,
+            base: base[caminho] ?? null,
+            ...(baseB64 != null ? { baseB64 } : {})
+          }
+        })
+        const r = await this.vpsOp(
+          'aplicar-ia',
+          { slug, repo: rel },
+          { entrada: Buffer.from(JSON.stringify({ itens }), 'utf8') }
+        )
+        const conflitos = caminhos.filter((c) => r[c] === 'conflito')
+        const dizer = {
+          gravado: 'gravado direto',
+          mesclado: 'mesclado',
+          conflito: 'conflito',
+          igual: 'igual na VPS'
+        }
+        for (const c of caminhos)
+          this.log(
+            `${s.chave}: .IA ${rel}/${c}: ${dizer[r[c]] ?? `resultado desconhecido (${r[c]})`}`
+          )
+        this.log(
+          `${s.chave}: .IA de ${rel}: ${caminhos.length - conflitos.length} devolvido(s)${conflitos.length ? `, ${conflitos.length} em conflito (${conflitos.join(', ')})` : ''}`
+        )
+      }
+    }
+  }
+
+  /**
+   * O pós-fechamento na VPS (registrar, lições, recado), UMA vez por atividade. `pos-fechamento.mjs` inexistente = ponte da VPS
+   * ainda não atualizada: vai para o log e não bloqueia. Qualquer outra falha (código, saída que não é o JSON esperado, `ok` falso)
+   * lança, e quem chama a vira bloqueio visível e adia a destruição. É idempotente: repetir depois de uma falha é seguro.
+   */
+  async posFechamento(s) {
+    const R = this.raizVpsSh
+    const arq = `${R}/mikoshi-ponte/pos-fechamento.mjs`
+    const t = await executar(() => this.vps.spawnar(`[ -f "${arq}" ]`))
+    if (t.codigo === 1) {
+      s.posFechamento = { estado: 'ausente' }
+      this.log(
+        `${s.chave}: pos-fechamento.mjs ausente na VPS; nada a rodar (a ponte de lá ainda não foi atualizada)`
+      )
+      return
+    }
+    if (t.codigo !== 0)
+      throw new Error(`pós-fechamento: não consegui conferir o script (${t.codigo})`)
+    const r = await executar(() => this.vps.spawnar(`node "${arq}" ${s.slug} --home "${R}"`), {
+      timeoutMs: 180_000
+    })
+    const linha = r.saida.toString('utf8').trim().split('\n').filter(Boolean).at(-1)
+    let j = null
+    try {
+      j = JSON.parse(linha)
+    } catch {
+      // sem a linha de JSON do contrato
+    }
+    if (r.codigo !== 0 || j?.ok !== true)
+      throw new Error(
+        `pós-fechamento falhou: ${j?.erro ?? (r.erro.trim().split('\n').at(-1) || `código ${r.codigo}`)}`
+      )
+    s.posFechamento = {
+      estado: 'feito',
+      registradas: j.registradas?.length ?? 0,
+      licoes: j.licoes ?? 0,
+      recado: !!j.recado
+    }
+    this.log(
+      `${s.chave}: pós-fechamento de ${s.slug}: ${s.posFechamento.registradas} registrada(s), ${s.posFechamento.licoes} lição(ões)`
+    )
   }
 }

@@ -16,13 +16,15 @@ import {
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync
 } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
-import { Executor } from '../executor/executor.mjs'
+import { EXCLUIR_DA_PONTE, Executor } from '../executor/executor.mjs'
 import {
   cortarEmLinha,
   decidirEspelho,
@@ -30,6 +32,8 @@ import {
   decidirInstancia,
   decidirLancamento,
   decidirPasta,
+  decidirTeto,
+  LIMITES,
   diffIncremental,
   diffReconciliar,
   executorNoAr,
@@ -37,11 +41,13 @@ import {
   itensDoEspelho,
   montarBatimento,
   montarSinalDeVida,
+  nomeDaInstancia,
   planejarAcrescimo,
   refsADevolver,
   resolverRecusa,
   sequenciaDoLancamento,
-  sessaoViva
+  sessaoViva,
+  validarPedido
 } from '../executor/nucleo.mjs'
 import { comandoDoAuxiliar, executar } from '../executor/transportes.mjs'
 import { caminhoDaTrava, inicioDoProcesso, tomarTrava, travaExiste } from '../executor/trava.mjs'
@@ -631,17 +637,33 @@ const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
 const tok = HOME + '/.config/mikoshi/claude-token'
 const semente = readFileSync(S + '/' + chave + '.jsonl', 'utf8').split('\\n').filter(Boolean).length
 appendFileSync(S + '/' + chave + '.err', 'erro-a\\n')
-jl({ event: 'inicio', semente, foraDoGit: existsSync(HOME + '/projetos/laboratorio/fora-do-git.txt'), metodologia: existsSync(HOME + '/metodologia.md'), tokenModo: (statSync(tok).mode & 0o777).toString(8), tokenTam: statSync(tok).size, vermelhos: existsSync(HOME + '/atividades/.vermelhos-aceitos.json'), spec: existsSync(HOME + '/atividades/' + slug + '/SPEC.md') })
+jl({ event: 'inicio', semente, outra: pedido.outra ? existsSync(HOME + '/atividades/' + pedido.outra) : null, foraDoGit: existsSync(HOME + '/projetos/laboratorio/fora-do-git.txt'), metodologia: existsSync(HOME + '/metodologia.md'), tokenModo: (statSync(tok).mode & 0o777).toString(8), tokenTam: statSync(tok).size, vermelhos: existsSync(HOME + '/atividades/.vermelhos-aceitos.json'), spec: existsSync(HOME + '/atividades/' + slug + '/SPEC.md') })
+if (pedido.ponto) {
+  const arqP = HOME + '/atividades/.ambiente-do-projeto.json'
+  const o = existsSync(arqP) ? JSON.parse(readFileSync(arqP, 'utf8')) : {}
+  o['laboratorio/' + slug] = { slug }
+  o.outro = 'intruso-' + slug
+  writeFileSync(arqP, JSON.stringify(o))
+}
 const resp = S + '/' + chave + '.resposta.json'
 const perg = S + '/' + chave + '.pergunta.json'
 rmSync(resp, { force: true })
-writeFileSync(perg, JSON.stringify({ id: 'p1', tipo: 'gate' }))
-jl({ event: 'pergunta', id: 'p1' })
+writeFileSync(perg, JSON.stringify({ id: pedido.cartao ?? 'p1', tipo: 'gate' }))
+jl({ event: 'pergunta', id: pedido.cartao ?? 'p1' })
 while (!existsSync(resp)) await esperar(30)
 let r
 for (;;) { try { r = JSON.parse(readFileSync(resp, 'utf8')); break } catch { await esperar(30) } }
 rmSync(resp, { force: true }); rmSync(perg, { force: true })
 jl({ event: 'resposta', texto: r.texto })
+if (pedido.ia) {
+  const r2 = HOME + '/projetos/laboratorio'
+  mkdirSync(r2 + '/.IA', { recursive: true })
+  mkdirSync(r2 + '/docs/.IA', { recursive: true })
+  appendFileSync(r2 + '/.IA/leve.md', 'mexida por ' + slug + '\\n')
+  writeFileSync(r2 + '/.IA/novo-' + slug + '.md', 'novo\\n')
+  writeFileSync(r2 + '/docs/.IA/local2-' + slug + '.md', 'local2\\n')
+  appendFileSync(r2 + '/docs/.IA/rastreado.md', 'mexido no git\\n')
+}
 const pa = HOME + '/atividades/' + slug
 mkdirSync(pa + '/fases', { recursive: true })
 writeFileSync(pa + '/atividade.json', JSON.stringify({ apelido: 'laboratorio', slug, estado: 'executando' }))
@@ -649,7 +671,7 @@ writeFileSync(pa + '/fases/1.json', '{"ok":true}')
 jl({ event: 'trabalho' })
 await esperar(250)
 const repo = HOME + '/projetos/laboratorio'
-execFileSync('git', ['-C', repo, 'checkout', '-q', '-b', 'mikoshi/teste'])
+execFileSync('git', ['-C', repo, 'checkout', '-q', '-b', pedido.branch ?? 'mikoshi/teste'])
 writeFileSync(repo + '/novo.txt', 'novo\\n')
 execFileSync('git', ['-C', repo, 'add', 'novo.txt'])
 execFileSync('git', ['-C', repo, 'commit', '-q', '-m', 'feito pela ponte'])
@@ -669,7 +691,7 @@ jl({ event: 'processo-fim', code: 0 })
 `
 
 // `sub`: a árvore da plataforma na VPS fica numa subpasta (vps.raiz), e o HOME de verdade da "VPS" fica vazio.
-function montarMundo({ comToken = true, sub = null } = {}) {
+function montarMundo({ comToken = true, sub = null, comIA = false } = {}) {
   const raiz = mkdtempSync(join(tmpdir(), 'mk-executor-'))
   const vpsReal = join(raiz, 'vps')
   const vpsHome = sub ? join(vpsReal, sub) : vpsReal
@@ -693,9 +715,19 @@ function montarMundo({ comToken = true, sub = null } = {}) {
   const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8' }).trim()
   git('init', '-q', '-b', 'main')
   writeFileSync(join(repo, 'README.md'), 'oi\n')
+  if (comIA) {
+    mkdirSync(join(repo, 'docs', '.IA'), { recursive: true })
+    writeFileSync(join(repo, 'docs', '.IA', 'rastreado.md'), 'rastreado\n')
+  }
   git('add', '.')
   git('commit', '-q', '-m', 'inicio')
   writeFileSync(join(repo, 'fora-do-git.txt'), 'arquivo fora do git\n')
+  if (comIA) {
+    // a base de conhecimento FORA do git: a pasta .IA na raiz e a parte local de docs/.IA
+    mkdirSync(join(repo, '.IA'), { recursive: true })
+    writeFileSync(join(repo, '.IA', 'leve.md'), 'leve original\n')
+    writeFileSync(join(repo, 'docs', '.IA', 'local.md'), 'local original\n')
+  }
   mkdirSync(join(vpsHome, 'atividades', SLUG), { recursive: true })
   writeFileSync(
     join(vpsHome, 'atividades', SLUG, 'atividade.json'),
@@ -749,6 +781,8 @@ function criarDubles(m) {
   const ops = []
   const instancias = new Map() // nome -> { rodando }
   const procs = new Set()
+  const lento = {}
+  const falhar = new Set()
   const sh = (cmd, home) => {
     const p = spawn('sh', ['-c', cmd], {
       env: { ...process.env, HOME: home },
@@ -767,17 +801,22 @@ function criarDubles(m) {
   const vps = {
     spawnar(cmd) {
       const { op, args } = opDe(cmd)
-      ops.push({ lado: 'vps', op, args })
+      ops.push({ lado: 'vps', op, args, ...(op === 'sh' ? { cmd } : {}) })
       return sh(cmd, m.vpsReal)
     }
   }
   const casa = (nome) => join(m.instBase, nome)
   const instancia = {
     spawnarNa(nome, cmd) {
-      const { op } = opDe(cmd)
-      ops.push({ lado: 'inst', op })
+      const { op, args } = opDe(cmd)
+      ops.push({ lado: 'inst', op, args, nome })
       if (!instancias.get(nome)?.rodando)
         return sh('echo "instância parada" >&2; exit 1', m.instBase)
+      if (op === 'retrato' && falhar.has(nome))
+        return sh('echo "defeito de mentira" >&2; exit 1', m.instBase)
+      // `lento`: o retrato desta instância demora (uma transferência lenta): prova que as outras sessões não esperam
+      if (op === 'retrato' && lento[nome])
+        return sh(`sleep ${lento[nome] / 1000}; ${cmd}`, casa(nome))
       return sh(cmd, casa(nome))
     },
     async incus(args) {
@@ -813,7 +852,7 @@ function criarDubles(m) {
       return { codigo: 1, saida: Buffer.alloc(0), erro: 'comando desconhecido' }
     }
   }
-  return { vps, instancia, ops, instancias, procs, casa }
+  return { vps, instancia, ops, instancias, procs, casa, lento, falhar }
 }
 
 function config(m, extra = {}) {
@@ -839,9 +878,9 @@ function config(m, extra = {}) {
   }
 }
 
-function novoExecutor(m, d, relogio, { ganchos = {}, logs = [] } = {}) {
+function novoExecutor(m, d, relogio, { ganchos = {}, logs = [], cfg = {} } = {}) {
   return new Executor({
-    config: config(m),
+    config: config(m, cfg),
     vps: d.vps,
     instancia: d.instancia,
     dirEstado: m.estado,
@@ -1130,7 +1169,7 @@ await caso(
       const b = JSON.parse(
         readFileSync(join(m.vpsHome, 'mikoshi-ponte', 'executores', 'notebook.json'), 'utf8')
       )
-      igual([b.nome, b.versao, b.ativas], ['notebook', 1, 0])
+      igual([b.nome, b.versao, b.ativas], ['notebook', 2, 0])
       assert.ok(Date.now() - Date.parse(b.em) < 5000)
       // o desligamento limpo retira o batimento
       const parar = exe.iniciar({ cicloMs: 10, tickMs: 10 })
@@ -1830,6 +1869,1477 @@ await caso(
       assert.ok(!('bloqueio' in lerVivas(m)))
     } finally {
       await limpar({ m, d })
+    }
+  }
+)
+
+// =====================================================================================================================
+// 4. MARCO 2: várias atividades do MESMO projeto ao mesmo tempo, cada uma na sua instância
+// =====================================================================================================================
+const SLUG_A = 'lab-a-2026-12-18-primeira'
+const SLUG_B = `lab-b-${'x'.repeat(154)}` // 160 caracteres: o limite do slug
+const chaveAt = (slug) => `at-${slug}`
+const nomeAt = (slug) => nomeDaInstancia({ apelido: 'laboratorio', slug })
+const cartaoDe = (slug) => `c-${slug.slice(0, 12)}`
+const ramoDe = (slug) => `mikoshi/${slug.slice(0, 12)}`
+const idDe = (slug) => `f-${slug.slice(0, 8)}`
+const sha1 = (x) => createHash('sha1').update(x).digest('hex')
+
+await caso(
+  'marco 2 núcleo: nome da instância (slug de 160 cabe em 63; sem slug é o de antes)',
+  () => {
+    igual(nomeDaInstancia({ apelido: 'laboratorio' }), 'mk-at-laboratorio')
+    igual(nomeDaInstancia({ apelido: 'laboratorio', slug: null }), 'mk-at-laboratorio')
+    const a = nomeAt(SLUG_A)
+    assert.match(a, /^mk-at-laboratorio-[0-9a-f]{8}$/)
+    igual(a.slice(-8), sha1(SLUG_A).slice(0, 8), 'os 8 primeiros hex do sha1 do slug')
+    igual(a, nomeAt(SLUG_A))
+    assert.notEqual(a, nomeAt(SLUG_B))
+    igual(SLUG_B.length, 160)
+    assert.ok(nomeAt(SLUG_B).length <= 63)
+    assert.ok(nomeDaInstancia({ apelido: 'a'.repeat(41), slug: SLUG_B }).length <= 63)
+  }
+)
+
+await caso('marco 2 núcleo: o pedido só vale se chave, apelido e slug batem com a regra', () => {
+  const ped = (extra = {}) => ({
+    id: 'x',
+    apelido: 'laboratorio',
+    chave: 'at-abc',
+    slug: 'abc',
+    ...extra
+  })
+  igual(validarPedido(ped(), 'at-abc'), {
+    ok: true,
+    chaveVps: 'at-abc',
+    chaveLocal: 'arq-laboratorio',
+    slug: 'abc'
+  })
+  igual(
+    validarPedido({ id: 'x', apelido: 'laboratorio', chave: 'arq-laboratorio' }, 'arq-laboratorio'),
+    {
+      ok: true,
+      chaveVps: 'arq-laboratorio',
+      chaveLocal: 'arq-laboratorio',
+      slug: null
+    }
+  )
+  assert.ok(validarPedido(ped({ slug: SLUG_B, chave: chaveAt(SLUG_B) }), chaveAt(SLUG_B)).ok)
+  const ruins = [
+    ['chave arq com slug', ped({ chave: 'arq-laboratorio' })],
+    ['chave de outra atividade', ped({ chave: 'at-outra' })],
+    ['chave at sem slug', ped({ slug: undefined })],
+    ['slug maiúsculo', ped({ slug: 'ABC', chave: 'at-ABC' })],
+    ['slug de 161', ped({ slug: 'x'.repeat(161), chave: `at-${'x'.repeat(161)}` })],
+    ['slug começa com hífen', ped({ slug: '-abc', chave: 'at--abc' })],
+    ['slug com barra', ped({ slug: 'a/b', chave: 'at-a/b' })],
+    ['slug que não é texto', ped({ slug: 7, chave: 'at-7' })],
+    ['apelido maiúsculo', ped({ apelido: 'Lab' })],
+    ['apelido de 42', ped({ apelido: 'a'.repeat(42) })]
+  ]
+  for (const [nome, p] of ruins) {
+    const r = validarPedido(p, p.chave)
+    assert.ok(!r.ok && typeof r.erro === 'string' && r.erro, nome)
+  }
+  assert.ok(!validarPedido(ped(), 'at-outro-arquivo').ok, 'o arquivo da fila diz outra chave')
+})
+
+await caso('marco 2 núcleo: teto por projeto e total; só criando e ativa contam', () => {
+  const teto = { porProjeto: 2, total: 3 }
+  const sess = (...l) => Object.fromEntries(l.map(([c, ap, fase]) => [c, { apelido: ap, fase }]))
+  igual(decidirTeto({ sessoes: sess(), apelido: 'lab', teto }).ok, true)
+  igual(decidirTeto({ sessoes: sess(['a', 'lab', 'ativa']), apelido: 'lab', teto }).ok, true)
+  const cheio = decidirTeto({
+    sessoes: sess(['a', 'lab', 'ativa'], ['b', 'lab', 'criando']),
+    apelido: 'lab',
+    teto
+  })
+  assert.ok(!cheio.ok && /projeto lab/.test(cheio.motivo), cheio.motivo)
+  const total = decidirTeto({
+    sessoes: sess(['a', 'lab', 'ativa'], ['b', 'lab', 'ativa'], ['c', 'outro', 'ativa']),
+    apelido: 'novo',
+    teto
+  })
+  assert.ok(!total.ok && /neste executor/.test(total.motivo), total.motivo)
+  // encerrada e perdida não contam
+  igual(
+    decidirTeto({
+      sessoes: sess(['a', 'lab', 'encerrada'], ['b', 'lab', 'perdida'], ['c', 'lab', 'ativa']),
+      apelido: 'lab',
+      teto
+    }).ok,
+    true
+  )
+})
+
+await caso('marco 2 núcleo: batimento v2 e sinal de vida com slug', () => {
+  const b = montarBatimento({
+    nome: 'n',
+    agoraIso: 'z',
+    ativas: 3,
+    bloqueadas: 1,
+    teto: { porProjeto: 2, total: 4 },
+    porProjeto: { lab: { ativas: 2, bloqueadas: 1 } }
+  })
+  igual(b, {
+    nome: 'n',
+    em: 'z',
+    versao: 2,
+    ativas: 3,
+    bloqueadas: 1,
+    teto: { porProjeto: 2, total: 4 },
+    porProjeto: { lab: { ativas: 2, bloqueadas: 1 } }
+  })
+  igual(montarBatimento({ nome: 'n', agoraIso: 'z', ativas: 0 }).teto, { porProjeto: 2, total: 4 })
+  const v = montarSinalDeVida({
+    chave: 'at-a',
+    apelido: 'lab',
+    slug: 'a',
+    instancia: 'i',
+    ponteDePe: true,
+    agoraIso: 'z',
+    pedidoId: 'p',
+    executor: 'notebook'
+  })
+  igual(v.slug, 'a')
+  igual(v.executor, 'notebook')
+})
+
+// --- o mundo do marco 2 --------------------------------------------------------------------------------------------
+const POS_FECHAMENTO = `
+import { appendFileSync, existsSync } from 'node:fs'
+const dir = new URL('.', import.meta.url).pathname
+const falha = existsSync(dir + 'pos-falha')
+appendFileSync(dir + 'pos.log', process.argv.slice(2).join(' ') + (falha ? ' FALHOU' : ' OK') + '\\n')
+if (falha) {
+  console.log(JSON.stringify({ ok: false, erro: 'falha de mentira' }))
+  process.exit(1)
+}
+console.log(JSON.stringify({ ok: true, registradas: ['x'], licoes: 2, recado: false }))
+`
+const ISCAS_DA_PONTE = [
+  'conversas/c.txt',
+  'logs/l.txt',
+  'a.log',
+  'indice.db-wal',
+  'backup-1/f',
+  'backups/g',
+  'vigia.json',
+  'uso-do-plano.json',
+  'po-das-tasks.json',
+  'x.bak-1',
+  'y.backup-2',
+  'certs/k',
+  'vigias/v',
+  'integracoes/i',
+  'conferencias-de-ficha/c',
+  'mesa/m',
+  '.entrada/e',
+  'worktrees/w',
+  'lixeira/l',
+  'sessoes-antigas/s',
+  'extra-da-config/z'
+]
+
+/** Um mundo com uma atividade `at-<slug>` por slug, no mesmo projeto, e a pasta de uma atividade antiga (a do marco 1) como "outra". */
+function montarMundoAt({
+  slugs = [SLUG_A, SLUG_B],
+  comIA = false,
+  posFechamento = true,
+  ponto = false
+} = {}) {
+  const m = montarMundo({ comIA })
+  for (const slug of slugs) {
+    const pasta = join(m.vpsHome, 'atividades', slug)
+    mkdirSync(pasta, { recursive: true })
+    writeFileSync(
+      join(pasta, 'atividade.json'),
+      JSON.stringify({ apelido: 'laboratorio', slug, estado: 'recebida' })
+    )
+    writeFileSync(join(pasta, 'SPEC.md'), 'spec\n')
+    writeFileSync(join(m.S, `${chaveAt(slug)}.jsonl`), '{"event":"semente"}\n')
+    writeFileSync(
+      join(m.S, `${chaveAt(slug)}.pedido.json`),
+      JSON.stringify({
+        id: `ped-${slug}`,
+        slug,
+        projeto: { apelido: 'laboratorio' },
+        branch: ramoDe(slug),
+        cartao: cartaoDe(slug),
+        outra: slugs.find((x) => x !== slug) ?? SLUG,
+        ia: comIA,
+        ponto
+      })
+    )
+  }
+  const ponteDir = join(m.vpsHome, 'mikoshi-ponte')
+  if (posFechamento) writeFileSync(join(ponteDir, 'pos-fechamento.mjs'), POS_FECHAMENTO)
+  for (const f of ISCAS_DA_PONTE) {
+    mkdirSync(join(ponteDir, f, '..'), { recursive: true })
+    writeFileSync(join(ponteDir, f), 'não pode ir para a instância\n')
+  }
+  if (ponto)
+    writeFileSync(
+      join(m.vpsHome, 'atividades', '.ambiente-do-projeto.json'),
+      JSON.stringify({ outro: { k: 1 }, 'outro/x': 2, 'laboratorio/antiga': { v: 1 } })
+    )
+  return m
+}
+
+const cfgAt = (m, extra = {}) => ({
+  homeInstancia: join(m.instBase, '{instancia}'),
+  projetos: {
+    laboratorio: {
+      snapshot: 'mk-lab/pronta',
+      cpu: 2,
+      memoria: '1GiB',
+      repositorios: ['projetos/laboratorio'],
+      excluirDaPonte: ['extra-da-config']
+    },
+    outro: { snapshot: 'mk-outro/pronta' }
+  },
+  ...extra
+})
+
+function iniciarAt(opcoes = {}, cfgExtra = {}) {
+  const m = montarMundoAt(opcoes)
+  const d = criarDubles(m)
+  const logs = []
+  const ctx = { t: Date.parse('2026-12-18T10:00:00Z'), logs, m, d, snaps: {} }
+  const ganchos = {
+    'antes-de-destruir': async ({ chave, instancia }) => {
+      ctx.snaps[chave] = {
+        jsonl: readFileSync(join(d.casa(instancia), 'mikoshi-ponte', 'sessoes', `${CHAVE}.jsonl`)),
+        avisoNaVps: existsSync(join(m.S, `${chave}.aviso.json`))
+      }
+    }
+  }
+  ctx.exe = novoExecutor(m, d, () => ctx.t, { logs, ganchos, cfg: cfgAt(m, cfgExtra) })
+  return ctx
+}
+const pedirAt = (m, slug, id = idDe(slug)) =>
+  writeFileSync(
+    join(m.fila, `${chaveAt(slug)}.json`),
+    JSON.stringify({
+      id,
+      chave: chaveAt(slug),
+      apelido: 'laboratorio',
+      slug,
+      modelo: 'claude-teste-1',
+      sessao: '',
+      em: new Date().toISOString(),
+      origem: 'web'
+    })
+  )
+const responderAt = (m, slug, texto) => {
+  const tmp = join(m.S, `${chaveAt(slug)}.resposta.json.tmp`)
+  writeFileSync(tmp, JSON.stringify({ id: cartaoDe(slug), texto, aprovado: true }))
+  renameSync(tmp, join(m.S, `${chaveAt(slug)}.resposta.json`))
+}
+const vpsAt = (m, slug, suf) => join(m.S, `${chaveAt(slug)}.${suf}`)
+const eventosAt = (m, slug) =>
+  readFileSync(vpsAt(m, slug, 'jsonl'), 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => JSON.parse(l))
+const sessoesDa = (ctx, slug) => join(ctx.d.casa(nomeAt(slug)), 'mikoshi-ponte', 'sessoes')
+const sessaoAt = (ctx, slug) => ctx.exe.estado.sessoes[chaveAt(slug)]
+const destruida = (ctx, slug) => () => !ctx.d.instancias.has(nomeAt(slug))
+const lerJsonVps = (m, ...partes) => JSON.parse(readFileSync(join(m.vpsHome, ...partes), 'utf8'))
+
+await caso(
+  'marco 2: duas atividades do MESMO projeto ao mesmo tempo, cada uma na sua instância, cartões cruzados e fechamentos independentes',
+  async () => {
+    const ctx = iniciarAt({ ponto: true })
+    const { m, d } = ctx
+    pedirAt(m, SLUG_A)
+    pedirAt(m, SLUG_B)
+    const [nA, nB] = [nomeAt(SLUG_A), nomeAt(SLUG_B)]
+    try {
+      await ate(
+        ctx,
+        () =>
+          existsSync(vpsAt(m, SLUG_A, 'pergunta.json')) &&
+          existsSync(vpsAt(m, SLUG_B, 'pergunta.json')),
+        'os dois cartões'
+      )
+      // uma instância por atividade, com o nome do contrato
+      igual([...d.instancias.keys()].sort(), [nA, nB].sort())
+      assert.ok(nA.length <= 63 && nB.length <= 63)
+      igual(
+        JSON.parse(readFileSync(vpsAt(m, SLUG_A, 'pergunta.json'), 'utf8')).id,
+        cartaoDe(SLUG_A)
+      )
+      igual(
+        JSON.parse(readFileSync(vpsAt(m, SLUG_B, 'pergunta.json'), 'utf8')).id,
+        cartaoDe(SLUG_B)
+      )
+      // a tradução: dentro da instância a chave é SEMPRE arq-<apelido>; na VPS, at-<slug>
+      for (const slug of [SLUG_A, SLUG_B]) {
+        const nomes = readdirSync(sessoesDa(ctx, slug))
+        assert.ok(
+          nomes.every((n) => n.startsWith(`${CHAVE}.`)),
+          nomes.join(',')
+        )
+        igual(
+          JSON.parse(readFileSync(join(sessoesDa(ctx, slug), `${CHAVE}.pedido.json`), 'utf8')).id,
+          `ped-${slug}`,
+          'o pedido de cada instância é o da sua atividade'
+        )
+        // só a pasta da atividade desce: nem a do vizinho nem a da atividade antiga
+        igual(
+          readdirSync(join(d.casa(nomeAt(slug)), 'atividades')).filter((n) => !n.startsWith('.')),
+          [slug]
+        )
+        const inicio = eventosAt(m, slug).find((e) => e.event === 'inicio')
+        igual([inicio.semente, inicio.outra], [1, false], 'a semente veio do at-<slug>.jsonl')
+      }
+      const comChaveInst = d.ops.filter((o) => o.lado === 'inst' && o.args?.chave !== undefined)
+      const comChaveVps = d.ops.filter((o) => o.lado === 'vps' && o.args?.chave !== undefined)
+      assert.ok(comChaveInst.length > 10 && comChaveVps.length > 10)
+      assert.ok(
+        comChaveInst.every((o) => o.args.chave === CHAVE),
+        'instância só com a chave local'
+      )
+      assert.ok(
+        comChaveVps.every((o) => o.args.chave.startsWith('at-')),
+        'VPS só com at-<slug>'
+      )
+      assert.ok(
+        d.ops
+          .filter((o) => o.op === 'ciclo')
+          .every((o) => o.args.chaves.every((c) => c.chave.startsWith('at-')))
+      )
+      // o sinal de vida e o batimento v2
+      const vA = lerVivas(m, chaveAt(SLUG_A))
+      igual(
+        [vA.chave, vA.slug, vA.apelido, vA.instancia, vA.ponte, vA.pedidoId, vA.executor],
+        [chaveAt(SLUG_A), SLUG_A, 'laboratorio', nA, 'de-pe', idDe(SLUG_A), 'notebook']
+      )
+      const b = lerBatimento(m)
+      igual(b.versao, 2)
+      igual(b.teto, { porProjeto: 2, total: 4 })
+      igual([b.ativas, b.bloqueadas], [2, 0])
+      igual(b.porProjeto, { laboratorio: { ativas: 2, bloqueadas: 0 } })
+      igual(
+        readdirSync(m.fila).filter((n) => n.endsWith('.json')),
+        []
+      )
+      // as exclusões seguras da cópia da ponte valem sem configuração (e a configuração só acrescenta); sem expansão do shell
+      igual(readdirSync(join(d.casa(nA), 'mikoshi-ponte')).sort(), [
+        'ponte-falsa.mjs',
+        'pos-fechamento.mjs',
+        'sessoes'
+      ])
+      const tarPonte = d.ops.find(
+        (o) => o.cmd?.includes('mikoshi-ponte" ') && o.cmd.includes('--exclude')
+      )
+      for (const p of [...EXCLUIR_DA_PONTE, 'extra-da-config'])
+        assert.ok(tarPonte.cmd.includes(`--exclude='./${p}'`), `padrão ${p} entre aspas`)
+      igual(EXCLUIR_DA_PONTE.length, 21)
+      // o lançador exporta quem o lançou
+      const lanc = readFileSync(join(d.casa(nA), 'lancar-ponte.sh'), 'utf8')
+      assert.ok(
+        lanc.includes("MIKOSHI_EXECUTOR='notebook'") && lanc.includes('export MIKOSHI_EXECUTOR')
+      )
+      execFileSync('sh', ['-n', join(d.casa(nA), 'lancar-ponte.sh')])
+
+      // os outros arquivos de controle, só para a atividade B (chaves traduzidas, um a um)
+      writeFileSync(vpsAt(m, SLUG_B, 'recado.json'), '{"texto":"para B"}')
+      writeFileSync(vpsAt(m, SLUG_B, 'interromper'), '')
+      writeFileSync(vpsAt(m, SLUG_B, 'repositorios.json'), '[]')
+      await ate(
+        ctx,
+        () =>
+          ['recado.json', 'interromper', 'repositorios.json'].every((s) =>
+            existsSync(join(sessoesDa(ctx, SLUG_B), `${CHAVE}.${s}`))
+          ),
+        'os arquivos de controle em B'
+      )
+      assert.ok(!existsSync(join(sessoesDa(ctx, SLUG_A), `${CHAVE}.recado.json`)))
+      assert.ok(
+        !readdirSync(sessoesDa(ctx, SLUG_A)).some((n) => /recado|interromper|repositorios/.test(n))
+      )
+
+      // A responde; B continua esperando. A resposta de A nunca chega a B.
+      responderAt(m, SLUG_A, 'ok A')
+      await ate(ctx, destruida(ctx, SLUG_A), 'A destruída')
+      assert.ok(d.instancias.has(nB), 'B continua de pé')
+      assert.ok(existsSync(vpsAt(m, SLUG_B, 'pergunta.json')))
+      assert.ok(!eventosAt(m, SLUG_B).some((e) => e.event === 'resposta'))
+      assert.ok(
+        !readFileSync(join(sessoesDa(ctx, SLUG_B), `${CHAVE}.jsonl`), 'utf8').includes('resposta')
+      )
+      const evA = eventosAt(m, SLUG_A)
+      igual(evA.find((e) => e.event === 'resposta').texto, 'ok A')
+      assert.ok(
+        ctx.snaps[chaveAt(SLUG_A)].avisoNaVps,
+        'o aviso de A chegou à VPS antes da destruição'
+      )
+      // o fechamento de A: backlog, atividade removida, código, limpeza dos controles (o .jsonl fica)
+      assert.ok(existsSync(join(m.vpsHome, 'backlog', SLUG_A, 'fases', '1.json')))
+      igual(readFileSync(join(m.vpsHome, 'backlog', SLUG_A, 'sessao.jsonl'), 'utf8'), 'cauda\n')
+      assert.ok(!existsSync(join(m.vpsHome, 'atividades', SLUG_A)))
+      assert.ok(existsSync(join(m.vpsHome, 'atividades', SLUG_B)), 'a pasta de B não foi tocada')
+      igual(
+        m.git('rev-parse', `refs/heads/${ramoDe(SLUG_A)}`),
+        evA.find((e) => e.event === 'commit').sha
+      )
+      assert.ok(!m.git('branch', '--list', ramoDe(SLUG_B)), 'a branch de B ainda não existe')
+      for (const suf of [
+        'pedido.json',
+        'resposta.json',
+        'recado.json',
+        'pergunta.json',
+        'aviso.json',
+        'repositorios.json',
+        'interromper',
+        'jsonl.visto',
+        'err',
+        'jsonl.elo',
+        'err.elo'
+      ])
+        assert.ok(!existsSync(vpsAt(m, SLUG_A, suf)), `at-A.${suf} foi limpo`)
+      assert.ok(
+        Buffer.compare(
+          readFileSync(vpsAt(m, SLUG_A, 'jsonl')),
+          ctx.snaps[chaveAt(SLUG_A)].jsonl
+        ) === 0,
+        'o .jsonl FICA, idêntico'
+      )
+      assert.ok(
+        existsSync(vpsAt(m, SLUG_B, 'pedido.json')) && existsSync(vpsAt(m, SLUG_B, 'jsonl.elo'))
+      )
+      igual(lerVivas(m, chaveAt(SLUG_A)), null)
+      assert.ok(lerVivas(m, chaveAt(SLUG_B)))
+      igual(lerBatimento(m).porProjeto, { laboratorio: { ativas: 1, bloqueadas: 0 } })
+      igual(sessaoAt(ctx, SLUG_A).fase, 'encerrada')
+
+      responderAt(m, SLUG_B, 'ok B')
+      await ate(ctx, destruida(ctx, SLUG_B), 'B destruída')
+      igual(eventosAt(m, SLUG_B).find((e) => e.event === 'resposta').texto, 'ok B')
+      igual(evA.filter((e) => e.event === 'resposta').length, 1)
+      igual(
+        m.git('rev-parse', `refs/heads/${ramoDe(SLUG_B)}`),
+        eventosAt(m, SLUG_B).find((e) => e.event === 'commit').sha
+      )
+      assert.ok(
+        !existsSync(vpsAt(m, SLUG_B, 'pedido.json')) && existsSync(vpsAt(m, SLUG_B, 'jsonl'))
+      )
+      igual(readdirSync(join(m.vpsHome, 'backlog')).sort(), [SLUG_A, SLUG_B].sort())
+      // o pós-fechamento rodou UMA vez por atividade, com a raiz certa
+      const pos = readFileSync(join(m.vpsHome, 'mikoshi-ponte', 'pos.log'), 'utf8')
+        .trim()
+        .split('\n')
+      igual(
+        pos.sort(),
+        [`${SLUG_A} --home ${m.vpsReal} OK`, `${SLUG_B} --home ${m.vpsReal} OK`].sort()
+      )
+      // os arquivos-ponto: cada instância mesclou as chaves do apelido sem apagar as da outra nem as de outro projeto
+      igual(lerJsonVps(m, 'atividades', '.ambiente-do-projeto.json'), {
+        outro: { k: 1 },
+        'outro/x': 2,
+        'laboratorio/antiga': { v: 1 },
+        [`laboratorio/${SLUG_A}`]: { slug: SLUG_A },
+        [`laboratorio/${SLUG_B}`]: { slug: SLUG_B }
+      })
+      igual(lerBatimento(m).ativas, 0)
+      // o estado em disco e os segredos
+      const est = JSON.parse(readFileSync(join(m.estado, 'estado.json'), 'utf8'))
+      igual(
+        [est.sessoes[chaveAt(SLUG_A)].fase, est.sessoes[chaveAt(SLUG_B)].fase],
+        ['encerrada', 'encerrada']
+      )
+      assert.ok(!ctx.logs.join('\n').includes(TOKEN) && !JSON.stringify(d.ops).includes(TOKEN))
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'marco 2: a chave só se traduz por vpsS e instS; chave da VPS dentro da instância falha',
+  async () => {
+    const m = montarMundo()
+    const d = criarDubles(m)
+    const exe = novoExecutor(m, d, () => Date.now())
+    try {
+      const s = {
+        chave: 'at-abc',
+        chaveVps: 'at-abc',
+        chaveLocal: 'arq-laboratorio',
+        instancia: 'mk-at-x'
+      }
+      await assert.rejects(
+        exe.instOp('mk-at-x', 'retrato', { chave: 'at-abc', repos: [] }),
+        /chave da VPS/
+      )
+      assert.throws(() => exe.vpsS(s, 'ler', { chave: 'at-abc', ids: [] }), /a chave vem da sessão/)
+      assert.throws(() => exe.instS(s, 'ler', { chave: 'arq-laboratorio', ids: [] }), /a chave vem/)
+      // estado do marco 1 (sem os campos novos): a mesma chave dos dois lados
+      const velha = {
+        chave: 'arq-laboratorio',
+        instancia: 'mk-at-laboratorio',
+        apelido: 'laboratorio'
+      }
+      igual(exe.chaveVps(velha), 'arq-laboratorio')
+      igual(exe.chaveLocal(velha), 'arq-laboratorio')
+      igual(
+        exe.comandoDe('tmux has-session -t {sessaoTmux}', s),
+        'tmux has-session -t mikoshi-arq-laboratorio',
+        'o tmux vive dentro da instância: chave local'
+      )
+    } finally {
+      await limpar({ m, d })
+    }
+  }
+)
+
+await caso(
+  'marco 2: pedido com chave que não bate, slug fora do padrão ou pasta inexistente vai para fila/falhas e nada é criado',
+  async () => {
+    const ctx = iniciarAt({ slugs: [SLUG_A] })
+    const { m, d } = ctx
+    const base = { id: 'i1', apelido: 'laboratorio', modelo: 'm', sessao: '', origem: 'web' }
+    const grava = (arquivo, corpo) =>
+      writeFileSync(
+        join(m.fila, `${arquivo}.json`),
+        JSON.stringify({ ...base, em: new Date().toISOString(), ...corpo })
+      )
+    const longo = 'x'.repeat(161)
+    const casos = {
+      [chaveAt(SLUG_A)]: { chave: 'at-outra-coisa', slug: SLUG_A }, // a chave diz outra atividade
+      'at-Maiusc': { chave: 'at-Maiusc', slug: 'Maiusc' },
+      'arq-laboratorio': { chave: 'arq-laboratorio', slug: SLUG_A }, // chave de sessão com slug de atividade
+      [`at-${longo}`]: { chave: `at-${longo}`, slug: longo },
+      'at-sem-pasta': { chave: 'at-sem-pasta', slug: 'sem-pasta' }
+    }
+    for (const [arq, c] of Object.entries(casos)) grava(arq, c)
+    try {
+      await ctx.exe.ciclo()
+      for (const arq of Object.keys(casos)) {
+        assert.ok(!existsSync(join(m.fila, `${arq}.json`)), `${arq} saiu da fila`)
+        assert.ok(existsSync(join(m.fila, 'falhas', `${arq}.json`)), `${arq} em falhas`)
+      }
+      const erro = (arq) =>
+        JSON.parse(readFileSync(join(m.fila, 'falhas', `${arq}.json`), 'utf8')).erro
+      assert.match(erro(chaveAt(SLUG_A)), /não bate/)
+      assert.match(erro('at-Maiusc'), /slug fora do padrão/)
+      assert.match(erro('arq-laboratorio'), /não bate/)
+      assert.match(erro(`at-${longo}`), /slug fora do padrão/)
+      assert.match(erro('at-sem-pasta'), /não existe na VPS/)
+      igual(d.instancias.size, 0)
+      igual(Object.keys(ctx.exe.estado.sessoes), [])
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'marco 2: teto por projeto e total recusa pedido NOVO com mensagem clara; relançamento de chave registrada não conta',
+  async () => {
+    const registrar = (ctx, lancadas) => {
+      // O lançamento de mentira só registra a sessão (síncrono, como o de verdade antes da primeira espera): prova o vão do teto.
+      ctx.exe.lancar = async (req, cfgP, nome, acao, v) => {
+        lancadas.push([v.chaveVps, acao])
+        if (acao === 'criar-e-lancar')
+          ctx.exe.estado.sessoes[v.chaveVps] = {
+            chave: v.chaveVps,
+            chaveVps: v.chaveVps,
+            chaveLocal: v.chaveLocal,
+            slug: v.slug,
+            apelido: req.apelido,
+            instancia: nome,
+            fase: 'ativa',
+            pedidoId: req.id,
+            instRodando: true,
+            ponteDePe: true,
+            slugs: [],
+            pastas: {},
+            guardado: {},
+            jsonl: { offset: null },
+            err: { offset: null },
+            refs: {},
+            backlog: {},
+            backlogInicial: []
+          }
+        await ctx.exe.vpsOp('fila-apagar', { chave: v.chaveVps, id: req.id })
+      }
+    }
+    const folha = (m, apelido, slug) => {
+      mkdirSync(join(m.vpsHome, 'atividades', slug), { recursive: true })
+      writeFileSync(
+        join(m.vpsHome, 'atividades', slug, 'atividade.json'),
+        JSON.stringify({ apelido, slug, estado: 'recebida' })
+      )
+    }
+    const pedir = (m, apelido, slug, id) =>
+      writeFileSync(
+        join(m.fila, `${chaveAt(slug)}.json`),
+        JSON.stringify({
+          id,
+          chave: chaveAt(slug),
+          apelido,
+          slug,
+          modelo: 'm',
+          sessao: '',
+          em: new Date().toISOString(),
+          origem: 'web'
+        })
+      )
+    const falhasDe = (m) =>
+      existsSync(join(m.fila, 'falhas')) ? readdirSync(join(m.fila, 'falhas')) : []
+
+    // por projeto: 2 cabem, a terceira (pedida junto) é recusada
+    {
+      const ctx = iniciarAt({ slugs: ['t-a', 't-b', 't-c'] }, { teto: { porProjeto: 2, total: 9 } })
+      const lancadas = []
+      registrar(ctx, lancadas)
+      for (const [i, sl] of ['t-a', 't-b', 't-c'].entries()) pedirAt(ctx.m, sl, `i${i}`)
+      try {
+        await ctx.exe.ciclo()
+        igual(Object.keys(ctx.exe.estado.sessoes).length, 2)
+        igual(falhasDe(ctx.m).length, 1)
+        const f = JSON.parse(readFileSync(join(ctx.m.fila, 'falhas', falhasDe(ctx.m)[0]), 'utf8'))
+        assert.match(f.erro, /teto de 2 atividade\(s\) simultânea\(s\) no projeto laboratorio/)
+        // relançamento de chave JÁ registrada, no teto: não é recusado (a instância existe e a ponte caiu)
+        const existente = Object.keys(ctx.exe.estado.sessoes)[0]
+        const nome = ctx.exe.estado.sessoes[existente].instancia
+        ctx.d.instancias.set(nome, { rodando: true })
+        mkdirSync(ctx.d.casa(nome), { recursive: true })
+        writeFileSync(join(ctx.d.casa(nome), '.ponte.pid'), '999999') // pid que não existe: ponte parada
+        const slug = existente.slice(3)
+        pedirAt(ctx.m, slug, 'relancar')
+        await ctx.exe.ciclo()
+        assert.deepEqual(lancadas.at(-1), [existente, 'lancar'])
+        igual(falhasDe(ctx.m).length, 1, 'nenhuma falha nova')
+        // a encerrada libera a vaga
+        ctx.exe.estado.sessoes[existente].fase = 'encerrada'
+        const recusada = falhasDe(ctx.m)[0].slice(3, -5)
+        rmSync(join(ctx.m.fila, 'falhas'), { recursive: true, force: true })
+        pedirAt(ctx.m, recusada, 'de-novo')
+        await ctx.exe.ciclo()
+        assert.deepEqual(lancadas.at(-1), [chaveAt(recusada), 'criar-e-lancar'])
+      } finally {
+        await limpar(ctx)
+      }
+    }
+    // total: dois projetos, teto total 2
+    {
+      const ctx = iniciarAt({ slugs: ['t-a', 't-b'] }, { teto: { porProjeto: 5, total: 2 } })
+      const lancadas = []
+      registrar(ctx, lancadas)
+      folha(ctx.m, 'outro', 'o-a')
+      pedirAt(ctx.m, 't-a', 'i0')
+      pedirAt(ctx.m, 't-b', 'i1')
+      pedir(ctx.m, 'outro', 'o-a', 'i2')
+      try {
+        await ctx.exe.ciclo()
+        igual(Object.keys(ctx.exe.estado.sessoes).length, 2)
+        igual(falhasDe(ctx.m).length, 1)
+        const f = JSON.parse(readFileSync(join(ctx.m.fila, 'falhas', falhasDe(ctx.m)[0]), 'utf8'))
+        assert.match(f.erro, /teto de 2 atividade\(s\) simultânea\(s\) neste executor/)
+      } finally {
+        await limpar(ctx)
+      }
+    }
+  }
+)
+
+await caso(
+  'marco 2: pasta NOVA da instância sobe uma vez e quando muda, nunca é reconciliada com remoção nem reenviada por faltar na VPS; a própria pasta segue reconciliada',
+  async () => {
+    const ctx = iniciarAt({ slugs: [SLUG_A] })
+    const { m, d } = ctx
+    const nA = nomeAt(SLUG_A)
+    pedirAt(m, SLUG_A)
+    try {
+      await ate(ctx, () => existsSync(vpsAt(m, SLUG_A, 'pergunta.json')), 'o cartão')
+      const sub = join(d.casa(nA), 'atividades', 'sub-x')
+      mkdirSync(sub, { recursive: true })
+      writeFileSync(
+        join(sub, 'atividade.json'),
+        JSON.stringify({ apelido: 'laboratorio', slug: 'sub-x' })
+      )
+      writeFileSync(join(sub, 'a.txt'), 'um\n')
+      const naVps = join(m.vpsHome, 'atividades', 'sub-x')
+      await ate(ctx, () => existsSync(join(naVps, 'a.txt')), 'a sub-atividade subir')
+      // alguém a cancelou lá: some da VPS e NÃO volta por mais que passem ciclos e reconciliações (60 s)
+      rmSync(naVps, { recursive: true, force: true })
+      for (let i = 0; i < 4; i++) {
+        ctx.t += 90_000
+        await ctx.exe.ciclo()
+      }
+      assert.ok(!existsSync(naVps), 'não foi reenviada só por faltar na VPS')
+      // mudou na instância: sobe de novo
+      writeFileSync(join(sub, 'a.txt'), 'dois, mais comprido\n')
+      await ate(ctx, () => existsSync(join(naVps, 'a.txt')), 'a mudança subir')
+      igual(readFileSync(join(naVps, 'a.txt'), 'utf8'), 'dois, mais comprido\n')
+      // arquivo que a VPS ganhou na pasta nova não é removido pela instância (nunca reconciliada)
+      writeFileSync(join(naVps, 'so-da-vps.txt'), 'x')
+      for (let i = 0; i < 3; i++) {
+        ctx.t += 90_000
+        await ctx.exe.ciclo()
+      }
+      assert.ok(existsSync(join(naVps, 'so-da-vps.txt')))
+      // a pasta da PRÓPRIA atividade continua reconciliada com remoção
+      const propria = join(m.vpsHome, 'atividades', SLUG_A)
+      writeFileSync(join(propria, 'lixo-da-vps.txt'), 'x')
+      ctx.t += 90_000
+      await ate(
+        ctx,
+        () => !existsSync(join(propria, 'lixo-da-vps.txt')),
+        'a reconciliação da própria pasta'
+      )
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'marco 2: mesclar-ponto troca só as chaves do apelido e preserva as de outro projeto e de outra instância',
+  async () => {
+    const m = montarMundo()
+    const d = criarDubles(m)
+    const exe = novoExecutor(m, d, () => Date.now())
+    const arq = join(m.vpsHome, 'atividades', '.ambiente-do-projeto.json')
+    const lido = () => JSON.parse(readFileSync(arq, 'utf8'))
+    const mesclar = (inst, extra = {}) =>
+      exe.vpsOp(
+        'mesclar-ponto',
+        { nome: '.ambiente-do-projeto.json', apelido: 'laboratorio', ...extra },
+        {
+          entrada:
+            inst == null
+              ? null
+              : Buffer.from(typeof inst === 'string' ? inst : JSON.stringify(inst))
+        }
+      )
+    const h = (v) => sha1(JSON.stringify(v))
+    try {
+      writeFileSync(
+        arq,
+        JSON.stringify({
+          outro: { k: 1 },
+          'outro/x': 2,
+          laboratorio: { a: 1 },
+          'laboratorio/a': 1,
+          'laboratorio/b': 2,
+          laboratorio2: 9
+        })
+      )
+      // sem base: as chaves do apelido são trocadas pelas da instância; as de fora (e a "laboratorio2") ficam como estão
+      let r = await mesclar({
+        'laboratorio/a': 5,
+        'laboratorio/novo': 3,
+        outro: 'INTRUSO',
+        laboratorio2: 'X'
+      })
+      igual(r.ok, true)
+      igual(lido(), {
+        outro: { k: 1 },
+        'outro/x': 2,
+        laboratorio2: 9,
+        'laboratorio/a': 5,
+        'laboratorio/novo': 3
+      })
+      igual(r.hash, sha1(readFileSync(arq)))
+      // com base (o que a instância sabia ao nascer): o que ela não mexeu não pisa no que outra instância gravou
+      writeFileSync(
+        arq,
+        JSON.stringify({ ...lido(), 'laboratorio/z': 'da outra instância', 'laboratorio/a': 6 })
+      )
+      r = await mesclar(
+        { 'laboratorio/a': 5, 'laboratorio/novo': 3, 'laboratorio/c': 7 },
+        { baseDoPonto: { 'laboratorio/a': h(5), 'laboratorio/novo': h(3) } }
+      )
+      igual(lido()['laboratorio/z'], 'da outra instância')
+      igual(lido()['laboratorio/a'], 6, 'a instância não mexeu: vale o da VPS')
+      igual(lido()['laboratorio/c'], 7)
+      // a instância apagou uma chave que conhecia: sai; a que ela nunca teve fica
+      r = await mesclar(
+        { 'laboratorio/a': 5 },
+        { baseDoPonto: { 'laboratorio/a': h(5), 'laboratorio/novo': h(3) } }
+      )
+      assert.ok(!('laboratorio/novo' in lido()) && 'laboratorio/z' in lido())
+      // dois lados que não são objeto: não mescla, diz por quê, e o arquivo fica como está
+      const antes = readFileSync(arq, 'utf8')
+      r = await mesclar('[1,2]')
+      assert.ok(!r.ok && /instância/.test(r.motivo))
+      r = await mesclar('{pela metade')
+      assert.ok(!r.ok && /instância/.test(r.motivo))
+      igual(readFileSync(arq, 'utf8'), antes)
+      writeFileSync(arq, '[]')
+      r = await mesclar({ 'laboratorio/a': 1 })
+      assert.ok(!r.ok && /VPS/.test(r.motivo) && r.existe === true)
+      igual(readFileSync(arq, 'utf8'), '[]')
+      // a VPS não tem o arquivo: nasce só com as chaves do apelido; instância sem o arquivo remove as do apelido
+      rmSync(arq)
+      r = await mesclar({ 'laboratorio/a': 1, outro: 2 })
+      igual(lido(), { 'laboratorio/a': 1 })
+      await mesclar(null, { ausente: true })
+      igual(lido(), {})
+      rmSync(arq)
+      await mesclar(null, { ausente: true })
+      assert.ok(!existsSync(arq), 'nada a criar')
+      // oito mesclas ao mesmo tempo (cada uma com a sua chave): nenhuma se perde
+      await Promise.all(
+        [...Array(8).keys()].map((i) => mesclar({ [`laboratorio/k${i}`]: i }, { baseDoPonto: {} }))
+      )
+      igual(Object.keys(lido()).sort(), [...Array(8).keys()].map((i) => `laboratorio/k${i}`).sort())
+      // com `vps.raiz` configurada o `vpsOp` põe a raiz em `base`: a base por chave tem de seguir valendo (prova 5: a chave da outra instância sumia)
+      exe.raizVps = m.vpsHome
+      writeFileSync(arq, JSON.stringify({ 'laboratorio/da-outra': 1 }))
+      await mesclar({ 'laboratorio/minha': 2 }, { baseDoPonto: {} })
+      igual(
+        lido(),
+        { 'laboratorio/da-outra': 1, 'laboratorio/minha': 2 },
+        'com a raiz configurada a chave da outra instância sobrevive'
+      )
+      await assert.rejects(exe.vpsOp('mesclar-ponto', { nome: 'x.json', apelido: 'laboratorio' }))
+    } finally {
+      await limpar({ m, d })
+    }
+  }
+)
+
+async function fluxoIA({ conflito }) {
+  const ctx = iniciarAt({ slugs: [SLUG_A], comIA: true })
+  const { m, d } = ctx
+  pedirAt(m, SLUG_A)
+  try {
+    await ate(ctx, () => existsSync(vpsAt(m, SLUG_A, 'pergunta.json')), 'o cartão')
+    const s = sessaoAt(ctx, SLUG_A)
+    // o retrato da criação: só o que está FORA do git
+    igual(s.ia['projetos/laboratorio'] && Object.keys(s.ia['projetos/laboratorio']).sort(), [
+      '.IA/leve.md',
+      'docs/.IA/local.md'
+    ])
+    if (conflito) writeFileSync(join(m.repo, '.IA', 'leve.md'), 'mudou na VPS\n')
+    responderAt(m, SLUG_A, 'ok')
+    await ate(ctx, destruida(ctx, SLUG_A), 'a instância destruída')
+    const ia = (...p) => join(m.repo, ...p)
+    const instancia = `leve original\nmexida por ${SLUG_A}\n`
+    igual(readFileSync(ia('.IA', `novo-${SLUG_A}.md`), 'utf8'), 'novo\n', 'arquivo novo devolvido')
+    igual(readFileSync(ia('docs', '.IA', `local2-${SLUG_A}.md`), 'utf8'), 'local2\n')
+    igual(
+      readFileSync(ia('docs', '.IA', 'local.md'), 'utf8'),
+      'local original\n',
+      'o que não mudou não se mexe'
+    )
+    igual(
+      readFileSync(ia('docs', '.IA', 'rastreado.md'), 'utf8'),
+      'rastreado\n',
+      'o rastreado pelo git volta pela branch, não por aqui'
+    )
+    const nota = join(m.vpsHome, 'backlog', SLUG_A, 'observacoes', 'ia-em-conflito.md')
+    if (!conflito) {
+      igual(readFileSync(ia('.IA', 'leve.md'), 'utf8'), instancia, 'arquivo alterado devolvido')
+      assert.ok(!existsSync(`${ia('.IA', 'leve.md')}.conflito-${SLUG_A}`) && !existsSync(nota))
+    } else {
+      igual(
+        readFileSync(ia('.IA', 'leve.md'), 'utf8'),
+        'mudou na VPS\n',
+        'o da VPS NÃO é sobrescrito'
+      )
+      igual(readFileSync(`${ia('.IA', 'leve.md')}.conflito-${SLUG_A}`, 'utf8'), instancia)
+      const linhas = readFileSync(nota, 'utf8').trim().split('\n')
+      igual(linhas.length, 1)
+      assert.ok(
+        linhas[0].includes('projetos/laboratorio/.IA/leve.md') && linhas[0].includes('.conflito-')
+      )
+      assert.ok(!existsSync(`${ia('.IA', `novo-${SLUG_A}.md`)}.conflito-${SLUG_A}`))
+    }
+    igual(d.instancias.size, 0, 'a instância caiu mesmo com conflito')
+    assert.ok(
+      existsSync(join(m.vpsHome, 'backlog', SLUG_A, 'atividade.json')),
+      'o backlog continua inteiro'
+    )
+  } finally {
+    await limpar(ctx)
+  }
+}
+await caso('marco 2: a .IA fora do git volta para o clone da VPS antes de a instância cair', () =>
+  fluxoIA({ conflito: false })
+)
+await caso(
+  'marco 2: .IA que mudou na VPS no meio-tempo não é sobrescrita: grava .conflito-<slug>, anota e a instância cai mesmo assim',
+  () => fluxoIA({ conflito: true })
+)
+
+// --- .IA: mescla de três vias no fechamento (duas atividades do mesmo projeto mexendo no mesmo arquivo) -----------------------
+const REPO_IA = 'projetos/laboratorio'
+const NOTA_CONFLITO = (m, slug) =>
+  join(m.vpsHome, 'backlog', slug, 'observacoes', 'ia-em-conflito.md')
+const semConflito = (m, slugs) => {
+  for (const slug of slugs) {
+    assert.ok(!existsSync(NOTA_CONFLITO(m, slug)), `sem pendência de ${slug}`)
+    assert.ok(
+      !existsSync(join(m.repo, '.IA', `leve.md.conflito-${slug}`)),
+      `sem .conflito de ${slug}`
+    )
+  }
+}
+const baseDaIA = (ctx, slug) => join(ctx.m.estado, 'ia-base', chaveAt(slug))
+// `ia` do pedido devolve a sessão a um .IA/leve.md que a ponte de mentira acrescenta de uma linha por atividade
+const pedirDuas = async (ctx, slugs) => {
+  for (const slug of slugs) pedirAt(ctx.m, slug)
+  await ate(
+    ctx,
+    () => slugs.every((s) => existsSync(vpsAt(ctx.m, s, 'pergunta.json'))),
+    'os cartões'
+  )
+}
+const fecharUma = async (ctx, slug) => {
+  responderAt(ctx.m, slug, 'ok')
+  await ate(ctx, destruida(ctx, slug), `a instância de ${slug} destruída`)
+}
+
+await caso(
+  'marco 2: a .IA mexida pelas duas atividades ao mesmo tempo (acréscimo no mesmo ponto) é mesclada: os dois trechos, nenhum conflito, nenhuma pendência',
+  async () => {
+    const ctx = iniciarAt({ slugs: [SLUG_A, SLUG_B], comIA: true })
+    const { m } = ctx
+    try {
+      await pedirDuas(ctx, [SLUG_A, SLUG_B])
+      // a base ficou guardada, por sessão, dentro do estado do executor
+      for (const slug of [SLUG_A, SLUG_B]) {
+        assert.ok(existsSync(baseDaIA(ctx, slug)), 'pasta de base da sessão')
+        igual(sessaoAt(ctx, slug).iaBase, true)
+        igual(
+          readFileSync(
+            join(baseDaIA(ctx, slug), encodeURIComponent(REPO_IA), '.IA', 'leve.md'),
+            'utf8'
+          ),
+          'leve original\n'
+        )
+      }
+      await fecharUma(ctx, SLUG_A)
+      igual(
+        readFileSync(join(m.repo, '.IA', 'leve.md'), 'utf8'),
+        `leve original\nmexida por ${SLUG_A}\n`
+      )
+      assert.ok(!existsSync(baseDaIA(ctx, SLUG_A)), 'a base da A some com a devolução/destruição')
+      assert.ok(existsSync(baseDaIA(ctx, SLUG_B)), 'a da B continua')
+      await fecharUma(ctx, SLUG_B)
+      igual(
+        readFileSync(join(m.repo, '.IA', 'leve.md'), 'utf8'),
+        `leve original\nmexida por ${SLUG_A}\nmexida por ${SLUG_B}\n`,
+        'os dois trechos, o de quem fechou primeiro antes'
+      )
+      semConflito(m, [SLUG_A, SLUG_B])
+      assert.ok(
+        ctx.logs.some((l) => l.includes(`${REPO_IA}/.IA/leve.md: mesclado`)),
+        'o log diz mesclado'
+      )
+      assert.ok(ctx.logs.some((l) => l.includes(`${REPO_IA}/.IA/leve.md: gravado direto`)))
+      assert.ok(!existsSync(baseDaIA(ctx, SLUG_B)), 'a base da B some')
+      igual(
+        readdirSync(join(m.estado, 'ia-base')),
+        [],
+        'nenhuma base sobra depois das duas destruições'
+      )
+      igual(
+        readdirSync(join(m.repo, '.IA')).filter(
+          (n) => n.includes('conflito') || n.includes('.exec-')
+        ),
+        []
+      )
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'marco 2: a VPS mudou em outro lugar do arquivo (linha do meio) e a atividade acrescentou no fim: mescla limpa',
+  async () => {
+    const ctx = iniciarAt({ slugs: [SLUG_A], comIA: true })
+    const { m } = ctx
+    writeFileSync(join(m.repo, '.IA', 'leve.md'), 'l1\nl2\nl3\nl4\n')
+    pedirAt(m, SLUG_A)
+    try {
+      await ate(ctx, () => existsSync(vpsAt(m, SLUG_A, 'pergunta.json')), 'o cartão')
+      writeFileSync(join(m.repo, '.IA', 'leve.md'), 'l1\nL2 mudada na VPS\nl3\nl4\n')
+      await fecharUma(ctx, SLUG_A)
+      igual(
+        readFileSync(join(m.repo, '.IA', 'leve.md'), 'utf8'),
+        `l1\nL2 mudada na VPS\nl3\nl4\nmexida por ${SLUG_A}\n`
+      )
+      semConflito(m, [SLUG_A])
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'marco 2: a atividade e a VPS mexem na MESMA linha: conflito como antes (.conflito-<slug>, pendência), clone intacto e sem marcadores',
+  async () => {
+    const ctx = iniciarAt({ slugs: [SLUG_A], comIA: true })
+    const { m } = ctx
+    writeFileSync(join(m.repo, '.IA', 'leve.md'), 'l1\nl2\nl3\n')
+    pedirAt(m, SLUG_A)
+    try {
+      await ate(ctx, () => existsSync(vpsAt(m, SLUG_A, 'pergunta.json')), 'o cartão')
+      // a atividade acrescenta depois de l3; a VPS reescreve a própria l3
+      writeFileSync(join(m.repo, '.IA', 'leve.md'), 'l1\nl2\nl3 reescrita na VPS\n')
+      await fecharUma(ctx, SLUG_A)
+      const vps = readFileSync(join(m.repo, '.IA', 'leve.md'), 'utf8')
+      igual(vps, 'l1\nl2\nl3 reescrita na VPS\n', 'o clone não foi tocado')
+      assert.ok(!/^(<{7}|={7}|>{7}|\|{7})/m.test(vps), 'sem marcadores de conflito')
+      igual(
+        readFileSync(join(m.repo, '.IA', `leve.md.conflito-${SLUG_A}`), 'utf8'),
+        `l1\nl2\nl3\nmexida por ${SLUG_A}\n`,
+        'o .conflito leva o conteúdo da instância'
+      )
+      assert.match(
+        readFileSync(NOTA_CONFLITO(m, SLUG_A), 'utf8'),
+        /projetos\/laboratorio\/\.IA\/leve\.md/
+      )
+      assert.ok(ctx.logs.some((l) => l.includes(`${REPO_IA}/.IA/leve.md: conflito`)))
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'marco 2: arquivo de .IA acima do limite por arquivo não guarda base e cai no comportamento de antes (mudou na VPS = conflito)',
+  async () => {
+    const ctx = iniciarAt({ slugs: [SLUG_A], comIA: true })
+    const { m } = ctx
+    const grande = 'x'.repeat(LIMITES.IA_BASE_POR_ARQUIVO) + '\n' // 1 byte acima do limite
+    writeFileSync(join(m.repo, '.IA', 'leve.md'), grande)
+    pedirAt(m, SLUG_A)
+    try {
+      await ate(ctx, () => existsSync(vpsAt(m, SLUG_A, 'pergunta.json')), 'o cartão')
+      assert.ok(
+        !existsSync(join(baseDaIA(ctx, SLUG_A), encodeURIComponent(REPO_IA), '.IA', 'leve.md')),
+        'o grande não foi guardado'
+      )
+      assert.ok(
+        existsSync(
+          join(baseDaIA(ctx, SLUG_A), encodeURIComponent(REPO_IA), 'docs', '.IA', 'local.md')
+        ),
+        'o pequeno foi'
+      )
+      const vpsDepois = 'y\n' + grande
+      writeFileSync(join(m.repo, '.IA', 'leve.md'), vpsDepois)
+      await fecharUma(ctx, SLUG_A)
+      igual(readFileSync(join(m.repo, '.IA', 'leve.md'), 'utf8'), vpsDepois)
+      assert.ok(existsSync(join(m.repo, '.IA', `leve.md.conflito-${SLUG_A}`)))
+      assert.ok(existsSync(NOTA_CONFLITO(m, SLUG_A)))
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'marco 2: o total de base por sessão tem teto (20 MB): o que passa dele fica sem base e a sessão segue',
+  async () => {
+    const ctx = iniciarAt({ slugs: [SLUG_A], comIA: true })
+    const { m } = ctx
+    // 21 arquivos de 1 MB (o limite por arquivo vale, o total não): o 21º já passa de 20 MB
+    for (let i = 0; i < 21; i++)
+      writeFileSync(
+        join(m.repo, 'docs', '.IA', `bloco-${String(i).padStart(2, '0')}.md`),
+        'z'.repeat(LIMITES.IA_BASE_POR_ARQUIVO)
+      )
+    pedirAt(m, SLUG_A)
+    try {
+      await ate(ctx, () => existsSync(vpsAt(m, SLUG_A, 'pergunta.json')), 'o cartão')
+      const dir = join(baseDaIA(ctx, SLUG_A), encodeURIComponent(REPO_IA), 'docs', '.IA')
+      const guardados = readdirSync(dir)
+      const bytes = guardados.reduce((t, n) => t + statSync(join(dir, n)).size, 0)
+      assert.ok(bytes <= LIMITES.IA_BASE_POR_SESSAO, `${bytes} bytes guardados`)
+      assert.ok(guardados.length < 21 + 1, 'algum ficou de fora')
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'marco 2: estado de antes desta mudança (sem a pasta de base) devolve a .IA como antes, sem erro; a pasta apagada à mão também',
+  async () => {
+    for (const modo of ['sem-marca', 'pasta-apagada']) {
+      const ctx = iniciarAt({ slugs: [SLUG_A], comIA: true })
+      const { m } = ctx
+      pedirAt(m, SLUG_A)
+      try {
+        await ate(ctx, () => existsSync(vpsAt(m, SLUG_A, 'pergunta.json')), 'o cartão')
+        if (modo === 'sem-marca') {
+          delete sessaoAt(ctx, SLUG_A).iaBase
+          rmSync(join(m.estado, 'ia-base'), { recursive: true, force: true })
+        } else rmSync(baseDaIA(ctx, SLUG_A), { recursive: true, force: true })
+        // a VPS mudou no meio-tempo: sem base não há mescla, é conflito, e nada quebra
+        writeFileSync(join(m.repo, '.IA', 'leve.md'), `leve original\nmexida por outra\n`)
+        await fecharUma(ctx, SLUG_A)
+        igual(
+          readFileSync(join(m.repo, '.IA', 'leve.md'), 'utf8'),
+          'leve original\nmexida por outra\n',
+          modo
+        )
+        assert.ok(existsSync(join(m.repo, '.IA', `leve.md.conflito-${SLUG_A}`)), modo)
+        assert.ok(existsSync(NOTA_CONFLITO(m, SLUG_A)), modo)
+        // e sem mudança na VPS ainda grava direto
+        assert.ok(existsSync(join(m.repo, '.IA', `novo-${SLUG_A}.md`)), modo)
+      } finally {
+        await limpar(ctx)
+      }
+    }
+  }
+)
+
+await caso(
+  'marco 2: aplicar-ia direto: arquivo criado nos dois lados, apagado na VPS, binário, base que não confere, link, e o que é igual',
+  async () => {
+    const ctx = iniciarAt({ slugs: [SLUG_A], comIA: true })
+    const { m, exe } = ctx
+    const b64 = (x) => Buffer.from(x).toString('base64')
+    const item = (caminho, deles, base) => ({
+      caminho,
+      b64: b64(deles),
+      base: base == null ? null : sha1(base),
+      ...(base == null ? {} : { baseB64: b64(base) })
+    })
+    const aplicar = (itens) =>
+      exe.vpsOp(
+        'aplicar-ia',
+        { slug: SLUG_A, repo: REPO_IA },
+        { entrada: Buffer.from(JSON.stringify({ itens }), 'utf8') }
+      )
+    const ia = (n) => join(m.repo, '.IA', n)
+    try {
+      // criado nos dois lados com conteúdos diferentes: sem base não há mescla
+      writeFileSync(ia('novo.md'), 'da VPS\n')
+      let r = await aplicar([item('.IA/novo.md', 'da instância\n', null)])
+      igual(r['.IA/novo.md'], 'conflito')
+      igual(readFileSync(ia('novo.md'), 'utf8'), 'da VPS\n')
+      igual(readFileSync(ia(`novo.md.conflito-${SLUG_A}`), 'utf8'), 'da instância\n')
+      // criado nos dois lados com o MESMO conteúdo: nada a fazer
+      r = await aplicar([item('.IA/novo.md', 'da VPS\n', null)])
+      igual(r['.IA/novo.md'], 'igual')
+      // apagado na VPS e alterado na instância: conflito (a VPS segue sem o arquivo)
+      r = await aplicar([item('.IA/apagado.md', 'alterado\n', 'original\n')])
+      igual(r['.IA/apagado.md'], 'conflito')
+      assert.ok(!existsSync(ia('apagado.md')))
+      assert.ok(existsSync(ia(`apagado.md.conflito-${SLUG_A}`)))
+      // binário (byte nulo): sem mescla mesmo com a base presente
+      const bin = (...t) => Buffer.from([0, 1, 2, ...Buffer.from(t.join(''))])
+      writeFileSync(ia('bin.dat'), bin('vps'))
+      r = await aplicar([item('.IA/bin.dat', bin('inst'), bin('base'))])
+      igual(r['.IA/bin.dat'], 'conflito')
+      igual(readFileSync(ia('bin.dat')), bin('vps'))
+      // a base que não bate com o hash do nascimento é ignorada (sem mescla)
+      writeFileSync(ia('x.md'), 'a\nb\nc\nd\n')
+      const falso = {
+        ...item('.IA/x.md', 'a\nb\nc\nd\ne\n', 'a\nb\nc\nd\n'),
+        base: sha1('outra coisa')
+      }
+      r = await aplicar([falso])
+      igual(r['.IA/x.md'], 'conflito')
+      // mesclagem limpa em arquivo de CRLF e sem quebra no fim
+      writeFileSync(ia('crlf.md'), 'a\r\nB\r\nc')
+      r = await aplicar([item('.IA/crlf.md', 'a\r\nb\r\nC', 'a\r\nb\r\nc')])
+      igual(r['.IA/crlf.md'], 'conflito', 'a mesma linha do fim mudou nos dois lados')
+      writeFileSync(ia('ok.md'), 'A\nb\nc\nd\ne\n')
+      r = await aplicar([item('.IA/ok.md', 'a\nb\nc\nd\nE\n', 'a\nb\nc\nd\ne\n')])
+      igual(r['.IA/ok.md'], 'mesclado')
+      igual(readFileSync(ia('ok.md'), 'utf8'), 'A\nb\nc\nd\nE\n')
+      // acréscimo no mesmo ponto nos dois lados: os dois trechos, o da VPS primeiro
+      writeFileSync(ia('fim.md'), 'a\nb\nvps\n')
+      r = await aplicar([item('.IA/fim.md', 'a\nb\ninst\n', 'a\nb\n')])
+      igual(r['.IA/fim.md'], 'mesclado')
+      igual(readFileSync(ia('fim.md'), 'utf8'), 'a\nb\nvps\ninst\n')
+      // o trecho do próprio texto parecido com marcador não confunde (setext do markdown)
+      writeFileSync(ia('titulo.md'), 'Título\n=======\ntexto\nvps\n')
+      r = await aplicar([
+        item('.IA/titulo.md', 'Título\n=======\ntexto\ninst\n', 'Título\n=======\ntexto\n')
+      ])
+      igual(r['.IA/titulo.md'], 'mesclado')
+      igual(readFileSync(ia('titulo.md'), 'utf8'), 'Título\n=======\ntexto\nvps\ninst\n')
+      // o alvo é um link: nunca se escreve por ele, mesmo com base
+      writeFileSync(ia('alvo-do-link.md'), 'a\nb\nc\n')
+      symlinkSync(ia('alvo-do-link.md'), ia('link.md'))
+      r = await aplicar([item('.IA/link.md', 'a\nb\nc\nd\n', 'a\nb\n')])
+      igual(r['.IA/link.md'], 'conflito')
+      igual(readFileSync(ia('alvo-do-link.md'), 'utf8'), 'a\nb\nc\n')
+      // nunca sobra marcador nem temporário
+      assert.ok(
+        readdirSync(join(m.repo, '.IA')).every((n) => !n.includes('.exec-')),
+        'sem temporários'
+      )
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'marco 2: a VPS muda entre a leitura e a gravação da mescla: uma repetição sobre o arquivo novo; mudando de novo, conflito',
+  async () => {
+    const ctx = iniciarAt({ slugs: [SLUG_A], comIA: true })
+    const { m, exe } = ctx
+    const b64 = (x) => Buffer.from(x).toString('base64')
+    const base = 'a\nb\nc\nd\ne\nf\n'
+    const aplicar = (deles) =>
+      exe.vpsOp(
+        'aplicar-ia',
+        { slug: SLUG_A, repo: REPO_IA },
+        {
+          entrada: Buffer.from(
+            JSON.stringify({
+              itens: [
+                { caminho: '.IA/corrida.md', b64: b64(deles), base: sha1(base), baseB64: b64(base) }
+              ]
+            }),
+            'utf8'
+          )
+        }
+      )
+    const alvo = join(m.repo, '.IA', 'corrida.md')
+    const flag = join(m.raiz, 'pausa')
+    const esperarMarca = async (arq) => {
+      for (let i = 0; i < 400 && !existsSync(arq); i++) await dormir(25)
+      assert.ok(existsSync(arq), `${arq} não apareceu`)
+    }
+    process.env.MIKOSHI_TESTE_PAUSA_MESCLA = flag
+    try {
+      // 1) muda uma vez durante a janela: a repetição mescla sobre o novo e a mudança de fora é preservada
+      writeFileSync(alvo, 'a\nb\nc\nd\ne\nf\nvps1\n')
+      let p = aplicar('A\nb\nc\nd\ne\nf\n')
+      await esperarMarca(`${flag}.lido-0`)
+      writeFileSync(alvo, 'a\nb\nc\nd\nE de fora\nf\nvps1\n')
+      writeFileSync(`${flag}.liberar-0`, '')
+      await esperarMarca(`${flag}.lido-1`)
+      writeFileSync(`${flag}.liberar-1`, '')
+      igual((await p)['.IA/corrida.md'], 'mesclado')
+      igual(readFileSync(alvo, 'utf8'), 'A\nb\nc\nd\nE de fora\nf\nvps1\n')
+      // 2) muda nas duas janelas: conflito, e o clone fica com a última mudança de fora
+      for (const n of readdirSync(m.raiz).filter((x) => x.startsWith('pausa.')))
+        rmSync(join(m.raiz, n))
+      writeFileSync(alvo, 'a\nb\nc\nd\ne\nf\nvps2\n') // diferente da base, senão grava direto e não há mescla
+      p = aplicar('A\nb\nc\nd\ne\nf\nfim\n')
+      await esperarMarca(`${flag}.lido-0`)
+      writeFileSync(alvo, 'a\nb\nC1\nd\ne\nf\nvps2\n')
+      writeFileSync(`${flag}.liberar-0`, '')
+      await esperarMarca(`${flag}.lido-1`)
+      writeFileSync(alvo, 'a\nb\nC2\nd\ne\nf\nvps2\n')
+      writeFileSync(`${flag}.liberar-1`, '')
+      igual((await p)['.IA/corrida.md'], 'conflito')
+      igual(readFileSync(alvo, 'utf8'), 'a\nb\nC2\nd\ne\nf\nvps2\n', 'o clone não foi sobrescrito')
+      assert.ok(existsSync(`${alvo}.conflito-${SLUG_A}`))
+    } finally {
+      delete process.env.MIKOSHI_TESTE_PAUSA_MESCLA
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'marco 2: pós-fechamento roda uma vez; a falha bloqueia e adia a destruição; passa na tentativa seguinte',
+  async () => {
+    const ctx = iniciarAt({ slugs: [SLUG_A] })
+    const { m, d } = ctx
+    const nA = nomeAt(SLUG_A)
+    writeFileSync(join(m.vpsHome, 'mikoshi-ponte', 'pos-falha'), '')
+    pedirAt(m, SLUG_A)
+    try {
+      await ate(ctx, () => existsSync(vpsAt(m, SLUG_A, 'pergunta.json')), 'o cartão')
+      responderAt(m, SLUG_A, 'ok')
+      await ate(
+        ctx,
+        () => sessaoAt(ctx, SLUG_A).bloqueios?.posfechamento,
+        'o bloqueio do pós-fechamento'
+      )
+      assert.ok(d.instancias.has(nA), 'a destruição foi adiada')
+      igual(sessaoAt(ctx, SLUG_A).fase, 'ativa')
+      assert.match(sessaoAt(ctx, SLUG_A).bloqueios.posfechamento.motivo, /falha de mentira/)
+      ctx.t += 6 * 60_000
+      await ctx.exe.tickDeVida()
+      assert.match(lerVivas(m, chaveAt(SLUG_A)).bloqueio.motivo, /pós-fechamento falhou/)
+      igual(lerBatimento(m).bloqueadas, 1)
+      rmSync(join(m.vpsHome, 'mikoshi-ponte', 'pos-falha'))
+      await ate(ctx, destruida(ctx, SLUG_A), 'a instância destruída')
+      const log = readFileSync(join(m.vpsHome, 'mikoshi-ponte', 'pos.log'), 'utf8')
+        .trim()
+        .split('\n')
+      igual(log.filter((l) => l.endsWith(' OK')).length, 1, 'bem-sucedido UMA vez')
+      assert.ok(log.some((l) => l.endsWith('FALHOU')))
+      igual(sessaoAt(ctx, SLUG_A).posFechamento.estado, 'feito')
+      // depois de encerrada nada o chama de novo
+      const antes = log.length
+      for (let i = 0; i < 3; i++) await ctx.exe.ciclo()
+      igual(
+        readFileSync(join(m.vpsHome, 'mikoshi-ponte', 'pos.log'), 'utf8')
+          .trim()
+          .split('\n').length,
+        antes
+      )
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'marco 2: pos-fechamento.mjs inexistente na VPS é registrado no log e NÃO bloqueia',
+  async () => {
+    const ctx = iniciarAt({ slugs: [SLUG_A], posFechamento: false })
+    const { m } = ctx
+    pedirAt(m, SLUG_A)
+    try {
+      await ate(ctx, () => existsSync(vpsAt(m, SLUG_A, 'pergunta.json')), 'o cartão')
+      responderAt(m, SLUG_A, 'ok')
+      await ate(ctx, destruida(ctx, SLUG_A), 'a instância destruída')
+      assert.ok(ctx.logs.some((l) => /pos-fechamento\.mjs ausente/.test(l)))
+      igual(sessaoAt(ctx, SLUG_A).posFechamento.estado, 'ausente')
+      assert.ok(!sessaoAt(ctx, SLUG_A).bloqueios?.posfechamento)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'marco 2: a pasta da atividade some da instância sem aparecer no backlog: bloqueio visível e a instância é mantida',
+  async () => {
+    const ctx = iniciarAt({ slugs: [SLUG_A] })
+    const { m, d } = ctx
+    const nA = nomeAt(SLUG_A)
+    pedirAt(m, SLUG_A)
+    try {
+      await ate(ctx, () => existsSync(vpsAt(m, SLUG_A, 'pergunta.json')), 'o cartão')
+      // a ponte morre e a pasta é "renomeada" para um nome de backlog que não é o do slug
+      process.kill(Number(readFileSync(join(d.casa(nA), '.ponte.pid'), 'utf8')))
+      rmSync(join(d.casa(nA), 'atividades', SLUG_A), { recursive: true })
+      mkdirSync(join(d.casa(nA), 'backlog', 'renomeada-pela-ponte'), { recursive: true })
+      writeFileSync(join(d.casa(nA), 'backlog', 'renomeada-pela-ponte', 'atividade.json'), '{}')
+      await ate(ctx, () => sessaoAt(ctx, SLUG_A).bloqueios?.['pasta-sumiu'], 'o bloqueio')
+      ctx.t += 6 * 60_000
+      for (let i = 0; i < 4; i++) await ctx.exe.ciclo()
+      await ctx.exe.tickDeVida()
+      assert.ok(d.instancias.has(nA), 'nada foi destruído')
+      igual(sessaoAt(ctx, SLUG_A).fase, 'ativa')
+      assert.match(lerVivas(m, chaveAt(SLUG_A)).bloqueio.motivo, /sumiu da instância/)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'marco 2: uma sessão lenta não prende as outras e a que falha não derruba o ciclo das demais',
+  async () => {
+    const ctx = iniciarAt({})
+    const { m, d } = ctx
+    pedirAt(m, SLUG_A)
+    pedirAt(m, SLUG_B)
+    const nA = nomeAt(SLUG_A)
+    try {
+      await ate(
+        ctx,
+        () =>
+          existsSync(vpsAt(m, SLUG_A, 'pergunta.json')) &&
+          existsSync(vpsAt(m, SLUG_B, 'pergunta.json')),
+        'os dois cartões'
+      )
+      const recadoEmB = join(sessoesDa(ctx, SLUG_B), `${CHAVE}.recado.json`)
+      d.lento[nA] = 2500
+      writeFileSync(vpsAt(m, SLUG_B, 'recado.json'), '{"n":1}')
+      const t0 = Date.now()
+      const lenta = ctx.exe.ciclo() // o retrato de A leva 2,5 s
+      let chegou = false
+      while (Date.now() - t0 < 2000 && !chegou) {
+        await ctx.exe.ciclo()
+        chegou = existsSync(recadoEmB)
+        await dormir(20)
+      }
+      assert.ok(chegou, 'B foi espelhada enquanto A ainda estava lenta')
+      assert.ok(ctx.exe.ocupadas.has(chaveAt(SLUG_A)), 'A ainda em andamento')
+      await lenta
+      delete d.lento[nA]
+      // A quebra de vez: B segue, o erro vai para o log e o estado em disco continua inteiro
+      d.falhar.add(nA)
+      writeFileSync(vpsAt(m, SLUG_B, 'recado.json'), '{"n":2}')
+      await ctx.exe.ciclo()
+      igual(JSON.parse(readFileSync(recadoEmB, 'utf8')).n, 2)
+      assert.ok(ctx.logs.some((l) => l.includes(chaveAt(SLUG_A)) && /retrato/.test(l)))
+      const est = JSON.parse(readFileSync(join(m.estado, 'estado.json'), 'utf8'))
+      igual(Object.keys(est.sessoes).sort(), [chaveAt(SLUG_A), chaveAt(SLUG_B)].sort())
+      d.falhar.delete(nA)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'marco 2: o estado em disco do marco 1 (chave arq-, instância mk-at-<apelido>, sem os campos novos) segue sendo entendido até o fim',
+  async () => {
+    const m = montarMundo()
+    const d = criarDubles(m)
+    const ctx = { t: Date.parse('2026-12-17T10:00:00Z'), logs: [], m, d, snaps: {} }
+    const ganchos = {
+      'antes-de-destruir': async ({ instancia }) => {
+        ctx.snaps.jsonl = readFileSync(
+          join(d.casa(instancia), 'mikoshi-ponte', 'sessoes', `${CHAVE}.jsonl`)
+        )
+      }
+    }
+    ctx.exe = novoExecutor(m, d, () => ctx.t, { logs: ctx.logs, ganchos })
+    pedirLancamento(m)
+    try {
+      await ate(ctx, () => existsSync(join(m.S, `${CHAVE}.pergunta.json`)), 'o cartão')
+      // o disco como o marco 1 o deixou
+      const arq = join(m.estado, 'estado.json')
+      const e = JSON.parse(readFileSync(arq, 'utf8'))
+      const s = e.sessoes[CHAVE]
+      for (const k of ['chaveVps', 'chaveLocal', 'slug', 'ia', 'pontos']) delete s[k]
+      for (const p of Object.values(s.pastas)) {
+        delete p.propria
+        delete p.vista
+      }
+      writeFileSync(arq, JSON.stringify(e))
+      ctx.exe = novoExecutor(m, d, () => ctx.t, { logs: ctx.logs, ganchos })
+      await ctx.exe.reconciliarAoSubir()
+      const aposRecarga = d.ops.length
+      writeFileSync(
+        join(m.S, `${CHAVE}.resposta.json`),
+        JSON.stringify({ id: 'p1', texto: 'ok do Jean', aprovado: true })
+      )
+      await ate(ctx, () => d.instancias.size === 0, 'a instância ser destruída')
+      assert.ok(existsSync(join(m.vpsHome, 'backlog', SLUG, 'atividade.json')))
+      assert.ok(!existsSync(join(m.vpsHome, 'atividades', SLUG)))
+      assert.ok(Buffer.compare(readFileSync(join(m.S, `${CHAVE}.jsonl`)), ctx.snaps.jsonl) === 0)
+      igual(lerVivas(m), null)
+      const depois = d.ops.slice(aposRecarga)
+      assert.ok(
+        !depois.some(
+          (o) => o.op === 'ia-retrato' || o.op === 'limpar-controle' || o.op === 'aplicar-ia'
+        )
+      )
+      assert.ok(
+        !depois.some((o) => o.cmd?.includes('pos-fechamento')),
+        'sem slug não há pós-fechamento'
+      )
+      assert.ok(
+        existsSync(join(m.S, `${CHAVE}.aviso.json`)),
+        'chave arq- nunca tem controle apagado'
+      )
+      assert.ok(
+        d.ops.some(
+          (o) => o.lado === 'incus' && o.op === 'delete' && o.args.at(-1) === 'mk-at-laboratorio'
+        )
+      )
+      igual(ctx.exe.estado.sessoes[CHAVE].fase, 'encerrada')
+    } finally {
+      await limpar(ctx)
     }
   }
 )
