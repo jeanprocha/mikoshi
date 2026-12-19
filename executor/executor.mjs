@@ -799,13 +799,19 @@ export class Executor {
     const copiar = async (rotulo, cmdVps, cmdInst, { aceitaOrigem = [], ...opcoes } = {}) => {
       const r = await canalizar(vpsCmd(cmdVps), instCmd(cmdInst), opcoes)
       const origemOk = r.origem.codigo === 0 || aceitaOrigem.includes(r.origem.codigo)
-      if (!origemOk || r.destino.codigo !== 0)
+      if (!origemOk || r.destino.codigo !== 0) {
+        // O fim do stderr do tar (quem falhou, e por quê) vai para o registro: só os códigos não diagnosticavam a falha de 19/12.
+        const fim = semCredencial(`${r.origem.erro ?? ''} ${r.destino.erro ?? ''}`)
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(-300)
         throw new Error(
-          `cópia de ${rotulo} falhou (vps ${r.origem.codigo}, instância ${r.destino.codigo})`
+          `cópia de ${rotulo} falhou (vps ${r.origem.codigo}, instância ${r.destino.codigo})${fim ? `: ${fim}` : ''}`
         )
+      }
       if (r.origem.codigo !== 0)
         this.log(
-          `${s.chave}: cópia de ${rotulo}: o tar da VPS saiu com ${r.origem.codigo} (arquivo mudou durante a leitura; seguiu)`
+          `${s.chave}: cópia de ${rotulo}: o tar da VPS avisou (código ${r.origem.codigo}: arquivo mudou durante a leitura; seguiu)`
         )
     }
     await this.instSh(
@@ -849,7 +855,10 @@ export class Executor {
     await copiar(
       'mikoshi-ponte',
       `tar -c -C "${R}/mikoshi-ponte" ${fora} .`,
-      `mkdir -p "${H}/mikoshi-ponte/sessoes" && tar -x --no-same-owner -C "${H}/mikoshi-ponte"`
+      `mkdir -p "${H}/mikoshi-ponte/sessoes" && tar -x --no-same-owner -C "${H}/mikoshi-ponte"`,
+      // A ponte da VPS é viva (logs e arquivos de estado são regravados na raiz): o tar sai com 1 se um arquivo mudou durante a
+      // leitura, igual ao clone acima. Em 19/12 isso derrubou um lançamento por 6 min. O 2 e o `tar -x` da instância seguem exigindo sucesso.
+      { aceitaOrigem: [1] }
     )
     await copiar(
       'metodologia.md',

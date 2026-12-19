@@ -890,6 +890,10 @@ export function validarPedidoDeAmbiente(p, apelido, slug = null) {
   }
 }
 
+/** Lista de até 100 textos de até 200 caracteres (nomes, nunca valores): o que o resultado de ambiente aceita como "lista de nomes". */
+const listaCurtaDeTextos = (v) =>
+  Array.isArray(v) && v.length <= 100 && v.every((m) => typeof m === 'string' && m.length <= 200)
+
 /** Do resultado que a VPS devolveu, só o que tem a forma de `ambiente.mjs`: `{ ok, saida, truncado?, duracaoMs? }` ou null. */
 export function resultadoDeAmbienteValido(r) {
   if (r == null || typeof r !== 'object' || Array.isArray(r)) return null
@@ -899,13 +903,13 @@ export function resultadoDeAmbienteValido(r) {
     saida: semCredencial(r.saida).slice(0, AMBIENTE.SAIDA_MAXIMA),
     ...(typeof r.truncado === 'boolean' ? { truncado: r.truncado } : {}),
     ...(Number.isFinite(r.duracaoMs) ? { duracaoMs: r.duracaoMs } : {}),
-    // `semMascara` (a ponte avisa que não havia o que mascarar) passa como veio, se for booleano.
-    ...(typeof r.semMascara === 'boolean' ? { semMascara: r.semMascara } : {}),
-    // A prova de tela diz o que mascarou (um número ou uma lista curta de nomes); qualquer outra forma é descartada.
-    ...(Number.isFinite(r.mascarados) ||
-    (Array.isArray(r.mascarados) &&
-      r.mascarados.length <= 100 &&
-      r.mascarados.every((m) => typeof m === 'string' && m.length <= 200))
+    // `semMascara`: o roteador da prova de tela (`ponte/tela-pela-vps.mjs`) manda a LISTA dos nomes das chaves curtas demais para mascarar
+    // (nunca o valor); o dublê antigo mandava um booleano. As duas formas passam; outra qualquer é descartada.
+    ...(typeof r.semMascara === 'boolean' || listaCurtaDeTextos(r.semMascara)
+      ? { semMascara: r.semMascara }
+      : {}),
+    // A prova de tela diz o que mascarou (um número de trocas ou uma lista curta de nomes); qualquer outra forma é descartada.
+    ...(Number.isFinite(r.mascarados) || listaCurtaDeTextos(r.mascarados)
       ? { mascarados: r.mascarados }
       : {})
   }

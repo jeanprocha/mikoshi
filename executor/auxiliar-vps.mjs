@@ -464,6 +464,8 @@ function ambienteLimpoDaTela() {
 // Os tetos da volta da pasta (a conta é feita AQUI, antes de qualquer byte sair da VPS): estourou, nada volta.
 const TELA_TOTAL_MAXIMO = 200 * 1024 * 1024
 const TELA_ARQUIVOS_MAXIMO = 5000
+const listaCurta = (v) =>
+  Array.isArray(v) && v.length <= 100 && v.every((m) => typeof m === 'string' && m.length <= 200)
 function rodarTela(a, texto) {
   const apelido = apelidoDe(a.apelido)
   const slug = seguro(a.slug, 'slug')
@@ -561,8 +563,12 @@ function rodarTela(a, texto) {
     saida: semCredencial(o.saida).slice(0, 256 * 1024),
     ...(typeof o.truncado === 'boolean' ? { truncado: o.truncado } : {}),
     ...(Number.isFinite(o.duracaoMs) ? { duracaoMs: o.duracaoMs } : {}),
-    ...(typeof o.semMascara === 'boolean' ? { semMascara: o.semMascara } : {}),
-    ...(Number.isFinite(o.mascarados) || Array.isArray(o.mascarados)
+    // `semMascara` do roteador é a lista dos NOMES das chaves curtas demais para mascarar (booleano é o formato antigo); `mascarados`, o número de trocas.
+    // O auxiliar não importa o núcleo, então a conferência de forma se repete aqui; o núcleo confere de novo ao receber.
+    ...(typeof o.semMascara === 'boolean' || listaCurta(o.semMascara)
+      ? { semMascara: o.semMascara }
+      : {}),
+    ...(Number.isFinite(o.mascarados) || listaCurta(o.mascarados)
       ? { mascarados: o.mascarados }
       : {})
   }

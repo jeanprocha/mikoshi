@@ -79,6 +79,7 @@ import { comandoDoAuxiliar, executar } from '../executor/transportes.mjs'
 import {
   FOLGA_DO_EXECUTOR_MS,
   TIMEOUT_DA_ESCRITA_MS,
+  TIMEOUT_DA_TELA_MS,
   pedirAoAmbientePelaVps
 } from '../ponte/ambiente-por-procuracao.mjs'
 import { caminhoDaTrava, inicioDoProcesso, tomarTrava, travaExiste } from '../executor/trava.mjs'
@@ -6384,7 +6385,9 @@ await caso(
       await lancarMulti(um)
       assert.ok(existsSync(join(repoInst(um, 'A'), 'README.md')), 'a cópia chegou')
       assert.ok(
-        um.logs.some((l) => /cópia de projetos\/laboratorio: o tar da VPS saiu com 1/.test(l)),
+        um.logs.some((l) =>
+          /cópia de projetos\/laboratorio: o tar da VPS avisou \(código 1/.test(l)
+        ),
         um.logs.join('\n')
       )
     } finally {
@@ -9434,6 +9437,644 @@ await caso(
       await ate(ctx, () => registroDeCartoes(ctx)[id2]?.contestado === true, 'o cartão contestado')
     } finally {
       await limpar(ctx)
+    }
+  }
+)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// LOTE C, A JUNÇÃO (19/12): a prova de tela com os DOIS LADOS de verdade. Do lado da instância, `executarNaTela` do bundle real
+// (`ponte/navegador.bundle.mjs`, num processo à parte com HOME e MIKOSHI_ACAO_BASE de instância) e o cliente real do canal; do lado da VPS, o
+// executor real e o roteador REAL (`ponte/tela-pela-vps.mjs`, com o `navegador.bundle.mjs`, a `ambiente.mjs` e o resto que ele importa, copiados
+// para a "VPS" de mentira). O que é de mentira: o `navegador.mjs` (um dublê que grava os arquivos que o de verdade grava, sem abrir Chromium),
+// o `navegador.json` e o `segredos.env`. Os dois lados foram escritos por agentes diferentes em cima de um contrato em texto.
+// ---------------------------------------------------------------------------------------------------------------------
+const USUARIO_TELA = 'fulano-do-suporte'
+const SENHA_TELA = 'Sen-ha-do-suporte-9X'
+const TOKEN_TELA = 'tok-do-lab-abcdef123'
+const CURTO_TELA = 'ab12' // menos de 6 caracteres: o roteador não mascara por substituição e diz o NOME da chave em `semMascara`
+const COOKIE_TELA = 'sessao=zzz-cookie-123'
+const FICHA_TELA = {
+  hosts: ['app.exemplo.test'],
+  logins: {
+    suporte: {
+      url: 'https://app.exemplo.test/entrar',
+      passos: [{ acao: 'clicar', alvo: 'Entrar' }],
+      entrouQuando: { texto: 'Painel' }
+    }
+  },
+  roteiros: [
+    { nome: 'Nova OS', para: 'abre a tela de OS', passos: [{ acao: 'clicar', alvo: '#os' }] }
+  ],
+  observacoes: 'do dono'
+}
+const SEGREDOS_ENV_TELA =
+  `NAVEGADOR_SUPORTE_USUARIO='${USUARIO_TELA}'\nNAVEGADOR_SUPORTE_SENHA='${SENHA_TELA}'\n` +
+  `NAVEGADOR_LAB_TOKEN='${TOKEN_TELA}'\nNAVEGADOR_LAB_TOKEN_CURTO='${CURTO_TELA}'\n`
+// O que o roteador importa (conferido pelos `import` dele) e o que `ambiente.mjs` importa: a ponte da VPS tem todos lado a lado.
+const ARQUIVOS_DO_ROTEADOR = [
+  'tela-pela-vps.mjs',
+  'navegador.bundle.mjs',
+  'ambiente.mjs',
+  'ambientes.bundle.mjs',
+  'ambiente-por-procuracao.mjs'
+]
+const PNG_DA_TELA = Buffer.from(Array.from({ length: 4096 }, (_, i) => (i * 7 + 3) % 256))
+const PDF_DA_TELA = Buffer.from(Array.from({ length: 3000 }, (_, i) => (i * 13 + 5) % 256))
+/**
+ * O dublê de `navegador.mjs`: grava o que o de verdade grava na pasta (`resultado.json`, `resumo.md`, `rede.json`, `console.txt`,
+ * `respostas-api.json`, foto binária, um download em `arquivos/`) e, de propósito, SEM mascarar nada: a máscara que o filho de verdade faz não
+ * está em jogo aqui, e sim a segunda trava, a do roteador. Anota o `passos.json` que recebeu e as variáveis que NÃO podia herdar.
+ */
+const NAVEGADOR_DE_MENTIRA = `
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+const aqui = dirname(fileURLToPath(import.meta.url))
+const entrada = JSON.parse(readFileSync(process.argv[2], 'utf8'))
+appendFileSync(aqui + '/navegador-chamadas.jsonl', JSON.stringify({ entrada, acaoBase: process.env.MIKOSHI_ACAO_BASE ?? null, executor: process.env.MIKOSHI_EXECUTOR ?? null }) + '\\n')
+const modo = readFileSync(aqui + '/navegador-modo.txt', 'utf8').trim()
+if (modo === 'nada') process.exit(3)
+const [senha, token, curto, cookie] = ${JSON.stringify([SENHA_TELA, TOKEN_TELA, CURTO_TELA, COOKIE_TELA])}
+const pasta = entrada.pasta
+mkdirSync(join(pasta, 'arquivos'), { recursive: true })
+writeFileSync(join(pasta, 'tela.png'), Buffer.from(Array.from({ length: 4096 }, (_, i) => (i * 7 + 3) % 256)))
+writeFileSync(join(pasta, 'arquivos', 'relatorio.pdf'), Buffer.from(Array.from({ length: 3000 }, (_, i) => (i * 13 + 5) % 256)))
+writeFileSync(join(pasta, 'rede.json'), JSON.stringify({ total: 1, requisicoes: [{ url: 'https://app.exemplo.test/api?t=' + token, headers: { Cookie: cookie, authorization: 'Bearer abcdef', accept: 'x' }, corpo: 'senha=' + senha }] }, null, 2))
+writeFileSync(join(pasta, 'console.txt'), '[error] falhou com ' + [senha, token, curto].join(' e ') + '\\n')
+writeFileSync(join(pasta, 'respostas-api.json'), JSON.stringify([{ url: '/api/x', corpo: { token } }], null, 2))
+writeFileSync(join(pasta, 'resumo.md'), 'Prova de tela do dublê. Gravada em: ' + pasta + ' (a senha era ' + senha + ')\\n')
+writeFileSync(join(pasta, 'resultado.json'), JSON.stringify({
+  ok: true, geradoEm: new Date().toISOString(), pasta, ms: 5,
+  passos: entrada.passos.map((p, i) => ({ fase: 'prova', n: i + 1, acao: p.acao, descricao: p.acao, estado: 'ok', ms: 1 })),
+  fotos: ['tela.png'], rede: { total: 1, falhas: [], api: [], cortadas: { falhas: 0, api: 0 } }, console: { erros: 1, avisos: 0 }, navegacoesBloqueadas: []
+}))
+`
+/** O cliente de verdade: `executarNaTela` do bundle da ponte, chamado como a QA o chama, sob as variáveis de uma instância. */
+const CLIENTE_DE_TELA = `
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+const [bundle, navegadorMjs, casa, slug, json] = process.argv.slice(2)
+const { executarNaTela } = await import(pathToFileURL(bundle).href)
+mkdirSync(join(casa, 'atividades', slug), { recursive: true })
+const r = await executarNaTela({
+  navegadorMjs, pastaDaAtividade: join(casa, 'atividades', slug), apelido: 'laboratorio',
+  pastaDoProjeto: join(casa, 'projetos', 'laboratorio'), config: null, agora: new Date('2026-12-19T13:15:00Z'), ...JSON.parse(json)
+})
+process.stdout.write('\\n' + JSON.stringify(r) + '\\n')
+`
+/** Põe o roteador REAL, o que ele importa, o dublê do navegador, a ficha e o `segredos.env` na VPS de mentira (a ficha em `docs/.IA` do projeto). */
+function plantarTelaReal(ctx, { modo = 'ok' } = {}) {
+  const ponte = join(ctx.m.vpsHome, 'mikoshi-ponte')
+  for (const arq of ARQUIVOS_DO_ROTEADOR)
+    writeFileSync(join(ponte, arq), readFileSync(join(PONTE_DO_REPO, arq)))
+  writeFileSync(join(ponte, 'navegador.mjs'), NAVEGADOR_DE_MENTIRA)
+  writeFileSync(join(ponte, 'navegador-modo.txt'), modo)
+  const ficha = join(ctx.m.vpsReal, 'projetos', 'laboratorio', 'docs', '.IA', 'environment')
+  mkdirSync(ficha, { recursive: true })
+  writeFileSync(join(ficha, 'navegador.json'), `${JSON.stringify(FICHA_TELA, null, 2)}\n`)
+  mkdirSync(join(ctx.m.vpsReal, 'acessos', 'laboratorio'), { recursive: true })
+  writeFileSync(join(ctx.m.vpsReal, 'acessos', 'laboratorio', 'segredos.env'), SEGREDOS_ENV_TELA)
+}
+const chamadasDoNavegador = (ctx) => {
+  const arq = join(ctx.m.vpsHome, 'mikoshi-ponte', 'navegador-chamadas.jsonl')
+  return existsSync(arq)
+    ? readFileSync(arq, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => JSON.parse(l))
+    : []
+}
+/** Roda `executarNaTela` de verdade (processo à parte, como instância) enquanto o executor atende pelos ciclos; devolve a `RespostaDaTela`. */
+async function telaPeloCliente(ctx, chamada, slug = SLUG_A) {
+  const casa = ctx.d.casa(nomeAt(slug))
+  const arq = join(ctx.m.raiz, 'cliente-de-tela.mjs')
+  writeFileSync(arq, CLIENTE_DE_TELA)
+  const filho = spawn(
+    process.execPath,
+    [
+      arq,
+      join(PONTE_DO_REPO, 'navegador.bundle.mjs'),
+      join(PONTE_DO_REPO, 'navegador.mjs'),
+      casa,
+      slug,
+      JSON.stringify(chamada)
+    ],
+    {
+      env: { ...process.env, HOME: casa, MIKOSHI_ACAO_BASE: join(sessoesDa(ctx, slug), CHAVE) },
+      stdio: ['ignore', 'pipe', 'pipe']
+    }
+  )
+  ctx.d.procs.add(filho)
+  const partes = []
+  const erros = []
+  filho.stdout.on('data', (x) => partes.push(x))
+  filho.stderr.on('data', (x) => erros.push(x))
+  let codigo = null
+  filho.on('close', (c) => (codigo = c ?? -1))
+  await ate(ctx, () => codigo !== null, 'o executarNaTela do bundle real voltar', 600)
+  assert.equal(codigo, 0, Buffer.concat(erros).toString('utf8'))
+  const linhas = Buffer.concat(partes).toString('utf8').split('\n').filter(Boolean)
+  return JSON.parse(linhas.at(-1))
+}
+const DESTINO_REAL_DA_TELA = `atividades/${SLUG_A}/provas/tela-20261219-101500`
+const esperasDaTelaNaVps = (ctx) => {
+  const dir = esperaDaTelaNaVps(ctx, chaveAt(SLUG_A))
+  return existsSync(dir) ? readdirSync(dir) : []
+}
+/** O pedido pelo cliente do canal (não pelo `executarNaTela`): devolve o resultado que a ponte recebe, com `mascarados` e `semMascara`. */
+const telaPeloCanal = (ctx, texto, extra = {}) => {
+  const casa = casaDoA(ctx)
+  mkdirSync(join(casa, DESTINO_REAL_DA_TELA), { recursive: true }) // a ponte cria a pasta antes de pedir (`criarPastaDeTela`)
+  return pelaPonte(ctx, {
+    funcao: 'tela',
+    pastaProjeto: join(casa, 'projetos', 'laboratorio'),
+    nomeAmbiente: 'tela',
+    texto,
+    destino: join(casa, DESTINO_REAL_DA_TELA),
+    ...extra
+  })
+}
+
+await caso(
+  'cruzado tela: caminho feliz com as peças de verdade (executarNaTela do bundle, cliente do canal, executor, roteador real, dublê do navegador): os arquivos chegam byte a byte, os de texto mascarados, o campo `pasta` é o da instância, a área de espera some',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarTelaReal(ctx)
+      const casa = casaDoA(ctx)
+      const r = await telaPeloCliente(ctx, {
+        urlInicial: 'https://app.exemplo.test/inicio',
+        entrarComo: 'suporte',
+        passos: [{ acao: 'ler' }, { acao: 'foto' }]
+      })
+      igual([r.ok, r.recusada], [true, undefined], JSON.stringify(r).slice(0, 600))
+      const pasta = join(casa, DESTINO_REAL_DA_TELA)
+      igual(r.pasta, pasta)
+      igual(
+        r.resultado.pasta,
+        pasta,
+        'o `pasta` do resultado é o da instância, não o da área de espera'
+      )
+      const arv = arvoreDe(pasta)
+      igual(
+        Object.keys(arv).sort().join(' '),
+        'arquivos/relatorio.pdf console.txt passos.json rede.json respostas-api.json resultado.json resumo.md tela.png'
+      )
+      assert.ok(arv['tela.png'].equals(PNG_DA_TELA), 'a foto binária byte a byte')
+      assert.ok(arv['arquivos/relatorio.pdf'].equals(PDF_DA_TELA), 'o download byte a byte')
+      // a ficha e a sessão que o filho recebeu são as DA VPS (o pedido só levava url_inicial, entrar_como, passos e tetoMs)
+      const c = chamadasDoNavegador(ctx)
+      igual(c.length, 1)
+      const e = c[0].entrada
+      igual(e.hosts, ['app.exemplo.test'])
+      igual([e.apelido, e.sessao, e.entrarComo], ['laboratorio', SLUG_A, 'suporte'])
+      igual(e.login.url, FICHA_TELA.logins.suporte.url)
+      igual(
+        e.passos.map((p) => p.acao),
+        ['abrir', 'ler', 'foto'],
+        'a url_inicial virou o primeiro `abrir`'
+      )
+      assert.match(
+        e.pasta,
+        new RegExp(`/\\.cache/mikoshi-executor/tela/at-${SLUG_A}/`),
+        'o filho gravou na área de espera'
+      )
+      igual(e.tetoMs, 120_000)
+      igual(
+        [c[0].acaoBase, c[0].executor],
+        [null, null],
+        'o filho da VPS não herda as variáveis de instância'
+      )
+      // `passos.json` voltou com o `pasta` da instância (o cliente o corrige), e o resumo fala da pasta da instância
+      igual(JSON.parse(arv['passos.json'].toString()).pasta, pasta)
+      assert.ok(
+        arv['resumo.md'].toString().includes(pasta),
+        'o resumo.md fala da pasta da instância'
+      )
+      assert.ok(
+        !arv['resumo.md'].toString().includes('.cache/mikoshi-executor'),
+        'nem da área de espera'
+      )
+      // nenhum segredo nos arquivos de texto que chegaram; o resto do conteúdo continua lá
+      for (const nome of ['rede.json', 'console.txt', 'resumo.md', 'respostas-api.json']) {
+        const t = arv[nome].toString()
+        for (const v of [SENHA_TELA, TOKEN_TELA, COOKIE_TELA])
+          assert.ok(!t.includes(v), `${nome} ainda tem "${v}"`)
+      }
+      assert.match(arv['console.txt'].toString(), /^\[error\] falhou com \*\*\* e \*\*\* e ab12\n$/)
+      // a área de espera da VPS sumiu; o registro e o estado do executor não levam nada do que a prova tem
+      igual(esperasDaTelaNaVps(ctx), [])
+      igual(opsDeTela(ctx, 'tela-rodar'), 1)
+      igual(opsDeTela(ctx, 'tela-apagar-espera'), 1)
+      semAmbienteNoRegistro(ctx, [SENHA_TELA, TOKEN_TELA, USUARIO_TELA, COOKIE_TELA])
+      // (o estado guarda os nomes dos arquivos que o ESPELHO vê na pasta da atividade, de outro mecanismo: o nome só se confere no registro)
+      assert.ok(!ctx.logs.join('\n').includes('relatorio.pdf'), 'o nome do download no registro')
+      igual(restosDoCanal(ctx), [])
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'cruzado tela: máscara de ponta a ponta: senha, token e cabeçalhos secretos que o navegador deixou em rede.json, console.txt, respostas-api.json e resumo.md não chegam à instância nem ao registro; `mascarados` (número) e `semMascara` (nomes das chaves curtas) chegam à ponte',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarTelaReal(ctx)
+      const casa = casaDoA(ctx)
+      // só `url_inicial` e `entrar_como`, sem `passos`: a forma que o executor aceita para "abre e captura"
+      const texto = JSON.stringify({
+        entrar_como: 'suporte',
+        url_inicial: 'https://app.exemplo.test/x'
+      })
+      const r = await telaPeloCanal(ctx, texto)
+      igual(r.ok, true, JSON.stringify(r))
+      // 3 da senha (rede, console, resumo) + 3 do token (rede, console, respostas) + 2 cabeçalhos secretos (Cookie e authorization)
+      igual(r.mascarados, 8, 'o número de trocas chega à ponte')
+      igual(
+        r.semMascara,
+        ['NAVEGADOR_LAB_TOKEN_CURTO'],
+        'a lista de NOMES (nunca o valor) chega à ponte'
+      )
+      assert.match(r.saida, /Sem máscara por serem curtos/)
+      const pasta = join(casa, DESTINO_REAL_DA_TELA)
+      const rede = JSON.parse(readFileSync(join(pasta, 'rede.json'), 'utf8'))
+      igual(rede.requisicoes[0].headers.Cookie, '***')
+      igual(rede.requisicoes[0].headers.authorization, '***')
+      igual(rede.requisicoes[0].headers.accept, 'x', 'o cabeçalho comum fica')
+      for (const v of [SENHA_TELA, TOKEN_TELA, COOKIE_TELA, 'Bearer abcdef'])
+        igual(acharTexto(casa, v), [], `"${v}" em algum arquivo da instância`)
+      semAmbienteNoRegistro(ctx, [SENHA_TELA, TOKEN_TELA, COOKIE_TELA, 'Bearer abcdef'])
+      igual(esperasDaTelaNaVps(ctx), [])
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'cruzado tela: o roteador recusa o que a instância não pode decidir (host fora da ficha da VPS, mesmo com `hosts` e `logins` forjados no pedido; login que a ficha não tem): volta como RESULTADO ok:false com "recusado: ", nada é copiado, o navegador não abre; pelo `executarNaTela` vira a recusa de sempre e a pasta local some',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarTelaReal(ctx)
+      const casa = casaDoA(ctx)
+      const forjado = JSON.stringify({
+        hosts: ['outro.exemplo.test'],
+        logins: { x: { url: 'https://outro.exemplo.test/' } },
+        passos: [{ acao: 'abrir', url: 'https://outro.exemplo.test/' }]
+      })
+      let r = await telaPeloCanal(ctx, forjado)
+      igual(r.ok, false)
+      assert.match(r.saida, /^recusado: passo 1 \(abrir\): .*não está entre os declarados/)
+      assert.ok(!r.saida.includes(PREFIXO_VPS), 'é resultado da função, não falha de transporte')
+      igual(readdirSync(join(casa, DESTINO_REAL_DA_TELA)), [], 'nada foi copiado')
+      igual(chamadasDoNavegador(ctx).length, 0, 'o navegador não abriu')
+      igual(esperasDaTelaNaVps(ctx), [])
+      r = await telaPeloCanal(
+        ctx,
+        JSON.stringify({ entrar_como: 'fantasma', passos: [{ acao: 'ler' }] })
+      )
+      igual(r.ok, false)
+      assert.match(
+        r.saida,
+        /^recusado: não há login "fantasma" na ficha do projeto; os declarados são: suporte/
+      )
+      igual(chamadasDoNavegador(ctx).length, 0)
+      // o mesmo pelo executarNaTela de verdade: a recusa de sempre, sem pasta e sem contar como prova
+      const t = await telaPeloCliente(ctx, {
+        passos: [{ acao: 'abrir', url: 'https://outro.exemplo.test/' }]
+      })
+      igual([t.ok, t.recusada], [false, true])
+      assert.match(
+        t.texto,
+        /^Recusado, nada foi aberto: passo 1 \(abrir\): .*não está entre os declarados/
+      )
+      igual(t.pasta, undefined)
+      igual(
+        readdirSync(join(casa, 'atividades', SLUG_A, 'provas')).filter(
+          (n) => n.startsWith('tela-') && n !== 'tela-20261219-101500'
+        ),
+        [],
+        'a pasta vazia de uma prova que não rodou sai de provas/'
+      )
+      igual(chamadasDoNavegador(ctx).length, 0)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'cruzado tela: o executor recusa o `destino` que o cliente deixa passar (outra atividade; nome fora do padrão tela-AAAAMMDD-HHMMSS): volta com o prefixo "sem acesso ao ambiente pela VPS" e a VPS não é chamada',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarTelaReal(ctx)
+      const casa = casaDoA(ctx)
+      const texto = JSON.stringify({ url_inicial: 'https://app.exemplo.test/' })
+      for (const destino of [
+        join(casa, 'atividades', 'outra-atividade', 'provas', 'tela-20261219-101500'),
+        join(casa, 'atividades', SLUG_A, 'provas', 'qualquer-nome')
+      ]) {
+        const r = await pelaPonte(ctx, {
+          funcao: 'tela',
+          pastaProjeto: join(casa, 'projetos', 'laboratorio'),
+          nomeAmbiente: 'tela',
+          texto,
+          destino
+        })
+        igual(r.ok, false, destino)
+        assert.match(
+          r.saida,
+          new RegExp(
+            `^${PREFIXO_VPS}: o destino tem de ser atividades/<esta atividade>/provas/tela-`
+          )
+        )
+      }
+      igual(opsDeTela(ctx, 'tela-rodar'), 0, 'a VPS nem foi chamada')
+      igual(chamadasDoNavegador(ctx).length, 0)
+      igual(restosDoCanal(ctx), [])
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'cruzado tela: o pedido do cliente real (campos e ordem, `destino` relativo à casa, timeout de 300 s) passa no validador do executor, e as formas do que o roteador devolve (`mascarados` número, `semMascara` lista de nomes) passam pelo filtro do resultado',
+  async () => {
+    const lar = mkdtempSync(join(tmpdir(), 'pedido-de-tela-'))
+    try {
+      const base = join(lar, 'sessoes', 'arq-laboratorio')
+      mkdirSync(join(lar, 'sessoes'), { recursive: true })
+      const casa = join(lar, 'casa')
+      const texto = JSON.stringify({ url_inicial: 'https://app.exemplo.test/', tetoMs: 120_000 })
+      const espera = pedirAoAmbientePelaVps(
+        {
+          funcao: 'tela',
+          pastaProjeto: join(casa, 'projetos/laboratorio'),
+          nomeAmbiente: 'tela',
+          texto,
+          destino: join(casa, DESTINO_REAL_DA_TELA)
+        },
+        { ambiente: { MIKOSHI_ACAO_BASE: base }, casa, esperaMs: 700, passoMs: 20 }
+      )
+      const arq = `${base}.acao-amb.json`
+      for (let i = 0; i < 100 && !existsSync(arq); i++) await dormir(10)
+      const pedido = JSON.parse(readFileSync(arq, 'utf8'))
+      igual(Object.keys(pedido), [
+        'id',
+        'em',
+        'tipo',
+        'funcao',
+        'pasta',
+        'ambiente',
+        'texto',
+        'timeoutMs',
+        'destino'
+      ])
+      igual(pedido.timeoutMs, 300_000, 'sem opções do teste, a tela pede 300 s')
+      igual(pedido.destino, DESTINO_REAL_DA_TELA)
+      const v = validarPedidoDeAmbiente(pedido, 'laboratorio', SLUG_A)
+      igual(v.ok, true, JSON.stringify(v))
+      igual(
+        [v.funcao, v.pasta, v.ambiente, v.destino, v.passos, v.timeoutMs],
+        ['tela', 'projetos/laboratorio', 'tela', DESTINO_REAL_DA_TELA, 0, 300_000]
+      )
+      igual(
+        limitarTimeout(TIMEOUT_DA_TELA_MS),
+        TIMEOUT_DA_TELA_MS,
+        'o executor não encurta os 300 s'
+      )
+      // a conta dos tempos: prova (120 s + 15 s de folga do pai) + VPN (90 s) cabem nos 300 s do pedido, e a espera da ponte (360 s) deixa
+      // mais de 100 s para o ciclo do executor e a cópia da pasta de volta
+      assert.ok(TIMEOUT_DA_TELA_MS >= 120_000 + 15_000 + 90_000)
+      assert.ok(TIMEOUT_DA_TELA_MS + FOLGA_DO_EXECUTOR_MS - (120_000 + 15_000 + 90_000) >= 100_000)
+      const r = await espera
+      assert.match(r.saida, new RegExp(`^${PREFIXO_VPS}: sem resposta`))
+      // a forma que o roteador devolve (`rodar` em ponte/tela-pela-vps.mjs): número de trocas e lista de nomes
+      const ok = resultadoDeAmbienteValido({
+        ok: true,
+        saida: 'x',
+        truncado: false,
+        duracaoMs: 1,
+        mascarados: 8,
+        semMascara: ['NAVEGADOR_LAB_TOKEN_CURTO']
+      })
+      igual([ok.mascarados, ok.semMascara], [8, ['NAVEGADOR_LAB_TOKEN_CURTO']])
+      igual(
+        resultadoDeAmbienteValido({ ok: true, saida: 'x', semMascara: true }).semMascara,
+        true,
+        'o booleano antigo também passa'
+      )
+      igual(
+        'semMascara' in resultadoDeAmbienteValido({ ok: true, saida: 'x', semMascara: [1] }),
+        false
+      )
+      igual(
+        'semMascara' in resultadoDeAmbienteValido({ ok: true, saida: 'x', semMascara: 'texto' }),
+        false
+      )
+    } finally {
+      rmSync(lar, { recursive: true, force: true })
+    }
+  }
+)
+
+await caso(
+  'cruzado tela: o fechamento chama o `limpar` REAL do roteador, que apaga só as sessões de login do slug desta atividade (de outro slug, de slug com o mesmo começo e de outro projeto ficam)',
+  async () => {
+    const ctx = iniciarAt({ slugs: [SLUG_A] })
+    try {
+      plantarTelaReal(ctx)
+      const sessoes = join(ctx.m.vpsReal, 'acessos', 'laboratorio', 'sessoes-tela')
+      const outroProjeto = join(ctx.m.vpsReal, 'acessos', 'outro', 'sessoes-tela')
+      mkdirSync(sessoes, { recursive: true })
+      mkdirSync(outroProjeto, { recursive: true })
+      for (const f of [
+        `${SLUG_A}--suporte.json`,
+        `${SLUG_A}--admin.json`,
+        'outra-atividade--suporte.json',
+        `${SLUG_A}-2--suporte.json`
+      ])
+        writeFileSync(join(sessoes, f), '{"storageState":{}}')
+      writeFileSync(join(outroProjeto, `${SLUG_A}--suporte.json`), '{}')
+      pedirAt(ctx.m, SLUG_A)
+      await ate(ctx, () => existsSync(vpsAt(ctx.m, SLUG_A, 'pergunta.json')), 'o cartão')
+      responderAt(ctx.m, SLUG_A, 'ok')
+      await ate(ctx, destruida(ctx, SLUG_A), 'a instância destruída')
+      igual(readdirSync(sessoes).sort(), [
+        `${SLUG_A}-2--suporte.json`,
+        'outra-atividade--suporte.json'
+      ])
+      igual(readdirSync(outroProjeto), [`${SLUG_A}--suporte.json`], 'o outro projeto fica')
+      assert.ok(
+        ctx.logs.some((l) => /sessões de login da prova de tela apagadas/.test(l)),
+        ctx.logs.join('\n')
+      )
+      igual(opsDeTela(ctx, 'tela-fechar'), 1)
+      // o apelido e o slug que o executor manda são os que o `rodar` grava como chave da sessão de login (`<slug>--<login>.json`)
+      igual(ctx.d.ops.find((o) => o.op === 'tela-fechar').args, {
+        apelido: 'laboratorio',
+        slug: SLUG_A,
+        chave: chaveAt(SLUG_A)
+      })
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+/** `mesclarRoteirosNaFicha` de verdade (é por ela que a QA grava o roteiro), empacotada à parte: o módulo importa o SDK e o zod. */
+let QA_REAL = null
+async function qaReal() {
+  if (QA_REAL) return QA_REAL
+  const dir = mkdtempSync(join(tmpdir(), 'mk-qa-real-'))
+  raizesDestaRodada.add(dir)
+  symlinkSync(fileURLToPath(new URL('../node_modules', import.meta.url)), join(dir, 'node_modules'))
+  const saida = join(dir, 'qa.mjs')
+  buildSync({
+    entryPoints: [fileURLToPath(new URL('../src/main/agentes/ferramentas-qa.ts', import.meta.url))],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    external: EXTERNOS_DE_TESTE,
+    outfile: saida,
+    logLevel: 'error'
+  })
+  QA_REAL = await import(pathToFileURL(saida).href)
+  return QA_REAL
+}
+
+await caso(
+  'cruzado tela: o `navegador.json` gravado na instância pelo caminho REAL da QA (mesclarRoteirosNaFicha) volta para a VPS só na chave `roteiros`; `hosts` e login alterados na instância depois não voltam; o que o dono mudou na VPS fica',
+  async () => {
+    const qa = await qaReal()
+    const ctx = iniciarAt({ slugs: [SLUG_A], comIA: true })
+    try {
+      const fichaVps = join(ctx.m.repo, 'docs', '.IA', 'environment', 'navegador.json')
+      mkdirSync(dirname(fichaVps), { recursive: true })
+      writeFileSync(fichaVps, textoDoNavegador(FICHA_TELA))
+      pedirAt(ctx.m, SLUG_A)
+      await ate(ctx, () => existsSync(vpsAt(ctx.m, SLUG_A, 'pergunta.json')), 'o cartão')
+      const projInst = join(ctx.d.casa(nomeAt(SLUG_A)), 'projetos', 'laboratorio')
+      const fichaInst = join(projInst, 'docs', '.IA', 'environment', 'navegador.json')
+      assert.ok(
+        existsSync(fichaInst),
+        'a ficha da VPS desceu para a instância (a QA edita o arquivo dela)'
+      )
+      const roteiro = {
+        nome: 'Editar itens',
+        para: 'edita um item da OS',
+        passos: [{ acao: 'clicar', alvo: '#editar' }],
+        nota: 'andou na prova 1'
+      }
+      const m = qa.mesclarRoteirosNaFicha(projInst, [roteiro], 'rodada 1')
+      igual([m.ok, m.novos], [true, ['Editar itens']], m.texto)
+      // a QA grava só `roteiros`: o arquivo da instância difere do nascimento nessa chave e em mais nenhuma
+      const dela = JSON.parse(readFileSync(fichaInst, 'utf8'))
+      igual(
+        Object.keys(dela).sort(),
+        Object.keys(FICHA_TELA).sort(),
+        'a QA não acrescentou chave nenhuma'
+      )
+      // depois disso, a instância (que não é confiável) mexe no que é do dono
+      writeFileSync(
+        fichaInst,
+        textoDoNavegador({
+          ...dela,
+          hosts: [...dela.hosts, 'maldoso.exemplo.test'],
+          logins: { suporte: { ...dela.logins.suporte, url: 'https://maldoso.exemplo.test/' } }
+        })
+      )
+      // e o dono mexe na VPS durante a atividade
+      writeFileSync(fichaVps, textoDoNavegador({ ...FICHA_TELA, observacoes: 'do dono, depois' }))
+      responderAt(ctx.m, SLUG_A, 'ok')
+      await ate(ctx, destruida(ctx, SLUG_A), 'a instância destruída')
+      const voltou = JSON.parse(readFileSync(fichaVps, 'utf8'))
+      igual(voltou.hosts, FICHA_TELA.hosts, 'hosts alterado na instância não volta')
+      igual(voltou.logins, FICHA_TELA.logins, 'login alterado na instância não volta')
+      igual(voltou.observacoes, 'do dono, depois', 'o que o dono mudou na VPS fica')
+      igual(
+        voltou.roteiros.map((r) => r.nome),
+        ['Nova OS', 'Editar itens']
+      )
+      const novo = voltou.roteiros[1]
+      igual([novo.para, novo.passos], [roteiro.para, roteiro.passos])
+      assert.match(novo.nota, /andou na prova 1.*\(QA: rodada 1\)/)
+      assert.ok(
+        ctx.logs.some((l) => /roteiros devolvidos \(1\)/.test(l)),
+        ctx.logs.join('\n')
+      )
+      assert.ok(
+        ctx.logs.some((l) =>
+          /configuração diferente na instância foi ignorada \(chaves: hosts, logins\)/.test(l)
+        ),
+        ctx.logs.join('\n')
+      )
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+// A cópia da ponte da VPS (viva: logs e estado regravados na raiz) tem o mesmo tratamento do clone: o tar de origem com 1 é aviso.
+function tarDaPonteSaiCom(ctx, codigo, stderr = '') {
+  const orig = ctx.d.vps.spawnar
+  ctx.d.vps.spawnar = (cmd) =>
+    orig(
+      /^tar -c -C "[^"]*\/mikoshi-ponte" /.test(cmd)
+        ? `(${cmd}); ${stderr ? `echo '${stderr}' >&2; ` : ''}exit ${codigo}`
+        : cmd
+    )
+}
+
+await caso(
+  'cópia da ponte: tar da VPS que sai com 1 (arquivo mudou durante a leitura) segue com aviso discreto no registro; com 2 o lançamento falha e a linha de registro leva o fim do stderr do tar, sem credencial',
+  async () => {
+    const um = iniciarMulti()
+    tarDaPonteSaiCom(um, 1, 'tar: ./memoria.log: file changed as we read it')
+    try {
+      await lancarMulti(um)
+      assert.ok(
+        existsSync(join(um.d.casa(nomeAt(SLUG_A)), 'mikoshi-ponte', 'ponte-parada.mjs')),
+        'a ponte chegou'
+      )
+      assert.ok(
+        um.logs.some((l) => /cópia de mikoshi-ponte: o tar da VPS avisou \(código 1/.test(l)),
+        um.logs.join('\n')
+      )
+    } finally {
+      await limpar(um)
+    }
+    const dois = iniciarMulti()
+    tarDaPonteSaiCom(
+      dois,
+      2,
+      'tar: ./x: Cannot open: Permission denied https://u:SEGREDO-DO-TAR-123@h.exemplo/x'
+    )
+    pedirAt(dois.m, SLUG_A)
+    try {
+      await ate(dois, () => falhasDaFila(dois.m).length === 1, 'a falha do tar da ponte com 2')
+      const f = JSON.parse(
+        readFileSync(join(dois.m.fila, 'falhas', falhasDaFila(dois.m)[0]), 'utf8')
+      )
+      assert.match(
+        f.erro,
+        /cópia de mikoshi-ponte falhou \(vps 2, instância 0\): .*Permission denied/
+      )
+      assert.ok(!f.erro.includes('SEGREDO-DO-TAR-123'), f.erro)
+      assert.ok(!dois.logs.join('\n').includes('SEGREDO-DO-TAR-123'))
+      assert.notEqual(sessaoAt(dois, SLUG_A)?.fase, 'ativa')
+    } finally {
+      await limpar(dois)
     }
   }
 )
