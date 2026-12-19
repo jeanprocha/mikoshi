@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   appendFileSync,
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -434,6 +435,160 @@ function rodarAmbiente(a, { subcomando, texto, escrita = false, envExtra = {} })
     }
   })
 }
+// ---------------------------------------------------------------------------------------------------------------------
+// A PROVA DE TELA a pedido de uma instância (que não tem o navegador do cliente nem os logins): roda o `tela-pela-vps.mjs` da ponte da
+// VPS, que tem a lista de endereços da ficha e os logins, e devolve a pasta de prova que ele gravou numa ÁREA DE ESPERA só desta
+// chamada. A área mora fora do projeto, de `~/atividades` e de `sessoes/` (nada que outra parte da plataforma varra ou publique) e o
+// executor a apaga depois da cópia, ou da falha.
+// ---------------------------------------------------------------------------------------------------------------------
+const TELA_ESPERA = ['.cache', 'mikoshi-executor', 'tela']
+const idDeTela = (id) => {
+  if (typeof id !== 'string' || !/^[A-Za-z0-9-]{8,64}$/.test(id)) throw new Error('id inválido')
+  return id
+}
+const esperaDaTela = (chave, id) =>
+  join(HOME, ...TELA_ESPERA, seguro(chave, 'chave'), ...(id == null ? [] : [idDeTela(id)]))
+const apelidoDe = (apelido) => {
+  if (typeof apelido !== 'string' || !/^[a-z0-9][a-z0-9-]{0,40}$/.test(apelido))
+    throw new Error('apelido inválido')
+  return apelido
+}
+/** O filho da prova de tela não herda o que diz "estou numa instância" (o mesmo cuidado do `rodarAmbiente`). */
+function ambienteLimpoDaTela() {
+  const env = { ...process.env }
+  delete env.MIKOSHI_ACAO_BASE
+  delete env.MIKOSHI_EXECUTOR
+  delete env.MIKOSHI_BRANCHES_DA_ATIVIDADE
+  return env
+}
+// Os tetos da volta da pasta (a conta é feita AQUI, antes de qualquer byte sair da VPS): estourou, nada volta.
+const TELA_TOTAL_MAXIMO = 200 * 1024 * 1024
+const TELA_ARQUIVOS_MAXIMO = 5000
+function rodarTela(a, texto) {
+  const apelido = apelidoDe(a.apelido)
+  const slug = seguro(a.slug, 'slug')
+  const chave = seguro(a.chave, 'chave')
+  const id = idDeTela(a.id)
+  const falha = (motivo) => saida({ ok: false, saida: motivo })
+  const seg = typeof a.pasta === 'string' && a.pasta.length <= 300 ? a.pasta.split('/') : []
+  // `passos` pode faltar quando só há `url_inicial`; presente, é lista de 1 a 40.
+  let formaOk = false
+  try {
+    const o = JSON.parse(texto)
+    formaOk =
+      ehObjeto(o) &&
+      (o.passos === undefined
+        ? typeof o.url_inicial === 'string' && o.url_inicial !== ''
+        : Array.isArray(o.passos) && o.passos.length >= 1 && o.passos.length <= 40)
+  } catch {
+    // não é JSON
+  }
+  if (
+    seg.length < 2 ||
+    seg[0] !== 'projetos' ||
+    seg[1] !== apelido ||
+    seg.slice(2).some((x) => !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(x) || x === '.git') ||
+    !texto ||
+    texto.length > 60_000 ||
+    texto.includes('\0') ||
+    Buffer.byteLength(texto, 'utf8') > 120_000 ||
+    !formaOk
+  ) {
+    falha('a forma do pedido de prova de tela não é aceita')
+    return
+  }
+  const script = join(PONTE, 'tela-pela-vps.mjs')
+  if (!existsSync(script)) {
+    falha('a ponte da VPS ainda não sabe rodar a prova de tela a pedido')
+    return
+  }
+  let dir
+  try {
+    const pasta = realpathSync(join(HOME, a.pasta))
+    const raiz = realpathSync(join(HOME, 'projetos', apelido))
+    if (!statSync(pasta).isDirectory() || (pasta !== raiz && !pasta.startsWith(raiz + sep)))
+      throw new Error('fora')
+    dir = join(HOME, a.pasta)
+  } catch {
+    falha('a pasta não é uma pasta de projetos/<apelido> desta VPS')
+    return
+  }
+  const espera = esperaDaTela(chave, id)
+  rmSync(espera, { recursive: true, force: true }) // resto de uma chamada com o mesmo id que caiu no meio
+  mkdirSync(espera, { recursive: true, mode: 0o700 })
+  // `mode` do mkdir recursivo passa pela umask: o modo 700 vale de `mikoshi-executor` para baixo, de propósito explícito.
+  for (let d = espera; d !== join(HOME, '.cache'); d = dirname(d)) chmodSync(d, 0o700)
+  const teto = Math.min(600_000, Math.max(5_000, Number(a.timeoutMs) || 300_000))
+  const r = spawnSync(process.execPath, [script, 'rodar', dir, slug, espera], {
+    input: texto,
+    encoding: 'utf8',
+    timeout: teto,
+    killSignal: 'SIGKILL',
+    maxBuffer: 4 << 20,
+    stdio: ['pipe', 'pipe', 'ignore'],
+    env: ambienteLimpoDaTela()
+  })
+  if (r.error?.code === 'ETIMEDOUT') {
+    falha(`tempo esgotado (${teto / 1000} s)`)
+    return
+  }
+  // Saída 0 ou 1 com a linha de JSON é RESULTADO (a prova passou ou não); outro código, ou lixo, é falha de transporte.
+  let o = null
+  try {
+    const linhas = String(r.stdout ?? '')
+      .split('\n')
+      .filter((l) => l.trim())
+    o = JSON.parse(linhas[linhas.length - 1])
+  } catch {
+    // ilegível
+  }
+  if (
+    (r.status !== 0 && r.status !== 1) ||
+    r.error ||
+    !ehObjeto(o) ||
+    typeof o.ok !== 'boolean' ||
+    typeof o.saida !== 'string'
+  ) {
+    falha(
+      r.error
+        ? 'o tela-pela-vps.mjs não pôde rodar'
+        : `o tela-pela-vps.mjs não devolveu um resultado legível (código ${r.status})`
+    )
+    return
+  }
+  const resultado = {
+    ok: o.ok,
+    saida: semCredencial(o.saida).slice(0, 256 * 1024),
+    ...(typeof o.truncado === 'boolean' ? { truncado: o.truncado } : {}),
+    ...(Number.isFinite(o.duracaoMs) ? { duracaoMs: o.duracaoMs } : {}),
+    ...(typeof o.semMascara === 'boolean' ? { semMascara: o.semMascara } : {}),
+    ...(Number.isFinite(o.mascarados) || Array.isArray(o.mascarados)
+      ? { mascarados: o.mascarados }
+      : {})
+  }
+  // Prova que não passou: o resultado volta, a pasta não (quem a quer é a que passou).
+  if (!o.ok) {
+    saida({ ok: true, resultado, arquivos: [], bytes: 0 })
+    return
+  }
+  // A lista do que volta é feita pelo MESMO caminhador do histórico (só arquivo comum, sem link, sem nome de credencial ou de
+  // login do navegador). `passos.json` VOLTA de propósito: a senha nele é placeholder e a Arquiteta o usa para conferir os roteiros.
+  const lista = caminharFiltrado(espera, { protegidos: [], maxBytes: TELA_TOTAL_MAXIMO })
+  if (lista.estourou) {
+    falha(`os arquivos da prova passam de ${TELA_TOTAL_MAXIMO / (1024 * 1024)} MB: nada voltou`)
+    return
+  }
+  if (lista.fora.tamanho > 0) {
+    falha(`a prova tem arquivo acima de ${ARQUIVO_MAXIMO / (1024 * 1024)} MB: nada voltou`)
+    return
+  }
+  if (lista.arquivos.length > TELA_ARQUIVOS_MAXIMO) {
+    falha(`a prova tem mais de ${TELA_ARQUIVOS_MAXIMO} arquivos: nada voltou`)
+    return
+  }
+  saida({ ok: true, resultado, arquivos: lista.arquivos, bytes: lista.bytes })
+}
+
 const sha1 = (dados) => createHash('sha1').update(dados).digest('hex')
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -1533,6 +1688,157 @@ async function main() {
       envExtra:
         a.modo === 'prova' ? { MIKOSHI_BRANCHES_DA_ATIVIDADE: JSON.stringify(branches) } : {}
     })
+  } else if (operacao === 'tela-rodar') {
+    rodarTela(a, lerTudoDoStdin().toString('utf8'))
+  } else if (operacao === 'tela-apagar-espera') {
+    // A área de espera de UMA chamada (`id`) ou, sem `id`, de todas as da sessão. Os nomes são validados: só se apaga debaixo de
+    // `~/.cache/mikoshi-executor/tela/`.
+    rmSync(esperaDaTela(a.chave, a.id ?? null), { recursive: true, force: true })
+    saida({ ok: true })
+  } else if (operacao === 'tela-fechar') {
+    // O fim de uma atividade: apaga as áreas de espera da sessão e, com `slug`, manda o `tela-pela-vps.mjs` apagar as sessões de login
+    // dela (que moram na VPS). Script ausente = ponte da VPS ainda sem a prova de tela: nada a limpar, e não é falha.
+    rmSync(esperaDaTela(a.chave, null), { recursive: true, force: true })
+    if (a.slug == null) {
+      saida({ ok: true, script: 'sem-slug' })
+      return
+    }
+    const apelido = apelidoDe(a.apelido)
+    const slug = seguro(a.slug, 'slug')
+    const script = join(PONTE, 'tela-pela-vps.mjs')
+    if (!existsSync(script)) {
+      saida({ ok: true, script: 'ausente' })
+      return
+    }
+    const r = spawnSync(process.execPath, [script, 'limpar', apelido, slug], {
+      timeout: 60_000,
+      killSignal: 'SIGKILL',
+      stdio: ['ignore', 'ignore', 'ignore'],
+      env: ambienteLimpoDaTela()
+    })
+    if (r.status === 0) saida({ ok: true, script: 'rodou' })
+    else saida({ ok: false, motivo: r.error ? 'não pôde rodar' : `código ${r.status}` })
+  } else if (operacao === 'aplicar-navegador') {
+    // O `navegador.json` da `.IA` volta da instância SÓ NAS CHAVES QUE A QA GRAVA (`roteiros`): o resto é a guarda da prova de tela
+    // (endereços, logins, ambiente de teste, comandos de dados de teste) e é do dono, na VPS. Em vez de mesclar texto, a mescla é por
+    // chave sobre o arquivo de AGORA da VPS: o que o dono mudou lá durante a atividade fica como está, byte a byte, e a versão da
+    // instância das outras chaves é ignorada. No `roteiros`, só entram os roteiros que a instância criou ou mudou em relação ao
+    // nascimento (um que o dono apagou na VPS no meio-tempo continua apagado). O stdin traz `{ b64, base, baseB64? }`.
+    const repo = relSeguro(a.repo, 'repositório')
+    const caminho = relSeguro(a.caminho)
+    if (!/^(docs\/)?\.IA\/environment\/navegador\.json$/.test(caminho))
+      throw new Error('só o navegador.json passa por aqui')
+    const raizRepo = join(HOME, repo)
+    if (!existePasta(raizRepo)) throw new Error('repositório inexistente na VPS')
+    const real = realpathSync(raizRepo)
+    const alvo = join(raizRepo, caminho)
+    const { b64, base, baseB64 } = JSON.parse(lerTudoDoStdin().toString('utf8') || '{}')
+    const objetoDe = (dados) => {
+      try {
+        const o = JSON.parse(dados.toString('utf8'))
+        return ehObjeto(o) ? o : null
+      } catch {
+        return null
+      }
+    }
+    const dela = typeof b64 === 'string' ? objetoDe(Buffer.from(b64, 'base64')) : null
+    if (!dela) {
+      saida({ resultado: 'invalido' }) // a instância não tem JSON de objeto: nada volta
+      return
+    }
+    let pai = dirname(alvo)
+    while (!existsSync(pai)) pai = dirname(pai)
+    if (!(realpathSync(pai) + sep).startsWith(real + sep))
+      throw new Error('caminho sai do repositório')
+    const lerAtual = () => {
+      try {
+        const st = lstatSync(alvo)
+        if (st.isSymbolicLink() || !st.isFile()) return null
+        const dados = readFileSync(alvo)
+        return { dados, hash: sha1(dados), obj: objetoDe(dados) }
+      } catch {
+        return null
+      }
+    }
+    let at = lerAtual()
+    if (!at) {
+      saida({ resultado: 'ausente' }) // sem ficha na VPS a QA não cria (e a instância também não): nada a gravar
+      return
+    }
+    if (!at.obj) {
+      saida({ resultado: 'ilegivel' }) // a ficha da VPS não é JSON de objeto: não se mexe no que o dono tem
+      return
+    }
+    let baseObj = null
+    if (typeof baseB64 === 'string') {
+      const b = Buffer.from(baseB64, 'base64')
+      if (sha1(b) === base) baseObj = objetoDe(b)
+    }
+    // Os tetos e a forma de um roteiro são os de `ferramentas-qa.ts` (30 passos de até 600 caracteres, nota de até 600) e de
+    // `navegador.ts` (30 roteiros na ficha). A VPS não importa o TypeScript: os números moram aqui também, de propósito.
+    const roteiroOk = (r) => {
+      if (!ehObjeto(r)) return null
+      const nome = typeof r.nome === 'string' ? r.nome.trim() : ''
+      const para = typeof r.para === 'string' ? r.para.trim() : ''
+      if (!nome || nome.length > 80 || !para || para.length > 300) return null
+      if (
+        !Array.isArray(r.passos) ||
+        r.passos.length < 1 ||
+        r.passos.length > 30 ||
+        r.passos.some((x) => !ehObjeto(x) || JSON.stringify(x).length > 600)
+      )
+        return null
+      const nota = typeof r.nota === 'string' && r.nota.trim() ? r.nota.trim().slice(0, 600) : null
+      return { nome, para, passos: r.passos, ...(nota ? { nota } : {}) }
+    }
+    const nomeDe = (r) => (typeof r?.nome === 'string' ? r.nome.trim().toLowerCase() : '')
+    const listaDe = (o) => (Array.isArray(o?.roteiros) ? o.roteiros : [])
+    // As chaves de configuração em que a instância difere (do nascimento, ou da VPS quando não há base): só os NOMES vão ao registro.
+    const ref = baseObj ?? at.obj
+    const ignoradas = [...new Set([...Object.keys(dela), ...Object.keys(ref)])]
+      .filter((k) => k !== 'roteiros' && JSON.stringify(dela[k]) !== JSON.stringify(ref[k]))
+      .sort()
+    const doNascimento = listaDe(baseObj ?? at.obj)
+    let aplicados = 0
+    let invalidos = 0
+    let foraDoTeto = 0
+    let resultado = null
+    for (let tentativa = 0; tentativa < 2 && at?.obj; tentativa++) {
+      const lista = [...listaDe(at.obj)]
+      aplicados = 0
+      invalidos = 0
+      foraDoTeto = 0
+      for (const bruto of listaDe(dela)) {
+        const novo = roteiroOk(bruto)
+        if (!novo) {
+          invalidos++
+          continue
+        }
+        const antigo = roteiroOk(doNascimento.find((x) => nomeDe(x) === nomeDe(novo)))
+        if (antigo && JSON.stringify(antigo) === JSON.stringify(novo)) continue // a instância não mexeu nele
+        const i = lista.findIndex((x) => nomeDe(x) === nomeDe(novo))
+        if (i >= 0) lista[i] = { ...lista[i], ...novo, nome: lista[i].nome }
+        else if (lista.length >= 30) {
+          foraDoTeto++
+          continue
+        } else lista.push(novo)
+        aplicados++
+      }
+      if (!aplicados) {
+        resultado = 'igual'
+        break
+      }
+      const texto = `${JSON.stringify({ ...at.obj, roteiros: lista }, null, 2)}\n`
+      pausaDeTeste(tentativa)
+      const agora = lerAtual()
+      if (agora?.hash === at.hash) {
+        escreverAtomico(alvo, texto)
+        resultado = 'gravado'
+        break
+      }
+      at = agora // a VPS mudou entre ler e gravar: refaz sobre o arquivo novo; mudando outra vez, não grava
+    }
+    saida({ resultado: resultado ?? 'corrida', aplicados, invalidos, foraDoTeto, ignoradas })
   } else if (operacao === 'apagar-branch') {
     // Tira `refs/heads/<branch>` do clone SÓ se ela está exatamente no sha dado (compare-and-swap do `update-ref -d`) e não é o HEAD
     // do clone. É a limpeza da branch que a atividade devolveu e já apagou do remoto; NUNCA mexe em outra ref (por isso não é o

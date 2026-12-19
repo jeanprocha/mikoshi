@@ -61,6 +61,7 @@ import {
   notarCartaoDeEscrita,
   ESCRITA,
   esteCaminhoDeIAFicaNaVps,
+  esteCaminhoDeIAEhMisto,
   semCredencial
 } from './nucleo.mjs'
 
@@ -2098,7 +2099,7 @@ export class Executor {
         'ambiente a pedido recusado: o pedido passa de 64 KB'
       )
     }
-    const v = validarPedidoDeAmbiente(pedido, s.apelido)
+    const v = validarPedidoDeAmbiente(pedido, s.apelido, s.slug)
     if (!v.ok) {
       if (!idOk)
         return this.logErro(s.chave, `${s.chave}: pedido de ambiente recusado: ${v.motivo}`)
@@ -2106,7 +2107,12 @@ export class Executor {
     }
     const ini = Date.now()
     const escrita = v.funcao === 'escrita'
-    const quem = `${v.funcao} ${v.ambiente} ${v.pasta} (texto de ${v.texto.length} caracteres${escrita ? (v.cartao ? ', com cartão' : ', sem cartão') : ''})`
+    // O registro da prova de tela leva a função, a pasta, QUANTOS passos e o tamanho do texto: nunca os passos (podem ter texto digitado).
+    const quem =
+      v.funcao === 'tela'
+        ? `tela ${v.pasta} (${v.passos} passo(s), texto de ${v.texto.length} caracteres)`
+        : `${v.funcao} ${v.ambiente} ${v.pasta} (texto de ${v.texto.length} caracteres${escrita ? (v.cartao ? ', com cartão' : ', sem cartão') : ''})`
+    if (v.funcao === 'tela') return this.atenderTela(s, v, entrega, quem, ini)
     // A escrita COM cartão só roda se o executor viu o ok do dono (ver `decidirEscrita`); o ok é de uso único e fica marcado e salvo
     // ANTES de mandar à VPS, para uma queda no meio não deixar rodar duas vezes. Sem cartão a VPS decide (prova pela ficha dela).
     if (escrita && v.cartao) {
@@ -2169,6 +2175,136 @@ export class Executor {
     // O registro leva a função, o ambiente, a pasta, o TAMANHO do texto e o desfecho: nunca a consulta nem a saída (que podem trazer dado do cliente).
     const estado = !r.ok ? `falhou (${r.saida})` : r.resultado.ok ? 'ok' : 'recusado pela guarda'
     await entrega(r, `ambiente a pedido ${quem}: ${estado} em ${Date.now() - ini} ms`)
+  }
+
+  /**
+   * A prova de tela a pedido da instância: a VPS roda o `tela-pela-vps.mjs` (navegador, endereços da ficha e logins moram lá) e deixa a
+   * pasta da prova numa área de espera só desta chamada; se a prova passou, o CONTEÚDO dela é copiado para `<casa>/<destino>` na
+   * instância e SÓ DEPOIS a resposta é gravada (a ponte lê o `resultado.json` da pasta assim que a vê). A área de espera é apagada
+   * ao fim, com a cópia boa ou ruim. Prova que não passou volta como resultado, sem pasta. Nunca lança: falha vira `ok: false`.
+   */
+  async atenderTela(s, v, entrega, quem, ini) {
+    const chave = chaveVpsDe(s)
+    let r
+    let volta = null
+    try {
+      const x = await this.vpsOp(
+        'tela-rodar',
+        {
+          apelido: s.apelido,
+          slug: s.slug,
+          pasta: v.pasta,
+          chave,
+          id: v.id,
+          timeoutMs: v.timeoutMs
+        },
+        { entrada: Buffer.from(v.texto, 'utf8'), timeoutMs: v.timeoutMs + 30_000 }
+      )
+      const resultado = x.ok === true ? resultadoDeAmbienteValido(x.resultado) : null
+      if (!resultado)
+        r = {
+          ok: false,
+          saida:
+            x.ok === true
+              ? 'a VPS devolveu um resultado fora da forma'
+              : motivoCurto(semCredencial(x.saida))
+        }
+      else if (!resultado.ok) r = { ok: true, resultado }
+      else {
+        volta = await this.trazerPastaDaTela(s, v, x)
+        r = { ok: true, resultado }
+      }
+    } catch (e) {
+      volta = null
+      r = { ok: false, saida: `o executor não conseguiu: ${motivoCurto(semCredencial(e.message))}` }
+    } finally {
+      // Sempre: a área de espera tem o que a prova gravou (capturas, texto digitado) e não pode ficar na VPS.
+      await this.vpsOp('tela-apagar-espera', { chave, id: v.id }).catch((e) =>
+        this.logErro(
+          s.chave,
+          `${s.chave}: área de espera da prova de tela não foi apagada: ${e.message}`
+        )
+      )
+    }
+    // Só a quantidade e o tamanho do que voltou: nunca nome de arquivo, passo ou saída.
+    const estado = !r.ok ? `falhou (${r.saida})` : r.resultado.ok ? 'ok' : 'recusado pela guarda'
+    const mb = volta
+      ? `, ${volta.arquivos} arquivo(s) e ${(volta.bytes / (1024 * 1024)).toFixed(1)} MB voltaram`
+      : ''
+    await entrega(r, `ambiente a pedido ${quem}: ${estado}${mb} em ${Date.now() - ini} ms`)
+  }
+  /**
+   * Copia a lista que a VPS fez (`x.arquivos`, relativos à área de espera) para `<casa>/<destino>` da instância, pelo mesmo caminho do
+   * histórico (tar da VPS para o tar da instância). A lista vem da VPS e é conferida de novo aqui (nada de `..`, de caminho absoluto
+   * ou de NUL). Qualquer falha lança, depois de esvaziar o que a cópia pela metade deixou na pasta de destino.
+   */
+  async trazerPastaDaTela(s, v, x) {
+    const arquivos = x.arquivos
+    if (
+      !Array.isArray(arquivos) ||
+      arquivos.length > 5000 ||
+      arquivos.some(
+        (a) =>
+          typeof a !== 'string' ||
+          !a ||
+          a.length > 400 ||
+          a.includes('\0') ||
+          a.startsWith('/') ||
+          a.split('/').some((p) => !p || p === '.' || p === '..')
+      )
+    )
+      throw new Error('a VPS devolveu a lista de arquivos da prova fora da forma')
+    const bytes = Number.isFinite(x.bytes) ? x.bytes : 0
+    if (!arquivos.length) return { arquivos: 0, bytes: 0 }
+    const R = this.raizVpsSh
+    const H = this.homeDe(s.instancia)
+    const destino = `${H}/${v.destino}` // `v.destino` já foi conferido contra o slug da sessão (validarPedidoDeAmbiente)
+    const espera = `${R}/.cache/mikoshi-executor/tela/${chaveVpsDe(s)}/${v.id}`
+    const c = await canalizar(
+      () => this.vps.spawnar(`tar -c -C "${espera}" --null -T -`),
+      () =>
+        this.instancia.spawnarNa(
+          s.instancia,
+          `mkdir -p "${destino}" && tar -x --no-same-owner -C "${destino}"`
+        ),
+      { entradaOrigem: Buffer.from(arquivos.join('\0')) }
+    )
+    if (!c.ok) {
+      await executar(
+        () => this.instancia.spawnarNa(s.instancia, `find "${destino}" -mindepth 1 -delete`),
+        { timeoutMs: 60_000 }
+      )
+      throw new Error(
+        `a pasta da prova não voltou para a instância (vps ${c.origem.codigo}, instância ${c.destino.codigo})`
+      )
+    }
+    return { arquivos: arquivos.length, bytes }
+  }
+  /**
+   * No fim da atividade (fechada ou cancelada: as duas passam pela destruição da instância): as sessões de login da prova de tela
+   * moram na VPS e as áreas de espera também; tudo daquela atividade sai. Uma vez só por sessão e NUNCA impede o fechamento: falha
+   * vira linha de registro. Ponte da VPS sem o `tela-pela-vps.mjs` é o caso comum de uma ponte antiga: registro discreto.
+   */
+  async fecharTela(s) {
+    if (s.telaFechada) return
+    s.telaFechada = true
+    try {
+      const r = await this.vpsOp(
+        'tela-fechar',
+        { apelido: s.apelido, ...(s.slug ? { slug: s.slug } : {}), chave: chaveVpsDe(s) },
+        { timeoutMs: 90_000 }
+      )
+      if (r.ok !== true) throw new Error(String(r.motivo ?? 'falhou').slice(0, 200))
+      if (r.script === 'ausente')
+        this.log(`${s.chave}: tela-pela-vps.mjs ausente na VPS; nada a limpar da prova de tela`)
+      else if (r.script === 'rodou')
+        this.log(`${s.chave}: sessões de login da prova de tela apagadas`)
+    } catch (e) {
+      this.logErro(
+        s.chave,
+        `${s.chave}: limpeza da prova de tela: ${motivoCurto(semCredencial(e.message))}`
+      )
+    }
   }
 
   /** Os nomes das branches que ESTA sessão publicou, de todos os repositórios (sem repetição, em ordem). */
@@ -2522,6 +2658,7 @@ export class Executor {
       // Antes de destruir: o que só existe na instância e não volta pelo git (a `.IA`), depois o pós-fechamento na VPS. Falha de
       // qualquer um adia a destruição com bloqueio visível; conflito de `.IA` não é falha (fica anotado e a instância cai).
       if (!(await this.concluirFechamento(s, fechados, naoAssumida))) return
+      await this.fecharTela(s)
       await this.gancho('antes-de-destruir', { chave: s.chave, instancia: s.instancia })
       s.destruindo = true
       this.salvar()
@@ -2620,7 +2757,12 @@ export class Executor {
         this.log(
           `${s.chave}: .IA ${rel}/${c}: mudança ignorada (a ficha das guardas não volta da instância)`
         )
-      const mudados = mudou.filter((c) => c in arquivos && !esteCaminhoDeIAFicaNaVps(c)).sort()
+      // O `navegador.json` é misto (guarda do dono + roteiros da QA): só as chaves da QA voltam, por chave e sobre o arquivo de agora da VPS.
+      for (const c of mudou.filter((c) => c in arquivos && esteCaminhoDeIAEhMisto(c)).sort())
+        await this.devolverRoteiros(s, slug, rel, c, base[c])
+      const mudados = mudou
+        .filter((c) => c in arquivos && !esteCaminhoDeIAFicaNaVps(c) && !esteCaminhoDeIAEhMisto(c))
+        .sort()
       for (let i = 0; i < mudados.length; i += 50) {
         const caminhos = mudados.slice(i, i + 50)
         const lidos = await this.instOp(s.instancia, 'ia-ler', { repo: rel, caminhos })
@@ -2654,6 +2796,52 @@ export class Executor {
         )
       }
     }
+  }
+
+  /**
+   * Devolve da instância só os ROTEIROS do `navegador.json` (as chaves que a QA grava; ver `esteCaminhoDeIAEhMisto`). A VPS aplica por
+   * chave sobre o arquivo dela de agora: o que o dono mudou lá (endereços, logins, ambiente de teste) fica como está. Arquivo da
+   * instância que não é JSON de objeto não volta. O registro leva só os NOMES das chaves de configuração que vieram diferentes.
+   */
+  async devolverRoteiros(s, slug, rel, caminho, hashBase) {
+    const lidos = await this.instOp(s.instancia, 'ia-ler', { repo: rel, caminhos: [caminho] })
+    const baseB64 = this.lerBaseIA(s, rel, caminho, hashBase)
+    const r = await this.vpsOp(
+      'aplicar-navegador',
+      { slug, repo: rel, caminho },
+      {
+        entrada: Buffer.from(
+          JSON.stringify({
+            b64: lidos[caminho].b64,
+            base: hashBase ?? null,
+            ...(baseB64 != null ? { baseB64 } : {})
+          }),
+          'utf8'
+        )
+      }
+    )
+    const dizer = {
+      gravado: `roteiros devolvidos (${r.aplicados ?? 0})`,
+      igual: 'sem roteiro novo',
+      invalido: 'não volta (o arquivo da instância não é JSON de objeto)',
+      ausente: 'não volta (a ficha não existe na VPS)',
+      ilegivel: 'não volta (a ficha da VPS não é JSON de objeto)',
+      corrida: 'não volta (a ficha da VPS mudou duas vezes durante a devolução)'
+    }
+    this.log(
+      `${s.chave}: .IA ${rel}/${caminho}: ${dizer[r.resultado] ?? `resultado desconhecido (${r.resultado})`}`
+    )
+    if (r.invalidos || r.foraDoTeto)
+      this.log(
+        `${s.chave}: .IA ${rel}/${caminho}: ${r.invalidos ?? 0} roteiro(s) fora da forma e ${r.foraDoTeto ?? 0} acima do teto ficaram de fora`
+      )
+    if (Array.isArray(r.ignoradas) && r.ignoradas.length)
+      this.log(
+        `${s.chave}: .IA ${rel}/${caminho}: configuração diferente na instância foi ignorada (chaves: ${r.ignoradas
+          .slice(0, 20)
+          .map((k) => String(k).slice(0, 40))
+          .join(', ')})`
+      )
   }
 
   /**

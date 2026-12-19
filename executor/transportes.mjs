@@ -3,6 +3,7 @@
 // (scripts/testar-executor.mjs). Tudo o que passa por aqui é nome, tamanho e decisão; o conteúdo vai só pelos pipes.
 import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { gzipSync } from 'node:zlib'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -82,11 +83,17 @@ const codigoDoAuxiliar = (nome) => readFileSync(join(AQUI, nome), 'utf8')
 /**
  * A linha de shell que roda um auxiliar (que viaja inteiro, em base64) com uma operação e seus argumentos. O stdin da chamada
  * fica livre para a carga (um tar, um trecho do .jsonl): por isso o código vai em `-e`, e não no stdin.
+ * O código viaja COMPRIMIDO (gzip, depois base64) e o shell remoto o descomprime na própria substituição: um argumento do Linux tem
+ * teto de 131 072 bytes e o auxiliar da VPS, em base64 puro, já passava de 90 mil; comprimido, ocupa uns 25 mil e cada op nova do
+ * auxiliar cabe sem encostar no teto. Sem arquivo temporário e sem cache a invalidar: a chamada continua sem estado no outro lado.
+ * `gzipSync` com o nível 9 e sem nome/data no cabeçalho dá sempre os mesmos bytes para o mesmo código.
  */
 export function comandoDoAuxiliar(nomeDoArquivo, operacao, args = {}) {
-  const codigo = Buffer.from(codigoDoAuxiliar(nomeDoArquivo), 'utf8').toString('base64')
+  const codigo = gzipSync(Buffer.from(codigoDoAuxiliar(nomeDoArquivo), 'utf8'), {
+    level: 9
+  }).toString('base64')
   const a = Buffer.from(JSON.stringify(args), 'utf8').toString('base64')
-  return `node --input-type=module -e "$(printf %s ${aspas(codigo)} | base64 -d)" -- ${operacao} ${a}`
+  return `node --input-type=module -e "$(printf %s ${aspas(codigo)} | base64 -d | gunzip)" -- ${operacao} ${a}`
 }
 
 /**

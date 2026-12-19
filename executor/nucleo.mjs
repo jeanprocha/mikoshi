@@ -788,16 +788,21 @@ export const AMBIENTE = {
   TEXTO_MAXIMO_BYTES: 120_000,
   /** A saída que a função devolve à instância (a do git é 64 KB; leitura de banco precisa de mais). */
   SAIDA_MAXIMA: 256 * 1024,
-  FUNCOES: ['sql', 'comando', 'escrita']
+  FUNCOES: ['sql', 'comando', 'escrita', 'tela'],
+  /** A prova de tela: lista de passos de 1 a 40 (o mesmo teto de `testar_na_tela`), e o nome da pasta do resultado dentro de `provas/`. */
+  TELA_PASSOS_MAXIMO: 40,
+  TELA_NOME_DA_PASTA: /^tela-\d{8}-\d{6}(-\d{1,2})?$/
 }
 export const AMBIENTE_NOME_OK = /^[\p{L}\p{N}_.-]{1,60}$/u
+// O slug de uma atividade em caminho de pasta: letras, números, ponto, "_" e "-", sem "..": o mesmo que o auxiliar da VPS aceita.
+const NOME_DE_SLUG_OK = /^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$/
 
 /**
  * O pedido de leitura que a ponte deixou em `<chave>.acao-amb.json`, conferido contra a SESSÃO (`apelido`): a pasta é do projeto
  * dela e nada mais. `{ ok, id, funcao, pasta, ambiente, texto, timeoutMs }` ou `{ ok: false, id?, motivo }` (com `id` quando há a
  * quem responder). O que a instância escreve não é confiável: o auxiliar da VPS confere tudo DE NOVO.
  */
-export function validarPedidoDeAmbiente(p, apelido) {
+export function validarPedidoDeAmbiente(p, apelido, slug = null) {
   if (p == null || typeof p !== 'object' || Array.isArray(p))
     return { ok: false, motivo: 'o pedido de ambiente não é um objeto' }
   if (typeof p.id !== 'string' || !ID_DA_ACAO.test(p.id))
@@ -805,7 +810,7 @@ export function validarPedidoDeAmbiente(p, apelido) {
   const nao = (motivo) => ({ ok: false, id: p.id, motivo })
   if (p.tipo !== 'ambiente') return nao('tipo de pedido não aceito neste canal (só "ambiente")')
   if (!AMBIENTE.FUNCOES.includes(p.funcao))
-    return nao('a função tem de ser "sql", "comando" ou "escrita"')
+    return nao('a função tem de ser "sql", "comando", "escrita" ou "tela"')
   if (
     typeof p.pasta !== 'string' ||
     p.pasta.length > 300 ||
@@ -830,6 +835,48 @@ export function validarPedidoDeAmbiente(p, apelido) {
     if (typeof p.cartao !== 'string' || !/^[0-9]{1,20}$/.test(p.cartao))
       return nao('o cartão tem de ser o id do cartão (só dígitos, até 20)')
   }
+  // A prova de tela não tem cartão do dono (a guarda é a lista de endereços da ficha, na VPS) e grava a pasta de resultado na
+  // instância: o destino tem de ser a pasta de prova DESTA atividade, com o nome do padrão, e nada mais. Um `destino` de outra
+  // atividade ou com `..` levaria o executor a escrever onde a instância não pode.
+  let tela = {}
+  if (p.funcao === 'tela') {
+    if (p.ambiente !== 'tela') return nao('a prova de tela usa o ambiente "tela"')
+    const prefixo = typeof slug === 'string' && slug ? `atividades/${slug}/provas/` : null
+    if (
+      !prefixo ||
+      !NOME_DE_SLUG_OK.test(slug) ||
+      typeof p.destino !== 'string' ||
+      p.destino.length > 300 ||
+      !p.destino.startsWith(prefixo) ||
+      !AMBIENTE.TELA_NOME_DA_PASTA.test(p.destino.slice(prefixo.length))
+    )
+      return nao(
+        'o destino tem de ser atividades/<esta atividade>/provas/tela-AAAAMMDD-HHMMSS (com -N opcional)'
+      )
+    let o = null
+    try {
+      o = JSON.parse(p.texto)
+    } catch {
+      // não é JSON
+    }
+    // `passos` pode faltar quando a chamada só abre a `url_inicial` (a ponte entra e captura); presente, é lista de 1 a 40.
+    const semPassos =
+      o != null && typeof o === 'object' && !Array.isArray(o) && o.passos === undefined
+    if (
+      o == null ||
+      typeof o !== 'object' ||
+      Array.isArray(o) ||
+      (semPassos
+        ? typeof o.url_inicial !== 'string' || !o.url_inicial
+        : !Array.isArray(o.passos) ||
+          o.passos.length < 1 ||
+          o.passos.length > AMBIENTE.TELA_PASSOS_MAXIMO)
+    )
+      return nao(
+        `o texto da prova de tela tem de ser um JSON { passos: [de 1 a ${AMBIENTE.TELA_PASSOS_MAXIMO} itens] } ou só com url_inicial`
+      )
+    tela = { destino: p.destino, passos: semPassos ? 0 : o.passos.length }
+  }
   return {
     ok: true,
     id: p.id,
@@ -838,7 +885,8 @@ export function validarPedidoDeAmbiente(p, apelido) {
     ambiente: p.ambiente,
     texto: p.texto,
     timeoutMs: limitarTimeout(p.timeoutMs),
-    cartao: typeof p.cartao === 'string' ? p.cartao : null
+    cartao: typeof p.cartao === 'string' ? p.cartao : null,
+    ...tela
   }
 }
 
@@ -850,7 +898,16 @@ export function resultadoDeAmbienteValido(r) {
     ok: r.ok,
     saida: semCredencial(r.saida).slice(0, AMBIENTE.SAIDA_MAXIMA),
     ...(typeof r.truncado === 'boolean' ? { truncado: r.truncado } : {}),
-    ...(Number.isFinite(r.duracaoMs) ? { duracaoMs: r.duracaoMs } : {})
+    ...(Number.isFinite(r.duracaoMs) ? { duracaoMs: r.duracaoMs } : {}),
+    // `semMascara` (a ponte avisa que não havia o que mascarar) passa como veio, se for booleano.
+    ...(typeof r.semMascara === 'boolean' ? { semMascara: r.semMascara } : {}),
+    // A prova de tela diz o que mascarou (um número ou uma lista curta de nomes); qualquer outra forma é descartada.
+    ...(Number.isFinite(r.mascarados) ||
+    (Array.isArray(r.mascarados) &&
+      r.mascarados.length <= 100 &&
+      r.mascarados.every((m) => typeof m === 'string' && m.length <= 200))
+      ? { mascarados: r.mascarados }
+      : {})
   }
 }
 
@@ -987,6 +1044,16 @@ export function decidirEscrita({ registro, cartao, pedido, agoraMs }) {
 export const esteCaminhoDeIAFicaNaVps = (caminho) =>
   typeof caminho === 'string' &&
   /^(docs\/)?\.IA\/environment\/(ambientes|preview)\.json$/.test(caminho)
+
+/**
+ * O `navegador.json` da `.IA/environment` é MISTO: o dono grava pela web a guarda da prova de tela (endereços, logins, ambiente de teste,
+ * `podeCriarDados`, comandos de dados de teste, observações) e a QA grava roteiros nele durante a atividade (`mesclarRoteirosNaFicha`
+ * troca só a chave `roteiros`: `{ ...bruto, roteiros }`). A instância não é confiável, então só estas chaves saem da versão dela no
+ * fechamento; todas as outras ficam como estão na VPS naquele momento. Quem muda aqui muda o que a QA grava: confira `ferramentas-qa.ts`.
+ */
+export const esteCaminhoDeIAEhMisto = (caminho) =>
+  typeof caminho === 'string' && /^(docs\/)?\.IA\/environment\/navegador\.json$/.test(caminho)
+export const CHAVES_DA_QA_NO_NAVEGADOR = ['roteiros']
 
 /**
  * Os NOMES do ambiente (sem segredo) que a VPS devolve junto da ficha sintética: `{ prefixosDoBanco: [...], vpn?: { tipo,
