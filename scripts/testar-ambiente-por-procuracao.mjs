@@ -345,7 +345,11 @@ const FRASE = 'esta atividade roda numa instância do notebook do dono'
   process.env.MIKOSHI_ACAO_BASE = BASE
   const r = await nav.executarNaTela({ pastaDaAtividade: casa, apelido: 'reforma', navegadorMjs: 'x', urlInicial: 'http://127.0.0.1:1/' })
   delete process.env.MIKOSHI_ACAO_BASE
-  ok('sob a instância executarNaTela (testar_na_tela e ver_tela) recusa antes de abrir qualquer coisa', r.ok === false && r.recusada === true && r.texto.startsWith(`Recusado, nada foi aberto: ${FRASE}`) && !r.pasta, r.texto)
+  ok('sob a instância executarNaTela já não recusa por ser instância (lote C: a prova vai à VPS); sem o projeto na chamada, falha SEM abrir nada e sem pasta', r.ok === false && r.recusada === true && !r.texto.includes(FRASE) && r.texto.includes(PREFIXO_SEM_ACESSO_PELA_VPS) && !r.pasta && (!existsSync(join(casa, 'provas')) || readdirSync(join(casa, 'provas')).length === 0), r.texto)
+  process.env.MIKOSHI_ACAO_BASE = BASE
+  const pv = await nav.executarNaTela({ pastaDaAtividade: casa, apelido: 'reforma', navegadorMjs: 'x', pastaDoProjeto: PASTA, urlInicial: 'http://127.0.0.1:47840/preview/abc/' })
+  delete process.env.MIKOSHI_ACAO_BASE
+  ok('sob a instância a prova do PREVIEW é recusada antes de abrir qualquer coisa, com a frase do preview', pv.ok === false && pv.recusada === true && pv.texto.startsWith('Recusado, nada foi aberto: prova de tela do preview ainda não roda a pedido de uma instância') && !pv.pasta, pv.texto)
 }
 {
   const prev = await compilar('src/main/preview.ts', 'preview')
@@ -414,7 +418,7 @@ console.log('\n(8) o que as ferramentas fazem antes do cartão (o fonte, para ni
   ok('publicar_no_ambiente recusa antes do cartão e depois da conferência do `porque`', tem(/recusadoNaInstancia\('a publicação no servidor do cliente \(publicar_no_ambiente\)'\)[\s\S]{0,200}return recusa\(naoRodaNaInstancia\)/))
   ok('a recusa vem ANTES do cartão "Permissão · plano de publicação"', fonte.indexOf("recusadoNaInstancia('a publicação no servidor do cliente") < fonte.indexOf("rotulo: 'Permissão · plano de publicação'"))
   ok('ler_legado recusa antes de enviar o kit', tem(/recusadoNaInstancia\('o ler_legado[^']*'\)\s*\n\s*if \(naoRodaNaInstancia\) return erro\(naoRodaNaInstancia\)/))
-  ok('testar_na_tela e ver_tela recusam antes de esperar o ambiente', (fonte.match(/recusaNaInstancia\('a prova de tela'\)/g) ?? []).length === 2)
+  ok('testar_na_tela e ver_tela já não recusam por ser instância: a prova vai à VPS (a recusa do preview mora em executarNaTela)', !/recusaNaInstancia\('a prova de tela'\)/.test(fonte) && (fonte.match(/pastaDoProjeto: opts\.projeto\.pasta/g) ?? []).length >= 1)
   ok('subir_preview recusa pela mesma frase (e a subida automática nem dispara)', tem(/recusaNaInstancia\('o preview da atividade'\)/) && (fonte.match(/if \(naInstancia\(\)\) return\n/g) ?? []).length >= 3)
   ok('o plano da fase continua conferido só pela forma (a guarda local de avaliarEscrita, sem a regra da instância)', tem(/avaliarEscrita\(opts\.projeto\.pasta, ambiente, comando\)/) && !/soGuarda: true \}\)\n\s*const daReceita/.test(fonte))
   ok('executar_no_ambiente e enviar_ao_ambiente recusam pela previa da ponte, antes do cartão', fonte.indexOf('const previa = mod.avaliarEscrita(opts.projeto.pasta, ambiente, cmd)') < fonte.indexOf("rotulo: 'Permissão · comando no servidor'") && fonte.indexOf('const previa = mod.avaliarEnvio(opts.projeto.pasta, ambiente, origem, destino, origensExtras)') < fonte.indexOf("rotulo: 'Permissão · envio ao servidor'"))

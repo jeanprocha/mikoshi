@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-18 23:51
+Na atividade que roda no notebook, `testar_na_tela` e `ver_tela` passam a rodar em endereço do cliente declarado no `navegador.json`: o navegador roda na VPS (login, VPN e hosts são os da ficha de lá) e as capturas voltam para `provas/`. Prova de tela do preview ainda não roda ali; `subir_preview` segue recusado.
+
 ## 2026-12-18 22:58
 Na atividade que roda no notebook, `executar_no_ambiente` passa a rodar: com o Executar do Jean no cartão, ou sem cartão quando a ficha da VPS reconhece o comando como prova sem cartão (a ficha que vale é a da VPS). Envio de arquivos, publicação, dados de teste, legado, prova de tela e preview seguem recusados ali.
 

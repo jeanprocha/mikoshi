@@ -34,8 +34,8 @@ export function recusaNaInstancia(oQue: string, ambiente: Ambiente = process.env
   if (!naInstancia(ambiente)) return null
   return (
     `esta atividade roda numa instância do notebook do dono, e ${oQue} ainda só roda numa atividade aberta na VPS. ` +
-    'LER o ambiente do cliente funciona aqui (consultar_ambiente, o banco e os comandos de leitura), e rodar um comando de escrita também (executar_no_ambiente, com o Executar do dono no cartão). ' +
-    'Continuam fora: o envio de arquivos, a publicação, os dados de teste, o legado, a prova de tela e o preview. ' +
+    'LER o ambiente do cliente funciona aqui (consultar_ambiente, o banco e os comandos de leitura), e rodar um comando de escrita também (executar_no_ambiente, com o Executar do dono no cartão); a prova de tela num endereço do cliente também (testar_na_tela e ver_tela: o navegador roda na VPS). ' +
+    'Continuam fora: o envio de arquivos, a publicação, os dados de teste, o legado e o preview (e, portanto, a prova de tela do preview). ' +
     'Não é falta de configuração e não há o que o dono configurar: termine o que dá para terminar nesta atividade e registre o que faltou ' +
     'como pendência para uma atividade na VPS (no relato, ou em registrar_pendencias se a sua função tem a ferramenta). Nada foi enviado nem rodado.'
   )

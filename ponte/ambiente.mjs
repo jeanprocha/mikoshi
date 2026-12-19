@@ -241,7 +241,7 @@ function rodarProcesso(cmdBruto, argsBrutos, { stdin, timeout, rotulo, env }) {
 }
 
 /** O apelido do projeto pela lista da mikoshi-web (a pasta do `pessoal` não termina no apelido); sem ela, o nome da pasta. */
-function apelidoDe(pastaProjeto) {
+export function apelidoDe(pastaProjeto) {
   try {
     const lista = JSON.parse(readFileSync(PROJETOS_JSON, 'utf8'))
     const p = Array.isArray(lista) ? lista.find((x) => x && x.pasta === pastaProjeto) : null
@@ -290,7 +290,7 @@ export function vpnDoApelido(apelido, acessos = ACESSOS) {
 const vpnDe = (pastaProjeto) => (pastaProjeto ? vpnDoProjeto(pastaProjeto) : { tipo: 'snx-rs', alvos: [], ligarNaAtividade: false })
 
 /** As VPNs que uma atividade viva segura de pé (a `nenhuma` e a ficha inválida, não). */
-const ehVpnDeAtividade = (vpn) => vpn.tipo === 'openvpn3' || vpn.tipo === 'snx-rs'
+export const ehVpnDeAtividade = (vpn) => vpn.tipo === 'openvpn3' || vpn.tipo === 'snx-rs'
 
 /** Duas fichas apontam para a MESMA VPN? A openvpn3 é uma por perfil; a snx-rs é uma só na máquina (interface e config fixas no vpn.sh). */
 const mesmaVpn = (a, b) => (a.tipo === 'snx-rs' && b.tipo === 'snx-rs') || (a.tipo === 'openvpn3' && b.tipo === 'openvpn3' && a.perfil === b.perfil)
@@ -667,7 +667,7 @@ export async function religarVpnsDeAtividade() {
  * `operar()` só roda quando a VPN sobe; se não sobe, devolve o motivo da
  * subida sem tentar nada.
  */
-async function comVpn(pastaProjeto, operar) {
+export async function comVpn(pastaProjeto, operar) {
   const vpn = vpnDoProjeto(pastaProjeto)
   if (vpn.tipo === 'invalida') return { ok: false, saida: `VPN não subiu: ${vpn.motivo}`, truncado: false, duracaoMs: 0 }
   if (vpn.tipo === 'nenhuma') return operar()

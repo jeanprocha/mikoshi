@@ -7411,6 +7411,9 @@ async function garantirVpnDoPreview(opts: OpcoesArquiteta, config: ReturnType<ty
 function vpnDaChamadaDe(opts: OpcoesArquiteta): VpnDaChamada {
   const nada = { ok: true, ligou: false, saida: '' }
   return async (url, depoisDeFalha) => {
+    // Instância do executor: a VPN do cliente é da VPS e não há ficha de VPN aqui. Quem a sobe para a prova de tela é o roteador da VPS
+    // (`ponte/tela-pela-vps.mjs`, que decide pelos alvos da ficha DELA); daqui nada subiria, e dizer "sem VPN" seria o mesmo que não dizer nada.
+    if (naInstancia()) return nada
     // Só projeto com VPN (a ficha, ou a DKT de antes das fichas): carregar o ambiente.mjs à toa fixa as variáveis dele cedo demais (ele as lê na carga).
     if (!projetoPodeTerVpn(process.env.AMBIENTE_ACESSOS_DIR || join(opts.home, 'acessos'), opts.projeto.apelido)) return nada
     try {
@@ -14914,9 +14917,8 @@ ${resp.resultado}`
           }
           const a = atividades.obterAtiva()
           if (!a) return fim('sem atividade ativa — a prova de tela é gravada na pasta da atividade (provas/tela-<hora>)', true)
-          // Instância do executor: o navegador, as sessões de tela e a VPN do cliente ficam na VPS. Recusa antes de esperar o ambiente ou abrir qualquer coisa.
-          const naoRodaNaInstancia = recusaNaInstancia('a prova de tela')
-          if (naoRodaNaInstancia) return fim(`Recusado, nada foi aberto: ${naoRodaNaInstancia}`, true)
+          // Instância do executor (lote C): o navegador, as sessões de login e a VPN do cliente ficam na VPS, e `executarNaTela` pede a prova a ela
+          // (os limites da rodada, a ficha do login que vale e o resumo continuam aqui). O preview não: `executarNaTela` o recusa com a frase própria.
           // 15/11 (ambiente por atividade): antes de decidir o login pelo preview de pé, espera o ambiente que a plataforma está subindo ou reiniciando.
           // Rodada 4 da REIN (item 6a): entrar_como "preview" também é uma URL do ambiente, mesmo sem passo de abrir.
           const esperaDoAmbiente = await aguardarAmbienteDaUrl(a.pasta, [url_inicial, ...(passos ?? []).filter((p) => p.acao === 'abrir').map((p) => p.url), ...(entrar_como === LOGIN_DO_PREVIEW ? [lerRegistroDoAmbiente(a.pasta)?.url] : [])])
@@ -14948,6 +14950,7 @@ ${resp.resultado}`
             navegadorMjs: join(opts.base, 'navegador.mjs'),
             pastaDaAtividade: a.pasta,
             apelido: opts.projeto.apelido,
+            pastaDoProjeto: opts.projeto.pasta,
             urlInicial: url_inicial,
             entrarComo: decisaoDeLogin.entrarComo,
             passos,
@@ -15760,9 +15763,7 @@ ${resp.resultado}`
         DESCRICAO_VER_TELA,
         ESQUEMA_VER_TELA,
         async (args) => {
-          // Instância do executor: o navegador fica na VPS (mesma razão de `testar_na_tela`); `executarNaTela` também recusa, mas antes disso há a espera do ambiente.
-          const naoRodaNaInstancia = recusaNaInstancia('a prova de tela')
-          if (naoRodaNaInstancia) return erro(`Recusado, nada foi aberto: ${naoRodaNaInstancia}`)
+          // Instância do executor (lote C): o navegador fica na VPS, e `executarNaTela` (dentro de `verTela`) pede a ela; o preview é recusado lá.
           const ativa = atividades.obterAtiva()
           const espera = ativa ? await aguardarAmbienteDaUrl(ativa.pasta, [args.url]) : null
           if (espera?.esgotou) return erro(`o ambiente da atividade ainda está ${espera.estado === 'reiniciando' ? 'reiniciando' : 'subindo'} depois de 150 s de espera; repita a chamada daqui a pouco.`)
@@ -16313,7 +16314,9 @@ ${resp.resultado}`
           opts.fecharContaDaConducao?.(a?.slug)
           await derrubarVpnDaAtividade(opts)
           // 08/11: a sessão de login das provas de tela morre com a atividade.
-          if (a) apagarSessoesDeTela(opts.projeto.apelido, basename(a.pasta), opts.home)
+          // Sob a instância (lote C) as sessões moram na VPS, não aqui: quem as apaga é o executor no fechamento, pelo subcomando `limpar` do
+          // roteador (`ponte/tela-pela-vps.mjs limpar <apelido> <slug>`). Daqui não há o que apagar nem transporte para pedir.
+          if (a && !naInstancia()) apagarSessoesDeTela(opts.projeto.apelido, basename(a.pasta), opts.home)
           // O relato da volta à base vai também na resposta (25/10): era só um aviso solto, e a Arquiteta não sabia que o clone
           // sujo ficou onde estava.
           const devolvidos = a ? devolverClonesABase(opts, a) : []
@@ -16503,7 +16506,8 @@ ${resp.resultado}`
           if (!r.ok) return erro(r.mensagem)
           await derrubarVpnDaAtividade(opts)
           opts.fecharContaDaConducao?.(a?.slug) // mesmo recorte de `concluir_atividade`: o gasto até aqui é desta atividade
-          if (a) apagarSessoesDeTela(opts.projeto.apelido, basename(a.pasta), opts.home) // 08/11: a sessão de login das provas morre com a atividade
+          // 08/11: a sessão de login das provas morre com a atividade. Sob a instância elas estão na VPS e quem as apaga é o executor (`tela-pela-vps.mjs limpar`).
+          if (a && !naInstancia()) apagarSessoesDeTela(opts.projeto.apelido, basename(a.pasta), opts.home)
           // Cancelar também devolve os clones à base (25/10): a atividade cancelada deixava o clone na branch dela, e a
           // seguinte lia a branch errada. Clone sujo (o trabalho inacabado da própria atividade) não é tocado, só dito.
           // G30 (decisão 2 do Jean, 28/10): numa rodada de teste as branches `feat/<slug>-teste-N` são a REFERÊNCIA da rodada

@@ -1897,6 +1897,7 @@ export async function verTela(
     navegadorMjs: deps.navegadorMjs,
     pastaDaAtividade: a.pasta,
     apelido: ctx.apelido,
+    pastaDoProjeto: ctx.pastaDoProjeto,
     entrarComo,
     passos,
     config: configDaChamada,

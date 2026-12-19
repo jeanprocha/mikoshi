@@ -19,12 +19,13 @@
 import { spawn } from 'child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
-import { basename, join, relative, resolve, sep } from 'path'
+import { basename, dirname, join, relative, resolve, sep } from 'path'
+import { pathToFileURL } from 'url'
 import { pastaIA } from './pastaIA'
 import { ambienteEmMontagem, esperarAmbiente, hostsDoAmbienteDePe, lerRegistroDoAmbiente } from './ambienteDaAtividade'
 import { repositoriosDefasadosNoPreview } from './preview'
 import { MAX_TEXTO_DE_DOCUMENTO } from './arquivoBaixado'
-import { recusaNaInstancia } from './instanciaDoExecutor'
+import { naInstancia, PREFIXO_SEM_ACESSO_PELA_VPS } from './instanciaDoExecutor'
 
 // O filho (`ponte/arquivo-baixado.mjs`) só importa vizinhos: a parte pura do arquivo baixado sai por este bundle.
 export * from './arquivoBaixado'
@@ -1505,6 +1506,11 @@ export type ChamadaDeTela = {
   /** A pasta da atividade; as provas vão para `provas/tela-<hora>`. */
   pastaDaAtividade: string
   apelido: string
+  /**
+   * A pasta do projeto (a mesma que `lerConfigNavegador` recebe). Só a instância do executor precisa dela: o pedido à VPS diz de qual projeto
+   * é a prova (a VPS reavalia a ficha DELA). Fora da instância é ignorada.
+   */
+  pastaDoProjeto?: string
   urlInicial?: string
   entrarComo?: string
   passos?: unknown
@@ -1536,57 +1542,153 @@ export type RespostaDaTela = {
   passos?: PassoDeTela[]
 }
 
+// ------------------------------------------------------------------------------------------------ o que o pai e a VPS avaliam igual
+
 /**
- * Valida, cria a pasta, dispara o filho e devolve o resumo. Recusa (antes de abrir qualquer navegador) passo mal formado,
- * `entrar_como` desconhecido e URL fora dos hosts declarados. Nunca lança: o que der errado vira texto para a Arquiteta.
+ * A prova de tela do PREVIEW não roda a pedido de uma instância: o preview é um processo da VPS ligado à atividade da VPS, e a instância não
+ * tem registro dele. Uma frase só, para a recusa da instância e a do roteador da VPS dizerem a mesma coisa.
  */
-export async function executarNaTela(c: ChamadaDeTela): Promise<RespostaDaTela> {
-  const recusa = (texto: string): RespostaDaTela => ({ ok: false, recusada: true, texto: `Recusado, nada foi aberto: ${texto}` })
-  // Instância do executor: o Chromium, as sessões de tela e a VPN do cliente ficam na VPS. É a última guarda (as ferramentas recusam antes, sem esperar o ambiente).
-  const naInstancia = recusaNaInstancia('a prova de tela')
-  if (naInstancia) return recusa(naInstancia)
+export const FRASE_PREVIEW_NA_INSTANCIA =
+  'prova de tela do preview ainda não roda a pedido de uma instância do notebook (o preview só existe numa atividade aberta na VPS). Prove num endereço do cliente declarado em navegador.json, ou registre o que faltou como pendência para uma atividade na VPS'
+
+/**
+ * A URL é a do preview da plataforma (`127.0.0.1:47840/preview/<slug>/…`, ou o mesmo caminho em localhost)? Só olha a forma: quem pede a prova
+ * pela VPS não tem como conferir se há preview de pé, e a resposta é a mesma de qualquer jeito.
+ */
+export function ehUrlDePreviewDaPlataforma(url: string): boolean {
+  try {
+    const u = new URL(url)
+    const local = ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname.toLowerCase())
+    return local && (u.port === '47840' || /^\/preview(\/|$)/i.test(u.pathname))
+  } catch {
+    return false
+  }
+}
+
+/** O teto de tempo de uma chamada: o pedido pode PEDIR menos, nunca mais que o do código. */
+export function tetoDeTelaDoPedido(pedido: unknown): number {
+  return typeof pedido === 'number' && Number.isFinite(pedido) && pedido >= 1000 ? Math.min(Math.floor(pedido), TETO_DE_TELA_MS) : TETO_DE_TELA_MS
+}
+
+export type ChamadaValidada = { ok: true; passos: PassoDeTela[]; passosPedidos: PassoDeTela[]; login: LoginDeclarado | null } | { ok: false; motivo: string }
+
+/**
+ * A forma da chamada: passos válidos (no máximo 40), `url_inicial` virando o primeiro `abrir`, e o login pedido existindo na ficha. É o que
+ * `executarNaTela` confere antes de qualquer coisa e o que o roteador da VPS (`ponte/tela-pela-vps.mjs`) confere de novo com a ficha DELA.
+ * `passosPedidos` são os passos sem o `abrir` da `url_inicial` (o que vai no pedido à VPS, que monta o `abrir` do mesmo jeito).
+ * `semFicha`: a instância não confia na ficha que tem (pode ser de outra branch) e só confere a forma; quem decide o login é a VPS.
+ */
+export function validarChamadaDeTela(c: { passos?: unknown; urlInicial?: string; entrarComo?: string; config: ConfigNavegador | null }, opcoes: { semFicha?: boolean } = {}): ChamadaValidada {
   let passos: PassoDeTela[] = []
   if (c.passos !== undefined) {
     const v = validarPassos(c.passos)
-    if (!v.ok) return recusa(v.motivo)
+    if (!v.ok) return { ok: false, motivo: v.motivo }
     passos = v.passos
   }
+  const passosPedidos = passos
   if (c.urlInicial) passos = [{ acao: 'abrir', url: c.urlInicial }, ...passos]
-  if (!passos.length) return recusa('informe `passos` (e/ou `url_inicial`)')
-  if (passos.length > MAX_PASSOS_DE_TELA) return recusa(`${passos.length} passos; o máximo por chamada é ${MAX_PASSOS_DE_TELA}`)
+  if (!passos.length) return { ok: false, motivo: 'informe `passos` (e/ou `url_inicial`)' }
+  if (passos.length > MAX_PASSOS_DE_TELA) return { ok: false, motivo: `${passos.length} passos; o máximo por chamada é ${MAX_PASSOS_DE_TELA}` }
 
   let login: LoginDeclarado | null = null
-  if (c.entrarComo) {
+  if (c.entrarComo && !opcoes.semFicha) {
     login = c.config?.logins[c.entrarComo] ?? null
     if (!login) {
       const nomes = Object.keys(c.config?.logins ?? {})
-      return recusa(
-        nomes.length
+      return {
+        ok: false,
+        motivo: nomes.length
           ? `não há login "${c.entrarComo}" na ficha do projeto; os declarados são: ${nomes.join(', ')}`
           : `o projeto não declara nenhum login — falta ${ARQUIVO_NAVEGADOR} em environment/ da .IA (o Jean grava, com as chaves do segredos.env)`
-      )
+      }
     }
   }
+  return { ok: true, passos, passosPedidos, login }
+}
+
+/** Os hosts da chamada e a conferência de cada `abrir` contra eles (a regra única de `hostPermitido`). */
+export function decidirHostsDaChamada(
+  passos: readonly PassoDeTela[],
+  login: LoginDeclarado | null,
+  config: ConfigNavegador | null,
+  hostsExtras: readonly string[] | undefined
+): { ok: true; hosts: string[] } | { ok: false; motivo: string } {
+  const hosts = hostsDaChamada(config, login, hostsExtras)
+  if (!hosts.length) return { ok: false, motivo: `nenhum host declarado para o projeto — o ${ARQUIVO_NAVEGADOR} (hosts/logins) ou um preview vivo da atividade dá a lista` }
+  // `abrir` precisa começar por um endereço permitido, e sem `entrar_como` nada abre a página antes dele.
+  for (const [i, p] of passos.entries()) {
+    if (p.acao !== 'abrir') continue
+    const h = hostPermitido(p.url ?? '', hosts)
+    if (!h.ok) return { ok: false, motivo: `passo ${i + 1} (abrir): ${h.motivo}` }
+  }
+  if (!login && passos[0].acao !== 'abrir') return { ok: false, motivo: 'sem `entrar_como`, o primeiro passo precisa ser `abrir` (ou use `url_inicial`)' }
+  return { ok: true, hosts }
+}
+
+/** O `passos.json` que o filho recebe: o MESMO formato para o pai que lança o filho e para o roteador da VPS. `slug` vira a chave da sessão de login. */
+export function montarEntradaDoFilho(a: { apelido: string; pasta: string; passos: PassoDeTela[]; entrarComo?: string; login: LoginDeclarado | null; hosts: string[]; tetoMs: number; slug: string }): EntradaDoFilho {
+  return { apelido: a.apelido, pasta: a.pasta, passos: a.passos, ...(a.entrarComo ? { entrarComo: a.entrarComo } : {}), ...(a.login ? { login: a.login, sessao: a.slug } : {}), hosts: a.hosts, tetoMs: a.tetoMs }
+}
+
+/**
+ * O que a VPS faz com o pedido de prova de uma instância (`ponte/tela-pela-vps.mjs`): reavalia TUDO com os arquivos dela. Do pedido só entram
+ * `url_inicial`, `entrar_como`, `passos` e o `tetoMs` (limitado); `hosts`, `login`, `apelido`, `sessao` e `pasta` que vierem nele são ignorados e
+ * montados daqui — a instância tem shell e não é confiável para dizer onde o navegador pode ir nem como entra.
+ */
+export function prepararTelaPedidaPelaVps(
+  pedido: unknown,
+  config: ConfigNavegador | null,
+  destino: { apelido: string; pasta: string; slug: string }
+): { ok: true; entrada: EntradaDoFilho } | { ok: false; motivo: string } {
+  if (!pedido || typeof pedido !== 'object' || Array.isArray(pedido)) return { ok: false, motivo: 'o pedido precisa ser um objeto { url_inicial?, entrar_como?, passos, tetoMs? }' }
+  const p = pedido as Record<string, unknown>
+  if (p.url_inicial !== undefined && typeof p.url_inicial !== 'string') return { ok: false, motivo: '`url_inicial` precisa ser um texto' }
+  if (p.entrar_como !== undefined && typeof p.entrar_como !== 'string') return { ok: false, motivo: '`entrar_como` precisa ser um texto' }
+  const urlInicial = (p.url_inicial as string | undefined) || undefined
+  const entrarComo = (p.entrar_como as string | undefined) || undefined
+  const v = validarChamadaDeTela({ passos: p.passos, urlInicial, entrarComo, config })
+  if (!v.ok) return { ok: false, motivo: v.motivo }
+  // Antes dos hosts: a frase do preview é mais útil que "o host 127.0.0.1 não está declarado".
+  if (v.passos.some((s) => s.acao === 'abrir' && ehUrlDePreviewDaPlataforma(s.url ?? '')) || (v.login?.url && ehUrlDePreviewDaPlataforma(v.login.url))) return { ok: false, motivo: FRASE_PREVIEW_NA_INSTANCIA }
+  const h = decidirHostsDaChamada(v.passos, v.login, config, [])
+  if (!h.ok) return { ok: false, motivo: h.motivo }
+  return { ok: true, entrada: montarEntradaDoFilho({ ...destino, passos: v.passos, ...(entrarComo ? { entrarComo } : {}), login: v.login, hosts: h.hosts, tetoMs: tetoDeTelaDoPedido(p.tetoMs) }) }
+}
+
+/**
+ * Valida, cria a pasta, dispara o filho e devolve o resumo. Recusa (antes de abrir qualquer navegador) passo mal formado,
+ * `entrar_como` desconhecido e URL fora dos hosts declarados. Nunca lança: o que der errado vira texto para a Arquiteta.
+ *
+ * Numa INSTÂNCIA do executor (`MIKOSHI_ACAO_BASE`) o navegador, a VPN e as sessões de login são da VPS: as validações de forma rodam aqui (o erro de
+ * uso volta rápido), mas quem lança o filho é a VPS, pelo canal do ambiente (`executarPelaVps`), e as capturas voltam para esta mesma pasta.
+ */
+export async function executarNaTela(c: ChamadaDeTela): Promise<RespostaDaTela> {
+  const recusa = (texto: string): RespostaDaTela => ({ ok: false, recusada: true, texto: `Recusado, nada foi aberto: ${texto}` })
+  const instancia = naInstancia()
+  const v = validarChamadaDeTela(c, { semFicha: instancia && !c.config })
+  if (!v.ok) return recusa(v.motivo)
+  const { passos, login } = v
+  if (instancia && passos.some((p) => p.acao === 'abrir' && ehUrlDePreviewDaPlataforma(p.url ?? ''))) return recusa(FRASE_PREVIEW_NA_INSTANCIA)
+
   // 15/11: o ambiente que a plataforma reinicia sozinha — espera ficar de pé antes de decidir hosts e conferir se o preview é velho.
-  let hostsExtras = c.hostsExtras
+  // Na instância não há preview (nem registro dele), então não há o que esperar nem de que desconfiar.
+  let hostsExtras = instancia ? undefined : c.hostsExtras
   // 15/11 (rodada 4 da REIN, item 6a): a URL do login conta também — uma chamada com `entrar_como: preview` cujos passos não abrem URL nenhuma
   // (ou só a abrem depois do login) provava com o ambiente ainda montando, porque nenhuma URL da lista era a dele.
   const urlsDaChamada = [...(login?.url ? [login.url] : []), ...passos.filter((p) => p.acao === 'abrir').map((p) => p.url)]
-  const espera = await aguardarAmbienteDaUrl(c.pastaDaAtividade, urlsDaChamada, c.esperaDoAmbiente)
+  const espera = instancia ? null : await aguardarAmbienteDaUrl(c.pastaDaAtividade, urlsDaChamada, c.esperaDoAmbiente)
   if (espera) {
     if (espera.esgotou) return recusa(`o ambiente da atividade ainda está ${espera.estado === 'reiniciando' ? 'reiniciando' : 'subindo'} depois de ${Math.round((c.esperaDoAmbiente?.tetoMs ?? 150_000) / 1000)} s de espera; repita a prova daqui a pouco — esta recusa não conta nas tentativas da rodada.`)
     if (espera.estado === 'caiu') return recusa(`o ambiente da atividade caiu${espera.motivo ? ` (${espera.motivo})` : ''}; chame subir_preview para levantá-lo de novo e repita a prova — esta recusa não conta nas tentativas da rodada.`)
     hostsExtras = hostsDoAmbienteDePe(c.pastaDaAtividade)
   }
-  const hosts = hostsDaChamada(c.config, login, hostsExtras)
-  if (!hosts.length) return recusa(`nenhum host declarado para o projeto — o ${ARQUIVO_NAVEGADOR} (hosts/logins) ou um preview vivo da atividade dá a lista`)
-  // `abrir` precisa começar por um endereço permitido, e sem `entrar_como` nada abre a página antes dele.
-  for (const [i, p] of passos.entries()) {
-    if (p.acao !== 'abrir') continue
-    const h = hostPermitido(p.url ?? '', hosts)
-    if (!h.ok) return recusa(`passo ${i + 1} (abrir): ${h.motivo}`)
+  // Na instância os hosts valem só como aviso rápido, e só se a ficha local existe; a lista que vale é a da VPS, que confere tudo de novo.
+  let hosts: string[] = []
+  if (!instancia || c.config) {
+    const h = decidirHostsDaChamada(passos, login, c.config, hostsExtras)
+    if (!h.ok) return recusa(h.motivo)
+    hosts = h.hosts
   }
-  if (!login && passos[0].acao !== 'abrir') return recusa('sem `entrar_como`, o primeiro passo precisa ser `abrir` (ou use `url_inicial`)')
   // 15/11 (defeito 5): prova de tela no preview que ficou para trás do código testa o defeito antigo. Recusa ANTES do limite de provas,
   // para a recusa não gastar tentativa da QA.
   if (hostsExtras?.length && passos.some((p) => p.acao === 'abrir' && hostPermitido(p.url ?? '', hostsExtras ?? []).ok)) {
@@ -1603,34 +1705,100 @@ export async function executarNaTela(c: ChamadaDeTela): Promise<RespostaDaTela> 
   const agora = c.agora ?? new Date()
   const pasta = criarPastaDeTela(c.pastaDaAtividade, agora)
   const tetoMs = c.tetoMs ?? TETO_DE_TELA_MS
-  const entrada: EntradaDoFilho = { apelido: c.apelido, pasta, passos, ...(c.entrarComo ? { entrarComo: c.entrarComo } : {}), ...(login ? { login, sessao: basename(c.pastaDaAtividade) } : {}), hosts, tetoMs }
+  if (instancia) return executarPelaVps(c, { pasta, passos, passosPedidos: v.passosPedidos, tetoMs })
+  const entrada = montarEntradaDoFilho({ apelido: c.apelido, pasta, passos, ...(c.entrarComo ? { entrarComo: c.entrarComo } : {}), login, hosts, tetoMs, slug: basename(c.pastaDaAtividade) })
   writeFileSync(join(pasta, 'passos.json'), JSON.stringify(entrada, null, 2), 'utf8')
 
   const prazoDoPai = tetoMs + (c.margemDoPaiMs ?? 15_000)
   const saida = await rodarFilho(c.node ?? process.execPath, c.navegadorMjs, join(pasta, 'passos.json'), prazoDoPai)
   // O filho grava `resultado.json` e `resumo.md` na pasta; o que ele imprime na última linha é o mesmo resultado.
-  let resultado: ResultadoDeTela | undefined
-  try {
-    resultado = JSON.parse(readFileSync(join(pasta, 'resultado.json'), 'utf8')) as ResultadoDeTela
-  } catch {
-    resultado = undefined
-  }
+  const resultado = lerResultadoDaPasta(pasta)
   if (!resultado) {
     const motivo = saida.estourou
       ? `o navegador não terminou em ${Math.round(prazoDoPai / 1000)} s e foi encerrado à força`
       : `o processo do navegador saiu sem resultado (código ${saida.codigo})${saida.erro ? `: ${mascararTexto(saida.erro).slice(0, 400)}` : ''}`
-    const texto = `Prova de tela: FALHOU — ${motivo}.\nGravada em: ${pasta}`
-    try {
-      writeFileSync(join(pasta, 'resumo.md'), texto + '\n', 'utf8')
-    } catch {
-      // sem o arquivo, o texto continua indo para a Arquiteta
-    }
-    return { ok: false, texto, pasta, passos }
+    return provaSemResultado(pasta, passos, motivo)
   }
   return { ok: resultado.ok, texto: montarResumo(resultado), pasta, resultado, passos }
 }
 
-function rodarFilho(node: string, script: string, entrada: string, tetoMs: number): Promise<{ codigo: number | null; estourou: boolean; erro: string }> {
+function lerResultadoDaPasta(pasta: string): ResultadoDeTela | undefined {
+  try {
+    return JSON.parse(readFileSync(join(pasta, 'resultado.json'), 'utf8')) as ResultadoDeTela
+  } catch {
+    return undefined
+  }
+}
+
+/** A prova que abriu o navegador mas não deixou resultado: falha que CONTA (o navegador rodou), com o `resumo.md` dizendo por quê. */
+function provaSemResultado(pasta: string, passos: PassoDeTela[], motivo: string): RespostaDaTela {
+  const texto = `Prova de tela: FALHOU — ${motivo}.\nGravada em: ${pasta}`
+  try {
+    writeFileSync(join(pasta, 'resumo.md'), texto + '\n', 'utf8')
+  } catch {
+    // sem o arquivo, o texto continua indo para a Arquiteta
+  }
+  return { ok: false, texto, pasta, passos }
+}
+
+/**
+ * A prova numa instância do executor: o pedido vai à VPS pelo canal do ambiente (`ponte/ambiente-por-procuracao.mjs`, função `tela`) com SÓ o que a
+ * Arquiteta pediu (`url_inicial`, `entrar_como`, `passos`, `tetoMs`): hosts, login e sessão a VPS monta sozinha com os arquivos dela. O executor
+ * roda o roteador (`ponte/tela-pela-vps.mjs`), copia a pasta de saída para `pasta` (a `provas/tela-<hora>` desta instância) e só então responde.
+ *
+ * O que NÃO é prova feita (não gasta tentativa da rodada, não abre fase, não credita observação) volta com `recusada: true`: recusa de validação
+ * da VPS, VPN que não subiu e toda falha de transporte, com o prefixo `sem acesso ao ambiente pela VPS` quando a VPS nem chegou a responder.
+ */
+async function executarPelaVps(c: ChamadaDeTela, a: { pasta: string; passos: PassoDeTela[]; passosPedidos: PassoDeTela[]; tetoMs: number }): Promise<RespostaDaTela> {
+  const { pasta, passos } = a
+  // Pasta local vazia não é prova: sai de `provas/` para não enganar quem varre `tela-*` (os roteiros aprendidos, o revisor).
+  const naoRodou = (texto: string): RespostaDaTela => {
+    rmSync(pasta, { recursive: true, force: true })
+    return { ok: false, recusada: true, texto }
+  }
+  const semAcesso = (motivo: string): RespostaDaTela =>
+    naoRodou(`Prova de tela: não rodou — ${motivo.startsWith(PREFIXO_SEM_ACESSO_PELA_VPS) ? motivo : `${PREFIXO_SEM_ACESSO_PELA_VPS}: ${motivo}`}. Nada foi gravado como prova; repita a chamada (esta falha não conta nas tentativas da rodada).`)
+  if (!c.pastaDoProjeto) return semAcesso('a chamada não disse de qual projeto é a prova (erro da plataforma, não do pedido)')
+  const texto = JSON.stringify({
+    ...(c.urlInicial ? { url_inicial: c.urlInicial } : {}),
+    ...(c.entrarComo ? { entrar_como: c.entrarComo } : {}),
+    // Sem `passos` na chamada (só `url_inicial`) o pedido também não os leva: lista vazia é recusada pela validação, na VPS como aqui.
+    ...(c.passos !== undefined ? { passos: a.passosPedidos } : {}),
+    tetoMs: a.tetoMs
+  })
+  let r: { ok: boolean; saida: string }
+  try {
+    // Import não-literal de propósito: o cliente do canal é um `.mjs` solto de `ponte/` (vizinho do `navegador.mjs`), e o bundle não o carrega.
+    const modulo = (await import(pathToFileURL(join(dirname(c.navegadorMjs), 'ambiente-por-procuracao.mjs')).href)) as { pedirAoAmbientePelaVps: (p: Record<string, unknown>) => Promise<{ ok: boolean; saida: string }> }
+    r = await modulo.pedirAoAmbientePelaVps({ funcao: 'tela', pastaProjeto: c.pastaDoProjeto, nomeAmbiente: 'tela', texto, destino: pasta })
+  } catch (e) {
+    return semAcesso(`não consegui usar o canal do ambiente (${e instanceof Error ? e.message : String(e)})`)
+  }
+  const saida = mascararTexto(String(r.saida ?? '')).slice(0, 600)
+  if (!r.ok) {
+    if (saida.startsWith(PREFIXO_SEM_ACESSO_PELA_VPS)) return semAcesso(saida)
+    // O roteador recusou antes de abrir o navegador (forma, login, host, preview, VPN): a mesma recusa de sempre, com o motivo da VPS.
+    if (saida.startsWith('recusado: ')) return naoRodou(`Recusado, nada foi aberto: ${saida.slice('recusado: '.length)}`)
+    // O navegador abriu na VPS e não deixou resultado (travou, caiu, estourou o teto): é falha de prova de verdade, como a local.
+    const parcial = lerResultadoDaPasta(pasta)
+    if (!parcial) return provaSemResultado(pasta, passos, saida || 'o navegador da VPS não deixou resultado')
+  }
+  const resultado = lerResultadoDaPasta(pasta)
+  if (!resultado) return semAcesso('a VPS respondeu que a prova rodou, mas o resultado não chegou a esta pasta')
+  // O resultado saiu da VPS com o caminho da área de espera de lá: o que vale para a Arquiteta, o revisor e o `resumo.md` é a pasta DESTA instância.
+  resultado.pasta = pasta
+  try {
+    writeFileSync(join(pasta, 'resultado.json'), JSON.stringify(resultado, null, 2), 'utf8')
+    writeFileSync(join(pasta, 'resumo.md'), montarResumo(resultado) + '\n', 'utf8')
+    const entrada = JSON.parse(readFileSync(join(pasta, 'passos.json'), 'utf8')) as Record<string, unknown>
+    writeFileSync(join(pasta, 'passos.json'), JSON.stringify({ ...entrada, pasta }, null, 2), 'utf8')
+  } catch {
+    // sem `passos.json` (a roteiro só aceita o que andou, e então não aceita): o resultado já está certo
+  }
+  return { ok: resultado.ok, texto: montarResumo(resultado), pasta, resultado, passos }
+}
+
+export function rodarFilho(node: string, script: string, entrada: string, tetoMs: number): Promise<{ codigo: number | null; estourou: boolean; erro: string }> {
   return new Promise((ok) => {
     let erro = ''
     let estourou = false

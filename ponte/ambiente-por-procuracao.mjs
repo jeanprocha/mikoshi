@@ -8,12 +8,16 @@
 // Canal PRÓPRIO, separado do do git (`src/main/gitPorProcuracao.ts`): o do git espera de forma síncrona (`Atomics.wait`) e um pedido de ambiente
 // pendente seria atropelado pelo `.acao.json` do git. O contrato (o lado do executor foi escrito em cima deste texto; não mude sem mudar lá):
 //  - pedido, atômico (temporário no mesmo diretório + rename, modo 600), em `${BASE}.acao-amb.json`:
-//    `{ id, em, tipo: 'ambiente', funcao: 'sql' | 'comando' | 'escrita', pasta: 'projetos/<apelido>[/<repositório>]' (relativa à casa, com '/'),
-//       ambiente, texto, timeoutMs, cartao? }`; no máximo 60 KB;
+//    `{ id, em, tipo: 'ambiente', funcao: 'sql' | 'comando' | 'escrita' | 'tela', pasta: 'projetos/<apelido>[/<repositório>]' (relativa à casa, com '/'),
+//       ambiente, texto, timeoutMs, destino? (só a `tela`), cartao? }`; no máximo 60 KB;
 //  - `escrita` (lote B3a): COM `cartao` (o id do cartão de pergunta em que o dono deu o Executar), o executor confere aquele cartão (uso único: viu
 //    sair da instância, viu a resposta chegar da VPS, e o texto lido contém o comando); SEM `cartao`, a VPS só roda se o comando for "prova sem
 //    cartão" pela ficha DELA; senão responde `ok: true` com `resultado.ok: false` e `saida` começando por `recusado: `. A instância não é
 //    confiável: este pedido é só a REQUISIÇÃO, quem autoriza é o executor;
+//  - `tela` (lote C, a prova de tela com o navegador da VPS): `texto` é o JSON em texto de `{ url_inicial?, entrar_como?, passos, tetoMs? }` (só o que a
+//    Arquiteta pediu: hosts, login e sessão a VPS monta sozinha) e `destino` é a pasta `atividades/<slug>/provas/tela-<hora>` DESTA instância, relativa à
+//    casa. O executor roda `ponte/tela-pela-vps.mjs rodar` na VPS com a saída numa área de espera, copia o CONTEÚDO dela para `destino` e só então grava a
+//    resposta (`resultado`: `{ ok, saida, truncado, duracaoMs }`, como o roteador imprime). `timeoutMs` é 300 s: 120 s de prova + 90 s de VPN + 60 s de cópia;
 //  - resposta, gravada pelo executor, em `${BASE}.acao-amb-resultado.json`:
 //    `{ id, ok, resultado: { ok, saida, truncado, duracaoMs } (só com ok true), saida (o motivo, com ok false), em }`.
 //    `ok` é "a função RODOU na VPS e devolveu resultado" (o `resultado.ok` pode ser false: consulta recusada pela guarda, comando que falhou).
@@ -35,7 +39,11 @@ export const PREFIXO_SEM_ACESSO_PELA_VPS = 'sem acesso ao ambiente pela VPS'
 export const TIMEOUT_PADRAO_MS = 240_000
 /** A escrita tem 300 s de comando na VPS e a VPN pode subir antes: a espera da ponte tem de passar disso (mais a `FOLGA_DO_EXECUTOR_MS`). */
 export const TIMEOUT_DA_ESCRITA_MS = 420_000
-const FUNCOES = new Set(['sql', 'comando', 'escrita'])
+const FUNCOES = new Set(['sql', 'comando', 'escrita', 'tela'])
+/** A prova de tela: 120 s de navegador + 90 s para a VPN subir na VPS + 60 s para a cópia da pasta de volta à instância. */
+export const TIMEOUT_DA_TELA_MS = 300_000
+/** Onde a pasta da prova pode cair na instância: `atividades/<slug>/provas/<pasta>` (a `provas/tela-<hora>` que `criarPastaDeTela` cria). */
+const RE_DESTINO_DA_TELA = /^atividades\/[^/]+\/provas\/[^/]+$/
 /** O ciclo do executor e o transporte (rsync/ssh) levam tempo além do teto da própria função; a folga evita desistir com a VPS ainda rodando. */
 export const FOLGA_DO_EXECUTOR_MS = 60_000
 export const PASSO_MS = 250
@@ -88,19 +96,27 @@ function lerResposta(caminho, id) {
   return r && typeof r === 'object' && r.id === id ? r : null
 }
 
-async function umPedido({ funcao, pastaProjeto, nomeAmbiente, texto, cartao }, { base, casa, timeoutMs, esperaMs, passoMs }) {
+async function umPedido({ funcao, pastaProjeto, nomeAmbiente, texto, cartao, destino }, { base, casa, timeoutMs, esperaMs, passoMs }) {
   const inicio = Date.now()
   const pasta = pastaRelativaACasa(pastaProjeto, casa)
   if (pasta === null) return semAcesso(`a pasta do projeto (${pastaProjeto}) está fora da casa: o executor só lê o ambiente de pasta dentro dela (${funcao})`, inicio)
   if (!FUNCOES.has(funcao)) return semAcesso(`função de ambiente desconhecida (${String(funcao)})`, inicio)
   // O id do cartão é só dígitos (`Date.now()`); outra coisa não vai no pedido, para a requisição nunca citar texto livre como se fosse cartão.
   if (cartao !== undefined && !(typeof cartao === 'string' && /^\d{1,20}$/.test(cartao))) return semAcesso(`o id do cartão é inválido (${funcao})`, inicio)
+  // A pasta onde o executor põe as capturas (só a `tela`): dentro de `provas/` de uma atividade desta instância, nunca fora da casa nem em outro lugar dela.
+  let destinoRelativo
+  if (funcao === 'tela') {
+    destinoRelativo = typeof destino === 'string' && destino ? pastaRelativaACasa(destino, casa) : null
+    if (destinoRelativo === null || !RE_DESTINO_DA_TELA.test(destinoRelativo) || destinoRelativo.split('/').includes('..')) {
+      return semAcesso(`a pasta de destino da prova (${String(destino)}) precisa ficar em atividades/<slug>/provas/ da casa desta instância (tela)`, inicio)
+    }
+  }
   const caminhoPedido = `${base}.acao-amb.json`
   const caminhoResposta = `${base}.acao-amb-resultado.json`
   const id = randomUUID()
-  const corpo = JSON.stringify({ id, em: new Date().toISOString(), tipo: 'ambiente', funcao, pasta, ambiente: String(nomeAmbiente ?? ''), texto: String(texto ?? ''), timeoutMs, ...(cartao !== undefined ? { cartao } : {}) })
+  const corpo = JSON.stringify({ id, em: new Date().toISOString(), tipo: 'ambiente', funcao, pasta, ambiente: String(nomeAmbiente ?? ''), texto: String(texto ?? ''), timeoutMs, ...(destinoRelativo !== undefined ? { destino: destinoRelativo } : {}), ...(cartao !== undefined ? { cartao } : {}) })
   if (Buffer.byteLength(corpo, 'utf8') > TETO_DO_PEDIDO_BYTES) {
-    return semAcesso(`o pedido passa de ${TETO_DO_PEDIDO_BYTES / 1024} KB (a consulta ou o comando é grande demais para ir à VPS; encurte-o)`, inicio)
+    return semAcesso(funcao === 'tela' ? `o pedido passa de ${TETO_DO_PEDIDO_BYTES / 1024} KB (os passos da prova são grandes demais para ir à VPS; use menos passos ou textos menores)` : `o pedido passa de ${TETO_DO_PEDIDO_BYTES / 1024} KB (a consulta ou o comando é grande demais para ir à VPS; encurte-o)`, inicio)
   }
 
   // Um pedido que ninguém respondeu (outra chamada que desistiu, ponte reiniciada no meio) ocupa o canal: espera ele sair, pelo mesmo prazo de
@@ -147,14 +163,14 @@ async function umPedido({ funcao, pastaProjeto, nomeAmbiente, texto, cartao }, {
 }
 
 /**
- * Pede `funcao` (`sql`, `comando` ou `escrita`; esta com o `cartao` opcional) à VPS e devolve `{ ok, saida, truncado, duracaoMs }`. Nunca lança. Sem a variável no ambiente devolve
+ * Pede `funcao` (`sql`, `comando`, `escrita` com o `cartao` opcional, ou `tela` com o `destino`) à VPS e devolve `{ ok, saida, truncado, duracaoMs }`. Nunca lança. Sem a variável no ambiente devolve
  * recusa e não grava nada (quem chama só a chama sob a instância; a guarda aqui é para o erro de uso não virar um canal torto).
  * `opcoes` é só do teste: `ambiente`, `casa`, `timeoutMs`, `esperaMs` (no lugar de `timeoutMs + 60 s`), `passoMs`.
  */
 export function pedirAoAmbientePelaVps(pedido, opcoes = {}) {
   const base = (opcoes.ambiente ?? process.env)[VARIAVEL_DA_ACAO]
   if (!base) return Promise.resolve(semAcesso(`o pedido ao ambiente pela VPS precisa da variável ${VARIAVEL_DA_ACAO}`, Date.now()))
-  const timeoutMs = opcoes.timeoutMs ?? (pedido?.funcao === 'escrita' ? TIMEOUT_DA_ESCRITA_MS : TIMEOUT_PADRAO_MS)
+  const timeoutMs = opcoes.timeoutMs ?? (pedido?.funcao === 'escrita' ? TIMEOUT_DA_ESCRITA_MS : pedido?.funcao === 'tela' ? TIMEOUT_DA_TELA_MS : TIMEOUT_PADRAO_MS)
   const config = { base, casa: opcoes.casa ?? homedir(), timeoutMs, esperaMs: opcoes.esperaMs ?? timeoutMs + FOLGA_DO_EXECUTOR_MS, passoMs: opcoes.passoMs ?? PASSO_MS }
   const anterior = filas.get(base) ?? Promise.resolve()
   const minha = anterior.then(() => umPedido(pedido, config)).catch((err) => semAcesso(`erro inesperado: ${err instanceof Error ? err.message : String(err)}`, Date.now()))

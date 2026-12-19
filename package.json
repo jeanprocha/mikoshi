@@ -88,6 +88,7 @@
     "test:lote-2911": "node scripts/testar-lote-2911.mjs",
     "test:ambiente-etapa3": "node scripts/testar-ambiente-etapa3.mjs",
     "test:ambiente-por-procuracao": "node scripts/testar-ambiente-por-procuracao.mjs",
+    "test:tela-pela-vps": "node scripts/testar-tela-pela-vps.mjs",
     "test:merge-de-ensaio": "node scripts/testar-merge-de-ensaio.mjs",
     "test:derrubada-do-ambiente": "node scripts/testar-derrubada-do-ambiente.mjs",
     "test:ensaio-da-fase": "node scripts/testar-ensaio-da-fase.mjs",
