@@ -123,6 +123,14 @@ console.log('\n(2) a regra de escrita salva na ficha chega à sessão que está 
   const apertou = [{ nome: 'Ctrle7Web', pasta: '/p/Web' }]
   const rApertou = P.aplicarRegrasRelidas(apertou, [{ nome: 'Ctrle7Web', pasta: '/p/Web', somenteLeitura: true, protegidos: ['.env'] }])
   ok('2.4: o que APERTA vale na hora: só leitura que entra e arquivo protegido novo', apertou[0].somenteLeitura === true && JSON.stringify(apertou[0].protegidos) === '[".env"]' && rApertou.mudancas.length === 2, JSON.stringify(rApertou))
+  // 19/12 (task 22577): sem copiar `baseAndaSozinha`, o "vale já" do conector (mudar_regras_do_repositorio) seria mentira para a atividade em curso.
+  const marcaCore = [{ nome: 'Core', pasta: '/p/Core', branchBase: '6.6.1' }]
+  const rLiga = P.aplicarRegrasRelidas(marcaCore, [{ nome: 'Core', pasta: '/p/Core', branchBase: '6.6.1', baseAndaSozinha: true }])
+  ok('2.5: a marca "base anda sozinha" que entra vale na hora, no mesmo objeto, e a frase diz o que muda', marcaCore[0].baseAndaSozinha === true && rLiga.mudancas.length === 1 && /merge commit/.test(rLiga.mudancas[0]), JSON.stringify(rLiga))
+  const rDesliga = P.aplicarRegrasRelidas(marcaCore, [{ nome: 'Core', pasta: '/p/Core', branchBase: '6.6.1' }])
+  ok('2.6: a marca que sai também vale na hora (volta a exigir avanço rápido) e o campo some do objeto', marcaCore[0].baseAndaSozinha === undefined && !('baseAndaSozinha' in marcaCore[0]) && rDesliga.mudancas.length === 1 && /avanço rápido/.test(rDesliga.mudancas[0]), JSON.stringify(rDesliga))
+  const rIgual = P.aplicarRegrasRelidas([{ nome: 'Core', pasta: '/p/Core', baseAndaSozinha: true }], [{ nome: 'Core', pasta: '/p/Core', baseAndaSozinha: true }])
+  ok('2.7: a marca igual dos dois lados não gera frase', rIgual.mudancas.length === 0)
 
   const arq = join(dir, 'arq-rein.repositorios.json')
   ok('2.5: sem o arquivo da web, nada a reler', P.listaDeRepositoriosMaisNova(arq, '2026-11-17T22:10:52.000Z') === null)

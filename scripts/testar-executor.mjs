@@ -12971,6 +12971,87 @@ await caso(
 )
 
 await caso(
+  'git a pedido: push-base de um commit de MERGE de dois pais criado por commit-tree na instância (a base andou com commit de fora): os objetos chegam à VPS, o push é aceito e o origin ganha o merge',
+  async () => {
+    // 19/12 (task 22577 da Reforma): a plataforma passou a juntar com merge commit quando a base do Core anda sozinha. O commit do merge nasce de
+    // `commit-tree` DENTRO da instância, em cima de `origin/<base>` e da ponta da branch, e não está em ref nenhuma: tem de subir como o commit solto de um pai.
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      const iA = repoInst(ctx, 'A')
+      const branch = 'mikoshi/merge-de-dois-pais'
+      const daBranch = commitNaInstancia(ctx, 'A', branch, 'da-atividade.txt')
+      // A base anda por commit de fora; a instância só a conhece depois do fetch por procuração (o fetch do fechamento).
+      const deFora = outroEmpurra(ctx, 'A', '6.6.1', 'de-fora.txt')
+      const f = await pedir(ctx, 'A', ['fetch', 'origin'])
+      igual(f.ok, true, f.saida)
+      igual(gitIn(iA, 'rev-parse', 'refs/remotes/origin/6.6.1'), deFora)
+      // O que a plataforma faz em `fazerMerge`: simula sem tocar no clone e cria o commit com os dois pais.
+      const arvore = gitIn(iA, 'merge-tree', '--write-tree', deFora, daBranch)
+      assert.match(arvore, /^[0-9a-f]{40}$/, 'a junção dos arquivos disjuntos não deu conflito')
+      const merge = gitIn(
+        iA,
+        'commit-tree',
+        arvore,
+        '-p',
+        deFora,
+        '-p',
+        daBranch,
+        '-m',
+        `Merge branch '${branch}' into 6.6.1`
+      )
+      assert.match(merge, /^[0-9a-f]{40}$/)
+      igual(
+        gitIn(iA, 'rev-list', '--parents', '-n', '1', merge).split(' ').slice(1).join(','),
+        [deFora, daBranch].join(','),
+        'o commit solto tem dois pais'
+      )
+      assert.equal(gitIn(iA, 'branch', '--contains', merge, '--format=%(refname:short)'), '')
+      const vpsTem = (sha) => {
+        try {
+          gitIn(ctx.m.repos.A.dir, 'cat-file', '-e', `${sha}^{commit}`)
+          return true
+        } catch {
+          return false
+        }
+      }
+      assert.equal(vpsTem(merge), false, 'a VPS ainda não tem o merge')
+      // Sem o ok do merge nada sobe (a mesma porta do commit de um pai).
+      const pushBase = ['push', '--no-verify', 'origin', `${merge}:refs/heads/6.6.1`]
+      let r = await pedir(ctx, 'A', pushBase)
+      igual(r.ok, false)
+      assert.match(r.saida, /precisa do ok do Jean no cartão de merge/)
+      igual(gitIn(ctx.m.repos.A.bare, 'rev-parse', 'refs/heads/6.6.1'), deFora)
+      await abrirGateDeMerge(ctx, SLUG_A, 'gm-0001-aaaa')
+      await responderGate(ctx, SLUG_A, {
+        id: 'gm-0001-aaaa',
+        texto: 'Aprovado pela tela.',
+        aprovado: true
+      })
+      r = await pedir(ctx, 'A', pushBase)
+      igual(r.ok, true, r.saida)
+      igual(gitIn(ctx.m.repos.A.bare, 'rev-parse', 'refs/heads/6.6.1'), merge, 'o origin ficou no merge')
+      igual(
+        gitIn(ctx.m.repos.A.bare, 'rev-list', '--parents', '-n', '1', 'refs/heads/6.6.1')
+          .split(' ')
+          .slice(1)
+          .join(','),
+        [deFora, daBranch].join(','),
+        'o origin tem o merge de dois pais, com a base de fora como primeiro'
+      )
+      igual(gitIn(ctx.m.repos.A.dir, 'rev-parse', 'refs/remotes/origin/6.6.1'), merge)
+      igual(gitIn(iA, 'rev-parse', 'refs/remotes/origin/6.6.1'), merge)
+      assert.equal(vpsTem(merge), true, 'os objetos do merge chegaram ao clone da VPS')
+      igual(refsTemporarias(ctx.m.repos.A.dir), '', 'sem ref temporária na VPS')
+      igual(refsTemporarias(iA), '', 'sem ref temporária na instância')
+      igual(sessaoAt(ctx, SLUG_A).pushNaBase.n, 1)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
   'B4 plano com autorização "merge": sem o ok do merge, ou com o ok mas sem push na base, é recusado; push que o git rejeita não conta; com o ok e o push roda como plano-sem-cartao ... merge (vale também depois de reiniciar); ok vencido (30 min) recusa de novo; cartão junto de "merge" é recusado na forma',
   async () => {
     const ctx = iniciarMulti()

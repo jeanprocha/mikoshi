@@ -282,7 +282,7 @@ export function ferramentasDaConfiguracao({ casa, fetchFn, chaveDaConversa }) {
       title: 'Mudar regras do repositório',
       grava: true,
       description:
-        'MUDA as regras de um repositório do projeto, em nome do Jean e com o ok dele no cartão de permissão. Só quando ele pedir. Mande só o que muda: `somenteLeitura` (true: nada de commit, push, branch ou PR ali), `mergeDoJean` (true: a plataforma publica a branch e o merge é dele, por PR), `proteger` e `deixarDeProteger` (arquivos que os agentes não leem, não abrem e não citam; caminho relativo ao repositório), `escritaSoEm` (a lista INTEIRA das únicas pastas em que se escreve; lista vazia libera o repositório todo). O que você não mandar fica como está. Vale já para a atividade em andamento e para as próximas. Veja as regras de hoje com configuracao_do_projeto. `porque` diz em 1 a 3 frases para que mudar: é o que ele lê no cartão.',
+        'MUDA as regras de um repositório do projeto, em nome do Jean e com o ok dele no cartão de permissão. Só quando ele pedir. Mande só o que muda: `somenteLeitura` (true: nada de commit, push, branch ou PR ali), `mergeDoJean` (true: a plataforma publica a branch e o merge é dele, por PR), `baseAndaSozinha` (true: a base recebe commits de fora da Mikoshi; se ela andar e o git juntar sem conflito, a plataforma faz um merge commit no ok do merge em vez de recusar; não vale com `somenteLeitura` nem com `mergeDoJean` sem `escritaSoEm`), `proteger` e `deixarDeProteger` (arquivos que os agentes não leem, não abrem e não citam; caminho relativo ao repositório), `escritaSoEm` (a lista INTEIRA das únicas pastas em que se escreve; lista vazia libera o repositório todo). O que você não mandar fica como está. Vale já para a atividade em andamento e para as próximas. Veja as regras de hoje com configuracao_do_projeto. `porque` diz em 1 a 3 frases para que mudar: é o que ele lê no cartão.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -295,6 +295,11 @@ export function ferramentasDaConfiguracao({ casa, fetchFn, chaveDaConversa }) {
           mergeDoJean: {
             type: 'boolean',
             description: 'true: o merge na base é do Jean, por PR.'
+          },
+          baseAndaSozinha: {
+            type: 'boolean',
+            description:
+              'true: a base deste repositório recebe commits de fora; se ela andar e juntar sem conflito, a plataforma faz um merge commit no ok do merge.'
           },
           proteger: {
             type: 'array',
@@ -325,6 +330,7 @@ export function ferramentasDaConfiguracao({ casa, fetchFn, chaveDaConversa }) {
         repositorio,
         somenteLeitura,
         mergeDoJean,
+        baseAndaSozinha,
         proteger,
         deixarDeProteger,
         escritaSoEm,
@@ -334,7 +340,8 @@ export function ferramentasDaConfiguracao({ casa, fetchFn, chaveDaConversa }) {
         exigirNomeDeRepositorio(repositorio)
         for (const [campo, v] of [
           ['somenteLeitura', somenteLeitura],
-          ['mergeDoJean', mergeDoJean]
+          ['mergeDoJean', mergeDoJean],
+          ['baseAndaSozinha', baseAndaSozinha]
         ])
           if (v !== undefined && v !== null && typeof v !== 'boolean')
             throw new Error(`${campo}: true ou false. Nada foi mudado.`)
@@ -354,6 +361,7 @@ export function ferramentasDaConfiguracao({ casa, fetchFn, chaveDaConversa }) {
         const antes = {
           somenteLeitura: repo.somenteLeitura === true,
           mergeDoJean: repo.mergeDoJean === true,
+          baseAndaSozinha: repo.baseAndaSozinha === true,
           protegidos: Array.isArray(repo.protegidos) ? repo.protegidos : [],
           escritaSoEm: Array.isArray(repo.escritaSoEm) ? repo.escritaSoEm : []
         }
@@ -372,15 +380,29 @@ export function ferramentasDaConfiguracao({ casa, fetchFn, chaveDaConversa }) {
           somenteLeitura:
             typeof somenteLeitura === 'boolean' ? somenteLeitura : antes.somenteLeitura,
           mergeDoJean: typeof mergeDoJean === 'boolean' ? mergeDoJean : antes.mergeDoJean,
+          baseAndaSozinha:
+            typeof baseAndaSozinha === 'boolean' ? baseAndaSozinha : antes.baseAndaSozinha,
           protegidos: [...antes.protegidos.filter((a) => !aLiberar.includes(a)), ...aProteger],
           escritaSoEm: pastas ?? antes.escritaSoEm
+        }
+        // Só quando o pedido LIGA o campo: quem desliga uma combinação velha não deve ser barrado. Mesmas regras do `validarRepositorios` da ponte
+        // (só leitura recusa) e a do PR: `mergeDoJean` sem pasta de escrita vence e a marca ficaria sem efeito (22577: dizer isso em vez de gravar à toa).
+        if (baseAndaSozinha === true) {
+          if (depois.somenteLeitura)
+            throw new Error(
+              `baseAndaSozinha não combina com somenteLeitura em ${repositorio}: um repositório só leitura não recebe merge. Nada foi mudado.`
+            )
+          if (depois.mergeDoJean && !depois.escritaSoEm.length)
+            throw new Error(
+              `baseAndaSozinha não vale com mergeDoJean sem escritaSoEm em ${repositorio}: o merge é do Jean, por PR, e a marca não teria efeito. Tire o mergeDoJean ou defina escritaSoEm. Nada foi mudado.`
+            )
         }
         const mudaram = Object.keys(antes).filter((k) => !iguais(antes[k], depois[k]))
         if (!mudaram.length)
           throw new Error(
-            `Nada a mudar: as regras de ${repositorio} já são essas. Diga o que muda (somenteLeitura, mergeDoJean, proteger, deixarDeProteger ou escritaSoEm).`
+            `Nada a mudar: as regras de ${repositorio} já são essas. Diga o que muda (somenteLeitura, mergeDoJean, baseAndaSozinha, proteger, deixarDeProteger ou escritaSoEm).`
           )
-        // A rota grava o estado INTEIRO: os quatro campos vão sempre, senão o que faltasse seria apagado.
+        // A rota grava o estado INTEIRO: os cinco campos vão sempre, senão o que faltasse seria apagado.
         const r = await chamarAWeb(
           `/api/projetos/${projeto}/repositorio-regras`,
           { repositorio, ...depois },

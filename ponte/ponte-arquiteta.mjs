@@ -3759,6 +3759,12 @@ export function aplicarRegrasRelidas(atuais, novos) {
       if (novo.mergeDoJean) atual.mergeDoJean = true
       else delete atual.mergeDoJean
     }
+    // 19/12: sem copiar o campo, o "vale já" do conector (mudar_regras_do_repositorio) seria mentira para a atividade em curso.
+    if (!!atual.baseAndaSozinha !== !!novo.baseAndaSozinha) {
+      mudancas.push(`${atual.nome}: a base ${novo.baseAndaSozinha ? 'passou a receber commits de fora (se andar e juntar sem conflito, o merge é um merge commit da plataforma)' : 'deixou de ser marcada como a que anda sozinha (volta a exigir avanço rápido)'}`)
+      if (novo.baseAndaSozinha) atual.baseAndaSozinha = true
+      else delete atual.baseAndaSozinha
+    }
     if (novo.somenteLeitura && !atual.somenteLeitura) {
       mudancas.push(`${atual.nome}: passou a ser só leitura`)
       atual.somenteLeitura = true

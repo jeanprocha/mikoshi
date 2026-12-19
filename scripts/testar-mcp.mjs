@@ -3958,7 +3958,8 @@ function conversar(arquivo, linhas, ambiente = {}) {
         {
           url: 'https://github.com/x/y',
           pasta: '/home/jean/projetos/rein/Novo',
-          estado: 'clonando'
+          estado: 'clonando',
+          baseAndaSozinha: true
         }
       ]
       const CONFIG = {
@@ -4161,7 +4162,8 @@ function conversar(arquivo, linhas, ambiente = {}) {
                 nome: 'Novo',
                 pasta: '/home/jean/projetos/rein/Novo',
                 url: 'https://github.com/x/y',
-                estado: 'clonando'
+                estado: 'clonando',
+                baseAndaSozinha: true
               }
             ]),
         j([d.git, d.repositorios])
@@ -4388,6 +4390,13 @@ function conversar(arquivo, linhas, ambiente = {}) {
         mergeDoJean: true,
         escritaSoEm: ['api/v1']
       }
+      // 19/12 (task 22577): o Core da Reforma, cuja base (6.6.1) recebe commits de outra equipe.
+      const CORE = {
+        url: 'https://dev.azure.com/o/C7/_git/Core',
+        pasta: '/proj/x/Core',
+        branchBase: '6.6.1',
+        estado: 'pronto'
+      }
       const ALVOS = ['192.168.2.89:22', '192.168.2.90:3306', 'db.cliente.local:1433']
       const estado = {
         rede: { tipo: 'openvpn3', perfil: 'ReinVPN', alvos: ALVOS },
@@ -4414,7 +4423,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
                 azure: { organizacao: 'o', usuario: null },
                 nivel: 'merge-autonomo',
                 identidade: null,
-                repositorios: [API, CTRLE],
+                repositorios: [API, CTRLE, CORE],
                 pastaEhRepositorio: false,
                 niveisDisponiveis: []
               },
@@ -4652,7 +4661,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
         proteger: ['./config/app.php']
       })
       ok(
-        'mudar_regras_do_repositorio: a rota grava o estado inteiro, então vão os quatro campos e o que não mudou segue como estava (o merge do Jean não some)',
+        'mudar_regras_do_repositorio: a rota grava o estado inteiro, então vão os cinco campos e o que não mudou segue como estava (o merge do Jean não some)',
         !protegeu.erro &&
           j(feitas(n0)) ===
             j([
@@ -4664,6 +4673,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
               repositorio: 'Api',
               somenteLeitura: false,
               mergeDoJean: true,
+              baseAndaSozinha: false,
               protegidos: ['app/config/config.php', '.env', 'config/app.php'],
               escritaSoEm: []
             }) &&
@@ -4698,6 +4708,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
               repositorio: 'Api',
               somenteLeitura: false,
               mergeDoJean: false,
+              baseAndaSozinha: false,
               protegidos: ['app/config/config.php'],
               escritaSoEm: []
             }) &&
@@ -4709,6 +4720,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
               repositorio: 'Ctrle',
               somenteLeitura: false,
               mergeDoJean: true,
+              baseAndaSozinha: false,
               protegidos: [],
               escritaSoEm: ['api/v1', 'api/v2']
             }) &&
@@ -4719,6 +4731,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
               repositorio: 'Ctrle',
               somenteLeitura: true,
               mergeDoJean: true,
+              baseAndaSozinha: false,
               protegidos: [],
               escritaSoEm: []
             }),
@@ -4742,6 +4755,76 @@ function conversar(arquivo, linhas, ambiente = {}) {
           caminhoFora.texto.includes('não é um caminho dentro do repositório') &&
           caminhoFora.texto.includes('Nada foi mudado'),
         caminhoFora.texto
+      )
+
+      // 19/12 (task 22577): `baseAndaSozinha` liga o merge commit quando a base do repositório recebe commits de fora (a 6.6.1 do Core).
+      // As duas combinações que a plataforma não honra são recusadas AQUI, antes do cartão: só leitura nunca mergeia, e `mergeDoJean` sem
+      // pasta de escrita é PR do Jean (a marca ficaria sem efeito, e o cartão diria uma coisa que não acontece).
+      estado.resposta['repositorio-regras'] = () => de({ ok: true, notas: [] })
+      n0 = zerar()
+      const liga = await gravar('mudar_regras_do_repositorio', {
+        ...REGRAS,
+        repositorio: 'Core',
+        baseAndaSozinha: true
+      })
+      ok(
+        'mudar_regras_do_repositorio: baseAndaSozinha liga o campo, a rota recebe o estado inteiro e o antes e o depois mostram só o que mudou',
+        !liga.erro &&
+          j(estado.mudancas[0].corpo) ===
+            j({
+              repositorio: 'Core',
+              somenteLeitura: false,
+              mergeDoJean: false,
+              baseAndaSozinha: true,
+              protegidos: [],
+              escritaSoEm: []
+            }) &&
+          j(liga.dados.antes) === j({ baseAndaSozinha: false }) &&
+          j(liga.dados.depois) === j({ baseAndaSozinha: true }),
+        j([liga, estado.mudancas])
+      )
+      n0 = zerar()
+      const comLeitura = await gravar('mudar_regras_do_repositorio', {
+        ...REGRAS,
+        repositorio: 'Core',
+        somenteLeitura: true,
+        baseAndaSozinha: true
+      })
+      const comPr = await gravar('mudar_regras_do_repositorio', { ...REGRAS, baseAndaSozinha: true })
+      const naoBooleano = await gravar('mudar_regras_do_repositorio', {
+        ...REGRAS,
+        repositorio: 'Core',
+        baseAndaSozinha: 'sim'
+      })
+      const ctrleComPasta = await gravar('mudar_regras_do_repositorio', {
+        ...REGRAS,
+        repositorio: 'Ctrle',
+        baseAndaSozinha: true
+      })
+      ok(
+        'mudar_regras_do_repositorio: baseAndaSozinha com somenteLeitura e com mergeDoJean sem escritaSoEm é recusado sem gravar; não booleano também; com escritaSoEm vale',
+        comLeitura.erro &&
+          comLeitura.texto.includes('não combina com somenteLeitura') &&
+          comLeitura.texto.includes('Nada foi mudado') &&
+          comPr.erro &&
+          comPr.texto.includes('mergeDoJean sem escritaSoEm') &&
+          comPr.texto.includes('por PR') &&
+          naoBooleano.erro &&
+          naoBooleano.texto.includes('baseAndaSozinha: true ou false') &&
+          !ctrleComPasta.erro &&
+          estado.mudancas.length === 1 &&
+          estado.mudancas[0].corpo.repositorio === 'Ctrle',
+        j([comLeitura.texto, comPr.texto, naoBooleano.texto, ctrleComPasta, estado.mudancas])
+      )
+      const nadaMais = await gravar('mudar_regras_do_repositorio', {
+        ...REGRAS,
+        repositorio: 'Ctrle',
+        baseAndaSozinha: false
+      })
+      ok(
+        'mudar_regras_do_repositorio: pedido que não muda baseAndaSozinha cita o campo no "Nada a mudar"',
+        nadaMais.erro && nadaMais.texto.includes('Nada a mudar') && nadaMais.texto.includes('baseAndaSozinha'),
+        nadaMais.texto
       )
 
       // ---------------------------------------------------------------- os itens do Azure

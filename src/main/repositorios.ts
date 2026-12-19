@@ -34,6 +34,12 @@ export type RepositorioDoProjeto = {
   escritaSoEm?: string[]
   /** O merge na base é do Jean, por PR: a atividade publica a branch e para aí (a Mikoshi não mergeia). */
   mergeDoJean?: boolean
+  /**
+   * 19/12 (task 22577 da Reforma): a base deste repositório recebe commits de fora da Mikoshi (outra equipe, no Core). Quando a
+   * base anda e o git junta sem conflito, a plataforma faz o merge commit no ok do merge, em vez de recusar por não ser
+   * avanço rápido. Efeito único: não muda escrita, gancho, PR nem o significado de `mergeDoJean`.
+   */
+  baseAndaSozinha?: boolean
   /** 15/11: este repositório guarda a base da verdade (docs/) do projeto; vence a heurística do agente de documentação (documentacaoDaVerdade.ts). */
   baseDaVerdade?: boolean
 }
@@ -107,6 +113,13 @@ export function validarRepositorios(pastaProjeto: string, bruto: unknown): Resul
       if (typeof r.mergeDoJean !== 'boolean') return { ok: false, motivo: `${nome}: mergeDoJean precisa ser verdadeiro ou falso` }
       if (r.mergeDoJean) repo.mergeDoJean = true
     }
+    if (r.baseAndaSozinha !== undefined) {
+      if (typeof r.baseAndaSozinha !== 'boolean') return { ok: false, motivo: `${nome}: baseAndaSozinha precisa ser verdadeiro ou falso` }
+      // Como `escritaSoEm`: repositório só leitura não recebe merge nenhum. Já `mergeDoJean` sem `escritaSoEm` é ACEITO e fica sem efeito
+      // (o PR do Jean vence): recusar aqui derrubaria a lista inteira e a atividade não abriria.
+      if (r.baseAndaSozinha && repo.somenteLeitura) return { ok: false, motivo: `${nome}: só leitura e base que anda sozinha ao mesmo tempo` }
+      if (r.baseAndaSozinha) repo.baseAndaSozinha = true
+    }
     if (r.baseDaVerdade !== undefined) {
       if (typeof r.baseDaVerdade !== 'boolean') return { ok: false, motivo: `${nome}: baseDaVerdade precisa ser verdadeiro ou falso` }
       if (r.baseDaVerdade) repo.baseDaVerdade = true
@@ -133,6 +146,17 @@ export function mergePelaPlataforma(r: Pick<RepositorioDoProjeto, 'mergeDoJean' 
   return r.mergeDoJean === true && !r.somenteLeitura && (r.escritaSoEm?.length ?? 0) > 0
 }
 
+/**
+ * 19/12 (task 22577): o merge deste repositório junta com merge commit quando a base andou? Vale para o de outra equipe
+ * (`mergePelaPlataforma`) e para o marcado `baseAndaSozinha`. `mergeDoJean` sem `escritaSoEm` segue sendo PR do Jean e a marca
+ * não tem efeito ali; só leitura nunca mergeia.
+ */
+export function juntaComMergeCommit(r: Pick<RepositorioDoProjeto, 'mergeDoJean' | 'escritaSoEm' | 'somenteLeitura' | 'baseAndaSozinha'>): boolean {
+  if (r.somenteLeitura) return false
+  if (mergePelaPlataforma(r)) return true
+  return r.baseAndaSozinha === true && !r.mergeDoJean
+}
+
 const descrever = (r: RepositorioDoProjeto): string =>
   [
     `\`${r.nome}\` — \`${r.pasta}\``,
@@ -143,7 +167,11 @@ const descrever = (r: RepositorioDoProjeto): string =>
       ? '**o merge na base é feito pela plataforma, com o ok do Jean no cartão de merge ao concluir**: a atividade publica a branch; agente nenhum empurra para a base'
       : r.mergeDoJean
         ? '**o merge é do Jean, por PR**: a atividade publica a branch e para aí'
-        : ''
+        : '',
+    // O texto diz a verdade nos dois casos: com `mergeDoJean` sem pasta de escrita o PR vence e a marca não vale.
+    r.baseAndaSozinha && juntaComMergeCommit(r) && !mergePelaPlataforma(r)
+      ? '**a base recebe commits de fora da Mikoshi**: se ela andar e o git juntar sem conflito, o merge na conclusão é um merge commit feito pela plataforma (com o ok do Jean); conflito pede uma fase aqui para trazer `origin/<base>` para a branch'
+      : ''
   ]
     .filter(Boolean)
     .join(' · ')

@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-19 11:42
+Repositório marcado como base que anda sozinha (recebe commits de fora, como o Core): se a base andou e o git junta sem conflito, o cartão de merge mostra o merge commit e ele sai no ok do Jean. Com conflito, o `concluir_atividade` recusa com os arquivos: abra uma fase nesse repositório e junte `origin/<base>`, que já está atualizada.
+
 ## 2026-12-19 03:45
 Na atividade no notebook, o cartão "Executar o plano" agora inclui a opção de reload depois dos passos: o Jean aprova junto, e a VPS recusa se ela mudar depois do ok. A publicação depois do merge dispensa o cartão na VPS como aqui (ficha com `publicaNoOkDoPlano`, sem "prod" no nome). O resultado do plano volta com a saída inteira das conferências e a lista de pastas apagadas.
 

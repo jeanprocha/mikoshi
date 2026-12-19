@@ -1057,6 +1057,7 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
               estado: r.estado === 'pronto' ? undefined : r.estado,
               somenteLeitura: r.somenteLeitura === true ? true : undefined,
               mergeDoJean: r.mergeDoJean === true ? true : undefined,
+              baseAndaSozinha: r.baseAndaSozinha === true ? true : undefined,
               baseDaVerdade: r.baseDaVerdade === true ? true : undefined,
               escritaSoEm:
                 Array.isArray(r.escritaSoEm) && r.escritaSoEm.length ? r.escritaSoEm : undefined,

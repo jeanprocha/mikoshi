@@ -1451,6 +1451,160 @@ try {
         }
       }
 
+      // (10e) 19/12 (task 22577 da Reforma): a 6.6.1 do Core andou com um commit de outra equipe no meio da atividade; o commit juntava
+      // sem conflito e o concluir recusou ("o merge só é feito por fast-forward"). `baseAndaSozinha` liga a junção por merge commit SEM o resto do
+      // `mergeDoJean`+`escritaSoEm` (que mexe em escrita e gancho): o repositório marcado é NOSSO, então contrato e base da verdade seguem os da casa.
+      console.log('(10e) baseAndaSozinha: junta com merge commit quando a base andou')
+      {
+        const MARCA_WEB = (l) => l.map((r) => (r.nome === 'web' ? { ...r, baseAndaSozinha: true } : r))
+        const gitDe = (L, nome, ...args) => execFileSync('git', ['--git-dir', join(L.lab, 'remotos', `${nome}.git`), ...args], { stdio: 'pipe' }).toString().trim()
+        const paisNaBase = (L, nome) => gitDe(L, nome, 'rev-list', '--parents', '-n', '1', 'refs/heads/homolog').split(' ').slice(1)
+        /** Outro alguém empurra um arquivo na homolog do repositório, por um clone à parte (como a equipe do Core). */
+        const outroEmpurra = (L, nome, arquivo, conteudo) => {
+          const t = join(L.lab, `outro-${nome}`)
+          execFileSync('git', ['clone', '-q', '-b', 'homolog', join(L.lab, 'remotos', `${nome}.git`), t], { stdio: 'pipe' })
+          writeFileSync(join(t, arquivo), conteudo)
+          L.g(['add', '.'], t)
+          L.g(['commit', '-q', '-m', `de fora: ${arquivo}`], t)
+          L.g(['push', '-q', 'origin', 'homolog'], t)
+          return L.g(['rev-parse', 'HEAD'], t)
+        }
+        const prep = async (L) => {
+          await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Merge', objetivo: 'merge na base com o ok do Jean', branch: 'feat/merge' })
+          await L.chamar('definir_fases', { fases: [fase('na api', 'api'), fase('no web', 'web')], ...PRONTO })
+          await L.chamar('aprovar_plano', APROVAR)
+          writeFileSync(join(L.proj, 'api', 'README.md'), '# api mudou\n')
+          writeFileSync(join(L.proj, 'web', 'README.md'), '# web mudou\n')
+          // Um documento da base da verdade no web: o cartão do repositório marcado continua listando (ele não é "outra equipe").
+          mkdirSync(join(L.proj, 'web', 'docs'), { recursive: true })
+          writeFileSync(join(L.proj, 'web', 'docs', 'guia.md'), '# guia\n')
+          await L.chamar('consolidar', { mensagem: 'docs: os dois READMEs', arquivos: ['api/README.md', 'web/README.md', 'web/docs/guia.md'] })
+          await fasesOk(L)
+        }
+        const limpoWeb = (L) => L.g(['status', '--porcelain'], join(L.proj, 'web')) === '' && !existsSync(join(L.proj, 'web', '.git', 'MERGE_HEAD'))
+
+        // (a) a base do web andou com arquivo disjunto: merge commit de dois pais, e o cartão diz
+        {
+          const L = montar({}, AUTONOMO, MARCA_WEB)
+          try {
+            await prep(L)
+            const doutros = outroEmpurra(L, 'web', 'da-equipe.txt', 'commit de fora\n')
+            const sha = L.g(['rev-parse', 'feat/merge'], join(L.proj, 'web'))
+            const fim = await L.chamar('concluir_atividade', CONCLUIR)
+            const gate = L.perguntas.find((p) => p.tipo === 'gate-merge')
+            const pais = paisNaBase(L, 'web')
+            ok('baseAndaSozinha (base andou): o cartão diz merge commit e quantos commits a base tem a mais', !!gate?.texto.includes('merge commit: a base tem 1 commit(s) que a branch não tem') && !!gate?.texto.includes('merge feito pela plataforma'), gate?.texto.slice(0, 700))
+            ok('baseAndaSozinha (base andou): o web da base é um merge de dois pais, a base de fora e a branch', pais.length === 2 && pais[0] === doutros && pais[1] === sha, JSON.stringify({ pais, doutros, sha }))
+            ok('baseAndaSozinha (base andou): a api, que não é marcada, entrou por avanço rápido', paisNaBase(L, 'api').length === 1)
+            ok('baseAndaSozinha (base andou): o repositório marcado é nosso: o cartão LISTA a base da verdade dele', !!gate?.texto.includes('**Base da verdade:**') && !!gate?.texto.includes('`web/docs/guia.md`'), gate?.texto.slice(0, 900))
+            ok('baseAndaSozinha (base andou): sem aviso falso de ambiente de teste nem o "Executar" que volta o teste05 (isso é do repositório de outra equipe)', !fim.includes('não declara ambiente de teste') && !gate?.texto.includes('peço o seu "Executar"'), fim.slice(-600))
+            ok('baseAndaSozinha (base andou): o resultado diz merge commit e o clone voltou à base, limpo', fim.includes('merge commit de `feat/merge`, feito pela plataforma') && limpoWeb(L) && L.branch('web') === 'homolog', fim.slice(0, 700))
+            ok('baseAndaSozinha (base andou): a atividade foi concluída', existsSync(join(L.lab, 'backlog')), fim.slice(0, 400))
+          } finally {
+            L.limpar()
+          }
+        }
+
+        // (b) a base não andou: avanço rápido, igual a hoje (o commit da branch é a ponta, um pai só)
+        {
+          const L = montar({}, AUTONOMO, MARCA_WEB)
+          try {
+            await prep(L)
+            const sha = L.g(['rev-parse', 'feat/merge'], join(L.proj, 'web'))
+            const fim = await L.chamar('concluir_atividade', CONCLUIR)
+            const gate = L.perguntas.find((p) => p.tipo === 'gate-merge')
+            ok('baseAndaSozinha (base parada): fast-forward, sem commit de merge', naBase(L.lab, 'web') === sha && paisNaBase(L, 'web').length === 1, fim.slice(0, 500))
+            ok('baseAndaSozinha (base parada): o cartão diz fast-forward e não fala em merge commit', !!gate?.texto.includes('fast-forward; sem squash') && !gate?.texto.includes('merge commit: a base tem'), gate?.texto.slice(0, 600))
+          } finally {
+            L.limpar()
+          }
+        }
+
+        // (c) conflito: recusa com o arquivo, nada empurrado, e o texto manda abrir fase no repositório (sem mandar `git fetch`)
+        {
+          const L = montar({}, AUTONOMO, MARCA_WEB)
+          try {
+            await prep(L)
+            const doutros = outroEmpurra(L, 'web', 'README.md', '# a equipe mudou o mesmo README\n')
+            const antes = naBase(L.lab, 'api')
+            const fim = await L.chamar('concluir_atividade', CONCLUIR)
+            ok('baseAndaSozinha (conflito): recusa com o arquivo em conflito, antes do cartão', fim.includes('CONFLITO em README.md') && !L.perguntas.some((p) => p.tipo === 'gate-merge'), fim.slice(0, 600))
+            ok('baseAndaSozinha (conflito): manda abrir uma fase no web e juntar a origin/<base> que já está atualizada, sem pedir fetch', fim.includes('Abra uma fase em web') && fim.includes('`git merge origin/homolog`') && fim.includes('já está atualizada') && fim.includes('não rode `git fetch`'), fim.slice(0, 900))
+            ok('baseAndaSozinha (conflito): não diz que o conflito é do Jean, à mão (isso é do repositório de outra equipe)', !fim.includes('resolver o conflito é do Jean, à mão'))
+            ok('baseAndaSozinha (conflito): nada empurrado, clone limpo e atividade aberta', naBase(L.lab, 'web') === doutros && naBase(L.lab, 'api') === antes && limpoWeb(L) && L.atividade().estado === 'executando')
+          } finally {
+            L.limpar()
+          }
+        }
+
+        // (d) um marcado e o outro atrasado: a recusa é só do atrasado (o marcado, com a base andada, não entra na lista)
+        {
+          const L = montar({}, AUTONOMO, MARCA_WEB)
+          try {
+            await prep(L)
+            outroEmpurra(L, 'web', 'da-equipe.txt', 'commit de fora\n')
+            outroEmpurra(L, 'api', 'da-equipe.txt', 'commit de fora na api\n')
+            const antesWeb = naBase(L.lab, 'web')
+            const fim = await L.chamar('concluir_atividade', CONCLUIR)
+            ok('um marcado e outro atrasado: recusa só a api e não o web', fim.includes('a base andou depois que a branch nasceu em: api (`homolog`)') && !fim.includes('web (`homolog`)'), fim.slice(0, 500))
+            ok('um marcado e outro atrasado: o texto não manda mais fazer fetch (a plataforma já atualizou a origin/<base>)', fim.includes('não rode `git fetch`') && fim.includes('git merge origin/<base>'), fim.slice(0, 700))
+            ok('um marcado e outro atrasado: o Jean não é perguntado e nenhuma base muda', !L.perguntas.some((p) => p.tipo === 'gate-merge') && naBase(L.lab, 'web') === antesWeb)
+          } finally {
+            L.limpar()
+          }
+        }
+
+        // (e) sem o gancho da mikoshi-web: o push da plataforma é comum, então o gancho do time roda (nada de --no-verify)
+        {
+          const L = montar({}, AUTONOMO, MARCA_WEB)
+          try {
+            const log = join(L.lab, 'gancho-do-time.log').replace(/\\/g, '/')
+            writeFileSync(join(L.proj, 'web', '.git', 'hooks', 'pre-push'), `#!/bin/sh\nwhile read local_ref local_sha remote_ref remote_sha; do\n  echo "$remote_ref" >> '${log}'\ndone\nexit 0\n`, { mode: 0o755 })
+            await prep(L)
+            outroEmpurra(L, 'web', 'da-equipe.txt', 'commit de fora\n')
+            const fim = await L.chamar('concluir_atividade', CONCLUIR)
+            const vistos = existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : []
+            ok('baseAndaSozinha sem o gancho da web: o gancho do time viu o push na base (sem --no-verify) e o merge entrou', vistos.includes('refs/heads/homolog') && paisNaBase(L, 'web').length === 2, JSON.stringify({ vistos, fim: fim.slice(0, 300) }))
+          } finally {
+            L.limpar()
+          }
+        }
+
+        // (f) mergeDoJean sem pasta de escrita junto: o PR do Jean vence, a marca não tem efeito e a atividade abre
+        {
+          const L = montar({}, AUTONOMO, (l) => l.map((r) => (r.nome === 'web' ? { ...r, baseAndaSozinha: true, mergeDoJean: true } : r)))
+          try {
+            await prep(L)
+            outroEmpurra(L, 'web', 'da-equipe.txt', 'commit de fora\n')
+            const antesWeb = naBase(L.lab, 'web')
+            const fim = await L.chamar('concluir_atividade', CONCLUIR)
+            const gate = L.perguntas.find((p) => p.tipo === 'gate-merge')
+            ok('mergeDoJean + baseAndaSozinha (sem escritaSoEm): o web fica para o PR do Jean, sem merge da plataforma', !!gate?.texto.includes('o merge é seu, por PR') && JSON.stringify(gate?.repositorios?.map((r) => r.nome)) === '["api"]', gate?.texto.slice(0, 700))
+            ok('mergeDoJean + baseAndaSozinha (sem escritaSoEm): a base do web não foi tocada pela plataforma', gitDe(L, 'web', 'rev-parse', 'refs/heads/homolog') === antesWeb, fim.slice(0, 400))
+          } finally {
+            L.limpar()
+          }
+        }
+
+        // (g) a ficha: validação (só leitura recusa, mergeDoJean sem pasta é aceito) e o texto do prompt
+        {
+          const pasta = join(tmpdir(), 'mikoshi-multi-ficha')
+          const base = [{ nome: 'a', pasta: join(pasta, 'a') }, { nome: 'b', pasta: join(pasta, 'b') }]
+          const com = (extra) => validarRepositorios(pasta, [{ ...base[0], ...extra }, base[1]])
+          ok('ficha: baseAndaSozinha verdadeiro entra na lista, falso some', com({ baseAndaSozinha: true }).repositorios?.[0]?.baseAndaSozinha === true && com({ baseAndaSozinha: false }).repositorios?.[0]?.baseAndaSozinha === undefined)
+          ok('ficha: baseAndaSozinha que não é booleano invalida a lista, dizendo o campo', (() => { const r = com({ baseAndaSozinha: 'sim' }); return r.ok === false && r.motivo.includes('baseAndaSozinha') })())
+          ok('ficha: só leitura e baseAndaSozinha ao mesmo tempo é recusado (como escritaSoEm)', (() => { const r = com({ somenteLeitura: true, baseAndaSozinha: true }); return r.ok === false && r.motivo.includes('só leitura') })())
+          ok('ficha: mergeDoJean sem escritaSoEm junto é ACEITO (a atividade abre; o PR vence)', com({ mergeDoJean: true, baseAndaSozinha: true }).ok === true)
+          const lista = (extra) => [{ ...base[0], branchBase: '6.6.1', ...extra }, base[1]]
+          const marcado = blocoRepositorios({ pasta, repositorios: lista({ baseAndaSozinha: true }) })
+          ok('prompt: o repositório marcado diz que a base recebe commits de fora e que o merge é um merge commit com o ok do Jean', marcado.includes('recebe commits de fora') && marcado.includes('merge commit'), marcado)
+          const pr = blocoRepositorios({ pasta, repositorios: lista({ baseAndaSozinha: true, mergeDoJean: true }) })
+          ok('prompt: com mergeDoJean sem pasta de escrita o texto segue "o merge é do Jean, por PR", sem a linha da marca', pr.includes('o merge é do Jean, por PR') && !pr.includes('recebe commits de fora'), pr)
+          const semMarca = blocoRepositorios({ pasta, repositorios: lista({}) })
+          ok('prompt: sem a marca o texto é o de antes', !semMarca.includes('recebe commits de fora'))
+        }
+      }
+
       // (d) preview da atividade (docs/PLANO-PREVIEW-DA-ATIVIDADE.md): sobe antes
       // do gate, o link vai no cartão, cai quando o Jean responde; o que sobrou
       // de outra atividade do projeto cai antes; se não sobe, o merge segue.
