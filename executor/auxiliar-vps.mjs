@@ -99,6 +99,83 @@ const lerJson = (arq) => {
     return null
   }
 }
+// ---------------------------------------------------------------------------------------------------------------------
+// O caminhador filtrado: UMA função para as pastas inteiras do `historico` e para os `extras`, de modo que a regra do que nunca
+// desce não possa divergir entre os dois.
+// ---------------------------------------------------------------------------------------------------------------------
+const ARQUIVO_MAXIMO = 64 * 1024 * 1024
+// Nomes que nunca descem, comparados em minúsculas pelo BASENAME (credencial, chave, captura de rede, estado de login do navegador).
+const NOMES_PROIBIDOS = [
+  /^\.env(\..*)?$/,
+  /\.pem$/,
+  /\.key$/,
+  /^id_rsa/,
+  /^id_ed25519/,
+  /\.har$/,
+  /^storagestate.*\.json$/,
+  /^segredos\.env$/
+]
+// Podados ANTES de descer: um `node_modules` tem dezenas de milhares de arquivos e listar para depois filtrar custaria minutos na VPS.
+const PODADOS = new Set(['node_modules', '.git'])
+/**
+ * Lista os arquivos comuns sob `raiz` (caminhos relativos a ela). `protegidos` são BASENAMES de arquivos protegidos do cliente: a
+ * comparação é pelo nome, e não pelo caminho exato, DE PROPÓSITO. Cópias de arquivo protegido aparecem em `provas/` com caminhos
+ * variados (`provas/core-depois/app/config/...`), e aqui errar para o lado de NÃO levar um arquivo inofensivo é o certo.
+ * `foraNaRaiz` são nomes do primeiro nível que nunca entram (sessão, prompts, observações). Só arquivo comum (lstat): link, socket e
+ * afins ficam fora. `maxBytes` interrompe o passeio assim que a soma passa dele (`estourou`): a pasta não cabe e não vai pela metade.
+ */
+function caminharFiltrado(raiz, { protegidos, maxBytes, foraNaRaiz = [] }) {
+  const prot = new Set(protegidos.map((p) => p.toLowerCase()))
+  const fora = { protegido: 0, proibido: 0, tamanho: 0, link: 0 }
+  const arquivos = []
+  let bytes = 0
+  const pilha = ['']
+  while (pilha.length) {
+    const rel = pilha.pop()
+    let itens = []
+    try {
+      itens = readdirSync(join(raiz, rel), { withFileTypes: true })
+    } catch {
+      continue // sumiu ou sem permissão: o resto da pasta segue
+    }
+    for (const e of itens) {
+      if (PODADOS.has(e.name) || (rel === '' && foraNaRaiz.includes(e.name))) continue
+      const caminho = rel ? `${rel}/${e.name}` : e.name
+      if (e.isSymbolicLink()) fora.link++
+      else if (e.isDirectory()) pilha.push(caminho)
+      else if (!e.isFile()) fora.link++
+      else {
+        const nome = e.name.toLowerCase()
+        let tam = 0
+        try {
+          tam = lstatSync(join(raiz, caminho)).size
+        } catch {
+          continue
+        }
+        if (prot.has(nome)) fora.protegido++
+        else if (NOMES_PROIBIDOS.some((re) => re.test(nome))) fora.proibido++
+        else if (tam > ARQUIVO_MAXIMO) fora.tamanho++
+        else {
+          bytes += tam
+          arquivos.push(caminho)
+          if (bytes > maxBytes) return { arquivos: [], bytes, fora, estourou: true }
+        }
+      }
+    }
+  }
+  return { arquivos, bytes, fora, estourou: false }
+}
+const somarFora = (total, f) => {
+  for (const k of Object.keys(total)) total[k] += f[k] ?? 0
+}
+const basenamesProtegidos = (lista) =>
+  (Array.isArray(lista) ? lista : [])
+    .filter((p) => typeof p === 'string' && p)
+    .map((p) => p.split('/').pop())
+const megaBytes = (v, padrao) => {
+  const n = Number(v)
+  return (Number.isFinite(n) && n >= 0 ? n : padrao) * 1024 * 1024
+}
 function escreverAtomico(destino, dados) {
   mkdirSync(dirname(destino), { recursive: true })
   const tmp = `${destino}.exec-${process.pid}-${Date.now()}`
@@ -654,8 +731,9 @@ async function main() {
     const raiz = join(HOME, 'backlog')
     const ARQUIVOS = ['atividade.json', 'historico.md', 'SPEC.md', 'QA.md', 'pendencias.json']
     const escolhidas = []
+    const cadeia = []
+    const candidatas = []
     if (n > 0 && existsSync(raiz)) {
-      const candidatas = []
       for (const e of readdirSync(raiz, { withFileTypes: true })) {
         if (!e.isDirectory() || !e.name.startsWith(`${apelido}-`) || !NOME_SEGURO.test(e.name))
           continue
@@ -679,19 +757,152 @@ async function main() {
         const aj = lerJson(join(raiz, o, 'atividade.json'))
         if (!aj) break
         escolhidas.push(o)
+        cadeia.push(o)
         atual = aj
       }
     }
-    const arquivos = []
-    for (const pasta of escolhidas)
+    // PASTAS INTEIRAS (filtradas) para quem a atividade realmente precisa: o kit de prova de uma atividade vive em `provas/` da
+    // anterior da mesma task, e os cinco arquivos não o levam. Fila: a cadeia de origem (a mais próxima primeiro) e depois as `k` mais
+    // recentes DA MESMA TASK. `atividade.json` não tem campo de task; o vínculo é o `task.json` (`atividades[]`, gravado por
+    // `ligarAtividade`), com o número do slug (`-task-<n>-`) como reserva.
+    const k = Math.max(0, Math.floor(Number(a.inteiras)) || 0)
+    const resumo = {
+      inteiras: [],
+      resumidas: [],
+      fora: { protegido: 0, proibido: 0, tamanho: 0, link: 0 }
+    }
+    const inteirasDe = new Map() // pasta -> arquivos
+    if (k > 0 && candidatas.length + cadeia.length > 0) {
+      const mesmaTask = new Set()
+      const dirTasks = join(HOME, 'tasks', apelido)
+      if (existsSync(dirTasks))
+        for (const e of readdirSync(dirTasks, { withFileTypes: true })) {
+          if (!e.isDirectory() || e.name.startsWith('.')) continue
+          const lista = lerJson(join(dirTasks, e.name, 'task.json'))?.atividades
+          if (Array.isArray(lista) && lista.includes(proprio))
+            for (const x of lista) if (typeof x === 'string') mesmaTask.add(x)
+        }
+      const numero = /-task-(\d+)-/.exec(proprio)?.[1]
+      const doTask = candidatas.filter(
+        (c) => mesmaTask.has(c.nome) || (numero && c.nome.includes(`-task-${numero}-`))
+      )
+      const fila = [...new Set([...cadeia, ...doTask.slice(0, k).map((c) => c.nome)])]
+      const protegidos = basenamesProtegidos(a.protegidos)
+      let restante = megaBytes(a.tetoMb, 800)
+      for (const pasta of fila) {
+        const raizPasta = join(raiz, pasta)
+        try {
+          if (!lstatSync(raizPasta).isDirectory()) continue // só pasta de verdade, nunca um link para fora do backlog
+        } catch {
+          continue
+        }
+        const r = caminharFiltrado(raizPasta, {
+          protegidos,
+          maxBytes: restante,
+          foraNaRaiz: ['sessao.jsonl', 'prompts', 'observacoes']
+        })
+        // Não cabe INTEIRA no que resta: não vai pela metade. Cai para os cinco arquivos e as seguintes ainda são tentadas.
+        if (r.estourou) {
+          resumo.resumidas.push(pasta)
+          continue
+        }
+        restante -= r.bytes
+        somarFora(resumo.fora, r.fora)
+        resumo.inteiras.push({ pasta, bytes: r.bytes, arquivos: r.arquivos.length })
+        inteirasDe.set(pasta, r.arquivos)
+        if (!escolhidas.includes(pasta)) escolhidas.push(pasta)
+      }
+      // A pasta que caiu por teto também vale como pasta do histórico (os cinco arquivos), mesmo fora do recorte das `n`.
+      for (const pasta of resumo.resumidas) if (!escolhidas.includes(pasta)) escolhidas.push(pasta)
+    }
+    const arquivos = new Set()
+    for (const pasta of escolhidas) {
       for (const f of ARQUIVOS) {
         try {
-          if (lstatSync(join(raiz, pasta, f)).isFile()) arquivos.push(`${pasta}/${f}`)
+          if (lstatSync(join(raiz, pasta, f)).isFile()) arquivos.add(`${pasta}/${f}`)
         } catch {
           // o arquivo não existe nesta pasta
         }
       }
-    saida({ pastas: escolhidas, arquivos })
+      for (const f of inteirasDe.get(pasta) ?? []) arquivos.add(`${pasta}/${f}`)
+    }
+    saida({ pastas: escolhidas, arquivos: [...arquivos], resumo })
+  } else if (operacao === 'extras') {
+    // PASTAS DE REFERÊNCIA fora da pasta do projeto (`cfgP.extras`), copiadas para o MESMO caminho relativo na casa da instância.
+    // O executor já validou; aqui vale de novo, porque o auxiliar é a última barreira antes do `tar`: relativo, sem `..`, sem
+    // segmento oculto, começando por `projetos/`, e o realpath tem de continuar DENTRO de `<casa>/projetos/` (link não leva para fora).
+    // Devolve a lista de arquivos para o `tar -T` (relativos à casa) e um estado por extra; nunca lança por causa de um extra.
+    const casaReal = realpathSync(HOME)
+    const dentro = join(casaReal, 'projetos') + sep
+    const protegidos = basenamesProtegidos(a.protegidos)
+    let restante = megaBytes(a.tetoMb, 200)
+    const itens = []
+    const arquivos = []
+    const fora = { protegido: 0, proibido: 0, tamanho: 0, link: 0 }
+    for (const c of Array.isArray(a.caminhos) ? a.caminhos : []) {
+      const partes = typeof c === 'string' ? c.split('/') : []
+      if (
+        typeof c !== 'string' ||
+        c.length > 300 ||
+        c.startsWith('/') ||
+        partes[0] !== 'projetos' ||
+        partes.length < 2 ||
+        partes.some((p) => !p || p.startsWith('.') || !/^[\p{L}\p{N}._ -]+$/u.test(p))
+      ) {
+        itens.push({ caminho: String(c).slice(0, 120), estado: 'invalido' })
+        continue
+      }
+      let real
+      try {
+        real = realpathSync(join(HOME, c))
+        if (!real.startsWith(dentro) || !statSync(real).isDirectory()) {
+          itens.push({ caminho: c, estado: real.startsWith(dentro) ? 'ausente' : 'invalido' })
+          continue
+        }
+      } catch {
+        itens.push({ caminho: c, estado: 'ausente' })
+        continue
+      }
+      const r = caminharFiltrado(real, { protegidos, maxBytes: restante })
+      if (r.estourou) {
+        itens.push({ caminho: c, estado: 'teto' })
+        continue
+      }
+      restante -= r.bytes
+      somarFora(fora, r.fora)
+      for (const f of r.arquivos) arquivos.push(`${c}/${f}`)
+      itens.push({ caminho: c, estado: 'ok', bytes: r.bytes, arquivos: r.arquivos.length })
+    }
+    saida({ itens, arquivos, fora })
+  } else if (operacao === 'fatos-de-ambiente') {
+    // Os fatos de ambiente que o chat anota (`<casa>/claude/<apelido>/fatos-de-ambiente.md`). Na VPS esse caminho costuma ser um LINK
+    // para a memória do Claude Code (`.claude/projects/-home-jean-projetos-<apelido>/memory/`); aqui o link é resolvido e o conteúdo
+    // só sai se o ALVO REAL for arquivo comum de até 256 KB dentro de `claude/<apelido>/` ou de `.claude/projects/` (o realpath,
+    // dos dois lados): um link que aponte para outro lugar (uma chave, um `.env`) nunca é lido. Sem o texto fora do estado `ok`.
+    const apelido = a.apelido
+    if (typeof apelido !== 'string' || !/^[a-z0-9][a-z0-9-]{0,40}$/.test(apelido))
+      throw new Error('apelido inválido')
+    const arq = join(HOME, 'claude', apelido, 'fatos-de-ambiente.md')
+    let real = null
+    try {
+      real = realpathSync(arq)
+    } catch {
+      // sem arquivo (ou link quebrado)
+    }
+    if (real === null) saida({ estado: 'ausente' })
+    else {
+      const casaReal = realpathSync(HOME)
+      const raizes = [join(casaReal, 'claude', apelido), join(casaReal, '.claude', 'projects')]
+      const st = statSync(real)
+      if (!raizes.some((r) => real.startsWith(r + sep)) || !st.isFile())
+        saida({ estado: 'invalido' })
+      else if (st.size > 256 * 1024) saida({ estado: 'grande-demais' })
+      else {
+        const texto = readFileSync(real, 'utf8')
+        if (texto.includes('\0')) saida({ estado: 'invalido' })
+        else saida({ estado: 'ok', texto, tamanho: Buffer.byteLength(texto, 'utf8') })
+      }
+    }
   } else if (operacao === 'mesclar-ponto') {
     // O arquivo-ponto que a instância mudou entra no da VPS SÓ nas chaves de topo do apelido da sessão (`<apelido>` e `<apelido>/...`);
     // as de outros projetos ficam como estão. Com `baseDoPonto` ({ chave: hash do valor } do último sincronismo da instância) é por chave:

@@ -39,6 +39,7 @@ import {
   bloqueioVisivel,
   montarBatimento,
   motivoCurto,
+  motivoDeExtraInvalido,
   montarSinalDeVida,
   nomeDaInstancia,
   planejarAcrescimo,
@@ -824,6 +825,7 @@ export class Executor {
     )
     // A ficha de acessos SINTÉTICA (só a política): a de verdade, com o texto do ambiente do cliente, nunca desce.
     await this.fichaSintetica(s)
+    await this.fatosDeAmbiente(s)
     // A pasta da atividade (a web cria a `recebida` antes de pedir o lançamento) e os arquivos-ponto. Com slug desce SÓ a pasta dele:
     // a de outra atividade do mesmo apelido nunca vai para esta instância. Sem slug (marco 1, onboarding) valem as do apelido.
     const { slugs, estados } = await this.vpsOp(
@@ -852,6 +854,9 @@ export class Executor {
     // O histórico pequeno do backlog, ANTES do retrato que vira `backlogInicial`: o que já estava lá ao nascer nunca sobe nem conta
     // como fechamento. Só com slug (a cadeia de origem parte da atividade da sessão); `n: 0` desliga.
     if (s.slug) await this.descerHistorico(s, cfgP)
+    // Pastas de referência de fora do projeto (`extras`): depois da cópia do clone, que apaga e refaz `projetos/<apelido>`. Descartáveis:
+    // nada que desce aqui volta para a VPS (o retorno só enxerga os repositórios, a `.IA` deles, `atividades/` e `backlog/`).
+    await this.descerExtras(s, cfgP)
     const ids = itensDoEspelho()
       .filter((i) => i.id.startsWith('p:'))
       .map((i) => i.id)
@@ -1037,15 +1042,171 @@ export class Executor {
     return r.decisoes
   }
   /**
-   * Copia para o `~/backlog` da instância o recorte que a VPS lista (op `historico`). Arquivo que some entre a lista e a cópia não
-   * derruba a criação (`--ignore-failed-read` faz o `tar` avisar e sair com 0), e qualquer falha daqui só empobrece o contexto
-   * dos agentes: vira linha de registro, nunca impede a atividade de nascer.
+   * Os fatos de ambiente do projeto (`~/claude/<apelido>/fatos-de-ambiente.md`, que na VPS costuma ser um link para a memória do
+   * Claude Code): sem eles a PO e a Arquiteta da instância não sabem o que o chat mediu no ambiente de teste. A VPS resolve o link e
+   * só devolve o texto se o alvo real for arquivo comum de até 256 KB dentro das duas raízes permitidas; a instância o grava como
+   * ARQUIVO COMUM 600. Nunca lança e o registro leva só o estado e o tamanho, nunca o texto.
+   */
+  async fatosDeAmbiente(s) {
+    let r
+    try {
+      r = await this.vpsOp('fatos-de-ambiente', { apelido: s.apelido }, { timeoutMs: 45_000 })
+    } catch (e) {
+      this.logErro(
+        s.chave,
+        `${s.chave}: fatos de ambiente: falhou (${motivoCurto(semCredencial(e.message))}); a atividade roda sem eles`
+      )
+      return
+    }
+    const estado = String(r?.estado ?? 'ilegivel').slice(0, 40)
+    if (estado === 'ausente') {
+      this.log(`${s.chave}: fatos de ambiente: ausente`)
+      return
+    }
+    const texto = r?.texto
+    // O que volta da VPS é dado: confere a forma de novo antes de gravar.
+    if (
+      estado !== 'ok' ||
+      typeof texto !== 'string' ||
+      !texto ||
+      texto.includes('\0') ||
+      Buffer.byteLength(texto, 'utf8') > 256 * 1024
+    ) {
+      this.logErro(
+        s.chave,
+        `${s.chave}: fatos de ambiente: ${estado === 'ok' ? 'invalido' : estado}; a atividade roda sem eles`
+      )
+      return
+    }
+    try {
+      const g = await this.instS(
+        s,
+        'fatos-gravar',
+        { apelido: s.apelido },
+        { entrada: Buffer.from(texto, 'utf8') }
+      )
+      if (g?.ok) this.log(`${s.chave}: fatos de ambiente: ok, ${g.tamanho} byte(s) gravados`)
+      else this.logErro(s.chave, `${s.chave}: fatos de ambiente: a instância recusou o arquivo`)
+    } catch (e) {
+      this.logErro(
+        s.chave,
+        `${s.chave}: fatos de ambiente: não gravou na instância (${motivoCurto(e.message)})`
+      )
+    }
+  }
+  /** Os nomes (basename) dos arquivos protegidos de todos os repositórios: o filtro das pastas inteiras e dos extras compara por eles. */
+  nomesProtegidos(s) {
+    return [
+      ...new Set(
+        Object.values(s.protegidos ?? {})
+          .flat()
+          .map((p) => String(p).split('/').pop())
+          .filter(Boolean)
+      )
+    ]
+  }
+  /**
+   * Copia para a instância as pastas de referência de `cfgP.extras` (caminhos relativos à casa, sob `projetos/`), cada uma para o
+   * MESMO caminho. A VPS valida de novo, aplica o filtro das pastas inteiras do histórico e o teto `extrasTetoMb` (padrão 200): o extra
+   * que não cabe inteiro não vai. Extra que se sobrepõe a um repositório da atividade é recusado (o clone é refeito por outra cópia
+   * e a `.IA` dele volta no fechamento). Nunca impede a atividade de nascer: qualquer falha vira linha de registro.
+   */
+  async descerExtras(s, cfgP) {
+    const lista = cfgP.extras
+    if (lista == null || (Array.isArray(lista) && !lista.length)) return
+    try {
+      if (!Array.isArray(lista)) {
+        this.logErro(
+          s.chave,
+          `${s.chave}: extras: a configuração precisa ser uma lista; nada desceu`
+        )
+        return
+      }
+      const reservados = [...(s.repositorios ?? []).map((r) => r.rel), `projetos/${s.apelido}`]
+      const caminhos = []
+      for (const c of [...new Set(lista)].slice(0, 20)) {
+        const m = motivoDeExtraInvalido(c)
+        if (m) {
+          this.logErro(s.chave, `${s.chave}: extras: ${String(c).slice(0, 80)} recusado (${m})`)
+        } else if (
+          reservados.some((r) => c === r || c.startsWith(`${r}/`) || r.startsWith(`${c}/`))
+        ) {
+          this.logErro(
+            s.chave,
+            `${s.chave}: extras: ${c} recusado (se sobrepõe a um repositório da atividade)`
+          )
+        } else caminhos.push(c)
+      }
+      if (!caminhos.length) return
+      const tetoMb =
+        Number.isFinite(cfgP.extrasTetoMb) && cfgP.extrasTetoMb >= 0 ? cfgP.extrasTetoMb : 200
+      const r = await this.vpsOp(
+        'extras',
+        { caminhos, tetoMb, protegidos: this.nomesProtegidos(s) },
+        { timeoutMs: 180_000 }
+      )
+      for (const it of r.itens ?? []) {
+        if (it.estado === 'ok') continue
+        const porque =
+          it.estado === 'teto'
+            ? `não cabe inteiro no teto de ${tetoMb} MB`
+            : it.estado === 'ausente'
+              ? 'ausente na VPS'
+              : 'caminho inválido na VPS'
+        this.logErro(
+          s.chave,
+          `${s.chave}: extras: ${String(it.caminho).slice(0, 120)} não desceu (${porque})`
+        )
+      }
+      if (!r.arquivos?.length) return
+      const R = this.raizVpsSh
+      const H = this.homeDe(s.instancia)
+      const c = await canalizar(
+        () => this.vps.spawnar(`tar -c --ignore-failed-read -C "${R}" --null -T -`),
+        () => this.instancia.spawnarNa(s.instancia, `tar -x --no-same-owner -C "${H}"`),
+        { entradaOrigem: Buffer.from(r.arquivos.join('\0')) }
+      )
+      if (!c.ok) throw new Error(`vps ${c.origem.codigo}, instância ${c.destino.codigo}`)
+      const ok = (r.itens ?? []).filter((it) => it.estado === 'ok')
+      const mb = Math.round(ok.reduce((t, it) => t + (it.bytes ?? 0), 0) / (1024 * 1024))
+      const fora = Object.values(r.fora ?? {}).reduce((t, n) => t + (Number(n) || 0), 0)
+      this.log(
+        `${s.chave}: extras desceram: ${ok.length} pasta(s), ${r.arquivos.length} arquivo(s) (${mb} MB), ${fora} arquivo(s) fora por regra`
+      )
+    } catch (e) {
+      this.logErro(
+        s.chave,
+        `${s.chave}: extras não desceram: ${motivoCurto(semCredencial(e.message))}`
+      )
+    }
+  }
+  /**
+   * Copia para o `~/backlog` da instância o recorte que a VPS lista (op `historico`): os cinco arquivos das `n` atividades mais
+   * recentes e da cadeia de origem, MAIS pastas inteiras (filtradas) da cadeia de origem e das `inteiras` mais recentes da mesma task,
+   * até `tetoMb`. A VPS aplica o filtro (sem `node_modules`/`.git`/link/sessão/prompts/observações, sem arquivo protegido ou de nome
+   * proibido, sem arquivo acima de 64 MB). Arquivo que some entre a lista e a cópia não derruba a criação (`--ignore-failed-read` faz o
+   * `tar` avisar e sair com 0), e qualquer falha daqui só empobrece o contexto dos agentes: vira linha de registro, nunca impede a
+   * atividade de nascer.
    */
   async descerHistorico(s, cfgP) {
     const n = cfgP.historico?.n ?? 10
     if (!(n > 0)) return
+    const naoNeg = (v, padrao) => (Number.isFinite(v) && v >= 0 ? v : padrao)
+    const inteiras = Math.floor(naoNeg(cfgP.historico?.inteiras, 3))
+    const tetoMb = naoNeg(cfgP.historico?.tetoMb, 800)
     try {
-      const { arquivos } = await this.vpsOp('historico', { apelido: s.apelido, slug: s.slug, n })
+      const { arquivos, resumo } = await this.vpsOp(
+        'historico',
+        {
+          apelido: s.apelido,
+          slug: s.slug,
+          n,
+          inteiras,
+          tetoMb,
+          protegidos: this.nomesProtegidos(s)
+        },
+        { timeoutMs: 180_000 }
+      )
       if (!arquivos?.length) {
         this.log(`${s.chave}: histórico: nada no backlog da VPS para descer`)
         return
@@ -1059,7 +1220,23 @@ export class Executor {
       )
       if (!r.ok) throw new Error(`vps ${r.origem.codigo}, instância ${r.destino.codigo}`)
       const pastas = new Set(arquivos.map((a) => a.split('/')[0])).size
-      this.log(`${s.chave}: histórico desceu: ${pastas} pasta(s), ${arquivos.length} arquivo(s)`)
+      if (!inteiras) {
+        this.log(`${s.chave}: histórico desceu: ${pastas} pasta(s), ${arquivos.length} arquivo(s)`)
+        return
+      }
+      const inteirasDescidas = resumo?.inteiras ?? []
+      const mb = Math.round(
+        inteirasDescidas.reduce((t, i) => t + (i.bytes ?? 0), 0) / (1024 * 1024)
+      )
+      const fora = Object.values(resumo?.fora ?? {}).reduce((t, v) => t + (Number(v) || 0), 0)
+      this.log(
+        `${s.chave}: histórico desceu: ${pastas} pasta(s), ${inteirasDescidas.length} inteira(s) (${mb} MB), ${resumo?.resumidas?.length ?? 0} resumida(s) por teto, ${fora} arquivo(s) fora por regra`
+      )
+      // Só nomes de pasta (slug da atividade): nunca o caminho de um arquivo.
+      if (inteirasDescidas.length || resumo?.resumidas?.length)
+        this.log(
+          `${s.chave}: histórico, pastas inteiras: ${inteirasDescidas.map((i) => i.pasta).join(', ') || 'nenhuma'}${resumo?.resumidas?.length ? `; resumidas por teto: ${resumo.resumidas.join(', ')}` : ''}`
+        )
     } catch (e) {
       this.logErro(s.chave, `${s.chave}: histórico não desceu: ${e.message}`)
     }

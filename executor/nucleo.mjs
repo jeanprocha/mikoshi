@@ -656,6 +656,22 @@ export function resolverRepositorios({ apelido, cfgP, lista = null, casas = [] }
   return { repositorios, protegidos }
 }
 
+/**
+ * Um caminho de `extras` (pasta de referência fora do projeto que desce para a instância): relativo à casa, sem `..`, sem segmento
+ * oculto (começando por `.`), começando por `projetos/` e com pelo menos mais um segmento. O auxiliar da VPS valida de novo e ainda
+ * confere o realpath; esta é a barreira do lado do notebook. Devolve o motivo ou null.
+ */
+export function motivoDeExtraInvalido(c) {
+  if (typeof c !== 'string' || !c || c.length > 300) return 'vazio, não é texto ou grande demais'
+  if (c.startsWith('/')) return 'é absoluto'
+  const p = c.split('/')
+  if (p.some((x) => !x || x === '.' || x === '..')) return 'tem segmento vazio, "." ou ".."'
+  if (p.some((x) => x.startsWith('.'))) return 'tem segmento começando por "."'
+  if (!/^[\p{L}\p{N}._ /-]+$/u.test(c)) return 'tem caractere fora do permitido'
+  if (p[0] !== 'projetos' || p.length < 2) return 'não fica dentro de projetos/'
+  return null
+}
+
 /** Os padrões de exclusão do `tar` que copia `projetos/<apelido>` (os membros do arquivo começam por `<apelido>/`). */
 export function exclusoesDoTar(apelido, protegidos) {
   return Object.entries(protegidos).flatMap(([rel, itens]) =>

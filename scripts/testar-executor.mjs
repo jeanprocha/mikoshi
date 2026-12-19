@@ -18,6 +18,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  truncateSync,
   writeFileSync
 } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -3821,7 +3822,8 @@ await caso(
 await caso(
   'histórico: desce para a instância antes do retrato (ficam em backlogInicial), no fechamento só o slug próprio sobe e o backlog da VPS não muda nas outras pastas',
   async () => {
-    const ctx = iniciarAt({ slugs: [SLUG_A] }, cfgComHistorico({ n: 2 }))
+    // `inteiras: 0` é o comportamento antigo (só os cinco arquivos): o log e o conteúdo da pasta seguem os de antes
+    const ctx = iniciarAt({ slugs: [SLUG_A] }, cfgComHistorico({ n: 2, inteiras: 0 }))
     const { m, d } = ctx
     montarBacklog(m, SLUG_A)
     const raizVps = join(m.vpsHome, 'backlog')
@@ -5446,6 +5448,474 @@ await caso(
         const linha = ctx.logs.find((l) => /decisões registradas do projeto/.test(l))
         assert.ok(linha && padrao.test(linha) && /roda sem elas/.test(linha), `${rotulo}: ${linha}`)
         semDecisaoNoRegistro(ctx)
+      } finally {
+        await limpar(ctx)
+      }
+    }
+  }
+)
+
+// --- histórico com pastas inteiras (filtradas), extras e fatos de ambiente ------------------------------------------------
+/** Uma pasta de backlog `nome` com `atividade.json` do apelido e os arquivos dados (caminho -> texto ou Buffer). */
+const pastaCom = (m, nome, json, arquivos = {}) => {
+  const dir = join(m.vpsHome, 'backlog', nome)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'atividade.json'), JSON.stringify({ apelido: 'laboratorio', ...json }))
+  for (const [c, t] of Object.entries(arquivos)) {
+    mkdirSync(join(dir, c, '..'), { recursive: true })
+    writeFileSync(join(dir, c), t)
+  }
+  return dir
+}
+/** O vínculo real da atividade com a task: `tasks/<apelido>/<id>/task.json` com `atividades[]` (o `atividade.json` não tem campo de task). */
+const ligarTask = (m, id, atividades) => {
+  const dir = join(m.vpsHome, 'tasks', 'laboratorio', id)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'task.json'), JSON.stringify({ id, atividades }))
+}
+const iniciarMultiCfg = (extraProjeto) => {
+  const m = montarMundoMulti()
+  const d = criarDubles(m)
+  const logs = []
+  const ctx = { t: Date.parse('2026-12-18T10:00:00Z'), logs, m, d, snaps: {} }
+  const cfg = cfgMulti(m, {
+    projetos: {
+      laboratorio: {
+        snapshot: 'mk-lab/pronta',
+        cpu: 2,
+        memoria: '1GiB',
+        protegidos: { 'projetos/laboratorio/C': ['.env'] },
+        ...extraProjeto
+      }
+    }
+  })
+  ctx.exe = novoExecutor(m, d, () => ctx.t, { logs, cfg })
+  return ctx
+}
+const backlogDaInstancia = (ctx, ...p) => join(ctx.d.casa(nomeAt(SLUG_A)), 'backlog', ...p)
+const soArquivos = (raiz) => arquivosDe(raiz).filter((c) => !c.endsWith('/'))
+const comOrigem = (m, origem) =>
+  writeFileSync(
+    join(m.vpsHome, 'atividades', SLUG_A, 'atividade.json'),
+    JSON.stringify({
+      apelido: 'laboratorio',
+      slug: SLUG_A,
+      estado: 'recebida',
+      origem: { slug: origem }
+    })
+  )
+
+await caso(
+  'histórico inteiro: a pasta da cadeia e as da mesma task (pelo task.json) descem sem node_modules, .git, sessão, prompts, observações, link, arquivo grande, basename protegido e nome proibido; a de outra task não',
+  async () => {
+    const ctx = iniciarMultiCfg({ historico: { n: 1 } })
+    const { m } = ctx
+    const kit = {
+      'historico.md': 'h',
+      'SPEC.md': 's',
+      'extra.txt': 'fica',
+      'provas/kit/run.php': '<?php',
+      'provas/xml/ex.xml': '<a/>',
+      // o PROTEGIDO do pedido (app/config/config.php de A) copiado em `provas/` com outro caminho: o basename o pega
+      'provas/core-depois/app/config/config.php': 'SEGREDO-DA-COPIA',
+      'provas/node_modules/pacote/index.js': 'x',
+      'provas/.git/config': 'x',
+      'provas/.env': 'SEGREDO',
+      'provas/.env.local': 'SEGREDO',
+      'provas/chave.pem': 'SEGREDO',
+      'provas/id_rsa': 'SEGREDO',
+      'provas/captura.har': 'SEGREDO',
+      'provas/storageState.json': 'SEGREDO',
+      'segredos.env': 'SEGREDO',
+      'sessao.jsonl': '{}',
+      'prompts/p.txt': 'p',
+      'observacoes/o.md': 'o',
+      'provas/grande.bin': ''
+    }
+    const dir = pastaCom(m, 'laboratorio-orig-kit', { concluidaEm: '2026-10-01T10:00:00Z' }, kit)
+    truncateSync(join(dir, 'provas', 'grande.bin'), 65 * 1024 * 1024) // esparso: só o lstat vê o tamanho
+    symlinkSync(join(dir, 'provas', 'kit', 'run.php'), join(dir, 'provas', 'link-arq'))
+    symlinkSync(join(dir, 'provas', 'kit'), join(dir, 'provas', 'link-dir'))
+    pastaCom(
+      m,
+      'laboratorio-task-a',
+      { concluidaEm: '2026-12-10T10:00:00Z' },
+      { 'provas/x.txt': 'a' }
+    )
+    pastaCom(
+      m,
+      'laboratorio-task-b',
+      { concluidaEm: '2026-12-05T10:00:00Z' },
+      { 'provas/y.txt': 'b' }
+    )
+    pastaCom(
+      m,
+      'laboratorio-solta',
+      { concluidaEm: '2026-12-16T10:00:00Z' },
+      { 'provas/z.txt': 'fora da task', 'extra.txt': 'e' }
+    )
+    ligarTask(m, '22589', [SLUG_A, 'laboratorio-task-b', 'laboratorio-task-a'])
+    ligarTask(m, '22590', ['outra', 'laboratorio-solta'])
+    comOrigem(m, 'laboratorio-orig-kit')
+    try {
+      await lancarMulti(ctx)
+      igual(soArquivos(backlogDaInstancia(ctx, 'laboratorio-orig-kit')), [
+        'SPEC.md',
+        'atividade.json',
+        'extra.txt',
+        'historico.md',
+        'provas/kit/run.php',
+        'provas/xml/ex.xml'
+      ])
+      igual(soArquivos(backlogDaInstancia(ctx, 'laboratorio-task-a')), [
+        'atividade.json',
+        'provas/x.txt'
+      ])
+      igual(soArquivos(backlogDaInstancia(ctx, 'laboratorio-task-b')), [
+        'atividade.json',
+        'provas/y.txt'
+      ])
+      // a mais recente do apelido (n: 1) vem só pelos cinco arquivos; não é da task
+      igual(soArquivos(backlogDaInstancia(ctx, 'laboratorio-solta')), ['atividade.json'])
+      assert.ok(
+        ctx.logs.some((l) =>
+          /histórico desceu: 4 pasta\(s\), 3 inteira\(s\) \(\d+ MB\), 0 resumida\(s\) por teto, 11 arquivo\(s\) fora por regra/.test(
+            l
+          )
+        ),
+        ctx.logs.join('\n')
+      )
+      // nenhum rastro de segredo nem de caminho de arquivo protegido no registro, e nenhum na instância
+      const todo = ctx.logs.join('\n')
+      assert.ok(!todo.includes('config.php') && !todo.includes('SEGREDO'), todo)
+      igual(acharTexto(join(ctx.d.casa(nomeAt(SLUG_A)), 'backlog'), 'SEGREDO'), [])
+      igual(sessaoAt(ctx, SLUG_A).fase, 'ativa')
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'histórico inteiro: o teto manda a pasta que não cabe INTEIRA para os cinco arquivos e a menor da fila ainda entra',
+  async () => {
+    const ctx = iniciarMultiCfg({ historico: { n: 1, tetoMb: 1 } })
+    const { m } = ctx
+    pastaCom(
+      m,
+      'laboratorio-orig-grande',
+      { concluidaEm: '2026-10-01T10:00:00Z' },
+      { 'SPEC.md': 's', 'provas/dados.bin': Buffer.alloc(2 * 1024 * 1024, 1) }
+    )
+    pastaCom(
+      m,
+      'laboratorio-task-a',
+      { concluidaEm: '2026-12-10T10:00:00Z' },
+      { 'provas/x.txt': 'a' }
+    )
+    ligarTask(m, '1', [SLUG_A, 'laboratorio-task-a'])
+    comOrigem(m, 'laboratorio-orig-grande')
+    try {
+      await lancarMulti(ctx)
+      igual(soArquivos(backlogDaInstancia(ctx, 'laboratorio-orig-grande')), [
+        'SPEC.md',
+        'atividade.json'
+      ])
+      igual(soArquivos(backlogDaInstancia(ctx, 'laboratorio-task-a')), [
+        'atividade.json',
+        'provas/x.txt'
+      ])
+      assert.ok(
+        ctx.logs.some((l) =>
+          /histórico desceu: .*1 inteira\(s\).*1 resumida\(s\) por teto/.test(l)
+        ),
+        ctx.logs.join('\n')
+      )
+      assert.ok(ctx.logs.some((l) => /resumidas por teto: laboratorio-orig-grande/.test(l)))
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'histórico inteiro: a mesma task vem do task.json que contém a atividade e, sem ele, do número no slug; k limita; k = 0 (ou sem o campo) mantém só os cinco arquivos',
+  async () => {
+    const ctx = iniciarAt({ slugs: [SLUG_A] })
+    const { m } = ctx
+    const lab = (nome, em) =>
+      pastaCom(m, nome, { slug: nome, concluidaEm: em }, { 'provas/k.txt': nome, 'extra.txt': 'e' })
+    lab('laboratorio-t1', '2026-12-10T10:00:00Z')
+    lab('laboratorio-t2', '2026-12-12T10:00:00Z')
+    lab('laboratorio-t3', '2026-12-14T10:00:00Z')
+    lab('laboratorio-t4', '2026-12-16T10:00:00Z')
+    lab('laboratorio-outra', '2026-12-17T10:00:00Z')
+    ligarTask(m, '9', [SLUG_A, 'laboratorio-t1', 'laboratorio-t3', 'laboratorio-t4'])
+    ligarTask(m, '10', ['qualquer', 'laboratorio-t2']) // outra task: não conta
+    try {
+      const pelaTask = await ctx.exe.vpsOp('historico', {
+        apelido: 'laboratorio',
+        slug: SLUG_A,
+        n: 1,
+        inteiras: 2,
+        tetoMb: 10,
+        protegidos: []
+      })
+      igual(
+        pelaTask.resumo.inteiras.map((i) => i.pasta),
+        ['laboratorio-t4', 'laboratorio-t3']
+      )
+      assert.ok(pelaTask.arquivos.includes('laboratorio-t4/provas/k.txt'))
+      assert.ok(!pelaTask.arquivos.includes('laboratorio-t1/provas/k.txt'), 'k = 2 corta a t1')
+      assert.ok(!pelaTask.arquivos.some((a) => a.includes('laboratorio-t2/provas')))
+      // a mais recente do apelido (n: 1) é de outra task: só os cinco arquivos
+      assert.ok(!pelaTask.arquivos.includes('laboratorio-outra/extra.txt'))
+      for (const sem of [{ inteiras: 0 }, {}]) {
+        const antigo = await ctx.exe.vpsOp('historico', {
+          apelido: 'laboratorio',
+          slug: SLUG_A,
+          n: 2,
+          ...sem
+        })
+        assert.ok(antigo.arquivos.every((a) => TODOS_OS_ARQUIVOS.includes(a.split('/')[1])))
+        igual(antigo.resumo.inteiras, [])
+      }
+      // a reserva: sem task.json, o `-task-<n>-` do slug da atividade
+      rmSync(join(m.vpsHome, 'tasks'), { recursive: true, force: true })
+      lab('laboratorio-task-77-a', '2026-12-05T10:00:00Z')
+      lab('laboratorio-task-77-b', '2026-12-06T10:00:00Z')
+      lab('laboratorio-task-88-c', '2026-12-18T10:00:00Z')
+      const pelaReserva = await ctx.exe.vpsOp('historico', {
+        apelido: 'laboratorio',
+        slug: 'lab-task-77-nova',
+        n: 1,
+        inteiras: 5,
+        tetoMb: 10,
+        protegidos: []
+      })
+      igual(
+        pelaReserva.resumo.inteiras.map((i) => i.pasta),
+        ['laboratorio-task-77-b', 'laboratorio-task-77-a']
+      )
+      assert.ok(!pelaReserva.arquivos.includes('laboratorio-task-88-c/provas/k.txt'))
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+/** Uma pasta de referência na VPS (fora do projeto) com o que deve e o que não deve descer. */
+const plantarExtra = (m, rel = 'projetos/rein/analise') => {
+  const dir = join(m.vpsHome, rel)
+  for (const [c, t] of Object.entries({
+    'leia-me.md': 'ref',
+    'sub/dados.csv': '1,2',
+    'node_modules/x/index.js': 'x',
+    '.git/config': 'x',
+    '.env': 'SEGREDO',
+    'config.php': 'SEGREDO-PROTEGIDO'
+  })) {
+    mkdirSync(join(dir, c, '..'), { recursive: true })
+    writeFileSync(join(dir, c), t)
+  }
+  symlinkSync(join(dir, 'leia-me.md'), join(dir, 'atalho.md'))
+  return dir
+}
+
+await caso(
+  'extras: a pasta de referência desce para o mesmo caminho, filtrada; o que é inválido ou sobrepõe um repositório é recusado e registrado, e a atividade nasce mesmo assim',
+  async () => {
+    const ctx = iniciarMultiCfg({
+      extras: [
+        'projetos/rein/analise',
+        '../fora',
+        '/etc',
+        'docs/x',
+        'projetos/.oculto/x',
+        'projetos/a/../b',
+        'projetos/laboratorio/A/docs',
+        'projetos/rein/ausente'
+      ]
+    })
+    plantarExtra(ctx.m)
+    try {
+      await lancarMulti(ctx)
+      const raiz = join(ctx.d.casa(nomeAt(SLUG_A)), 'projetos', 'rein', 'analise')
+      igual(soArquivos(raiz), ['leia-me.md', 'sub/dados.csv'])
+      assert.ok(
+        ctx.logs.some((l) =>
+          /extras desceram: 1 pasta\(s\), 2 arquivo\(s\) \(0 MB\), 3 arquivo\(s\) fora por regra/.test(
+            l
+          )
+        ),
+        ctx.logs.join('\n')
+      )
+      const recusados = ctx.logs.filter((l) => /extras: .* recusado/.test(l))
+      igual(recusados.length, 6, recusados.join('\n'))
+      assert.ok(
+        ctx.logs.some((l) => /projetos\/rein\/ausente não desceu \(ausente na VPS\)/.test(l))
+      )
+      igual(acharTexto(join(ctx.d.casa(nomeAt(SLUG_A)), 'projetos', 'rein'), 'SEGREDO'), [])
+      igual(sessaoAt(ctx, SLUG_A).fase, 'ativa')
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'extras: o auxiliar da VPS recusa absoluto, `..`, fora de projetos/ e realpath que foge; o teto próprio deixa de fora o extra que não cabe e leva o menor',
+  async () => {
+    const ctx = iniciarAt({ slugs: [SLUG_A] })
+    const { m } = ctx
+    plantarExtra(m)
+    mkdirSync(join(m.vpsHome, 'fora-de-projetos'), { recursive: true })
+    writeFileSync(join(m.vpsHome, 'fora-de-projetos', 'segredo.txt'), 'x')
+    symlinkSync(join(m.vpsHome, 'fora-de-projetos'), join(m.vpsHome, 'projetos', 'rein', 'fuga'))
+    mkdirSync(join(m.vpsHome, 'projetos', 'rein', 'grande'), { recursive: true })
+    writeFileSync(
+      join(m.vpsHome, 'projetos', 'rein', 'grande', 'g.bin'),
+      Buffer.alloc(2 * 1024 * 1024)
+    )
+    try {
+      const r = await ctx.exe.vpsOp('extras', {
+        caminhos: [
+          '/etc',
+          'projetos/../x',
+          'projetos/rein/../../x',
+          'outro/analise',
+          'projetos',
+          'projetos/.oculto',
+          'projetos/rein/fuga',
+          'projetos/rein/grande',
+          'projetos/rein/analise'
+        ],
+        tetoMb: 1,
+        protegidos: ['config.php']
+      })
+      igual(
+        r.itens.map((i) => [i.caminho, i.estado]),
+        [
+          ['/etc', 'invalido'],
+          ['projetos/../x', 'invalido'],
+          ['projetos/rein/../../x', 'invalido'],
+          ['outro/analise', 'invalido'],
+          ['projetos', 'invalido'],
+          ['projetos/.oculto', 'invalido'],
+          ['projetos/rein/fuga', 'invalido'],
+          ['projetos/rein/grande', 'teto'],
+          ['projetos/rein/analise', 'ok']
+        ]
+      )
+      igual(r.arquivos.sort(), [
+        'projetos/rein/analise/leia-me.md',
+        'projetos/rein/analise/sub/dados.csv'
+      ])
+      igual(r.fora, { protegido: 1, proibido: 1, tamanho: 0, link: 1 })
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+const FATOS_TEXTO = '# Fatos\n- teste05 aceita cidade pelo nome (2026-12-10, medido)\n'
+const plantarFatos = (m, { link = true } = {}) => {
+  const memoria = join(
+    m.vpsHome,
+    '.claude',
+    'projects',
+    '-home-jean-projetos-laboratorio',
+    'memory'
+  )
+  mkdirSync(memoria, { recursive: true })
+  mkdirSync(join(m.vpsHome, 'claude', 'laboratorio'), { recursive: true })
+  const alvo = join(memoria, 'fatos-de-ambiente.md')
+  writeFileSync(alvo, FATOS_TEXTO)
+  const caminho = join(m.vpsHome, 'claude', 'laboratorio', 'fatos-de-ambiente.md')
+  if (link) symlinkSync(alvo, caminho)
+  else writeFileSync(caminho, FATOS_TEXTO)
+}
+
+await caso(
+  'fatos de ambiente: o link da VPS para a memória (ou o arquivo comum) desce como ARQUIVO COMUM 600, e o registro leva só o tamanho, nunca o texto',
+  async () => {
+    for (const link of [true, false]) {
+      const ctx = iniciarMulti()
+      plantarFatos(ctx.m, { link })
+      try {
+        await lancarMulti(ctx)
+        const arq = join(
+          ctx.d.casa(nomeAt(SLUG_A)),
+          'claude',
+          'laboratorio',
+          'fatos-de-ambiente.md'
+        )
+        assert.ok(lstatSync(arq).isFile() && !lstatSync(arq).isSymbolicLink())
+        igual(readFileSync(arq, 'utf8'), FATOS_TEXTO)
+        igual(statSync(arq).mode & 0o777, 0o600)
+        const linha = ctx.logs.find((l) => /fatos de ambiente/.test(l))
+        assert.match(linha, new RegExp(`ok, ${Buffer.byteLength(FATOS_TEXTO)} byte`))
+        assert.ok(!ctx.logs.join('\n').includes('teste05'))
+        igual(sessaoAt(ctx, SLUG_A).fase, 'ativa')
+      } finally {
+        await limpar(ctx)
+      }
+    }
+  }
+)
+
+await caso(
+  'fatos de ambiente: link para fora das duas raízes, diretório e arquivo grande demais são recusados; a ausência não derruba a criação',
+  async () => {
+    const formas = [
+      [
+        'fora',
+        /invalido/,
+        (m) => {
+          mkdirSync(join(m.vpsHome, 'claude', 'laboratorio'), { recursive: true })
+          writeFileSync(join(m.vpsHome, 'chave-privada.txt'), 'SEGREDO-DE-FORA')
+          symlinkSync(
+            join(m.vpsHome, 'chave-privada.txt'),
+            join(m.vpsHome, 'claude', 'laboratorio', 'fatos-de-ambiente.md')
+          )
+        }
+      ],
+      [
+        'grande',
+        /grande-demais/,
+        (m) => {
+          plantarFatos(m, { link: false })
+          writeFileSync(
+            join(m.vpsHome, 'claude', 'laboratorio', 'fatos-de-ambiente.md'),
+            'x'.repeat(256 * 1024 + 1)
+          )
+        }
+      ],
+      [
+        'diretório',
+        /invalido/,
+        (m) =>
+          mkdirSync(join(m.vpsHome, 'claude', 'laboratorio', 'fatos-de-ambiente.md'), {
+            recursive: true
+          })
+      ],
+      ['ausente', /ausente/, () => {}]
+    ]
+    for (const [rotulo, padrao, planta] of formas) {
+      const ctx = iniciarMulti()
+      planta(ctx.m)
+      try {
+        await lancarMulti(ctx)
+        assert.ok(
+          !existsSync(
+            join(ctx.d.casa(nomeAt(SLUG_A)), 'claude', 'laboratorio', 'fatos-de-ambiente.md')
+          ),
+          rotulo
+        )
+        const linha = ctx.logs.find((l) => /fatos de ambiente/.test(l))
+        assert.ok(linha && padrao.test(linha), `${rotulo}: ${linha}`)
+        assert.ok(!ctx.logs.join('\n').includes('SEGREDO-DE-FORA'))
+        igual(sessaoAt(ctx, SLUG_A).fase, 'ativa', `${rotulo}: a atividade nasceu`)
       } finally {
         await limpar(ctx)
       }

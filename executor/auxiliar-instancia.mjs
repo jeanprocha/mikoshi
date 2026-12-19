@@ -643,6 +643,23 @@ try {
       gravada: typeof a.markdown === 'string',
       decisoes: decisoes !== null ? total : null
     })
+  } else if (operacao === 'fatos-gravar') {
+    // Os fatos de ambiente do projeto (stdin, texto) viram um ARQUIVO COMUM `claude/<apelido>/fatos-de-ambiente.md`, 600. Na VPS ele
+    // é um link para a memória do Claude Code; aqui nunca: a instância não tem essa memória, e um link da imagem no mesmo
+    // caminho é TROCADO pelo `rename` (que não segue o link), e a escrita nunca vai parar em outro lugar. Revalida o texto aqui também.
+    const apelido = seguro(a.apelido, 'apelido')
+    const dados = lerTudoDoStdin()
+    if (dados.length === 0 || dados.length > 256 * 1024 || dados.includes(0)) {
+      saida({ ok: false, motivo: 'vazio, acima de 256 KB ou com NUL' })
+    } else {
+      const dir = join(HOME, 'claude', apelido)
+      mkdirSync(dir, { recursive: true })
+      const tmp = join(dir, `.fatos-de-ambiente.md.tmp-${process.pid}`)
+      writeFileSync(tmp, dados, { mode: 0o600 })
+      chmodSync(tmp, 0o600)
+      renameSync(tmp, join(dir, 'fatos-de-ambiente.md'))
+      saida({ ok: true, tamanho: dados.length })
+    }
   } else if (operacao === 'acertar-base') {
     // A cópia do clone nasce na base: HEAD fora dela ou mudança em arquivo RASTREADO vira `checkout -f <base>` (descarta a mudança
     // rastreada; arquivo não rastreado fica, sem `git clean`). Só mexe nesta cópia, dentro da instância.
