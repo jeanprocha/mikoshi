@@ -4034,7 +4034,10 @@ function acaoDePlanoValida(acao, ambiente, pasta) {
       ...(c.esperado_vazio === true ? { esperado_vazio: true } : {})
     })
   }
-  return { funcao: 'plano', ambiente, pasta, passos: passosLimpos, conferir: conferirLimpo, digests }
+  // `opcoes` é obrigatória e só leva `reloadDepoisDosPassos` (booleano): é a única coisa que a instância escolhe no pedido, e o dono a aprova junto do resto.
+  const o = acao.opcoes
+  if (!o || typeof o !== 'object' || Array.isArray(o) || typeof o.reloadDepoisDosPassos !== 'boolean') return null
+  return { funcao: 'plano', ambiente, pasta, passos: passosLimpos, conferir: conferirLimpo, digests, opcoes: { reloadDepoisDosPassos: o.reloadDepoisDosPassos } }
 }
 
 /**
@@ -4043,9 +4046,9 @@ function acaoDePlanoValida(acao, ambiente, pasta) {
  *  - `{ funcao: 'escrita', ambiente, pasta, comando }`;
  *  - `{ funcao: 'envio', ambiente, pasta, origem, destino, digest, arquivos, bytes }` (`origem` relativa à casa; `digest` é o md5 de 32 letras de `impressaoDigitalLocal`);
  *  - `{ funcao: 'dados-de-teste', ambiente, pasta, operacao: 'criar' | 'limpar' }` (os comandos NÃO vão: quem decide quais rodam é a ficha da VPS);
- *  - `{ funcao: 'plano', ambiente, pasta, passos, conferir, digests }` (B4, o cartão "Executar o plano"): `passos` são SÓ os que tocam o servidor, `{ tipo: 'comando', comando }`
+ *  - `{ funcao: 'plano', ambiente, pasta, passos, conferir, digests, opcoes: { reloadDepoisDosPassos } }` (B4, o cartão "Executar o plano"): `passos` são SÓ os que tocam o servidor, `{ tipo: 'comando', comando }`
  *    ou `{ tipo: 'enviar', origem, destino }` (origem como a do envio); `conferir`, as conferências como a ferramenta as recebe (snake_case); `digests`, a impressão digital
- *    de cada `enviar`, na ordem. Os mesmos que vão no pedido à VPS: o executor confere o texto que o dono leu contra eles.
+ *    de cada `enviar`, na ordem; `opcoes`, a opção que a instância escolhe no pedido. Os mesmos que vão no pedido à VPS: o executor confere o texto que o dono leu contra eles.
  * Devolve o objeto limpo (só os campos da forma) ou `null` se a forma não fecha.
  */
 export function acaoDoCartaoValida(acao) {

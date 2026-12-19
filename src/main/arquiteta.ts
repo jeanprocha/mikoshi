@@ -11748,7 +11748,9 @@ export function criarFerramentasArquiteta(
     }
     const avisoSemNovidade = semNovidade.length ? `\n\n⚠ Sem novidade: ${semNovidade.map((d) => `\`${d}\``).join(', ')} ${semNovidade.length > 1 ? 'são idênticos' : 'é idêntico'} ao que esta atividade já publicou (mesma impressão digital).` : ''
     const pastaDaProva = a ? criarPastaDaPublicacao(a.pasta) : null
-    const avisoDoReload = avaliado.reloadAutomatico && planoTrocaCodigoDoServidor(lista, avaliado.escritaExtra ?? []) ? `\n\nDepois dos passos e antes das conferências, a plataforma roda \`${avaliado.reloadAutomatico.comando}\`.` : ''
+    // Calculado ANTES do cartão: `reloadDepoisDosPassos` é a opção que a instância escolhe e vai na `acao` (o dono a aprova), igual à que `executarPlanoPelaVps` manda.
+    const trocaCodigo = planoTrocaCodigoDoServidor(lista, avaliado.escritaExtra ?? [])
+    const avisoDoReload = avaliado.reloadAutomatico && trocaCodigo ? `\n\nDepois dos passos e antes das conferências, a plataforma roda \`${avaliado.reloadAutomatico.comando}\`.` : ''
     // B4: o que o dono lê numa instância é o que o executor confere: cada comando, cada destino e cada impressão digital do `acao` aparecem no texto.
     let daInstancia: Map<number, { origem: string; digest: string }> | undefined
     let acaoDoCartao: AcaoDoCartao | null = null
@@ -11761,7 +11763,7 @@ export function criarFerramentasArquiteta(
           const passo = planoDaVps!.passos[idx]
           if (it.tipo === 'enviar' && passo?.tipo === 'enviar') daInstancia!.set(it.n, { origem: passo.origem, digest: planoDaVps!.digests[e++] })
         })
-      acaoDoCartao = acaoDePlanoDoCartao(opts.projeto.pasta, ambiente, planoDaVps.passos, planoDaVps.conferir, planoDaVps.digests, homedir())
+      acaoDoCartao = acaoDePlanoDoCartao(opts.projeto.pasta, ambiente, planoDaVps.passos, planoDaVps.conferir, planoDaVps.digests, homedir(), { reloadDepoisDosPassos: trocaCodigo })
       // Sem `acao` o executor não teria como conferir o cartão e o plano nunca rodaria depois do ok.
       if (!acaoDoCartao) return recusa('recusado antes de perguntar ao Jean: a pasta do projeto não está na casa desta instância, então o executor não teria como conferir o cartão.')
     }
@@ -11798,7 +11800,6 @@ export function criarFerramentasArquiteta(
       opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: mensagem.slice(0, 4000), erro: false })
       return texto(mensagem)
     }
-    const trocaCodigo = planoTrocaCodigoDoServidor(lista, avaliado.escritaExtra ?? [])
     // 14/11 (REIN, task 22462): a ponte apaga os `.pub` da troca. 24/11 (quarta vez): nenhum fica no servidor, nem durante a atividade nem
     // depois do merge, e a limpeza não espera as conferências — o backup é o git (voltar = publicar de novo o commit anterior). Só quando um
     // passo falha a `.pub` fica (pode ser a única cópia servível), e o resultado diz quais são.

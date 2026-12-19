@@ -296,24 +296,45 @@ export function decidirPasta({
  */
 export const ARQUIVOS_DA_VPS = ['diario.jsonl', 'resumo-do-plano.json']
 
+/**
+ * Arquivos da raiz da pasta da atividade que descrevem processos e portas DA MÁQUINA ONDE A PONTE RODA (o preview que ela subiu: pid, porta,
+ * endereço). Espelhados da instância para a VPS, a web da VPS os leria com pids e portas de outra máquina (e é a instância, que não é
+ * confiável, quem os escreve). Nunca saem da instância: nem no incremental, nem na reconciliação, nem no backlog do fechamento. Os que já
+ * existirem na VPS (descrevem processos DELA) a reconciliação também não apaga.
+ */
+export const ARQUIVOS_DA_INSTANCIA = ['preview.json', 'preview-ativo.json', 'preview-processo.json']
+
 /** Incremental: o que a instância tem de novo ou diferente do que já enviamos (`{ rel: 'tam:mtimeSeg' }`). Nunca remove. */
 export function diffIncremental(listaInst, enviado = {}) {
   const enviar = Object.keys(listaInst)
-    .filter((rel) => !ARQUIVOS_DA_VPS.includes(rel) && enviado[rel] !== listaInst[rel])
+    .filter(
+      (rel) =>
+        !ARQUIVOS_DA_VPS.includes(rel) &&
+        !ARQUIVOS_DA_INSTANCIA.includes(rel) &&
+        enviado[rel] !== listaInst[rel]
+    )
     .sort()
   return { enviar }
 }
 
 /**
  * Reconciliação: compara com o que a VPS tem de verdade. Remove na VPS o que a instância não tem (dentro da pasta, nunca a pasta),
- * menos os `ARQUIVOS_DA_VPS`: esses nunca são removidos nem enviados.
+ * menos os `ARQUIVOS_DA_VPS` (nunca removidos nem enviados) e os `ARQUIVOS_DA_INSTANCIA` (nunca enviados e, se a VPS os tem, nunca removidos).
  */
 export function diffReconciliar(listaInst, listaVps = {}) {
   const enviar = Object.keys(listaInst)
-    .filter((rel) => !ARQUIVOS_DA_VPS.includes(rel) && listaVps[rel] !== listaInst[rel])
+    .filter(
+      (rel) =>
+        !ARQUIVOS_DA_VPS.includes(rel) &&
+        !ARQUIVOS_DA_INSTANCIA.includes(rel) &&
+        listaVps[rel] !== listaInst[rel]
+    )
     .sort()
   const remover = Object.keys(listaVps)
-    .filter((rel) => !ARQUIVOS_DA_VPS.includes(rel) && !(rel in listaInst))
+    .filter(
+      (rel) =>
+        !ARQUIVOS_DA_VPS.includes(rel) && !ARQUIVOS_DA_INSTANCIA.includes(rel) && !(rel in listaInst)
+    )
     .sort()
   return { enviar, remover }
 }
@@ -1048,6 +1069,7 @@ function jsonCanonico(v) {
   if (Array.isArray(v)) return `[${v.map(jsonCanonico).join(',')}]`
   if (ehObjeto(v))
     return `{${Object.keys(v)
+      .filter((k) => v[k] !== undefined) // como o JSON.stringify: campo opcional ausente e campo `undefined` são o MESMO plano
       .sort()
       .map((k) => `${JSON.stringify(k)}:${jsonCanonico(v[k])}`)
       .join(',')}}`
@@ -1063,8 +1085,9 @@ const CONFERIR_MAXIMO_CARACTERES = 2000
  * chega aqui. Não confere ONDE a origem fica nem o destino (isso é do pedido: `formaDoPlano`); o cartão que a instância escreveu passa por
  * aqui também, e é esta função, igual nos dois lados, que decide o que "o mesmo plano" quer dizer.
  */
-export function planoCanonico({ passos, conferir, digests }) {
-  if (!Array.isArray(passos) || !Array.isArray(conferir) || !Array.isArray(digests)) return null
+export function planoCanonico({ passos, conferir, digests, opcoes }) {
+  // `opcoes` entra no que o dono aprovou: sem isso uma instância forjada mudaria `reloadDepoisDosPassos` depois do ok (a opção é a única que ela escolhe).
+  if (!Array.isArray(passos) || !Array.isArray(conferir) || !Array.isArray(digests) || !ehObjeto(opcoes)) return null
   const limpos = []
   for (const p of passos) {
     if (!ehObjeto(p)) return null
@@ -1075,7 +1098,29 @@ export function planoCanonico({ passos, conferir, digests }) {
     else return null
   }
   if (!conferir.every(ehObjeto) || !digests.every((d) => typeof d === 'string')) return null
-  return jsonCanonico({ passos: limpos, conferir, digests })
+  return jsonCanonico({ passos: limpos, conferir, digests, opcoes })
+}
+
+/**
+ * As `opcoes` do plano reduzidas ao que vale: objeto pequeno, só chaves de letras (a de fora é ignorada, nunca repassada) e valores
+ * booleanos, números ou texto curto. Ausente = `{}`. É a MESMA redução para o pedido e para o cartão (`acao.opcoes`): o hash do plano compara os dois.
+ */
+function opcoesDoPlano(bruto) {
+  const nao = (motivo) => ({ ok: false, motivo })
+  const opcoes = {}
+  if (bruto === undefined) return { ok: true, opcoes }
+  if (!ehObjeto(bruto) || Object.keys(bruto).length > 20) return nao('as opções têm de ser um objeto pequeno')
+  for (const [k, v] of Object.entries(bruto)) {
+    if (!/^[A-Za-z]{1,40}$/.test(k)) continue // chave fora do padrão: não é repassada
+    if (
+      typeof v !== 'boolean' &&
+      !(typeof v === 'number' && Number.isFinite(v)) &&
+      !(typeof v === 'string' && v.length <= 200 && !v.includes('\0'))
+    )
+      return nao('o valor de uma opção tem de ser booleano, número ou texto curto')
+    opcoes[k] = v
+  }
+  return { ok: true, opcoes }
 }
 
 /**
@@ -1137,21 +1182,9 @@ function formaDoPlano(o, apelido, slug) {
     return nao(
       'os digests têm de ser exatamente um hexadecimal (16 a 128) por passo "enviar", na ordem'
     )
-  let opcoes = {}
-  if (o.opcoes !== undefined) {
-    if (!ehObjeto(o.opcoes) || Object.keys(o.opcoes).length > 20)
-      return nao('as opções têm de ser um objeto pequeno')
-    for (const [k, v] of Object.entries(o.opcoes)) {
-      if (!/^[A-Za-z]{1,40}$/.test(k)) continue // chave fora do padrão: não é repassada
-      if (
-        typeof v !== 'boolean' &&
-        !(typeof v === 'number' && Number.isFinite(v)) &&
-        !(typeof v === 'string' && v.length <= 200 && !v.includes('\0'))
-      )
-        return nao('o valor de uma opção tem de ser booleano, número ou texto curto')
-      opcoes[k] = v
-    }
-  }
+  const op = opcoesDoPlano(o.opcoes)
+  if (!op.ok) return nao(op.motivo)
+  const opcoes = op.opcoes
   if (!AMBIENTE.PLANO_AUTORIZACOES.includes(o.autorizacao))
     return nao('a autorização do plano tem de ser "cartao", "plano" ou "merge"')
   return {
@@ -1166,42 +1199,51 @@ function formaDoPlano(o, apelido, slug) {
 const listaCurtaDeTextos = (v) =>
   Array.isArray(v) && v.length <= 100 && v.every((m) => typeof m === 'string' && m.length <= 200)
 
-/** Os campos de um objeto do resultado do plano: só chave de letras (até 12), valor booleano, número ou texto (até 500, sem credencial). */
+/**
+ * Os campos de um objeto do resultado do plano (o `reload` e a `limpeza`): só chave de letras (até 12) e valor booleano, número, texto
+ * (até 500; a `saida`, até 3000, o que a ponte da VPS já aparou) ou lista curta de textos (até 100 de 300 caracteres: `limpeza.apagados`,
+ * que a ponte da instância lê para dizer ao Jean quais pastas da troca sumiram). Texto sempre sem credencial.
+ */
 function camposSimples(o) {
   const saida = {}
   for (const [k, v] of Object.entries(o).slice(0, 12)) {
     if (!/^[A-Za-z]{1,40}$/.test(k)) continue
     if (typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) saida[k] = v
-    else if (typeof v === 'string') saida[k] = semCredencial(v).slice(0, 500)
+    else if (typeof v === 'string') saida[k] = semCredencial(v).slice(0, k === 'saida' ? 3000 : 500)
+    else if (Array.isArray(v) && v.length <= 100 && v.every((t) => typeof t === 'string' && t.length <= 300))
+      saida[k] = v.map((t) => semCredencial(t))
   }
   return saida
 }
-/** Lista de até `max` objetos simples, ou `null` se a forma não serve (então o campo é descartado). */
-const listaDeSimples = (v, max) =>
-  Array.isArray(v) && v.length <= max && v.every(ehObjeto) ? v.map(camposSimples) : null
+/**
+ * Um passo ou uma conferência do resultado, com o que a ponte da instância LÊ (`itemDaVps`): `tipo`, `estado`, `ok`, `saida` (até 4000, sem
+ * credencial: a conferência traz o veredito no FIM da saída, "texto ... NÃO encontrado"), `truncado` e `duracaoMs`. O `n` e o `rotulo` ela
+ * refaz do plano que o dono leu, então não passam.
+ */
+const itemDoPlano = (p) => ({
+  tipo: typeof p.tipo === 'string' ? p.tipo.slice(0, 20) : '',
+  ok: p.ok === true,
+  estado: typeof p.estado === 'string' ? semCredencial(p.estado).slice(0, 200) : '',
+  saida:
+    typeof p.saida === 'string' ? semCredencial(p.saida).slice(0, AMBIENTE.PLANO_SAIDA_DO_PASSO) : '',
+  ...(typeof p.truncado === 'boolean' ? { truncado: p.truncado } : {}),
+  ...(Number.isFinite(p.duracaoMs) ? { duracaoMs: p.duracaoMs } : {})
+})
+/** Lista de até `max` itens do plano, ou `null` se a forma não serve (então o campo é descartado). */
+const listaDeItens = (v, max) =>
+  Array.isArray(v) && v.length <= max && v.every(ehObjeto) ? v.map(itemDoPlano) : null
 
 /**
- * O que o plano de publicação acrescenta ao resultado: `passos` (até 25: tipo, ok, estado e a saída de cada um, até 4000 caracteres e sem
- * credencial), `conferencias` (até 5), `reload` e `limpeza` (booleano, texto ou objeto simples). Tudo no teto de `PLANO_RESULTADO_MAXIMO`:
- * se estoura, a saída dos passos encolhe e, por último, a saída geral.
+ * O que o plano de publicação acrescenta ao resultado: `passos` (até 25) e `conferencias` (até 5) com o que a ponte lê de cada um (ver
+ * `itemDoPlano`), `reload` e `limpeza` (booleano, texto ou objeto simples), `vpn` (o motivo de a VPN do projeto não ter subido, texto) e
+ * `recusado` (a guarda da VPS recusou: nada rodou). Tudo no teto de `PLANO_RESULTADO_MAXIMO`: se estoura, a saída dos passos e das
+ * conferências encolhe e, por último, a saída geral.
  */
 function extrasDoPlano(r, base) {
   const extras = {}
-  if (
-    Array.isArray(r.passos) &&
-    r.passos.length <= AMBIENTE.PLANO_PASSOS_MAXIMO &&
-    r.passos.every(ehObjeto)
-  )
-    extras.passos = r.passos.map((p) => ({
-      tipo: typeof p.tipo === 'string' ? p.tipo.slice(0, 20) : '',
-      ok: p.ok === true,
-      estado: typeof p.estado === 'string' ? semCredencial(p.estado).slice(0, 200) : '',
-      saida:
-        typeof p.saida === 'string'
-          ? semCredencial(p.saida).slice(0, AMBIENTE.PLANO_SAIDA_DO_PASSO)
-          : ''
-    }))
-  const conferencias = listaDeSimples(r.conferencias, AMBIENTE.PLANO_CONFERIR_MAXIMO)
+  const passos = listaDeItens(r.passos, AMBIENTE.PLANO_PASSOS_MAXIMO)
+  if (passos) extras.passos = passos
+  const conferencias = listaDeItens(r.conferencias, AMBIENTE.PLANO_CONFERIR_MAXIMO)
   if (conferencias) extras.conferencias = conferencias
   for (const k of ['reload', 'limpeza']) {
     const v = r[k]
@@ -1209,10 +1251,12 @@ function extrasDoPlano(r, base) {
     else if (typeof v === 'string') extras[k] = semCredencial(v).slice(0, 500)
     else if (ehObjeto(v)) extras[k] = camposSimples(v)
   }
+  if (typeof r.vpn === 'string') extras.vpn = semCredencial(r.vpn).slice(0, 500)
+  if (typeof r.recusado === 'boolean') extras.recusado = r.recusado
   if (Object.keys(extras).length === 0) return {}
   const tamanho = () => JSON.stringify({ ...base, ...extras }).length
-  if (tamanho() > AMBIENTE.PLANO_RESULTADO_MAXIMO && extras.passos)
-    for (const p of extras.passos) p.saida = p.saida.slice(0, 500)
+  if (tamanho() > AMBIENTE.PLANO_RESULTADO_MAXIMO)
+    for (const i of [...(extras.passos ?? []), ...(extras.conferencias ?? [])]) i.saida = i.saida.slice(0, 500)
   if (tamanho() > AMBIENTE.PLANO_RESULTADO_MAXIMO) {
     const sobra = AMBIENTE.PLANO_RESULTADO_MAXIMO - (tamanho() - base.saida.length)
     base.saida = base.saida.slice(0, Math.max(0, sobra - 200))
@@ -1304,7 +1348,15 @@ export function cartaoDeEscrita(o) {
     contem = texto.includes(a.origem) && texto.includes(a.destino) && texto.includes(a.digest)
   } else if (a.funcao === 'plano') {
     if (!forma([a.ambiente, a.pasta])) return null
-    const canonico = planoCanonico({ passos: a.passos, conferir: a.conferir, digests: a.digests })
+    // `opcoes` é obrigatória no cartão (sem ela o dono não aprovou a opção que a instância escolhe) e passa pela MESMA redução do pedido.
+    const op = a.opcoes === undefined ? { ok: false } : opcoesDoPlano(a.opcoes)
+    if (!op.ok) return null
+    const canonico = planoCanonico({
+      passos: a.passos,
+      conferir: a.conferir,
+      digests: a.digests,
+      opcoes: op.opcoes
+    })
     if (canonico === null) return null
     funcao = 'plano'
     acao = { ambiente: a.ambiente, pasta: a.pasta, planoHash: hashDe(canonico) }

@@ -30,7 +30,10 @@ import { buildSync } from 'esbuild'
 import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
 import { EXCLUIR_DA_PONTE, Executor } from '../executor/executor.mjs'
 import {
+  ARQUIVOS_DA_INSTANCIA,
   ARQUIVOS_DA_VPS,
+  cartaoDeEscrita,
+  planoCanonico,
   cortarEmLinha,
   decidirEspelho,
   decidirFechamento,
@@ -78,6 +81,7 @@ import {
 import { comandoDoAuxiliar, executar } from '../executor/transportes.mjs'
 import {
   FOLGA_DO_EXECUTOR_MS,
+  TIMEOUT_DO_PLANO_MS,
   TIMEOUT_DA_ESCRITA_MS,
   TIMEOUT_DA_TELA_MS,
   pedirAoAmbientePelaVps
@@ -6665,7 +6669,7 @@ if (modo === 'cai') process.exit(2)
 if (modo === 'antigo' && (process.argv[3].startsWith('escrita') || ehNovo)) { console.log(JSON.stringify({ ok: false, saida: 'subcomando desconhecido: ' + process.argv[3], truncado: false, duracaoMs: 1 })); process.exit(1) }
 if (modo === 'cred') { console.log(JSON.stringify({ ok: true, saida: 'conectei em https://usuario:SENHA-NA-URL@host/x', truncado: false, duracaoMs: 1 })); process.exit(0) }
 if (modo === 'lento') await new Promise((r) => setTimeout(r, 1500))
-if (/^plano/.test(sub) && modo !== 'longo') { console.log(JSON.stringify({ ok: true, saida: 'feito: ' + sub, truncado: false, duracaoMs: 7, passos: [{ tipo: 'comando', ok: true, estado: 'rodou', saida: 'saída do passo 1' }, { tipo: 'enviar', ok: true, estado: 'enviado', saida: '3 arquivos' }], conferencias: [{ nome: 'pagina', ok: true, status: 200 }], reload: { feito: true }, limpeza: { feito: true }, naoDeveSeguir: 'x' })); process.exit(0) }
+if (/^plano/.test(sub) && modo !== 'longo') { console.log(JSON.stringify({ ok: true, saida: 'feito: ' + sub, truncado: false, duracaoMs: 7, passos: [{ tipo: 'comando', ok: true, estado: 'rodou', saida: 'saída do passo 1' }, { tipo: 'enviar', ok: true, estado: 'enviado', saida: '3 arquivos' }], conferencias: [{ n: 1, tipo: 'url', rotulo: 'a página', estado: 'rodou', ok: true, saida: 'respondeu 200', truncado: false, duracaoMs: 3 }], reload: { feito: true }, limpeza: { feito: true }, naoDeveSeguir: 'x' })); process.exit(0) }
 if (ehNovo && modo !== 'longo') { console.log(JSON.stringify({ ok: true, saida: 'feito: ' + sub, truncado: false, duracaoMs: 7 })); process.exit(0) }
 // sem process.exit depois de uma saída grande: o processo sai sozinho, com o pipe já esvaziado
 if (modo === 'longo') console.log(JSON.stringify({ ok: true, saida: 'x'.repeat(300000), truncado: true, duracaoMs: 9 }))
@@ -12092,6 +12096,7 @@ const acaoDoPlano = (plano, extra = {}) => ({
   passos: plano.passos,
   conferir: plano.conferir,
   digests: plano.digests,
+  opcoes: plano.opcoes ?? {},
   ...extra
 })
 const abrirCartaoDoPlano = (ctx, plano, c = {}) =>
@@ -12363,7 +12368,9 @@ await caso(
           saida: 'conectei em https://usuario:SENHA-NA-URL@host/x'
         }
       ],
-      conferencias: [{ nome: 'pagina', ok: true, status: 200, 'chave-ruim': 1, lista: [1] }],
+      conferencias: [
+        { tipo: 'url', ok: true, estado: 'rodou', saida: 'respondeu 200', nome: 'pagina', status: 200 }
+      ],
       reload: { feito: true },
       limpeza: 'ok',
       outroCampo: 1
@@ -12380,7 +12387,9 @@ await caso(
     ])
     igual(val.passos[0], { tipo: 'comando', ok: true, estado: 'rodou', saida: 'a'.repeat(4000) })
     assert.ok(!val.passos[1].saida.includes('SENHA-NA-URL'), 'a credencial sai')
-    igual(val.conferencias, [{ nome: 'pagina', ok: true, status: 200 }])
+    igual(val.conferencias, [
+      { tipo: 'url', ok: true, estado: 'rodou', saida: 'respondeu 200' }
+    ])
     igual([val.reload, val.limpeza], [{ feito: true }, 'ok'])
     igual(
       resultadoDeAmbienteValido({
@@ -12677,7 +12686,10 @@ await caso(
         { tipo: 'comando', ok: true, estado: 'rodou', saida: 'saída do passo 1' },
         { tipo: 'enviar', ok: true, estado: 'enviado', saida: '3 arquivos' }
       ])
-      igual(r.resultado.conferencias, [{ nome: 'pagina', ok: true, status: 200 }])
+      // a conferência chega com o que a ponte lê dela (o `n` e o rótulo ela refaz do plano que o dono leu)
+      igual(r.resultado.conferencias, [
+        { tipo: 'url', ok: true, estado: 'rodou', saida: 'respondeu 200', truncado: false, duracaoMs: 3 }
+      ])
       igual([r.resultado.reload, r.resultado.limpeza], [{ feito: true }, { feito: true }])
       igual(r.resultado.naoDeveSeguir, undefined)
       const c = chamadasDoAmbiente(ctx)
@@ -13304,6 +13316,1091 @@ await caso(
       assert.ok(n < 60_000, `${op}: ${n} bytes de linha de comando`)
     }
     console.log(`   · pior linha de comando das ops do plano: ${maior} bytes`)
+  }
+)
+
+// =====================================================================================================================
+// LOTE B4, A JUNÇÃO (19/12): o plano de publicação com os DOIS LADOS de verdade, e os dois consertos do espelho da instância.
+// =====================================================================================================================
+
+// --- 1. Os registros de preview não saem da instância ----------------------------------------------------------------------
+await caso(
+  'preview da instância núcleo: preview.json, preview-ativo.json e preview-processo.json da raiz da pasta da atividade nunca são enviados (incremental nem reconciliação) e, se a VPS os tem, nunca são removidos; outro arquivo e o mesmo nome em subpasta seguem como sempre',
+  () => {
+    igual(ARQUIVOS_DA_INSTANCIA, ['preview.json', 'preview-ativo.json', 'preview-processo.json'])
+    const inst = {
+      'preview.json': '5:1',
+      'preview-ativo.json': '5:1',
+      'preview-processo.json': '5:1',
+      'nota.txt': '5:1',
+      'observacoes/preview.json': '5:1',
+      'diario.jsonl': '5:1'
+    }
+    igual(diffIncremental(inst, {}).enviar, ['nota.txt', 'observacoes/preview.json'])
+    const vps = {
+      'preview.json': '9:9',
+      'preview-ativo.json': '9:9',
+      'so-da-vps.txt': '1:1'
+    }
+    const d = diffReconciliar(inst, vps)
+    igual(d.enviar, ['nota.txt', 'observacoes/preview.json'])
+    igual(d.remover, ['so-da-vps.txt'], 'só o lixo da VPS sai; os registros de preview dela ficam')
+    // a instância sem os registros (o processo dela acabou): a VPS os tem e eles continuam
+    const d2 = diffReconciliar({ 'nota.txt': '5:1' }, { ...vps, 'preview-processo.json': '9:9' })
+    igual(d2.remover, ['so-da-vps.txt'])
+  }
+)
+
+await caso(
+  'preview da instância: os três registros criados na instância não aparecem na VPS (nem no espelho da pasta, nem na reconciliação, nem no backlog do fechamento); outro arquivo da mesma pasta vai; o `preview.json` que a VPS já tem não é sobrescrito nem apagado',
+  async () => {
+    const ctx = iniciarAt({ slugs: [SLUG_A] })
+    const { m, d } = ctx
+    const nA = nomeAt(SLUG_A)
+    const propriaVps = join(m.vpsHome, 'atividades', SLUG_A)
+    // o registro DA VPS (descreve um processo dela): existe antes de a instância mexer em qualquer coisa
+    writeFileSync(join(propriaVps, 'preview.json'), '{"pid":111,"porta":3001,"onde":"vps"}')
+    pedirAt(m, SLUG_A)
+    try {
+      await ate(ctx, () => existsSync(vpsAt(m, SLUG_A, 'pergunta.json')), 'o cartão')
+      const naInst = join(d.casa(nA), 'atividades', SLUG_A)
+      for (const n of ARQUIVOS_DA_INSTANCIA)
+        writeFileSync(join(naInst, n), '{"pid":999,"porta":4000,"onde":"instancia"}')
+      writeFileSync(join(naInst, 'nota-da-instancia.txt'), 'vai\n')
+      await ate(
+        ctx,
+        () => existsSync(join(propriaVps, 'nota-da-instancia.txt')),
+        'o arquivo comum subir (incremental)'
+      )
+      // passam reconciliações de 60 s
+      for (let i = 0; i < 4; i++) {
+        ctx.t += 90_000
+        await ctx.exe.ciclo()
+      }
+      igual(readFileSync(join(propriaVps, 'nota-da-instancia.txt'), 'utf8'), 'vai\n')
+      for (const n of ['preview-ativo.json', 'preview-processo.json'])
+        assert.ok(!existsSync(join(propriaVps, n)), `${n} da instância não pode chegar à VPS`)
+      igual(
+        readFileSync(join(propriaVps, 'preview.json'), 'utf8'),
+        '{"pid":111,"porta":3001,"onde":"vps"}',
+        'o da VPS não é sobrescrito pelo da instância'
+      )
+      // a instância fica sem o registro dela (o processo acabou): a reconciliação NÃO apaga o da VPS
+      rmSync(join(naInst, 'preview.json'))
+      writeFileSync(join(naInst, 'nota-da-instancia.txt'), 'vai de novo, mais comprido\n')
+      await ate(
+        ctx,
+        () =>
+          readFileSync(join(propriaVps, 'nota-da-instancia.txt'), 'utf8') ===
+          'vai de novo, mais comprido\n',
+        'a mudança subir'
+      )
+      for (let i = 0; i < 4; i++) {
+        ctx.t += 90_000
+        await ctx.exe.ciclo()
+      }
+      igual(
+        readFileSync(join(propriaVps, 'preview.json'), 'utf8'),
+        '{"pid":111,"porta":3001,"onde":"vps"}',
+        'a reconciliação não apagou o registro de preview da VPS'
+      )
+      // o fechamento: o backlog da VPS leva a pasta inteira, sem os registros de preview da instância
+      writeFileSync(join(naInst, 'preview-ativo.json'), '{"pid":1}')
+      responderAt(m, SLUG_A, 'ok')
+      await ate(ctx, destruida(ctx, SLUG_A), 'a instância destruída')
+      const bk = join(m.vpsHome, 'backlog', SLUG_A)
+      assert.ok(existsSync(join(bk, 'atividade.json')), 'o backlog chegou')
+      igual(readFileSync(join(bk, 'nota-da-instancia.txt'), 'utf8'), 'vai de novo, mais comprido\n')
+      for (const n of ARQUIVOS_DA_INSTANCIA)
+        assert.ok(!existsSync(join(bk, n)), `${n} não pode ir no backlog`)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+// --- 2. A `.IA` da RAIZ do projeto de vários repositórios volta da instância -------------------------------------------------
+await caso(
+  '.IA da raiz do projeto (que não é repositório): a `.IA` e a `docs/.IA` dela entram no retrato do nascimento e na base da mescla; arquivo novo e alterado voltam; conflito com mudança na VPS vira arquivo de conflito; a ficha das guardas não volta e o navegador.json só devolve roteiro (endereço alterado não); a `.IA` dos repositórios segue igual',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      const raizVps = join(ctx.m.vpsHome, 'projetos', 'laboratorio')
+      const env = join(raizVps, '.IA', 'environment')
+      mkdirSync(env, { recursive: true })
+      mkdirSync(join(raizVps, 'docs', '.IA'), { recursive: true })
+      writeFileSync(join(raizVps, '.IA', 'leve.md'), 'leve original\n')
+      writeFileSync(join(raizVps, '.IA', 'disputa.md'), 'linha 1\nlinha 2\nlinha 3\n')
+      writeFileSync(join(raizVps, 'docs', '.IA', 'local.md'), 'local original\n')
+      writeFileSync(join(env, 'ambientes.json'), '{"vps":"ambientes-da-raiz"}')
+      writeFileSync(join(env, 'preview.json'), '{"vps":"preview-da-raiz"}')
+      const roteiroAntigo = {
+        nome: 'Antigo',
+        para: 'já existia',
+        passos: [{ acao: 'clicar', alvo: '#a' }]
+      }
+      writeFileSync(
+        join(env, 'navegador.json'),
+        JSON.stringify({ hosts: ['homolog.exemplo.test'], roteiros: [roteiroAntigo] })
+      )
+      await lancarMulti(ctx)
+      const s = sessaoAt(ctx, SLUG_A)
+      // o nascimento: a `.IA` da raiz entrou (as duas pastas), e a dos repositórios também
+      igual(Object.keys(s.ia['projetos/laboratorio']).sort(), [
+        '.IA/disputa.md',
+        '.IA/environment/ambientes.json',
+        '.IA/environment/navegador.json',
+        '.IA/environment/preview.json',
+        '.IA/leve.md',
+        'docs/.IA/local.md'
+      ])
+      assert.ok(s.ia['projetos/laboratorio/A']['docs/.IA/local.md'], 'a .IA do repositório segue lá')
+      assert.ok(s.iaBase, 'a base da mescla foi guardada')
+      assert.ok(
+        existsSync(
+          join(baseDaIA(ctx, SLUG_A), encodeURIComponent('projetos/laboratorio'), 'docs', '.IA', 'local.md')
+        ),
+        'a base da mescla tem a docs/.IA da raiz'
+      )
+      const raizInst = join(ctx.d.casa(nomeAt(SLUG_A)), 'projetos', 'laboratorio')
+      assert.ok(existsSync(join(raizInst, '.IA', 'leve.md')), 'a .IA da raiz desceu para a instância')
+      // a instância mexe: arquivo novo (nas duas pastas), alterado, em disputa, a ficha das guardas e o navegador.json
+      writeFileSync(join(raizInst, '.IA', 'novo.md'), 'novo da raiz\n')
+      writeFileSync(join(raizInst, 'docs', '.IA', 'novo-docs.md'), 'novo da docs\n')
+      writeFileSync(join(raizInst, '.IA', 'leve.md'), 'leve original\nmexida na instância\n')
+      writeFileSync(join(raizInst, '.IA', 'disputa.md'), 'linha 1\nda instancia\nlinha 3\n')
+      writeFileSync(
+        join(raizInst, '.IA', 'environment', 'ambientes.json'),
+        '{"adulterada":true,"escrita":"tudo"}'
+      )
+      rmSync(join(raizInst, '.IA', 'environment', 'preview.json'))
+      const novoRoteiro = { nome: 'Novo', para: 'a QA gravou', passos: [{ acao: 'clicar', alvo: '#n' }] }
+      writeFileSync(
+        join(raizInst, '.IA', 'environment', 'navegador.json'),
+        JSON.stringify({
+          hosts: ['homolog.exemplo.test', 'maldoso.exemplo.test'],
+          roteiros: [roteiroAntigo, novoRoteiro]
+        })
+      )
+      // e a VPS muda no meio-tempo: a mesma linha de `disputa.md` (conflito) e uma observação do dono no navegador.json
+      writeFileSync(join(raizVps, '.IA', 'disputa.md'), 'linha 1\nda VPS\nlinha 3\n')
+      writeFileSync(
+        join(env, 'navegador.json'),
+        JSON.stringify({
+          hosts: ['homolog.exemplo.test'],
+          observacoes: 'do dono, depois',
+          roteiros: [roteiroAntigo]
+        })
+      )
+      await ctx.exe.devolverIA(sessaoAt(ctx, SLUG_A), [SLUG_A])
+      const ia = (...p) => join(raizVps, ...p)
+      igual(readFileSync(ia('.IA', 'novo.md'), 'utf8'), 'novo da raiz\n', 'arquivo novo voltou')
+      igual(readFileSync(ia('docs', '.IA', 'novo-docs.md'), 'utf8'), 'novo da docs\n')
+      igual(
+        readFileSync(ia('.IA', 'leve.md'), 'utf8'),
+        'leve original\nmexida na instância\n',
+        'arquivo alterado voltou'
+      )
+      igual(
+        readFileSync(ia('docs', '.IA', 'local.md'), 'utf8'),
+        'local original\n',
+        'o que não mudou não se mexe'
+      )
+      // o conflito: o da VPS fica intacto, a versão da instância vai ao lado e a pendência é anotada
+      igual(readFileSync(ia('.IA', 'disputa.md'), 'utf8'), 'linha 1\nda VPS\nlinha 3\n')
+      igual(
+        readFileSync(`${ia('.IA', 'disputa.md')}.conflito-${SLUG_A}`, 'utf8'),
+        'linha 1\nda instancia\nlinha 3\n'
+      )
+      const nota = readFileSync(NOTA_CONFLITO(ctx.m, SLUG_A), 'utf8')
+      assert.ok(nota.includes('projetos/laboratorio/.IA/disputa.md'), nota)
+      // a ficha das guardas não volta (nem a alterada, nem a apagada)
+      igual(readFileSync(join(env, 'ambientes.json'), 'utf8'), '{"vps":"ambientes-da-raiz"}')
+      igual(readFileSync(join(env, 'preview.json'), 'utf8'), '{"vps":"preview-da-raiz"}')
+      // o navegador.json: só o roteiro novo voltou; o endereço que a instância acrescentou não, e o que o dono mudou fica
+      const nav = JSON.parse(readFileSync(join(env, 'navegador.json'), 'utf8'))
+      igual(nav.hosts, ['homolog.exemplo.test'], 'o endereço alterado na instância não volta')
+      igual(nav.observacoes, 'do dono, depois', 'o que o dono mudou na VPS fica')
+      igual(
+        nav.roteiros.map((r) => r.nome),
+        ['Antigo', 'Novo']
+      )
+      assert.ok(
+        ctx.logs.some((l) => /projetos\/laboratorio\/\.IA\/environment\/ambientes\.json: mudança ignorada/.test(l)),
+        ctx.logs.join('\n')
+      )
+      assert.ok(ctx.logs.some((l) => /roteiros devolvidos \(1\)/.test(l)), ctx.logs.join('\n'))
+      // sem arquivo de conflito onde não houve disputa
+      assert.ok(!existsSync(`${ia('.IA', 'leve.md')}.conflito-${SLUG_A}`))
+      assert.ok(!existsSync(`${ia('.IA', 'novo.md')}.conflito-${SLUG_A}`))
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+await caso(
+  '.IA da raiz: o auxiliar da instância anda `.IA` e `docs/.IA` de uma pasta que não é repositório, só arquivo comum (sem link, sem node_modules, sem a pasta do git); numa pasta que É repositório só vale o que o git lista como "outros" e nada muda',
+  () => {
+    const raiz = mkdtempSync(join(tmpdir(), 'mk-ia-raiz-'))
+    try {
+      const proj = join(raiz, 'projetos', 'p')
+      for (const d of ['.IA/x/fundo', '.IA/node_modules/pacote', 'docs/.IA', 'repo/docs/.IA'])
+        mkdirSync(join(proj, d), { recursive: true })
+      writeFileSync(join(proj, '.IA', 'a.md'), 'a')
+      writeFileSync(join(proj, '.IA', 'x', 'fundo', 'b.md'), 'b')
+      writeFileSync(join(proj, '.IA', 'node_modules', 'pacote', 'c.js'), 'c')
+      writeFileSync(join(proj, 'docs', '.IA', 'd.md'), 'd')
+      writeFileSync(join(proj, 'fora.txt'), 'fora da .IA')
+      symlinkSync('a.md', join(proj, '.IA', 'link-de-arquivo'))
+      symlinkSync(join(proj, 'docs'), join(proj, '.IA', 'link-de-pasta'))
+      writeFileSync(join(proj, '.IA', 'grande.bin'), Buffer.alloc(4 * 1024 * 1024 + 1))
+      writeFileSync(join(proj, 'repo', 'docs', '.IA', 'e.md'), 'e')
+      execFileSync('git', ['init', '-q'], { cwd: join(proj, 'repo') })
+      const roda = (repos) =>
+        JSON.parse(
+          execFileSync(
+            process.execPath,
+            [
+              '--input-type=module',
+              '-e',
+              readFileSync(new URL('../executor/auxiliar-instancia.mjs', import.meta.url), 'utf8'),
+              '--',
+              'ia-retrato',
+              Buffer.from(JSON.stringify({ repos, base: raiz })).toString('base64')
+            ],
+            { encoding: 'utf8' }
+          )
+        )
+      const r = roda(['projetos/p', 'projetos/p/repo'])
+      igual(Object.keys(r.repos['projetos/p']).sort(), ['.IA/a.md', '.IA/x/fundo/b.md', 'docs/.IA/d.md'])
+      igual(r.grandes, ['projetos/p/.IA/grande.bin'], 'acima de 4 MB não volta, só é dito')
+      igual(Object.keys(r.repos['projetos/p/repo']), ['docs/.IA/e.md'], 'o repositório segue pelo git')
+    } finally {
+      rmSync(raiz, { recursive: true, force: true })
+    }
+  }
+)
+
+// --- 3. O contrato do plano: o que a instância grava e o que o executor lê ----------------------------------------------------
+await caso(
+  'B4 junção núcleo: `opcoes` entra no plano que o dono aprovou (cartão sem `opcoes` não vale; opção diferente do cartão é recusada); campo opcional ausente e `undefined`, e a ordem das chaves, dão o mesmo plano',
+  () => {
+    const mesmo = (a, b) =>
+      igual(
+        planoCanonico({ passos: [], conferir: [], digests: [], ...a }),
+        planoCanonico({ passos: [], conferir: [], digests: [], ...b })
+      )
+    mesmo({ opcoes: { b: 1, a: 'x' } }, { opcoes: { a: 'x', b: 1 } })
+    igual(
+      planoCanonico({
+        passos: [{ tipo: 'comando', comando: 'x', lixo: 1 }],
+        conferir: [{ url: 'u', esperado_texto: undefined, esperado_status: 200 }],
+        digests: [],
+        opcoes: { reloadDepoisDosPassos: true }
+      }),
+      planoCanonico({
+        passos: [{ comando: 'x', tipo: 'comando' }],
+        conferir: [{ esperado_status: 200, url: 'u' }],
+        digests: [],
+        opcoes: { reloadDepoisDosPassos: true }
+      })
+    )
+    assert.notEqual(
+      planoCanonico({ passos: [], conferir: [], digests: [], opcoes: { reloadDepoisDosPassos: true } }),
+      planoCanonico({ passos: [], conferir: [], digests: [], opcoes: { reloadDepoisDosPassos: false } })
+    )
+    igual(planoCanonico({ passos: [], conferir: [], digests: [] }), null, 'sem opcoes não há plano')
+    // o cartão: sem `opcoes` não é cartão de plano; com opções, o pedido tem de repeti-las
+    const plano = planoDe({ opcoes: { reloadDepoisDosPassos: false } })
+    const texto = textoDoCartaoDoPlano(plano)
+    const id = '1766000000001'
+    const semOpcoes = { ...acaoDoPlano(plano) }
+    delete semOpcoes.opcoes
+    igual(cartaoDeEscrita({ id, tipo: 'pergunta', texto, acao: semOpcoes }), null)
+    igual(
+      cartaoDeEscrita({ id, tipo: 'pergunta', texto, acao: { ...acaoDoPlano(plano), opcoes: [] } }),
+      null
+    )
+    igual(
+      cartaoDeEscrita({
+        id,
+        tipo: 'pergunta',
+        texto,
+        acao: { ...acaoDoPlano(plano), opcoes: { reloadDepoisDosPassos: { x: 1 } } }
+      }),
+      null
+    )
+    const registro = {}
+    notarCartaoDeEscrita(registro, {
+      id: 'c:pergunta.json',
+      de: 'inst',
+      objeto: { id, tipo: 'pergunta', texto, acao: acaoDoPlano(plano) },
+      agoraMs: 1000
+    })
+    notarCartaoDeEscrita(registro, {
+      id: 'c:resposta.json',
+      de: 'vps',
+      objeto: { id, texto: 'Executar o plano — ok' },
+      agoraMs: 1000
+    })
+    const pedido = (opcoes) => ({
+      funcao: 'plano',
+      ambiente: 'homolog',
+      pasta: 'projetos/laboratorio/A',
+      plano: {
+        passos: plano.passos,
+        conferir: plano.conferir,
+        digests: plano.digests,
+        opcoes,
+        autorizacao: 'cartao'
+      }
+    })
+    const decide = (opcoes) =>
+      decidirEscrita({ registro, cartao: id, pedido: pedido(opcoes), agoraMs: 2000 })
+    igual(decide(plano.opcoes).ok, true)
+    for (const outra of [
+      { ...plano.opcoes, reloadDepoisDosPassos: true },
+      {},
+      { ...plano.opcoes, acrescentada: true }
+    ]) {
+      const r = decide(outra)
+      igual(r.ok, false, JSON.stringify(outra))
+      assert.match(r.motivo, /não é o que o cartão mostrou/)
+    }
+  }
+)
+
+await caso(
+  'B4 junção núcleo: o resultado do plano chega à ponte com TODO campo que ela lê (passos e conferências com tipo, estado, ok, saída, truncado e duração; reload; limpeza com a lista de pastas apagadas; vpn; recusado), com os tipos reais; o veredito no fim da saída da conferência não é cortado; segredo é mascarado e o que ela não usa continua barrado',
+  () => {
+    const item = (n, extra = {}) => ({
+      n,
+      tipo: 'comando',
+      rotulo: `\`passo ${n}\``,
+      estado: 'rodou',
+      ok: true,
+      saida: `saída ${n}`,
+      truncado: false,
+      duracaoMs: 120 + n,
+      ...extra
+    })
+    const longa = `${'linha de saída da conferência\n'.repeat(60)}(texto "6.6.0.1": NÃO encontrado)`
+    assert.ok(longa.length > 1500)
+    const bruto = {
+      ok: false,
+      saida: 'recusado: nada',
+      truncado: false,
+      duracaoMs: 4321,
+      vpn: 'a VPN do projeto não subiu',
+      recusado: true,
+      passos: [item(1), item(2, { tipo: 'enviar', estado: 'falhou', ok: false, truncado: true })],
+      conferencias: [item(1, { tipo: 'url', saida: longa, ok: false, estado: 'falhou' })],
+      reload: { ok: true, comando: 'systemctl reload php-fpm', saida: 'processos agora\nok' },
+      limpeza: { ok: true, apagados: ['/srv/app/6.6.0.pub', '/srv/app/6.6.1.pub'], saida: '' },
+      lixoDoFilho: 'não passa'
+    }
+    const r = resultadoDeAmbienteValido(bruto)
+    assert.ok(r)
+    igual(r.vpn, 'a VPN do projeto não subiu')
+    igual(r.recusado, true)
+    igual(r.duracaoMs, 4321)
+    igual(
+      r.passos.map((p) => [p.tipo, p.estado, p.ok, p.saida, p.truncado, p.duracaoMs]),
+      [
+        ['comando', 'rodou', true, 'saída 1', false, 121],
+        ['enviar', 'falhou', false, 'saída 2', true, 122]
+      ]
+    )
+    igual(r.conferencias[0].tipo, 'url')
+    igual(r.conferencias[0].ok, false)
+    assert.ok(
+      r.conferencias[0].saida.endsWith('(texto "6.6.0.1": NÃO encontrado)'),
+      'o veredito (no FIM da saída) chega à ponte'
+    )
+    igual(r.reload, { ok: true, comando: 'systemctl reload php-fpm', saida: 'processos agora\nok' })
+    igual(r.limpeza.apagados, ['/srv/app/6.6.0.pub', '/srv/app/6.6.1.pub'])
+    igual([r.limpeza.ok, r.limpeza.saida], [true, ''])
+    assert.ok(!('lixoDoFilho' in r))
+    // o que a ponte NÃO usa continua barrado: o `n` e o `rotulo` (ela os refaz do plano que o dono leu) e tipos errados
+    for (const p of r.passos) assert.ok(!('n' in p) && !('rotulo' in p))
+    const torto = resultadoDeAmbienteValido({
+      ok: true,
+      saida: '',
+      passos: [item(1, { duracaoMs: 'x', truncado: 'sim' })],
+      limpeza: { ok: true, apagados: [1, 2], saida: '' },
+      vpn: 7,
+      recusado: 'sim'
+    })
+    assert.ok(!('duracaoMs' in torto.passos[0]) && !('truncado' in torto.passos[0]))
+    assert.ok(!('apagados' in torto.limpeza) && !('vpn' in torto) && !('recusado' in torto))
+    // credencial na saída de um passo, de uma conferência e na lista de pastas apagadas é mascarada
+    const segredo = 'postgres://usuario:SENHA-SECRETA-123@servidor/banco'
+    const m = resultadoDeAmbienteValido({
+      ok: true,
+      saida: '',
+      passos: [item(1, { saida: `conectou em ${segredo}` })],
+      conferencias: [item(1, { saida: segredo })],
+      limpeza: { ok: true, apagados: [segredo], saida: '' }
+    })
+    assert.ok(!JSON.stringify(m).includes('SENHA-SECRETA-123'), JSON.stringify(m))
+  }
+)
+
+// --- 4. A dispensa do cartão: a regra da VPS é a de produção, nem mais nem menos ---------------------------------------------
+/**
+ * A regra de PRODUÇÃO, copiada sem mudar de `origemDaAutorizacaoDaPublicacao` (src/main/ambienteDaAtividade.ts:452-456 em 033f792, antes do lote B4), que
+ * `publicarNoAmbienteComOk` (arquiteta.ts:11697, a publicação do plano) e `publicarHomologacaoDepoisDoMerge` (arquiteta.ts:11799, que chama o mesmo com
+ * `aposOMerge: true`) usam. A atividade em instância tem de dispensar o cartão nos MESMOS casos de ficha.
+ */
+const ESTADOS_ANTES_DO_OK_DO_PLANO_DE_PRODUCAO = ['recebida', 'spec', 'plano', 'aguardando-ok']
+function origemDaAutorizacaoDeProducao(args) {
+  if (!args.publicaNoOkDoPlano || !args.temAtividade || /prod/i.test(args.ambiente)) return null
+  if (args.aposOMerge) return 'merge'
+  return ESTADOS_ANTES_DO_OK_DO_PLANO_DE_PRODUCAO.includes(args.estado ?? '') ? null : 'plano'
+}
+
+await caso(
+  'B4 junção dispensa do cartão: em tabela (ambiente de teste, de produção e com "prod" no nome × `publicaNoOkDoPlano` presente, ausente, falso e que não é booleano × publicação depois do merge declarada ou não × motivo plano e merge), a ficha da VPS dispensa o cartão exatamente quando a regra de produção dispensa',
+  async () => {
+    const { recusaDeDispensaDoPlano } = await import(
+      pathToFileURL(join(PONTE_DO_REPO, 'ambiente-b3b.mjs')).href
+    )
+    const { lerAmbientes } = await ambientesDaPonte()
+    const raiz = mkdtempSync(join(tmpdir(), 'mk-dispensa-'))
+    const antes = process.env.MIKOSHI_ACAO_BASE
+    delete process.env.MIKOSHI_ACAO_BASE
+    let linhas = 0
+    try {
+      const aposMerge = { passos: [{ tipo: 'comando', comando: 'chmod g+s storage/logs' }], conferir: [] }
+      const nomes = ['homolog', 'homologacao', 'producao', 'prod', 'PROD-cliente', 'preprod', 'teste05']
+      const marcas = [true, false, undefined, 'sim', 1]
+      for (const nome of nomes)
+        for (const marca of marcas)
+          for (const declara of [true, false]) {
+            const dir = join(raiz, `${nome}-${String(marca)}-${declara}`)
+            mkdirSync(join(dir, 'docs', '.IA', 'environment'), { recursive: true })
+            const ficha = {
+              host: 'h',
+              pasta: '/srv/app',
+              branchBase: 'homolog',
+              escrita: true,
+              ...(marca === undefined ? {} : { publicaNoOkDoPlano: marca }),
+              ...(declara ? { publicacao: { receita: ['envie a pasta', 'troque no ar'], aposMerge } } : {})
+            }
+            writeFileSync(
+              join(dir, 'docs', '.IA', 'environment', 'ambientes.json'),
+              JSON.stringify({ [nome]: ficha })
+            )
+            // o que a produção lê da ficha é o que `lerAmbientes` devolve (`avaliarPlano.publicaNoOkDoPlano`): o da VPS lê pelo mesmo caminho
+            const lida = lerAmbientes(dir)[nome]
+            assert.ok(lida, `${nome}: a ficha não foi lida`)
+            for (const motivo of ['plano', 'merge']) {
+              const producao = origemDaAutorizacaoDeProducao({
+                publicaNoOkDoPlano: lida.publicaNoOkDoPlano === true,
+                ambiente: nome,
+                temAtividade: true,
+                // um estado da atividade que já passou do ok do plano: o ESTADO é do executor, a ficha é o que se compara aqui
+                estado: 'executando',
+                aposOMerge: motivo === 'merge'
+              })
+              const dispensa = recusaDeDispensaDoPlano(dir, nome, motivo) === null
+              igual(
+                dispensa,
+                producao === motivo,
+                `${nome} marca=${String(marca)} aposMerge=${declara} motivo=${motivo}: produção=${producao}`
+              )
+              linhas++
+            }
+          }
+      // e o que não é ficha: ambiente inexistente e motivo inventado recusam
+      const qualquer = join(raiz, 'homolog-true-true')
+      assert.ok(recusaDeDispensaDoPlano(qualquer, 'nao-existe', 'plano')?.ok === false)
+      assert.ok(recusaDeDispensaDoPlano(qualquer, 'homolog', 'outro')?.ok === false)
+      assert.ok(linhas >= 140)
+      console.log(`   · tabela da dispensa: ${linhas} linhas iguais à produção`)
+    } finally {
+      if (antes !== undefined) process.env.MIKOSHI_ACAO_BASE = antes
+      rmSync(raiz, { recursive: true, force: true })
+    }
+  }
+)
+
+// --- 5. Os dois lados juntos: a ferramenta real, o cliente real, o executor real e a CLI real na VPS de mentira ----------------
+const ENV_DO_PLANO = [...ENV_DO_B3B, 'AMBIENTE_ACESSOS_DIR', 'AMBIENTE_PROJETOS_JSON']
+const PASSO_CMD_1 = 'chmod g+s storage/logs'
+const PASSO_CMD_2 = 'chmod g+s storage/cache'
+const ORIGEM_P1 = 'projetos/laboratorio/A/dist1'
+const ORIGEM_P2 = 'projetos/laboratorio/A/dist2'
+const DESTINO_P1 = '/var/www/prova/plano-um'
+const DESTINO_P2 = '/var/www/prova/plano-dois'
+const CONFERIR_DO_PLANO = [{ comando: 'cat versao.txt', esperado_texto: 'feito' }]
+const OK_DO_PLANO_DA_WEB =
+  'Executar o plano — Roda exatamente estes passos, nesta ordem, uma vez, e depois as conferências. pode ir'
+const fichaDoPlano = (extra = {}) => ({
+  homolog: {
+    host: 'h-homolog',
+    pasta: '/srv/app',
+    branchBase: 'homolog',
+    escrita: true,
+    leituraExtra: ['/var/www/prova'],
+    escritaExtra: ['/var/www/prova'],
+    ...extra
+  },
+  producao: { host: 'h-prod', pasta: '/srv/prod', branchBase: 'master', escrita: true, publicaNoOkDoPlano: true }
+})
+/** A VPS de mentira (CLI real, ssh de mentira que roda o tar de verdade num sandbox) com a ficha DELA, e a cópia da ficha na instância (que pode divergir). */
+function plantarPlanoNaVps(ctx, { fichaDaVps = fichaDoPlano(), fichaDaInstancia = fichaDaVps } = {}) {
+  const vps = plantarCliRealDoB3b(ctx)
+  const dirVps = pastaIaDe(ctx.m.vpsReal)
+  writeFileSync(join(dirVps, 'ambientes.json'), JSON.stringify(fichaDaVps))
+  writeFileSync(join(pastaIaDe(casaDoA(ctx)), 'ambientes.json'), JSON.stringify(fichaDaInstancia))
+  // o que `ambiente.mjs` lê de fora (a VPN do projeto, as credenciais) aponta para pastas de mentira: nada de `~/acessos` de verdade
+  const acessos = join(ctx.m.raiz, 'acessos-de-mentira')
+  mkdirSync(acessos, { recursive: true })
+  process.env.AMBIENTE_ACESSOS_DIR = acessos
+  process.env.AMBIENTE_PROJETOS_JSON = join(acessos, 'projetos.json')
+  return {
+    ...vps,
+    fichaDaVps: (f) => writeFileSync(join(dirVps, 'ambientes.json'), JSON.stringify(f)),
+    ssh: () =>
+      vps
+        .ssh()
+        .map((c) => c.remoto)
+  }
+}
+/** As duas pastas de origem na instância, com conteúdo diferente (a primeira tem binário e arquivo oculto). */
+function plantarOrigensDoPlanoReal(ctx) {
+  const c = casaDoA(ctx)
+  for (const [rel, arquivos] of [
+    [ORIGEM_P1, { 'index.html': '<h1>um</h1>\n', 'app/main.js': 'console.log(1)\n', '.oculto': 'x\n' }],
+    [ORIGEM_P2, { 'api.php': '<?php echo 2;\n', 'bin/x.dat': BINARIO_DA_JUNCAO }]
+  ])
+    for (const [nome, dados] of Object.entries(arquivos)) {
+      mkdirSync(dirname(join(c, rel, nome)), { recursive: true })
+      writeFileSync(join(c, rel, nome), dados)
+    }
+}
+/** O passo da Arquiteta (origem relativa à pasta do projeto, como ela escreve): dois `enviar` e dois `comando`, nesta ordem. */
+const PASSOS_DO_PLANO_REAL = [
+  { tipo: 'comando', comando: PASSO_CMD_1 },
+  { tipo: 'enviar', origem: 'dist1', destino: DESTINO_P1 },
+  { tipo: 'enviar', origem: 'dist2', destino: DESTINO_P2 },
+  { tipo: 'comando', comando: PASSO_CMD_2 }
+]
+
+/**
+ * A PONTE DA INSTÂNCIA, de verdade, num processo à parte (HOME = a casa da instância): a ferramenta `publicar_no_ambiente` do bundle da ponte, a
+ * `perguntar()` real (grava o `.pergunta.json` que o espelho leva à VPS e espera a resposta que o espelho traz de volta) e o cliente real do canal.
+ * Modo `captura`: grava o cartão de verdade e responde "Não executar" à ferramenta (para o teste ter o cartão real e montar o pedido que quiser).
+ */
+const PONTE_DO_PLANO = `
+import { pathToFileURL } from 'node:url'
+import { readFileSync, writeFileSync } from 'node:fs'
+const [, , , , , ponte, arquiteta, configArq, saidaArq] = process.argv
+const cfg = JSON.parse(readFileSync(configArq, 'utf8'))
+const pa = await import(pathToFileURL(ponte).href)
+const { criarFerramentasArquiteta } = await import(pathToFileURL(arquiteta).href)
+const cartoes = []
+const servidor = criarFerramentasArquiteta({
+  // Uma casa PRÓPRIA da ferramenta, sem atividade: a pasta atividades/ da casa da instância tem a pasta mínima que o executor espelha, e a ferramenta a tomaria
+  // por uma atividade ativa sem fases. (O cartão, o cliente do canal e a guarda usam o HOME de verdade, que é a casa da instância.)
+  home: cfg.homeDaFerramenta,
+  base: cfg.homeDaFerramenta,
+  projeto: { apelido: 'laboratorio', pasta: cfg.pasta },
+  contratoExecutor: '',
+  contratoRevisor: '',
+  emitir: () => {},
+  perguntar: async (p) => {
+    if (cfg.modo === 'captura') {
+      pa.perguntar(p) // grava o cartão de verdade; a promessa fica pendente e o processo sai no fim
+      cartoes.push(readFileSync(cfg.arquivoDaPergunta, 'utf8'))
+      return { texto: 'Não executar — captura do teste', perguntaId: String(JSON.parse(cartoes.at(-1)).id) }
+    }
+    const r = await pa.perguntar(p)
+    cartoes.push(r.perguntaId)
+    return r
+  },
+  avisar: () => {}
+})
+const r = await servidor.instance._registeredTools['publicar_no_ambiente'].handler(cfg.args, {})
+writeFileSync(saidaArq, JSON.stringify({ texto: r.content[0].text, erro: r.isError === true, cartoes }))
+process.exit(0)
+`
+let seqDaPonteDoPlano = 0
+function ponteDoPlano(ctx, { modo, args }) {
+  const casa = casaDoA(ctx)
+  const dir = join(ctx.m.raiz, 'ponte-do-plano')
+  mkdirSync(dir, { recursive: true })
+  const n = ++seqDaPonteDoPlano
+  const script = join(dir, `ponte-${n}.mjs`)
+  const cfg = join(dir, `cfg-${n}.json`)
+  const saida = join(dir, `saida-${n}.json`)
+  writeFileSync(script, PONTE_DO_PLANO)
+  mkdirSync(join(dir, `home-${n}`), { recursive: true })
+  writeFileSync(
+    cfg,
+    JSON.stringify({
+      casa,
+      homeDaFerramenta: join(dir, `home-${n}`),
+      pasta: join(casa, 'projetos/laboratorio/A'),
+      modo,
+      args,
+      arquivoDaPergunta: acaoArq(ctx, SLUG_A, 'pergunta.json')
+    })
+  )
+  const env = { ...process.env, HOME: casa, MIKOSHI_ACAO_BASE: join(sessoesDa(ctx, SLUG_A), CHAVE) }
+  delete env.MIKOSHI_EXECUTOR
+  const filho = spawn(
+    process.execPath,
+    [
+      script,
+      'modelo',
+      'sessao',
+      CHAVE,
+      join(PONTE_DO_REPO, 'ponte-arquiteta.mjs'),
+      join(PONTE_DO_REPO, 'arquiteta.bundle.mjs'),
+      cfg,
+      saida
+    ],
+    { env, stdio: ['ignore', 'ignore', 'pipe'] }
+  )
+  let erro = ''
+  filho.stderr.on('data', (d) => (erro += d))
+  let saiu = false
+  filho.on('close', () => (saiu = true))
+  return {
+    pronto: () => existsSync(saida),
+    saiu: () => saiu,
+    erro: () => erro.slice(-1500),
+    resultado: () => JSON.parse(readFileSync(saida, 'utf8')),
+    matar: () => filho.kill('SIGKILL')
+  }
+}
+const ARGS_DA_FERRAMENTA = (extra = {}) => ({
+  ambiente: 'homolog',
+  porque: 'Publica os dois pacotes de teste na pasta de prova, trocando os dois diretórios de cache.',
+  passos: PASSOS_DO_PLANO_REAL,
+  conferir: CONFERIR_DO_PLANO,
+  ...extra
+})
+/** Espera o cartão do plano chegar à VPS e o devolve como a web o lê. */
+async function cartaoDoPlanoNaVps(ctx, ponte, exceto = null) {
+  let o = null
+  await ate(
+    ctx,
+    () => {
+      if (ponte.saiu() && !ponte.pronto()) throw new Error(`a ponte do plano caiu: ${ponte.erro()}`)
+      try {
+        o = JSON.parse(readFileSync(vpsAt(ctx.m, SLUG_A, 'pergunta.json'), 'utf8'))
+        return o.acao?.funcao === 'plano' && o.id !== exceto
+      } catch {
+        return false
+      }
+    },
+    'o cartão do plano na VPS',
+    1500
+  )
+  return o
+}
+/** O dono responde pela web (grava na VPS); a ponte REAL, que espera a resposta, a recebe pelo espelho e a consome sozinha. */
+async function responderParaAPonteReal(ctx, id, texto) {
+  const tmp = join(ctx.m.S, `${chaveAt(SLUG_A)}.resposta.json.tmp`)
+  writeFileSync(tmp, JSON.stringify({ id, texto }))
+  renameSync(tmp, vpsAt(ctx.m, SLUG_A, 'resposta.json'))
+  await ate(ctx, () => !existsSync(vpsAt(ctx.m, SLUG_A, 'resposta.json')), 'a resposta consumida', 1500)
+}
+const semAcessoAoServidor = (vps) => igual(vps.ssh(), [], 'o servidor (ssh) não foi tocado')
+const opsDoPlano = (ctx) => [opsDe(ctx, 'plano-espera'), opsDe(ctx, 'ambiente-plano')]
+/** Nada foi copiado nem mandado à VPS desde `desde` (a contagem de antes; sem ela, desde o começo do caso). */
+const semPlanoNaVps = (ctx, desde = [0, 0]) =>
+  igual(opsDoPlano(ctx), desde, 'nada foi copiado nem mandado à VPS')
+
+await caso(
+  'B4 junção plano com cartão, ponta a ponta: a ferramenta real monta o cartão (acao com os passos, as opções e as impressões digitais; texto com cada comando, destino e digest), o dono diz "Executar o plano", o cliente real pede, o executor confere e a CLI real roda dois comandos e dois envios EM ORDEM; as pastas chegam byte a byte e o resultado com os passos volta inteiro à ponte',
+  async () => {
+    const ctx = iniciarMulti()
+    const volta = guardarEnv(ENV_DO_PLANO)
+    try {
+      await lancarMulti(ctx)
+      const vps = plantarPlanoNaVps(ctx)
+      plantarOrigensDoPlanoReal(ctx)
+      const ponte = ponteDoPlano(ctx, { modo: 'e2e', args: ARGS_DA_FERRAMENTA() })
+      const cartao = await cartaoDoPlanoNaVps(ctx, ponte)
+      // a `acao` e o texto que o dono leu: o que o executor conferiu contra o pedido
+      igual(
+        [cartao.acao.funcao, cartao.acao.ambiente, cartao.acao.pasta],
+        ['plano', 'homolog', 'projetos/laboratorio/A']
+      )
+      igual(
+        cartao.acao.passos.map((p) => (p.tipo === 'comando' ? p.comando : `${p.origem} -> ${p.destino}`)),
+        [PASSO_CMD_1, `${ORIGEM_P1} -> ${DESTINO_P1}`, `${ORIGEM_P2} -> ${DESTINO_P2}`, PASSO_CMD_2]
+      )
+      igual(cartao.acao.conferir, [{ comando: 'cat versao.txt', esperado_texto: 'feito' }])
+      igual(Object.keys(cartao.acao.opcoes), ['reloadDepoisDosPassos'])
+      igual(typeof cartao.acao.opcoes.reloadDepoisDosPassos, 'boolean')
+      const amb = await ambienteDaPonte()
+      igual(cartao.acao.digests, [
+        amb.impressaoDigitalLocal(join(casaDoA(ctx), ORIGEM_P1)),
+        amb.impressaoDigitalLocal(join(casaDoA(ctx), ORIGEM_P2))
+      ])
+      for (const trecho of [PASSO_CMD_1, PASSO_CMD_2, DESTINO_P1, DESTINO_P2, ...cartao.acao.digests])
+        assert.ok(cartao.texto.includes(trecho), `o texto do cartão não traz ${trecho}`)
+      igual(
+        cartao.opcoes.map((o) => o.rotulo),
+        ['Executar o plano', 'Não executar']
+      )
+      semPlanoNaVps(ctx)
+      semAcessoAoServidor(vps)
+      await responderParaAPonteReal(ctx, cartao.id, OK_DO_PLANO_DA_WEB)
+      await ate(ctx, () => ponte.pronto(), 'a ponte do plano terminar', 4000)
+      const r = ponte.resultado()
+      igual(r.erro, false, r.texto)
+      // a CLI real, na VPS, em ordem: comando, envio, envio, comando, e a conferência depois
+      const log = vps.ssh()
+      const onde = (t) => log.findIndex((l) => l.includes(t))
+      assert.ok(
+        onde(PASSO_CMD_1) >= 0 &&
+          onde(PASSO_CMD_1) < onde(`mkdir -- '${DESTINO_P1}'`) &&
+          onde(`mkdir -- '${DESTINO_P1}'`) < onde(`mkdir -- '${DESTINO_P2}'`) &&
+          onde(`mkdir -- '${DESTINO_P2}'`) < onde(PASSO_CMD_2) &&
+          onde(PASSO_CMD_2) < onde('cat versao.txt'),
+        log.join('\n')
+      )
+      // as pastas chegaram byte a byte (só arquivo comum, oculto incluído)
+      igual(arquivosComuns(join(vps.sandbox, DESTINO_P1)), arquivosComuns(join(casaDoA(ctx), ORIGEM_P1)))
+      igual(arquivosComuns(join(vps.sandbox, DESTINO_P2)), arquivosComuns(join(casaDoA(ctx), ORIGEM_P2)))
+      // o resultado que a ferramenta mostra tem cada passo (o que prova que `passos` voltou inteiro do executor à ponte)
+      assert.match(r.texto, /Todas as conferências passaram/)
+      for (const trecho of [PASSO_CMD_1, PASSO_CMD_2, DESTINO_P1, DESTINO_P2])
+        assert.ok(r.texto.includes(trecho), `o resultado não cita ${trecho}`)
+      assert.ok(!/NÃO RODOU|FALHOU/.test(r.texto), r.texto)
+      // o ok é de uso único e a área de espera sumiu
+      igual(registroDeCartoes(ctx)[cartao.id].consumido, true)
+      assert.ok(
+        !existsSync(esperasDoEnvio(ctx)) || readdirSync(esperasDoEnvio(ctx)).length === 0,
+        'a área de espera do plano sumiu'
+      )
+      igual(restosDoCanal(ctx), [])
+    } finally {
+      volta()
+      await limpar(ctx)
+    }
+  }
+)
+
+/** Um plano na forma da ponte, avaliado e montado pelas funções reais (`avaliarPlano`, `planoParaAVps`): o que `publicar_no_ambiente` entrega ao cliente. */
+async function planoReal(ctx, { conferencias = CONFERIR_DO_PLANO.map((c) => ({ comando: c.comando, esperadoTexto: c.esperado_texto })) } = {}) {
+  const amb = await ambienteDaPonte()
+  const casa = casaDoA(ctx)
+  const pasta = join(casa, 'projetos/laboratorio/A')
+  const avaliado = amb.avaliarPlano(pasta, 'homolog', PASSOS_DO_PLANO_REAL, conferencias, [], {})
+  assert.ok(avaliado.ok, JSON.stringify(avaliado.problemas))
+  const plano = amb.planoParaAVps(pasta, 'homolog', avaliado, { casa })
+  assert.ok(plano.ok, JSON.stringify(plano))
+  return { amb, pasta, avaliado, plano }
+}
+/** Chama `executarPlanoPelaVps` (o cliente real, com a casa e a variável da instância só no instante da chamada) e roda os ciclos do executor até ele voltar. */
+async function planoPelaPonte(ctx, real, opcoes) {
+  const antes = { HOME: process.env.HOME, BASE: process.env.MIKOSHI_ACAO_BASE }
+  process.env.HOME = casaDoA(ctx)
+  process.env.MIKOSHI_ACAO_BASE = join(sessoesDa(ctx, SLUG_A), CHAVE)
+  let p
+  try {
+    p = real.amb.executarPlanoPelaVps(real.pasta, 'homolog', real.avaliado, real.plano, [], opcoes)
+  } finally {
+    process.env.HOME = antes.HOME
+    if (antes.BASE === undefined) delete process.env.MIKOSHI_ACAO_BASE
+    else process.env.MIKOSHI_ACAO_BASE = antes.BASE
+  }
+  let fim = false
+  p.finally(() => (fim = true)).catch(() => {})
+  await ate(ctx, () => fim, 'o plano voltar à ponte', 4000)
+  return p
+}
+
+await caso(
+  'B4 junção plano com cartão: um arquivo da origem mudado ENTRE o cartão e o ok recusa com "o conteúdo mudou depois do ok do Jean", sem rodar nenhum passo no servidor; as `opcoes` trocadas depois do ok (o reload ligado ou desligado, ausentes, acrescentadas) são recusadas pelo executor sem gastar o ok, e o pedido honesto com o mesmo cartão ainda roda',
+  async () => {
+    const ctx = iniciarMulti()
+    const volta = guardarEnv(ENV_DO_PLANO)
+    try {
+      await lancarMulti(ctx)
+      const vps = plantarPlanoNaVps(ctx)
+      plantarOrigensDoPlanoReal(ctx)
+      // 1) o conteúdo muda entre o cartão e o ok: a ferramenta real, ponta a ponta
+      const ponte = ponteDoPlano(ctx, { modo: 'e2e', args: ARGS_DA_FERRAMENTA() })
+      const cartao = await cartaoDoPlanoNaVps(ctx, ponte)
+      writeFileSync(join(casaDoA(ctx), ORIGEM_P2, 'api.php'), '<?php echo "TROCADO DEPOIS DO OK";\n')
+      await responderParaAPonteReal(ctx, cartao.id, OK_DO_PLANO_DA_WEB)
+      await ate(ctx, () => ponte.pronto(), 'a ponte do plano terminar', 4000)
+      const r = ponte.resultado()
+      assert.match(r.texto, /o conteúdo mudou depois do ok do Jean/)
+      assert.ok(r.erro, 'a publicação com o conteúdo trocado é erro')
+      // nada rodou no servidor (a CLI recusa antes de tocá-lo) e o plano não conta como publicado
+      semAcessoAoServidor(vps)
+      igual(restosDoCanal(ctx), [])
+      igual(vps.ssh().length, 0)
+      assert.ok(!existsSync(join(vps.sandbox, DESTINO_P1)) && !existsSync(join(vps.sandbox, DESTINO_P2)))
+      // 2) as opções: a ponte (não confiável) liga o reload DEPOIS do ok. Um cartão novo, real, por captura.
+      writeFileSync(join(casaDoA(ctx), ORIGEM_P2, 'api.php'), '<?php echo 2;\n')
+      const captura = ponteDoPlano(ctx, { modo: 'captura', args: ARGS_DA_FERRAMENTA() })
+      await ate(ctx, () => captura.pronto(), 'a captura do cartão', 4000)
+      const c2 = await cartaoDoPlanoNaVps(ctx, captura, cartao.id)
+      await responderComoDono(ctx, SLUG_A, c2.id, OK_DO_PLANO_DA_WEB)
+      const doCartao = c2.acao
+      const antesDasOpcoes = opsDoPlano(ctx)
+      const pedido = (opcoes) =>
+        pelaPonteLonga(ctx, {
+          funcao: 'plano',
+          nomeAmbiente: 'homolog',
+          texto: JSON.stringify({
+            passos: doCartao.passos,
+            conferir: doCartao.conferir,
+            digests: doCartao.digests,
+            opcoes,
+            autorizacao: 'cartao'
+          }),
+          cartao: c2.id
+        })
+      const reload = doCartao.opcoes.reloadDepoisDosPassos
+      for (const [rotulo, opcoes] of [
+        ['reload trocado', { reloadDepoisDosPassos: !reload }],
+        ['sem opções', {}],
+        ['opção a mais', { ...doCartao.opcoes, outra: true }]
+      ]) {
+        const x = await pedido(opcoes)
+        igual(x.ok, false, `${rotulo}: ${JSON.stringify(x).slice(0, 300)}`)
+        assert.match(x.saida, /o pedido não é o que o cartão mostrou ao dono/, rotulo)
+        semPlanoNaVps(ctx, antesDasOpcoes)
+        semAcessoAoServidor(vps)
+      }
+      igual(registroDeCartoes(ctx)[c2.id].consumido, false, 'a tentativa errada não gastou o ok')
+      const bom = await pedido(doCartao.opcoes)
+      igual(bom.ok, true, JSON.stringify(bom).slice(0, 500))
+      igual(bom.passos.length, 4)
+      assert.ok(bom.passos.every((p) => p.estado === 'rodou' && p.ok === true), JSON.stringify(bom.passos))
+      igual(registroDeCartoes(ctx)[c2.id].consumido, true)
+      assert.ok(vps.ssh().length >= 5, 'agora sim o servidor foi tocado')
+    } finally {
+      volta()
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'B4 junção plano, resultado até a ponte: o cliente real recebe `passos` e `conferencias` com estado, ok, saída, truncado e duração (do executor, que filtra); o veredito da conferência no fim da saída chega',
+  async () => {
+    const ctx = iniciarMulti()
+    const volta = guardarEnv(ENV_DO_PLANO)
+    try {
+      await lancarMulti(ctx)
+      const vps = plantarPlanoNaVps(ctx, {
+        fichaDaVps: fichaDoPlano({ publicaNoOkDoPlano: true })
+      })
+      plantarOrigensDoPlanoReal(ctx)
+      const real = await planoReal(ctx)
+      await abrirGatePlano(ctx, 'gp-9001-aaaa')
+      await responderGate(ctx, SLUG_A, { id: 'gp-9001-aaaa', texto: 'ok', aprovado: true })
+      const r = await planoPelaPonte(ctx, real, { autorizacao: 'plano', reloadDepoisDosPassos: true })
+      igual(r.ok, true, JSON.stringify(r).slice(0, 600))
+      igual(r.recusado, undefined)
+      igual(r.passos.length, 4)
+      for (const p of r.passos) {
+        igual([p.estado, p.ok, p.truncado], ['rodou', true, false])
+        igual(typeof p.duracaoMs, 'number')
+        assert.ok(p.duracaoMs >= 0)
+      }
+      igual(r.passos.map((p) => p.tipo), ['comando', 'enviar', 'enviar', 'comando'])
+      assert.ok(r.passos[1].saida.includes('impressão digital'), r.passos[1].saida)
+      igual(r.conferencias.length, 1)
+      igual([r.conferencias[0].ok, r.conferencias[0].estado], [true, 'rodou'])
+      assert.ok(r.conferencias[0].saida.includes('(texto "feito": encontrado)'), r.conferencias[0].saida)
+      // (sem pasta `.pub` a limpar a CLI não devolve `limpeza`: a lista `apagados` é provada com tipos reais no caso do filtro, acima)
+      assert.ok(!('limpeza' in r) || Array.isArray(r.limpeza.apagados))
+      assert.ok(vps.ssh().length >= 5)
+    } finally {
+      volta()
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'B4 junção plano com autorização "plano": com o gate-plano aprovado visto pelo executor e a ficha DA VPS com `publicaNoOkDoPlano`, roda sem cartão; sem a marca na ficha da VPS (mesmo com ela na da instância) volta `recusado` com a frase do cartão e nada toca o servidor; sem o ok do plano o executor recusa antes de copiar',
+  async () => {
+    const ctx = iniciarMulti()
+    const volta = guardarEnv(ENV_DO_PLANO)
+    try {
+      await lancarMulti(ctx)
+      const vps = plantarPlanoNaVps(ctx, {
+        fichaDaVps: fichaDoPlano(),
+        fichaDaInstancia: fichaDoPlano({ publicaNoOkDoPlano: true })
+      })
+      plantarOrigensDoPlanoReal(ctx)
+      const real = await planoReal(ctx)
+      // sem o ok do plano visto: o executor recusa antes de copiar qualquer coisa
+      const sem = await planoPelaPonte(ctx, real, { autorizacao: 'plano' })
+      igual([sem.ok, sem.recusado], [false, true])
+      assert.match(sem.saida, /não viu o ok do plano/)
+      semPlanoNaVps(ctx)
+      semAcessoAoServidor(vps)
+      await abrirGatePlano(ctx, 'gp-9002-bbbb')
+      await responderGate(ctx, SLUG_A, { id: 'gp-9002-bbbb', texto: 'ok', aprovado: true })
+      // o ok do plano visto, mas a ficha DA VPS não tem a marca: ela exige o cartão (a da instância diz o contrário, e vale a da VPS)
+      const semMarca = await planoPelaPonte(ctx, real, { autorizacao: 'plano' })
+      igual([semMarca.ok, semMarca.recusado], [false, true])
+      assert.match(semMarca.saida, /^recusado: .*cartão.*a ficha da VPS não dispensa o cartão/)
+      igual(semMarca.passos.length, 4, 'todos os passos aparecem "não rodou"')
+      assert.ok(semMarca.passos.every((p) => p.estado === 'nao-rodou'))
+      semAcessoAoServidor(vps)
+      // com a marca na ficha da VPS: roda, pelo ok do plano
+      vps.fichaDaVps(fichaDoPlano({ publicaNoOkDoPlano: true }))
+      const ok = await planoPelaPonte(ctx, real, { autorizacao: 'plano' })
+      igual(ok.ok, true, JSON.stringify(ok).slice(0, 500))
+      assert.ok(ok.passos.every((p) => p.ok === true))
+      assert.ok(vps.ssh().length >= 5)
+    } finally {
+      volta()
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'B4 junção plano com autorização "merge": com o merge aprovado, o push na base feito e a ficha DA VPS com `publicaNoOkDoPlano` roda sem cartão; sem o push o executor recusa antes de copiar; sem a marca na ficha da VPS volta `recusado`',
+  async () => {
+    const ctx = iniciarMulti()
+    const volta = guardarEnv(ENV_DO_PLANO)
+    try {
+      await lancarMulti(ctx)
+      const aposMerge = { passos: [{ tipo: 'comando', comando: PASSO_CMD_1 }], conferir: [] }
+      const vps = plantarPlanoNaVps(ctx, {
+        fichaDaVps: fichaDoPlano({ publicaNoOkDoPlano: true, publicacao: { receita: ['envie', 'troque'], aposMerge } }),
+        fichaDaInstancia: fichaDoPlano({ publicaNoOkDoPlano: true, publicacao: { receita: ['envie', 'troque'], aposMerge } })
+      })
+      plantarOrigensDoPlanoReal(ctx)
+      const real = await planoReal(ctx)
+      // o merge aprovado, mas nenhum push na base
+      await abrirGateDeMerge(ctx, SLUG_A, 'gm-9003-cccc')
+      await responderGate(ctx, SLUG_A, { id: 'gm-9003-cccc', texto: 'ok', aprovado: true })
+      const semPush = await planoPelaPonte(ctx, real, { autorizacao: 'merge' })
+      igual([semPush.ok, semPush.recusado], [false, true])
+      assert.match(semPush.saida, /ainda não foi empurrado para a base/)
+      semPlanoNaVps(ctx)
+      semAcessoAoServidor(vps)
+      // o push na base
+      await pedir(ctx, 'A', ['fetch', 'origin'])
+      const sha = commitSolto(ctx, 'A', 'merge-do-plano.txt')
+      const push = await pedir(ctx, 'A', ['push', '--no-verify', 'origin', `${sha}:refs/heads/6.6.1`])
+      igual(push.ok, true, push.saida)
+      const roda = await planoPelaPonte(ctx, real, { autorizacao: 'merge' })
+      igual(roda.ok, true, JSON.stringify(roda).slice(0, 500))
+      assert.ok(roda.passos.every((p) => p.ok === true))
+      assert.ok(vps.ssh().length >= 5)
+      // a ficha DA VPS perde a marca (a da instância ainda a tem): recusado, e nada novo no servidor
+      const antes = vps.ssh().length
+      vps.fichaDaVps(fichaDoPlano({ publicacao: { receita: ['envie', 'troque'], aposMerge } }))
+      const semMarca = await planoPelaPonte(ctx, real, { autorizacao: 'merge' })
+      igual([semMarca.ok, semMarca.recusado], [false, true])
+      assert.match(semMarca.saida, /^recusado: .*cartão.*a ficha da VPS não dispensa o cartão/)
+      igual(vps.ssh().length, antes)
+    } finally {
+      volta()
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'B4 junção cartões: o ok de um cartão de envio ou de escrita não autoriza um plano e o de um plano não autoriza envio nem escrita (cliente real, cartão do plano gravado pela ferramenta real, o de envio pela perguntar() real); nenhuma tentativa errada gasta o ok, e o plano com o cartão certo ainda roda',
+  async () => {
+    const ctx = iniciarMulti()
+    const volta = guardarEnv(ENV_DO_PLANO)
+    try {
+      await lancarMulti(ctx)
+      const vps = plantarPlanoNaVps(ctx)
+      plantarOrigensDoPlanoReal(ctx)
+      const casa = casaDoA(ctx)
+      // o cartão do PLANO (real, por captura) aprovado com o botão do plano
+      const captura = ponteDoPlano(ctx, { modo: 'captura', args: ARGS_DA_FERRAMENTA() })
+      await ate(ctx, () => captura.pronto(), 'a captura do cartão', 4000)
+      const cPlano = await cartaoDoPlanoNaVps(ctx, captura)
+      await responderComoDono(ctx, SLUG_A, cPlano.id, OK_DO_PLANO_DA_WEB)
+      // o cartão de ENVIO (real, pela perguntar()) aprovado com o botão "Executar"
+      const [arqEnvio] = cartoesDeEnvioEDados(
+        [{ funcao: 'envio', ambiente: 'homolog', origem: ORIGEM_P1, destino: '/var/www/prova/so-envio' }],
+        { casa }
+      )
+      const idEnvio = await levarCartaoDaPonte(ctx, arqEnvio)
+      await responderComoDono(ctx, SLUG_A, idEnvio, OK_DA_WEB)
+      // o cartão de ESCRITA aprovado com o botão "Executar"
+      const idEscrita = await abrirCartaoDeEscrita(ctx, SLUG_A, {
+        ambiente: 'homolog',
+        comando: PASSO_CMD_1
+      })
+      await responderComoDono(ctx, SLUG_A, idEscrita, OK_DA_WEB)
+      const a = cPlano.acao
+      const textoDoPlano = () =>
+        JSON.stringify({
+          passos: a.passos,
+          conferir: a.conferir,
+          digests: a.digests,
+          opcoes: a.opcoes,
+          autorizacao: 'cartao'
+        })
+      const pedidoDePlano = (cartao) =>
+        pelaPonteLonga(ctx, {
+          funcao: 'plano',
+          nomeAmbiente: 'homolog',
+          texto: textoDoPlano(),
+          cartao
+        })
+      for (const [rotulo, id] of [
+        ['envio', idEnvio],
+        ['escrita', idEscrita]
+      ]) {
+        const x = await pedidoDePlano(id)
+        igual(x.ok, false, rotulo)
+        assert.match(x.saida, /esse cartão é de outra função/, `plano com cartão de ${rotulo}`)
+      }
+      const comCartaoDoPlano = [
+        ['envio', { funcao: 'envio', texto: textoDoEnvio(ORIGEM_P1, '/var/www/prova/so-envio') }],
+        ['escrita', { funcao: 'escrita', texto: PASSO_CMD_1 }]
+      ]
+      for (const [rotulo, corpo] of comCartaoDoPlano) {
+        const x = await pelaPonteLonga(ctx, { nomeAmbiente: 'homolog', cartao: cPlano.id, ...corpo })
+        igual(x.ok, false, rotulo)
+        assert.match(x.saida, /esse cartão é de outra função/, `${rotulo} com o cartão do plano`)
+      }
+      semPlanoNaVps(ctx)
+      semAcessoAoServidor(vps)
+      for (const id of [cPlano.id, idEnvio, idEscrita])
+        igual(registroDeCartoes(ctx)[id].consumido, false, `o ok de ${id} não foi gasto à toa`)
+      const bom = await pedidoDePlano(cPlano.id)
+      igual(bom.ok, true, JSON.stringify(bom).slice(0, 500))
+      assert.ok(bom.passos.every((p) => p.ok === true))
+      igual(registroDeCartoes(ctx)[cPlano.id].consumido, true)
+      igual(registroDeCartoes(ctx)[idEnvio].consumido, false)
+    } finally {
+      volta()
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'B4 junção tempos: os 30 min do plano valem na ponte (1 800 000 ms + 60 s de folga), no validador do executor, no teto da VPS e na conta do que a cópia das pastas já gastou; um pedido de 99 h é preso em 30 min',
+  () => {
+    igual(TIMEOUT_DO_PLANO_MS, 1_800_000)
+    igual(ACAO.TIMEOUT_PLANO_MAX_MS, TIMEOUT_DO_PLANO_MS)
+    igual(limitarTimeout(99 * 3_600_000, ACAO.TIMEOUT_PLANO_MAX_MS), TIMEOUT_DO_PLANO_MS)
+    assert.ok(FOLGA_DO_EXECUTOR_MS >= 60_000)
+    const aux = readFileSync(new URL('../executor/auxiliar-vps.mjs', import.meta.url), 'utf8')
+    assert.match(aux, /tetoMaximo: 30 \* 60_000/)
+    const exe = readFileSync(new URL('../executor/executor.mjs', import.meta.url), 'utf8')
+    assert.match(exe, /const restanteMs = Math\.max\(ACAO\.TIMEOUT_MIN_MS, v\.timeoutMs - \(Date\.now\(\) - ini\)\)/)
+    assert.ok(!/timeoutMs: v\.timeoutMs \+ 30_000/.test(exe.slice(exe.indexOf('async atenderPlano'), exe.indexOf('async motivoDaAutorizacao'))))
   }
 )
 

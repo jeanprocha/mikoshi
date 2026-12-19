@@ -1841,6 +1841,13 @@ export function planoParaAVps(pastaProjeto, nomeAmbiente, avaliado, { casa = hom
   }
   if (!passos.length) return { ok: false, motivo: 'o plano não tem nenhum passo que toque o servidor (só build): não há o que mandar à VPS' }
   const conferir = (avaliado.conferencias ?? []).map(conferenciaParaOPedido)
+  // Os tetos do executor (`formaDoPlano`, executor/nucleo.mjs) valem AQUI, antes do cartão: comando de mais de 4000 caracteres ou sem NUL, no máximo 25 passos e 5
+  // conferências de até 2000 caracteres de JSON. Sem isto o Jean aprovaria um plano que o executor recusaria depois do ok.
+  if (passos.length > 25) return { ok: false, motivo: `o plano tem ${passos.length} passos que tocam o servidor e a VPS aceita no máximo 25 (build não conta): divida em dois planos` }
+  const longo = passos.findIndex((p) => p.tipo === 'comando' && (p.comando.length > 4000 || p.comando.includes('\0')))
+  if (longo !== -1) return { ok: false, motivo: `um comando do plano passa de 4000 caracteres (ou tem caractere nulo), o teto de um passo numa atividade em instância: mova o que for texto para um arquivo e envie a pasta` }
+  const tortaDaVps = conferir.findIndex((c) => JSON.stringify(c).length > 2000)
+  if (tortaDaVps !== -1) return { ok: false, motivo: `a conferência ${tortaDaVps + 1} passa de 2000 caracteres, o teto de uma conferência numa atividade em instância: encurte o comando ou o texto esperado` }
   // O pior caso do envelope (autorização "cartao" com o id do cartão de 20 dígitos): o que passa daqui nunca é recusado pelo canal depois do ok do dono.
   const texto = JSON.stringify({ passos, conferir, digests, opcoes: { reloadDepoisDosPassos: true }, autorizacao: 'cartao' })
   const bytes = tamanhoDoPedidoEmBytes({ funcao: 'plano', pastaProjeto, nomeAmbiente, texto, cartao: '0'.repeat(20) }, casa)

@@ -159,11 +159,13 @@ const conferenciaDaPonte = (c) => ({
 
 /**
  * A ficha DA VPS dispensa o cartão deste plano, pelo `motivo` ('plano' | 'merge')? `null` = dispensa; senão o resultado de recusa, sem tocar o servidor. A regra de ficha
- * é a de `origemDaAutorizacaoDaPublicacao` (`dispensaDaFichaDoPlano`, a mesma função): ambiente de teste com `publicaNoOkDoPlano`, nunca "prod". Para o `merge`, a
- * ficha ainda tem de DECLARAR a publicação depois do merge (`publicacao.aposMerge`): sem ela a plataforma nem monta esse plano, e um pedido com esse motivo é suspeito.
- * Se a instância e a VPS discordam, vale a da VPS: a instância não é confiável para dizer o que a ficha permite.
+ * é EXATAMENTE a de `origemDaAutorizacaoDaPublicacao` (src/main/ambienteDaAtividade.ts, que chama `dispensaDaFichaDoPlano`, a mesma função): ambiente com `publicaNoOkDoPlano`
+ * na ficha e sem "prod" no nome; o `merge` é o mesmo `aposOMerge`. NÃO se exige aqui que a ficha declare `publicacao.aposMerge`: quem monta o plano depois do merge é a
+ * plataforma (`planoDePublicarDepoisDoMerge`, que já recusa sem a declaração), e a produção dispensa o cartão do merge só pela marca, então exigir mais faria a
+ * publicação depois do merge pedir cartão numa atividade em instância quando na VPS o ok do merge basta. O ESTADO da atividade (passou do ok do plano, o merge foi
+ * aprovado e empurrado) é do executor. Se a instância e a VPS discordam, vale a da VPS: a instância não é confiável para dizer o que a ficha permite.
  */
-function recusaDeDispensaDoPlano(pastaProjeto, nomeAmbiente, motivo) {
+export function recusaDeDispensaDoPlano(pastaProjeto, nomeAmbiente, motivo) {
   if (motivo !== 'plano' && motivo !== 'merge') return recusa('uso: plano-sem-cartao <ambiente> <plano|merge>')
   let ambientes
   try {
@@ -174,8 +176,7 @@ function recusaDeDispensaDoPlano(pastaProjeto, nomeAmbiente, motivo) {
   const ficha = ambientes[nomeAmbiente]
   if (!ficha) return recusa(`ambiente "${nomeAmbiente}" não existe em ambientes.json`)
   const dispensa = dispensaDaFichaDoPlano({ publicaNoOkDoPlano: ficha.publicaNoOkDoPlano === true, ambiente: nomeAmbiente, aposOMerge: motivo === 'merge' })
-  const declaraOMerge = motivo !== 'merge' || !!ficha.publicacao?.aposMerge
-  if (dispensa === motivo && declaraOMerge) return null
+  if (dispensa === motivo) return null
   return recusa(`${RECUSA_PLANO_SEM_CARTAO_DA_VPS.replace(/^recusado: /, '')} (a ficha da VPS não dispensa o cartão)`)
 }
 

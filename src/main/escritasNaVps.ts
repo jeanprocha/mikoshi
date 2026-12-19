@@ -28,7 +28,7 @@ export type AcaoDoCartao =
   | { funcao: 'escrita'; ambiente: string; pasta: string; comando: string }
   | { funcao: 'envio'; ambiente: string; pasta: string; origem: string; destino: string; digest: string; arquivos: number; bytes: number }
   | { funcao: 'dados-de-teste'; ambiente: string; pasta: string; operacao: 'criar' | 'limpar' }
-  | { funcao: 'plano'; ambiente: string; pasta: string; passos: PassoDaAcaoDoPlano[]; conferir: ConferenciaDaAcaoDoPlano[]; digests: string[] }
+  | { funcao: 'plano'; ambiente: string; pasta: string; passos: PassoDaAcaoDoPlano[]; conferir: ConferenciaDaAcaoDoPlano[]; digests: string[]; opcoes: OpcoesDaAcaoDoPlano }
 
 /**
  * Lote B4: os passos de um plano de publicação que vão à VPS (os `build` rodaram na instância e NÃO entram). `origem` é relativa à casa (a mesma régua do
@@ -36,6 +36,8 @@ export type AcaoDoCartao =
  * (snake_case), a mesma do pedido e do cartão: o executor compara os três sem converter nada.
  */
 export type PassoDaAcaoDoPlano = { tipo: 'comando'; comando: string } | { tipo: 'enviar'; origem: string; destino: string }
+/** As opções que a instância escolhe no pedido (hoje só o reload depois dos passos): vão na `acao` para o dono as ter aprovado e o executor as conferir. */
+export type OpcoesDaAcaoDoPlano = { reloadDepoisDosPassos: boolean }
 export type ConferenciaDaAcaoDoPlano = { comando?: string; url?: string; esperado_texto?: string; esperado_status?: number; esperado_vazio?: boolean }
 
 /** O caminho relativo à casa, com `/`; `null` quando está fora da casa (ou é a própria casa). */
@@ -75,18 +77,22 @@ export function motivoDoDestinoDoEnvioNaInstancia(destino: string): string | nul
   return null
 }
 
-/** `acao` do cartão "Executar o plano" (B4): os MESMOS passos, conferências e impressões digitais do pedido à VPS; o executor confere o texto que o dono leu contra eles. */
+/**
+ * `acao` do cartão "Executar o plano" (B4): os MESMOS passos, conferências, impressões digitais e opções do pedido à VPS; o executor confere o texto que o dono leu contra
+ * eles. As `opcoes` entram porque `reloadDepoisDosPassos` é a única coisa que a instância (não confiável) escolhe no pedido: fora da `acao`, ela a mudaria depois do ok.
+ */
 export function acaoDePlanoDoCartao(
   pastaDoProjeto: string,
   ambiente: string,
   passos: PassoDaAcaoDoPlano[],
   conferir: ConferenciaDaAcaoDoPlano[],
   digests: string[],
-  casa: string
+  casa: string,
+  opcoes: OpcoesDaAcaoDoPlano
 ): AcaoDoCartao | null {
   const pasta = caminhoRelativoACasa(pastaDoProjeto, casa)
   if (pasta === null) return null
-  return { funcao: 'plano', ambiente, pasta, passos, conferir, digests }
+  return { funcao: 'plano', ambiente, pasta, passos, conferir, digests, opcoes: { reloadDepoisDosPassos: opcoes.reloadDepoisDosPassos === true } }
 }
 
 /**

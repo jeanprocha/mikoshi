@@ -19,6 +19,7 @@ import { dirname, join } from 'node:path'
 import { aspas, canalizar, comandoDoAuxiliar, executar } from './transportes.mjs'
 import {
   ACAO,
+  ARQUIVOS_DA_INSTANCIA,
   ARQUIVOS_DA_VPS,
   LIMITES,
   NOME_APELIDO,
@@ -1720,11 +1721,23 @@ export class Executor {
             cmd: `tar -c -C "${H}/${raiz}" --null -T -`,
             entrada: Buffer.from(lista.map((r) => `${slug}/${r}`).join('\0'))
           }
-        : { cmd: `tar -c -C "${H}/${raiz}" ${slug}`, entrada: null }
+        : {
+            // A pasta inteira (o backlog do fechamento) também deixa de fora os registros de preview da instância (`ARQUIVOS_DA_INSTANCIA`):
+            // `--anchored` vem antes do `--exclude` para valer só o nome na raiz da pasta.
+            cmd: `tar -c -C "${H}/${raiz}" --anchored ${ARQUIVOS_DA_INSTANCIA.map((n) => `--exclude="${slug}/${n}"`).join(' ')} ${slug}`,
+            entrada: null
+          }
     const enviar = async (slug, raiz, modo, lista, remover) => {
       const t = tar(slug, raiz, lista)
       // O auxiliar viaja sozinho (não importa o nucleo.mjs): a lista dos arquivos que nascem na VPS chega pelos args.
-      const args = { raiz, slug, modo, remover, preservar: ARQUIVOS_DA_VPS }
+      const args = {
+        raiz,
+        slug,
+        modo,
+        remover,
+        preservar: ARQUIVOS_DA_VPS,
+        ignorar: ARQUIVOS_DA_INSTANCIA
+      }
       const r = await canalizar(
         () => this.instancia.spawnarNa(nome, t.cmd),
         () =>
@@ -2501,6 +2514,9 @@ export class Executor {
         // dois outros ok também se conferem de novo: um gate-plano novo pode ter surgido durante a cópia.
         recusa = await this.motivoDaAutorizacao(s, v, { consumir: true })
         if (recusa === null) {
+          // Os 30 min do plano são contados desde o pedido, e a espera da ponte (30 min + 60 s) também: o que a cópia das pastas já gastou sai
+          // do tempo que a VPS tem para rodar, senão um plano grande passaria da espera e a ponte desistiria com o servidor ainda sendo trocado.
+          const restanteMs = Math.max(ACAO.TIMEOUT_MIN_MS, v.timeoutMs - (Date.now() - ini))
           const x = await this.vpsOp(
             'ambiente-plano',
             {
@@ -2510,7 +2526,7 @@ export class Executor {
               chave,
               id: v.id,
               modo: P.autorizacao,
-              timeoutMs: v.timeoutMs
+              timeoutMs: restanteMs
             },
             {
               // Passos, conferência, opções e digests vão no stdin: o plano tem até 60 000 caracteres e a linha de comando já leva o código.
@@ -2523,7 +2539,7 @@ export class Executor {
                 }),
                 'utf8'
               ),
-              timeoutMs: v.timeoutMs + 30_000
+              timeoutMs: restanteMs + 30_000
             }
           )
           const resultado = x.ok === true ? resultadoDeAmbienteValido(x.resultado) : null

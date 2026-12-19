@@ -1402,6 +1402,13 @@ async function main() {
     const tmp = extrairTar(lerTudoDoStdin())
     try {
       const origem = join(tmp, slug)
+      // O que descreve processos da máquina da instância (os registros de preview) nunca entra na VPS, mesmo que o tar traga: segunda trava
+      // depois do `--exclude` do executor, porque o tar vem de uma máquina em que não se confia.
+      for (const nome of a.ignorar ?? []) {
+        if (typeof nome !== 'string' || !nome || nome.includes('/') || nome.includes('..') || nome.includes('\0'))
+          throw new Error('nome a ignorar inválido')
+        rmSync(join(origem, nome), { force: true })
+      }
       if (a.modo === 'substituir') {
         mkdirSync(raizDe(a.raiz), { recursive: true })
         const velho = `${destino}.velho-${process.pid}-${Date.now()}`
@@ -1930,7 +1937,7 @@ async function main() {
       entrada: JSON.stringify({ passos, conferir, opcoes, digests, esperas }),
       antiga: 'a ponte da VPS ainda não sabe publicar a pedido',
       tetoMaximo: 30 * 60_000,
-      repassar: ['passos', 'conferencias', 'reload', 'limpeza'],
+      repassar: ['passos', 'conferencias', 'reload', 'limpeza', 'vpn', 'recusado'],
       extra: { arquivos, bytes }
     })
   } else if (operacao === 'ambiente-dados') {

@@ -28,10 +28,11 @@
 //    envio; os passos `build` rodaram na instância e não vão). `conferir`: as conferências como a ferramenta as recebe (snake_case: `comando` | `url`,
 //    `esperado_texto`, `esperado_status`, `esperado_vazio`). `digests`: a impressão digital (md5 de 32 letras) da origem de cada `enviar`, na ordem dos `enviar`.
 //    `opcoes`: só `{ reloadDepoisDosPassos }`. `autorizacao`: `'cartao'` (COM `cartao`: o id do cartão "Executar o plano", cuja `acao` leva os MESMOS passos,
-//    conferir e digests, e o texto lido pelo dono tem cada comando, destino e digest) | `'plano'` | `'merge'` (SEM `cartao`: o executor viu o ok do plano, ou o do
+//    conferir, digests e opcoes, e o texto lido pelo dono tem cada comando, destino e digest; as opcoes estão na `acao` porque são a única coisa que a instância escolhe) | `'plano'` | `'merge'` (SEM `cartao`: o executor viu o ok do plano, ou o do
 //    merge, passar; e a VPS só roda se a ficha DELA dispensa o cartão para aquele motivo, `plano-sem-cartao`). `timeoutMs` 1 800 000 (30 min; a espera da
 //    ponte é `timeoutMs` + 60 s). Resultado: o de `executarPlano` (`ok`, `saida`, `truncado`, `duracaoMs`, `passos`, `conferencias`, `reload?`, `limpeza?`, `vpn?`,
-//    `recusado?`), com a saída de cada passo aparada aos 3000 caracteres do fim. Recusa de quem autoriza volta `ok: true` com `resultado.ok: false` e `saida`
+//    `recusado?`), com a saída de cada passo aparada aos 3000 caracteres do fim. O executor devolve só os campos que esta ponte lê (tipo, estado, ok, saida, truncado e duracaoMs de cada
+//    passo e conferência; reload, limpeza com `apagados`, vpn, recusado), com os tipos conferidos: o `n` e o rótulo ela refaz do plano que o dono leu. Recusa de quem autoriza volta `ok: true` com `resultado.ok: false` e `saida`
 //    começando por `recusado: ` (o conteúdo mudou depois do ok; a ficha da VPS não dispensa o cartão);
 //  - `tela` (lote C, a prova de tela com o navegador da VPS): `texto` é o JSON em texto de `{ url_inicial?, entrar_como?, passos, tetoMs? }` (só o que a
 //    Arquiteta pediu: hosts, login e sessão a VPS monta sozinha) e `destino` é a pasta `atividades/<slug>/provas/tela-<hora>` DESTA instância, relativa à

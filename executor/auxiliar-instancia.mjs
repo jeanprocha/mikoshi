@@ -308,7 +308,7 @@ const PASTAS_IA = ['.IA', 'docs/.IA']
 /**
  * Os arquivos da base de conhecimento que NÃO estão no git, por repositório: `{ rel: { 'caminho': sha1 } }`. Num repositório são os
  * "outros" do git (inclusive os ignorados) debaixo de `.IA` e `docs/.IA`; fora de repositório (a pasta do projeto), tudo que está
- * debaixo de `.IA`. Arquivo comum só (nada de link) e até 4 MB: o maior não é devolvido e vem em `grandes`.
+ * debaixo de `.IA` e de `docs/.IA`, por caminhada (o `ls-files` do git só vale dentro de um repositório). Arquivo comum só (nada de link) e até 4 MB: o maior não é devolvido e vem em `grandes`.
  */
 function retratoDaIA(rels) {
   const r = {}
@@ -334,11 +334,16 @@ function retratoDaIA(rels) {
           return
         }
         for (const e of entradas) {
-          if (e.isDirectory()) andar(join(dir, e.name), `${prefixo}/${e.name}`)
-          else nomes.push(`${prefixo}/${e.name}`)
+          // `node_modules` e a pasta do git nunca são base de conhecimento. Link (de arquivo ou de pasta) não é seguido: `isDirectory()` é falso para ele e o
+          // `lstat` abaixo o descarta, então nenhum caminho sai da `.IA`.
+          if (e.isDirectory()) {
+            if (e.name !== 'node_modules' && e.name !== '.git')
+              andar(join(dir, e.name), `${prefixo}/${e.name}`)
+          } else nomes.push(`${prefixo}/${e.name}`)
         }
       }
-      andar(join(raiz, '.IA'), '.IA')
+      // As DUAS pastas, como no git (`PASTAS_IA`): a pasta de um projeto de vários repositórios não é um repositório e tem a `.IA` e a `docs/.IA` dela.
+      for (const pasta of PASTAS_IA) andar(join(raiz, pasta), pasta)
     }
     const arquivos = {}
     tamanhos[rel] = {}

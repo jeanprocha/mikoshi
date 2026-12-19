@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-19 03:45
+Na atividade no notebook, o cartão "Executar o plano" agora inclui a opção de reload depois dos passos: o Jean aprova junto, e a VPS recusa se ela mudar depois do ok. A publicação depois do merge dispensa o cartão na VPS como aqui (ficha com `publicaNoOkDoPlano`, sem "prod" no nome). O resultado do plano volta com a saída inteira das conferências e a lista de pastas apagadas.
+
 ## 2026-12-19 03:00
 Nenhuma sessão escreve a ficha do projeto (`.IA/environment/ambientes.json`, `preview.json`, `navegador.json`): quem altera é o Jean, na web; ler segue livre. A prova de tela recusa endereço que a ficha liga a um ambiente de produção (nome com "prod", pela `url` do ambiente).
 
