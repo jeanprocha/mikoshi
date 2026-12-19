@@ -1920,23 +1920,37 @@ export class Executor {
     }
     if (typeof o?.id !== 'string' || !o.id) return
     if (id === 'c:pergunta.json' && de === 'inst') {
-      if (o.tipo !== 'gate-merge') return
-      // Um cartão de merge novo desfaz o ok de um cartão anterior: a decisão é por cartão.
-      if (s.aprovMerge && s.aprovMerge.id !== o.id) s.aprovMerge = null
-      const g = (s.gatesMerge ??= {})
-      g[o.id] ??= this.agora()
-      for (const velho of Object.keys(g)
-        .sort((x, y) => g[x] - g[y])
-        .slice(0, -20))
-        delete g[velho]
+      if (o.tipo === 'gate-merge') {
+        // Um cartão de merge novo desfaz o ok de um cartão anterior: a decisão é por cartão.
+        if (s.aprovMerge && s.aprovMerge.id !== o.id) s.aprovMerge = null
+        this.guardarGate((s.gatesMerge ??= {}), o.id)
+      } else if (o.tipo === 'gate-plano') {
+        // O mesmo molde para o ok do PLANO (a publicação por plano com `autorizacao: 'plano'`): um gate novo, ainda sem resposta aprovada,
+        // desfaz o ok do anterior, e só o gate mais recente pode ser aprovado (uma resposta antiga reapresentada não ressuscita o ok).
+        if (s.aprovPlano && s.aprovPlano.id !== o.id) s.aprovPlano = null
+        this.guardarGate((s.gatesPlano ??= {}), o.id)
+        s.gatePlanoAtual = o.id
+      }
     } else if (id === 'c:resposta.json' && de === 'vps') {
-      if (!s.gatesMerge?.[o.id] || s.aprovMerge?.id === o.id) return
       if (o.aprovado !== true || o.respondidoPor != null) return
-      s.aprovMerge = { id: o.id, emMs: this.agora() }
-      this.log(
-        `${s.chave}: o Jean aprovou o cartão de merge ${o.id}: o push na base vale por ${ACAO.APROVACAO_VALE_MS / 60_000} min`
-      )
+      if (s.gatesMerge?.[o.id] && s.aprovMerge?.id !== o.id) {
+        s.aprovMerge = { id: o.id, emMs: this.agora() }
+        this.log(
+          `${s.chave}: o Jean aprovou o cartão de merge ${o.id}: o push na base vale por ${ACAO.APROVACAO_VALE_MS / 60_000} min`
+        )
+      } else if (s.gatesPlano?.[o.id] && s.gatePlanoAtual === o.id && s.aprovPlano?.id !== o.id) {
+        s.aprovPlano = { id: o.id, emMs: this.agora() }
+        this.log(`${s.chave}: o Jean aprovou o plano ${o.id}: vale enquanto esta sessão viver`)
+      }
     }
+  }
+  /** Guarda o `id` de um cartão de ok visto e fica com os 20 mais recentes (o estado não cresce). */
+  guardarGate(g, id) {
+    g[id] ??= this.agora()
+    for (const velho of Object.keys(g)
+      .sort((x, y) => g[x] - g[y])
+      .slice(0, -20))
+      delete g[velho]
   }
   /**
    * O mesmo molde para o cartão da ESCRITA no ambiente do cliente: a pergunta que o espelho viu vir da instância (com `acao` e o comando
@@ -2119,21 +2133,25 @@ export class Executor {
     const escrita = v.funcao === 'escrita'
     const comCartao = AMBIENTE.FUNCOES_COM_CARTAO.includes(v.funcao)
     const cartaoNoLog = comCartao ? (v.cartao ? ', com cartão' : ', sem cartão') : ''
+    const nPassos = (tipo) => v.plano?.passos.filter((p) => p.tipo === tipo).length
     // O registro leva a função, a pasta, QUANTOS passos e o tamanho do texto: nunca os passos (podem ter texto digitado). O do envio, a
     // quantidade e o tamanho do que foi para a espera (`atenderEnvio` acrescenta): nunca origem, destino nem nome de arquivo. O dos
     // dados de teste leva a operação (criar ou limpar); o do legado, QUANTAS rotas: nunca a rota.
     const quem =
-      v.funcao === 'tela'
-        ? `tela ${v.pasta} (${v.passos} passo(s), texto de ${v.texto.length} caracteres)`
-        : v.funcao === 'envio'
-          ? `envio ${v.ambiente} ${v.pasta} (${v.cartao ? 'com cartão' : 'sem cartão'})`
-          : v.funcao === 'dados-de-teste'
-            ? `dados-de-teste ${v.operacao} ${v.ambiente} ${v.pasta} (${v.cartao ? 'com cartão' : 'sem cartão'})`
-            : v.funcao === 'ler-legado'
-              ? `ler-legado ${v.ambiente} ${v.pasta} (${v.rotas.length} rota(s))`
-              : `${v.funcao} ${v.ambiente} ${v.pasta} (texto de ${v.texto.length} caracteres${cartaoNoLog})`
+      v.funcao === 'plano'
+        ? `plano ${v.ambiente} ${v.pasta} (${nPassos('comando')} comando(s), ${nPassos('enviar')} envio(s), autorização ${v.plano.autorizacao})`
+        : v.funcao === 'tela'
+          ? `tela ${v.pasta} (${v.passos} passo(s), texto de ${v.texto.length} caracteres)`
+          : v.funcao === 'envio'
+            ? `envio ${v.ambiente} ${v.pasta} (${v.cartao ? 'com cartão' : 'sem cartão'})`
+            : v.funcao === 'dados-de-teste'
+              ? `dados-de-teste ${v.operacao} ${v.ambiente} ${v.pasta} (${v.cartao ? 'com cartão' : 'sem cartão'})`
+              : v.funcao === 'ler-legado'
+                ? `ler-legado ${v.ambiente} ${v.pasta} (${v.rotas.length} rota(s))`
+                : `${v.funcao} ${v.ambiente} ${v.pasta} (texto de ${v.texto.length} caracteres${cartaoNoLog})`
     if (v.funcao === 'tela') return this.atenderTela(s, v, entrega, quem, ini)
     if (v.funcao === 'envio') return this.atenderEnvio(s, v, entrega, quem, ini)
+    if (v.funcao === 'plano') return this.atenderPlano(s, v, entrega, quem, ini)
     // A escrita e os dados de teste COM cartão só rodam se o executor viu o ok do dono (ver `decidirEscrita`); o ok é de uso único e
     // fica marcado e salvo ANTES de mandar à VPS, para uma queda no meio não deixar rodar duas vezes. Sem cartão a VPS decide (prova
     // pela ficha dela).
@@ -2442,6 +2460,131 @@ export class Executor {
     await entrega(r, `ambiente a pedido ${quem}: ${estado}${mb} em ${Date.now() - ini} ms`)
   }
   /**
+   * A PUBLICAÇÃO POR PLANO: uma lista de passos (enviar pasta, rodar comando) no servidor do cliente, a pedido da atividade. É a ação mais
+   * forte deste canal, e a instância não é confiável, então a autorização é conferida AQUI, por uma das três provas (`motivoDaAutorizacao`):
+   * o cartão do dono com ESTE plano, o ok do plano (gate-plano) visto pelo espelho ou o merge aprovado e já empurrado para a base. Sem ela
+   * nada vai à VPS. A ordem é a do envio: confere sem consumir, lista TODAS as origens (o teto do total vale antes de copiar qualquer byte),
+   * copia cada uma para a sua pasta de espera numerada (`<id>/1`, `<id>/2`...), confere e consome DE NOVO e só então manda rodar. A área de
+   * espera é apagada SEMPRE ao fim. Nunca lança: falha vira `ok: false`.
+   */
+  async atenderPlano(s, v, entrega, quem, ini) {
+    const chave = chaveVpsDe(s)
+    const P = v.plano
+    let r
+    let espera = null
+    let recusa = null
+    let comEspera = false
+    try {
+      recusa = await this.motivoDaAutorizacao(s, v, { consumir: false })
+      if (recusa === null) {
+        const enviar = P.passos.filter((p) => p.tipo === 'enviar')
+        const listas = []
+        let total = 0
+        for (const p of enviar) {
+          const l = await this.listarOrigemDeEnvio(s, p.origem)
+          listas.push(l)
+          total += l.bytes
+        }
+        if (total > AMBIENTE.PLANO_TOTAL_MAXIMO)
+          throw new Error(
+            `o plano leva mais de ${AMBIENTE.PLANO_TOTAL_MAXIMO / (1024 * 1024)} MB no total: nada foi copiado`
+          )
+        if (enviar.length) {
+          comEspera = true
+          await this.vpsOp('plano-espera', { chave, id: v.id, quantas: enviar.length })
+          const area = `${this.raizVpsSh}/.cache/mikoshi-executor/envio/${chave}/${v.id}`
+          for (const [i, p] of enviar.entries())
+            await this.copiarOrigemParaEspera(s, p.origem, listas[i].arquivos, `${area}/${i + 1}`)
+          espera = { arquivos: listas.reduce((a, l) => a + l.arquivos.length, 0), bytes: total }
+        }
+        // O ok é consumido e salvo AGORA, depois da cópia e antes de mandar à VPS (uma queda no meio não deixa publicar duas vezes). Os
+        // dois outros ok também se conferem de novo: um gate-plano novo pode ter surgido durante a cópia.
+        recusa = await this.motivoDaAutorizacao(s, v, { consumir: true })
+        if (recusa === null) {
+          const x = await this.vpsOp(
+            'ambiente-plano',
+            {
+              apelido: s.apelido,
+              pasta: v.pasta,
+              ambiente: v.ambiente,
+              chave,
+              id: v.id,
+              modo: P.autorizacao,
+              timeoutMs: v.timeoutMs
+            },
+            {
+              // Passos, conferência, opções e digests vão no stdin: o plano tem até 60 000 caracteres e a linha de comando já leva o código.
+              entrada: Buffer.from(
+                JSON.stringify({
+                  passos: P.passos,
+                  conferir: P.conferir,
+                  opcoes: P.opcoes,
+                  digests: P.digests
+                }),
+                'utf8'
+              ),
+              timeoutMs: v.timeoutMs + 30_000
+            }
+          )
+          const resultado = x.ok === true ? resultadoDeAmbienteValido(x.resultado) : null
+          if (resultado) {
+            r = { ok: true, resultado }
+            // Quanto foi para a espera, na conta da VPS (a que vale); sem ela, a da instância.
+            if (Number.isFinite(x.arquivos) && Number.isFinite(x.bytes))
+              espera = { arquivos: x.arquivos, bytes: x.bytes }
+          } else
+            r = {
+              ok: false,
+              saida:
+                x.ok === true
+                  ? 'a VPS devolveu um resultado fora da forma'
+                  : motivoCurto(semCredencial(x.saida))
+            }
+        }
+      }
+    } catch (e) {
+      r = { ok: false, saida: `o executor não conseguiu: ${motivoCurto(semCredencial(e.message))}` }
+    } finally {
+      // Sempre: as pastas de espera têm cópias do que vai ao cliente (podem ter dado dele) e não podem ficar na VPS.
+      if (comEspera)
+        await this.vpsOp('envio-apagar-espera', { chave, id: v.id }).catch((e) =>
+          this.logErro(s.chave, `${s.chave}: área de espera do plano não foi apagada: ${e.message}`)
+        )
+    }
+    if (recusa !== null)
+      return entrega(
+        { ok: false, saida: recusa },
+        `ambiente a pedido ${quem}: recusado (${recusa})`
+      )
+    // Só a quantidade e o tamanho do que foi para a espera: nunca comando, origem, destino, conferência nem saída.
+    const estado = !r.ok ? `falhou (${r.saida})` : r.resultado.ok ? 'ok' : 'recusado pela guarda'
+    const mb = espera
+      ? `, ${espera.arquivos} arquivo(s) e ${(espera.bytes / (1024 * 1024)).toFixed(1)} MB na espera`
+      : ''
+    await entrega(r, `ambiente a pedido ${quem}: ${estado}${mb} em ${Date.now() - ini} ms`)
+  }
+  /**
+   * Por que este plano NÃO pode rodar (frase fixa), ou `null` se a autorização que ele diz ter está de pé. `cartao`: o ok do dono para
+   * este plano (`decidirEscrita`, que espera até 20 s o espelho ver o cartão); `plano`: o ok do plano visto nesta sessão; `merge`: o ok do
+   * merge ainda dentro dos 30 min E um push na base que deu certo. As frases nunca repetem comando, origem nem destino.
+   */
+  async motivoDaAutorizacao(s, v, { consumir }) {
+    const aut = v.plano.autorizacao
+    if (aut === 'cartao') {
+      const c = await this.conferirOkDaEscrita(s, v, { consumir })
+      return c.ok ? null : c.motivo
+    }
+    if (aut === 'plano')
+      return Number.isFinite(s.aprovPlano?.emMs)
+        ? null
+        : 'o executor não viu o ok do plano (cartão gate-plano aprovado pelo dono): sem ele não há publicação'
+    if (!this.aprovacaoDoMerge(s))
+      return 'o merge precisa do ok do Jean no cartão de merge (visto pelo executor, há menos de 30 min) antes de publicar'
+    if (!(s.pushNaBase?.n > 0))
+      return 'o merge ainda não foi empurrado para a base nesta sessão: publicar só depois dele'
+    return null
+  }
+  /**
    * Copia a pasta `origem` da instância para a área de espera do envio na VPS (`<casa>/.cache/mikoshi-executor/envio/<chave>/<id>`,
    * modo 700), pelo mesmo caminho do histórico (tar da instância para o tar da VPS). Só arquivo comum entra (link não vai e não é
    * seguido) e NENHUM nome é filtrado aqui: a impressão digital tem de bater com a que o dono aprovou, e quem recusa nome de segredo
@@ -2449,8 +2592,21 @@ export class Executor {
    * (200 MB e 5000 arquivos) valem antes de qualquer byte sair. Devolve `{ arquivos, bytes }`; qualquer falha lança.
    */
   async levarOrigemParaEspera(s, v) {
+    const l = await this.listarOrigemDeEnvio(s, v.origem)
+    const espera = `${this.raizVpsSh}/.cache/mikoshi-executor/envio/${chaveVpsDe(s)}/${v.id}`
+    // A VPS prepara a área (apaga o resto de uma chamada com o mesmo id, cria em 700) e só então a cópia começa.
+    await this.vpsOp('envio-espera', { chave: chaveVpsDe(s), id: v.id })
+    await this.copiarOrigemParaEspera(s, v.origem, l.arquivos, espera)
+    return { arquivos: l.arquivos.length, bytes: l.bytes }
+  }
+  /**
+   * Pergunta à instância o que há na `origem` e confere a resposta (a lista vem de quem não é confiável): forma, tetos de 200 MB e 5000
+   * arquivos, pasta não vazia. Nada é copiado aqui: o plano lista TODAS as origens antes de copiar a primeira, para o teto do total valer
+   * antes de qualquer byte sair. Devolve `{ arquivos: [relativos], bytes }`; qualquer falha lança.
+   */
+  async listarOrigemDeEnvio(s, origem) {
     const l = await this.instOp(s.instancia, 'listar-envio', {
-      origem: v.origem,
+      origem,
       apelido: s.apelido,
       slug: s.slug ?? null
     })
@@ -2478,14 +2634,14 @@ export class Executor {
       )
     if (!arquivos.length)
       throw new Error('a pasta de origem está vazia (ou só tem links): nada a enviar')
-    const R = this.raizVpsSh
+    return { arquivos, bytes }
+  }
+  /** O tar da instância (a `origem`, só a lista conferida) para o tar da VPS na pasta `espera` já preparada. Falha lança. */
+  async copiarOrigemParaEspera(s, origem, arquivos, espera) {
     const H = this.homeDe(s.instancia)
-    const espera = `${R}/.cache/mikoshi-executor/envio/${chaveVpsDe(s)}/${v.id}`
-    // A VPS prepara a área (apaga o resto de uma chamada com o mesmo id, cria em 700) e só então a cópia começa.
-    await this.vpsOp('envio-espera', { chave: chaveVpsDe(s), id: v.id })
     const c = await canalizar(
       () =>
-        this.instancia.spawnarNa(s.instancia, `tar -c -C ${aspas(`${H}/${v.origem}`)} --null -T -`),
+        this.instancia.spawnarNa(s.instancia, `tar -c -C ${aspas(`${H}/${origem}`)} --null -T -`),
       () => this.vps.spawnar(`tar -x --no-same-owner -C "${espera}"`),
       { entradaOrigem: Buffer.from(arquivos.join('\0')) }
     )
@@ -2493,7 +2649,6 @@ export class Executor {
       throw new Error(
         `a pasta não chegou à área de espera (instância ${c.origem.codigo}, vps ${c.destino.codigo})`
       )
-    return { arquivos: arquivos.length, bytes }
   }
 
   /** Os nomes das branches que ESTA sessão publicou, de todos os repositórios (sem repetição, em ordem). */
@@ -2739,6 +2894,9 @@ export class Executor {
       // código 3: o bundle ficou vazio porque a VPS já tem tudo; o push segue direto pelo sha.
       const res = await this.remoto(s, rel, p.args, p.timeoutMs)
       if (!res.ok) return res
+      // O plano publicado com `autorizacao: 'merge'` só vale depois de o merge ter ido de fato à base: a marca fica no estado do executor.
+      s.pushNaBase = { n: (s.pushNaBase?.n ?? 0) + 1, emMs: this.agora() }
+      this.salvar()
       const pontas = { [`refs/remotes/origin/${f.base}`]: f.sha }
       await this.vpsOp('definir-refs', { repo: rel, apelido: s.apelido, refs: pontas })
       await this.instS(s, 'definir-refs', { repo: rel, refs: pontas })

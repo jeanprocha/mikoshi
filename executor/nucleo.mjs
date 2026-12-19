@@ -697,6 +697,8 @@ export const ACAO = {
   SAIDA_MAXIMA: 64 * 1024,
   TIMEOUT_MIN_MS: 5_000,
   TIMEOUT_MAX_MS: 10 * 60_000,
+  /** O plano de publicação (envia pastas e roda comandos no servidor do cliente) leva mais que qualquer outra função: só ele chega a 30 min. */
+  TIMEOUT_PLANO_MAX_MS: 30 * 60_000,
   TIMEOUT_PADRAO_MS: 60_000,
   /** O ok do Jean no cartão de merge vale por este tempo, para os repositórios da sessão. */
   APROVACAO_VALE_MS: 30 * 60_000
@@ -705,10 +707,10 @@ export const ACAO = {
 export const ID_DA_ACAO = /^[A-Za-z0-9-]{8,64}$/
 const SHA40 = /^[0-9a-f]{40}$/
 
-/** O teto de tempo de um git remoto: o `timeoutMs` do pedido, preso entre 5 s e 10 min (sem ele, 60 s). */
-export const limitarTimeout = (ms) =>
+/** O teto de tempo de um git remoto: o `timeoutMs` do pedido, preso entre 5 s e 10 min (sem ele, 60 s). `maximo` só o plano sobe (30 min). */
+export const limitarTimeout = (ms, maximo = ACAO.TIMEOUT_MAX_MS) =>
   Number.isFinite(ms)
-    ? Math.min(ACAO.TIMEOUT_MAX_MS, Math.max(ACAO.TIMEOUT_MIN_MS, Math.round(ms)))
+    ? Math.min(maximo, Math.max(ACAO.TIMEOUT_MIN_MS, Math.round(ms)))
     : ACAO.TIMEOUT_PADRAO_MS
 
 /**
@@ -788,13 +790,22 @@ export const AMBIENTE = {
   TEXTO_MAXIMO_BYTES: 120_000,
   /** A saída que a função devolve à instância (a do git é 64 KB; leitura de banco precisa de mais). */
   SAIDA_MAXIMA: 256 * 1024,
-  FUNCOES: ['sql', 'comando', 'escrita', 'tela', 'envio', 'dados-de-teste', 'ler-legado'],
-  /** As funções que só rodam com o ok do dono (cartão) ou, sem cartão, pela prova que a ficha da VPS reconhece. */
-  FUNCOES_COM_CARTAO: ['escrita', 'envio', 'dados-de-teste'],
+  FUNCOES: ['sql', 'comando', 'escrita', 'tela', 'envio', 'dados-de-teste', 'ler-legado', 'plano'],
+  /** As funções que só rodam com o ok do dono (cartão) ou, sem cartão, pela prova que a ficha da VPS reconhece. O plano tem três autorizações (ver `formaDoPlano`). */
+  FUNCOES_COM_CARTAO: ['escrita', 'envio', 'dados-de-teste', 'plano'],
   /** A pasta de espera do envio (cópia da instância para a VPS): tetos conferidos ANTES de qualquer byte seguir para o servidor. */
   ENVIO_TOTAL_MAXIMO: 200 * 1024 * 1024,
   ENVIO_ARQUIVOS_MAXIMO: 5000,
   DESTINO_MAXIMO: 300,
+  /** O plano de publicação: de 1 a 25 passos (comando ou enviar), tudo somado até 400 MB (cada pasta, até os 200 MB do envio). */
+  PLANO_PASSOS_MAXIMO: 25,
+  PLANO_COMANDO_MAXIMO: 4000,
+  PLANO_CONFERIR_MAXIMO: 5,
+  PLANO_TOTAL_MAXIMO: 400 * 1024 * 1024,
+  PLANO_AUTORIZACOES: ['cartao', 'plano', 'merge'],
+  /** O resultado do plano (passos, conferências, saída) cabe todo neste teto, em bytes de JSON: o mesmo da saída de uma função. */
+  PLANO_RESULTADO_MAXIMO: 256 * 1024,
+  PLANO_SAIDA_DO_PASSO: 4000,
   /** A leitura do legado: de 1 a 5 rotas de até 300 caracteres. */
   LEGADO_ROTAS_MAXIMO: 5,
   ROTA_MAXIMA: 300,
@@ -820,7 +831,7 @@ export function validarPedidoDeAmbiente(p, apelido, slug = null) {
   if (p.tipo !== 'ambiente') return nao('tipo de pedido não aceito neste canal (só "ambiente")')
   if (!AMBIENTE.FUNCOES.includes(p.funcao))
     return nao(
-      'a função tem de ser "sql", "comando", "escrita", "tela", "envio", "dados-de-teste" ou "ler-legado"'
+      'a função tem de ser "sql", "comando", "escrita", "tela", "envio", "dados-de-teste", "ler-legado" ou "plano"'
     )
   if (
     typeof p.pasta !== 'string' ||
@@ -844,7 +855,7 @@ export function validarPedidoDeAmbiente(p, apelido, slug = null) {
   // texto). A leitura do legado nunca tem cartão: o que ela faz (ler) não pede ok, e um cartão nela seria um ok que o dono não deu.
   if (p.cartao !== undefined && p.cartao !== null) {
     if (!AMBIENTE.FUNCOES_COM_CARTAO.includes(p.funcao))
-      return nao('só a escrita, o envio e os dados de teste levam cartão')
+      return nao('só a escrita, o envio, os dados de teste e o plano levam cartão')
     if (typeof p.cartao !== 'string' || !/^[0-9]{1,20}$/.test(p.cartao))
       return nao('o cartão tem de ser o id do cartão (só dígitos, até 20)')
   }
@@ -891,10 +902,26 @@ export function validarPedidoDeAmbiente(p, apelido, slug = null) {
     tela = { destino: p.destino, passos: semPassos ? 0 : o.passos.length }
   }
   let forma = {}
-  if (p.funcao === 'envio' || p.funcao === 'dados-de-teste' || p.funcao === 'ler-legado') {
+  if (
+    p.funcao === 'envio' ||
+    p.funcao === 'dados-de-teste' ||
+    p.funcao === 'ler-legado' ||
+    p.funcao === 'plano'
+  ) {
     const f = formaDoTextoDeAmbiente(p.funcao, p.texto, p.ambiente, apelido, slug)
     if (!f.ok) return nao(f.motivo)
     forma = f.campos
+  }
+  // O cartão do plano é obrigatório com `autorizacao: 'cartao'` e PROIBIDO com as outras duas: um cartão junto de 'plano' ou 'merge' seria
+  // um ok que o dono deu a outra coisa (ou a lembrança de um cartão antigo) sendo citado como se cobrisse esta autorização.
+  if (p.funcao === 'plano') {
+    const temCartao = typeof p.cartao === 'string'
+    if (forma.plano.autorizacao === 'cartao' && !temCartao)
+      return nao('a autorização "cartao" do plano pede o id do cartão')
+    if (forma.plano.autorizacao !== 'cartao' && temCartao)
+      return nao(
+        'o cartão só vai com a autorização "cartao": com "plano" ou "merge" ele não existe'
+      )
   }
   return {
     ok: true,
@@ -903,7 +930,10 @@ export function validarPedidoDeAmbiente(p, apelido, slug = null) {
     pasta: p.pasta,
     ambiente: p.ambiente,
     texto: p.texto,
-    timeoutMs: limitarTimeout(p.timeoutMs),
+    timeoutMs: limitarTimeout(
+      p.timeoutMs,
+      p.funcao === 'plano' ? ACAO.TIMEOUT_PLANO_MAX_MS : ACAO.TIMEOUT_MAX_MS
+    ),
     cartao: typeof p.cartao === 'string' ? p.cartao : null,
     ...tela,
     ...forma
@@ -976,6 +1006,7 @@ function formaDoTextoDeAmbiente(funcao, texto, ambiente, apelido, slug) {
       )
     return { ok: true, campos: { origem: o.origem, destino: o.destino } }
   }
+  if (funcao === 'plano') return formaDoPlano(o, apelido, slug)
   if (funcao === 'dados-de-teste') {
     if (o.operacao !== 'criar' && o.operacao !== 'limpar')
       return nao('a operação dos dados de teste tem de ser "criar" ou "limpar"')
@@ -1009,15 +1040,191 @@ function formaDoTextoDeAmbiente(funcao, texto, ambiente, apelido, slug) {
   return { ok: true, campos: { rotas: o.rotas } }
 }
 
+/** Um objeto simples (nem lista, nem null). */
+const ehObjeto = (v) => v != null && typeof v === 'object' && !Array.isArray(v)
+
+/** JSON com as chaves em ordem em todos os níveis: duas formas de escrever o mesmo objeto dão o mesmo texto (compara cartão e pedido). */
+function jsonCanonico(v) {
+  if (Array.isArray(v)) return `[${v.map(jsonCanonico).join(',')}]`
+  if (ehObjeto(v))
+    return `{${Object.keys(v)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${jsonCanonico(v[k])}`)
+      .join(',')}}`
+  return JSON.stringify(v)
+}
+
+/** Um `conferir` do plano: objeto pequeno (até 2000 caracteres de JSON), repassado como veio. */
+const CONFERIR_MAXIMO_CARACTERES = 2000
+
+/**
+ * O plano reduzido ao que vale (campo a mais é ignorado, nunca repassado) e escrito sempre do mesmo jeito, ou `null` se a forma não
+ * serve. `passos` aceita só `comando` (`{ tipo, comando }`) e `enviar` (`{ tipo, origem, destino }`): o `build` roda na instância e nunca
+ * chega aqui. Não confere ONDE a origem fica nem o destino (isso é do pedido: `formaDoPlano`); o cartão que a instância escreveu passa por
+ * aqui também, e é esta função, igual nos dois lados, que decide o que "o mesmo plano" quer dizer.
+ */
+export function planoCanonico({ passos, conferir, digests }) {
+  if (!Array.isArray(passos) || !Array.isArray(conferir) || !Array.isArray(digests)) return null
+  const limpos = []
+  for (const p of passos) {
+    if (!ehObjeto(p)) return null
+    if (p.tipo === 'comando' && typeof p.comando === 'string')
+      limpos.push({ tipo: 'comando', comando: p.comando })
+    else if (p.tipo === 'enviar' && typeof p.origem === 'string' && typeof p.destino === 'string')
+      limpos.push({ tipo: 'enviar', origem: p.origem, destino: p.destino })
+    else return null
+  }
+  if (!conferir.every(ehObjeto) || !digests.every((d) => typeof d === 'string')) return null
+  return jsonCanonico({ passos: limpos, conferir, digests })
+}
+
+/**
+ * A forma do `texto` do plano de publicação (JSON em texto): `{ passos, conferir, digests, opcoes, autorizacao }`. `campos.plano` é o que o
+ * executor usa depois, sempre reconstruído (nunca o texto cru). Regras: de 1 a 25 passos; só `comando` (1 a 4000 caracteres, sem NUL) e
+ * `enviar` (origem pela mesma régua do envio, destino absoluto pela do envio); `digests` com um hexadecimal por passo `enviar`, na ordem;
+ * `conferir` de até 5 objetos pequenos; `opcoes` objeto pequeno (só chaves de letras, valores booleanos, números ou texto curto).
+ */
+function formaDoPlano(o, apelido, slug) {
+  const nao = (motivo) => ({ ok: false, motivo })
+  if (
+    !Array.isArray(o.passos) ||
+    o.passos.length < 1 ||
+    o.passos.length > AMBIENTE.PLANO_PASSOS_MAXIMO
+  )
+    return nao(`o plano tem de ter de 1 a ${AMBIENTE.PLANO_PASSOS_MAXIMO} passos`)
+  const passos = []
+  for (const p of o.passos) {
+    if (!ehObjeto(p)) return nao('cada passo do plano tem de ser um objeto')
+    if (p.tipo === 'build')
+      return nao('o passo "build" não vai no plano: o build roda na instância, antes do pedido')
+    if (p.tipo === 'comando') {
+      if (
+        typeof p.comando !== 'string' ||
+        p.comando.length < 1 ||
+        p.comando.length > AMBIENTE.PLANO_COMANDO_MAXIMO ||
+        p.comando.includes('\0')
+      )
+        return nao(
+          `o comando do passo tem de ter de 1 a ${AMBIENTE.PLANO_COMANDO_MAXIMO} caracteres, sem NUL`
+        )
+      passos.push({ tipo: 'comando', comando: p.comando })
+    } else if (p.tipo === 'enviar') {
+      const m = motivoDaOrigemDeEnvio(p.origem, apelido, slug)
+      if (m) return nao(m)
+      if (!destinoDeEnvioOk(p.destino))
+        return nao(
+          'o destino tem de ser um caminho absoluto no servidor (letras, números, "_", ".", "/" e "-"), sem "..", de até 300 caracteres'
+        )
+      passos.push({ tipo: 'enviar', origem: p.origem, destino: p.destino })
+    } else return nao('o passo do plano tem de ser "comando" ou "enviar"')
+  }
+  const conferir = o.conferir ?? []
+  if (
+    !Array.isArray(conferir) ||
+    conferir.length > AMBIENTE.PLANO_CONFERIR_MAXIMO ||
+    !conferir.every(ehObjeto) ||
+    conferir.some((c) => JSON.stringify(c).length > CONFERIR_MAXIMO_CARACTERES)
+  )
+    return nao(
+      `a conferência tem de ser uma lista de até ${AMBIENTE.PLANO_CONFERIR_MAXIMO} objetos pequenos`
+    )
+  const nEnviar = passos.filter((p) => p.tipo === 'enviar').length
+  if (
+    !Array.isArray(o.digests) ||
+    o.digests.length !== nEnviar ||
+    !o.digests.every((d) => typeof d === 'string' && DIGEST_OK.test(d))
+  )
+    return nao(
+      'os digests têm de ser exatamente um hexadecimal (16 a 128) por passo "enviar", na ordem'
+    )
+  let opcoes = {}
+  if (o.opcoes !== undefined) {
+    if (!ehObjeto(o.opcoes) || Object.keys(o.opcoes).length > 20)
+      return nao('as opções têm de ser um objeto pequeno')
+    for (const [k, v] of Object.entries(o.opcoes)) {
+      if (!/^[A-Za-z]{1,40}$/.test(k)) continue // chave fora do padrão: não é repassada
+      if (
+        typeof v !== 'boolean' &&
+        !(typeof v === 'number' && Number.isFinite(v)) &&
+        !(typeof v === 'string' && v.length <= 200 && !v.includes('\0'))
+      )
+        return nao('o valor de uma opção tem de ser booleano, número ou texto curto')
+      opcoes[k] = v
+    }
+  }
+  if (!AMBIENTE.PLANO_AUTORIZACOES.includes(o.autorizacao))
+    return nao('a autorização do plano tem de ser "cartao", "plano" ou "merge"')
+  return {
+    ok: true,
+    campos: {
+      plano: { passos, conferir, digests: [...o.digests], opcoes, autorizacao: o.autorizacao }
+    }
+  }
+}
+
 /** Lista de até 100 textos de até 200 caracteres (nomes, nunca valores): o que o resultado de ambiente aceita como "lista de nomes". */
 const listaCurtaDeTextos = (v) =>
   Array.isArray(v) && v.length <= 100 && v.every((m) => typeof m === 'string' && m.length <= 200)
 
-/** Do resultado que a VPS devolveu, só o que tem a forma de `ambiente.mjs`: `{ ok, saida, truncado?, duracaoMs? }` ou null. */
+/** Os campos de um objeto do resultado do plano: só chave de letras (até 12), valor booleano, número ou texto (até 500, sem credencial). */
+function camposSimples(o) {
+  const saida = {}
+  for (const [k, v] of Object.entries(o).slice(0, 12)) {
+    if (!/^[A-Za-z]{1,40}$/.test(k)) continue
+    if (typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) saida[k] = v
+    else if (typeof v === 'string') saida[k] = semCredencial(v).slice(0, 500)
+  }
+  return saida
+}
+/** Lista de até `max` objetos simples, ou `null` se a forma não serve (então o campo é descartado). */
+const listaDeSimples = (v, max) =>
+  Array.isArray(v) && v.length <= max && v.every(ehObjeto) ? v.map(camposSimples) : null
+
+/**
+ * O que o plano de publicação acrescenta ao resultado: `passos` (até 25: tipo, ok, estado e a saída de cada um, até 4000 caracteres e sem
+ * credencial), `conferencias` (até 5), `reload` e `limpeza` (booleano, texto ou objeto simples). Tudo no teto de `PLANO_RESULTADO_MAXIMO`:
+ * se estoura, a saída dos passos encolhe e, por último, a saída geral.
+ */
+function extrasDoPlano(r, base) {
+  const extras = {}
+  if (
+    Array.isArray(r.passos) &&
+    r.passos.length <= AMBIENTE.PLANO_PASSOS_MAXIMO &&
+    r.passos.every(ehObjeto)
+  )
+    extras.passos = r.passos.map((p) => ({
+      tipo: typeof p.tipo === 'string' ? p.tipo.slice(0, 20) : '',
+      ok: p.ok === true,
+      estado: typeof p.estado === 'string' ? semCredencial(p.estado).slice(0, 200) : '',
+      saida:
+        typeof p.saida === 'string'
+          ? semCredencial(p.saida).slice(0, AMBIENTE.PLANO_SAIDA_DO_PASSO)
+          : ''
+    }))
+  const conferencias = listaDeSimples(r.conferencias, AMBIENTE.PLANO_CONFERIR_MAXIMO)
+  if (conferencias) extras.conferencias = conferencias
+  for (const k of ['reload', 'limpeza']) {
+    const v = r[k]
+    if (typeof v === 'boolean') extras[k] = v
+    else if (typeof v === 'string') extras[k] = semCredencial(v).slice(0, 500)
+    else if (ehObjeto(v)) extras[k] = camposSimples(v)
+  }
+  if (Object.keys(extras).length === 0) return {}
+  const tamanho = () => JSON.stringify({ ...base, ...extras }).length
+  if (tamanho() > AMBIENTE.PLANO_RESULTADO_MAXIMO && extras.passos)
+    for (const p of extras.passos) p.saida = p.saida.slice(0, 500)
+  if (tamanho() > AMBIENTE.PLANO_RESULTADO_MAXIMO) {
+    const sobra = AMBIENTE.PLANO_RESULTADO_MAXIMO - (tamanho() - base.saida.length)
+    base.saida = base.saida.slice(0, Math.max(0, sobra - 200))
+  }
+  return extras
+}
+
+/** Do resultado que a VPS devolveu, só o que tem a forma de `ambiente.mjs`: `{ ok, saida, truncado?, duracaoMs? }` (e, do plano, `passos`, `conferencias`, `reload`, `limpeza`) ou null. */
 export function resultadoDeAmbienteValido(r) {
   if (r == null || typeof r !== 'object' || Array.isArray(r)) return null
   if (typeof r.ok !== 'boolean' || typeof r.saida !== 'string') return null
-  return {
+  const base = {
     ok: r.ok,
     saida: semCredencial(r.saida).slice(0, AMBIENTE.SAIDA_MAXIMA),
     ...(typeof r.truncado === 'boolean' ? { truncado: r.truncado } : {}),
@@ -1032,6 +1239,9 @@ export function resultadoDeAmbienteValido(r) {
       ? { mascarados: r.mascarados }
       : {})
   }
+  // O `base` pode ter a saída encolhida por `extrasDoPlano` (o resultado do plano tem teto próprio): o espalhamento vem depois dela.
+  const extras = extrasDoPlano(r, base)
+  return { ...base, ...extras }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1040,6 +1250,8 @@ export function resultadoDeAmbienteValido(r) {
 export const ESCRITA = {
   /** O rótulo do botão que vale como ok: o clique vira `texto` começando por `<rótulo> — ` (qualquer outro, inclusive "Não executar", não vale). */
   PREFIXO_DO_OK: 'Executar — ',
+  /** O rótulo do botão do cartão do PLANO: outro texto de propósito, para o "Executar" de uma escrita nunca valer para um plano (nem o contrário). */
+  PREFIXO_DO_OK_DO_PLANO: 'Executar o plano — ',
   /** O ok vale por este tempo a partir da hora em que o executor o viu (e uma vez só). */
   OK_VALE_MS: 10 * 60_000,
   /** Cartões de escrita guardados por sessão (os mais recentes): o estado não cresce. */
@@ -1090,6 +1302,17 @@ export function cartaoDeEscrita(o) {
     }
     // O dono tem de ter LIDO onde a pasta sai, para onde vai e a impressão digital do que vai (a que a VPS recalcula e confere).
     contem = texto.includes(a.origem) && texto.includes(a.destino) && texto.includes(a.digest)
+  } else if (a.funcao === 'plano') {
+    if (!forma([a.ambiente, a.pasta])) return null
+    const canonico = planoCanonico({ passos: a.passos, conferir: a.conferir, digests: a.digests })
+    if (canonico === null) return null
+    funcao = 'plano'
+    acao = { ambiente: a.ambiente, pasta: a.pasta, planoHash: hashDe(canonico) }
+    // O dono tem de ter LIDO cada comando, cada destino e cada impressão digital do plano (substring exata no texto do cartão).
+    contem =
+      a.passos.every((p) =>
+        p.tipo === 'comando' ? texto.includes(p.comando) : texto.includes(p.destino)
+      ) && a.digests.every((d) => texto.includes(d))
   } else if (a.funcao === 'dados-de-teste') {
     if (!forma([a.ambiente, a.pasta]) || (a.operacao !== 'criar' && a.operacao !== 'limpar'))
       return null
@@ -1141,9 +1364,11 @@ export function notarCartaoDeEscrita(registro, { id, de, objeto, agoraMs }) {
   }
   if (id === 'c:resposta.json' && de === 'vps') {
     if (!/^[0-9]{1,20}$/.test(cid)) return false
+    const doPlano =
+      typeof objeto.texto === 'string' && objeto.texto.startsWith(ESCRITA.PREFIXO_DO_OK_DO_PLANO)
     const vale =
       typeof objeto.texto === 'string' &&
-      objeto.texto.startsWith(ESCRITA.PREFIXO_DO_OK) &&
+      (objeto.texto.startsWith(ESCRITA.PREFIXO_DO_OK) || doPlano) &&
       objeto.respondidoPor == null
     let r = registro[cid]
     // Resposta comum a um cartão qualquer (sem registro) não vira registro: só o "Executar" pode ser o ok de uma escrita. A resposta
@@ -1153,8 +1378,12 @@ export function notarCartaoDeEscrita(registro, { id, de, objeto, agoraMs }) {
     if (vale) {
       if (r.okEmMs != null) return false
       r.okEmMs = agoraMs
-    } else if (r.okEmMs != null) r.okEmMs = null
-    else return false
+      // Só o rótulo do plano deixa marca (o formato dos outros cartões não muda): `decidirEscrita` exige a marca no plano e a recusa nos demais.
+      if (doPlano) r.okDoPlano = true
+    } else if (r.okEmMs != null) {
+      r.okEmMs = null
+      delete r.okDoPlano
+    } else return false
     cortarCartoes(registro)
     return true
   }
@@ -1191,24 +1420,37 @@ export function decidirEscrita({ registro, cartao, pedido, agoraMs }) {
     (funcao === 'envio'
       ? r.acao.origemHash === hashDe(String(pedido.origem)) &&
         r.acao.destinoHash === hashDe(String(pedido.destino))
-      : funcao === 'dados-de-teste'
-        ? r.acao.operacao === pedido.operacao
-        : r.acao.comandoHash === hashDe(pedido.texto))
+      : funcao === 'plano'
+        ? r.acao.planoHash === hashDe(String(planoCanonico(pedido.plano ?? {})))
+        : funcao === 'dados-de-teste'
+          ? r.acao.operacao === pedido.operacao
+          : r.acao.comandoHash === hashDe(pedido.texto))
   if (!bate)
     return nao(
-      funcao === 'envio'
-        ? 'o pedido não é o que o cartão mostrou ao dono (ambiente, pasta, origem ou destino diferentes)'
-        : funcao === 'dados-de-teste'
-          ? 'o pedido não é o que o cartão mostrou ao dono (ambiente, pasta ou operação diferentes)'
-          : 'o pedido não é o que o cartão mostrou ao dono (ambiente, pasta ou comando diferentes)'
+      funcao === 'plano'
+        ? 'o pedido não é o que o cartão mostrou ao dono (ambiente, pasta ou plano diferentes)'
+        : funcao === 'envio'
+          ? 'o pedido não é o que o cartão mostrou ao dono (ambiente, pasta, origem ou destino diferentes)'
+          : funcao === 'dados-de-teste'
+            ? 'o pedido não é o que o cartão mostrou ao dono (ambiente, pasta ou operação diferentes)'
+            : 'o pedido não é o que o cartão mostrou ao dono (ambiente, pasta ou comando diferentes)'
     )
   if (!r.contem)
     return nao(
-      funcao === 'envio'
-        ? 'o texto do cartão não mostra a origem, o destino e a impressão digital: o dono não leu o que vai'
-        : 'o texto do cartão não mostra o comando entre cercas: o dono não o leu como vai rodar'
+      funcao === 'plano'
+        ? 'o texto do cartão não mostra cada comando, cada destino e cada impressão digital do plano: o dono não leu o que vai'
+        : funcao === 'envio'
+          ? 'o texto do cartão não mostra a origem, o destino e a impressão digital: o dono não leu o que vai'
+          : 'o texto do cartão não mostra o comando entre cercas: o dono não o leu como vai rodar'
     )
   if (r.okEmMs == null) return nao('o dono ainda não disse Executar nesse cartão', true)
+  // O botão do plano ("Executar o plano — ") e o das demais ações ("Executar — ") não se trocam: cada ok vale para o que o dono viu.
+  if ((funcao === 'plano') !== (r.okDoPlano === true))
+    return nao(
+      funcao === 'plano'
+        ? 'o ok desse cartão não veio do botão "Executar o plano": não vale para o plano'
+        : 'o ok desse cartão veio do botão do plano: não vale para esta ação'
+    )
   if (agoraMs < r.okEmMs || agoraMs - r.okEmMs > ESCRITA.OK_VALE_MS)
     return nao(`o ok do dono passou de ${ESCRITA.OK_VALE_MS / 60_000} min: peça um cartão novo`)
   return funcao === 'envio' ? { ok: true, digest: r.acao.digest } : { ok: true }

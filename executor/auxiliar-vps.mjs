@@ -341,7 +341,18 @@ const saida = (obj) => process.stdout.write(JSON.stringify(obj))
  */
 function rodarAmbiente(
   a,
-  { subcomando, texto, antiga = null, envExtra = {}, args = null, entrada = null, extra = {} }
+  {
+    subcomando,
+    texto,
+    antiga = null,
+    envExtra = {},
+    args = null,
+    entrada = null,
+    extra = {},
+    // O plano de publicação é o único que passa dos 10 min (até 30) e o único que devolve, além de `ok` e `saida`, o resultado de cada passo.
+    tetoMaximo = 600_000,
+    repassar = []
+  }
 ) {
   const apelido = a.apelido
   if (typeof apelido !== 'string' || !/^[a-z0-9][a-z0-9-]{0,40}$/.test(apelido))
@@ -380,7 +391,7 @@ function rodarAmbiente(
     falha('a pasta não é uma pasta de projetos/<apelido> desta VPS')
     return
   }
-  const teto = Math.min(600_000, Math.max(5_000, Number(a.timeoutMs) || 60_000))
+  const teto = Math.min(tetoMaximo, Math.max(5_000, Number(a.timeoutMs) || 60_000))
   const env = { ...process.env }
   delete env.MIKOSHI_ACAO_BASE
   delete env.MIKOSHI_EXECUTOR
@@ -444,7 +455,9 @@ function rodarAmbiente(
       ok: o.ok,
       saida: semCredencial(o.saida).slice(0, 256 * 1024),
       ...(typeof o.truncado === 'boolean' ? { truncado: o.truncado } : {}),
-      ...(Number.isFinite(o.duracaoMs) ? { duracaoMs: o.duracaoMs } : {})
+      ...(Number.isFinite(o.duracaoMs) ? { duracaoMs: o.duracaoMs } : {}),
+      // Os campos do plano passam como vieram (o executor os reduz e limita); nenhuma outra chave do filho segue.
+      ...Object.fromEntries(repassar.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]))
     },
     ...extra
   })
@@ -469,6 +482,7 @@ const esperaDoEnvio = (chave, id) =>
   join(HOME, ...ENVIO_ESPERA, seguro(chave, 'chave'), ...(id == null ? [] : [idDeTela(id)]))
 const ENVIO_TOTAL_MAXIMO = 200 * 1024 * 1024
 const ENVIO_ARQUIVOS_MAXIMO = 5000
+const PLANO_TOTAL_MAXIMO = 400 * 1024 * 1024 // o plano inteiro (todas as pastas de espera dele)
 /**
  * Conta o que há numa área de espera de envio: arquivos comuns (link e o que não é arquivo nem pasta contam como `estranho` e travam)
  * e bytes, parando nos tetos. SEM filtro por nome: o envio leva a pasta inteira que o dono aprovou; nome de segredo é a guarda da ponte.
@@ -1800,6 +1814,124 @@ async function main() {
       antiga: 'a ponte da VPS ainda não sabe enviar arquivos a pedido',
       envExtra: a.modo === 'cartao' ? { MIKOSHI_DIGEST_ESPERADO: digest } : {},
       extra: { arquivos: lista.arquivos, bytes: lista.bytes }
+    })
+  } else if (operacao === 'plano-espera') {
+    // Prepara as pastas de espera de UM plano: `<id>/1` ... `<id>/<quantas>`, cada uma em 700 (apaga antes o resto de uma chamada com o
+    // mesmo id que caiu no meio). Moram debaixo de `envio/<chave>/`: o fim de atividade e o apagar-espera do envio as limpam também.
+    const quantas = a.quantas
+    if (!Number.isInteger(quantas) || quantas < 1 || quantas > 25) {
+      saida({ ok: false, saida: 'a forma do pedido de ambiente não é aceita' })
+      return
+    }
+    const espera = esperaDoEnvio(a.chave, a.id)
+    rmSync(espera, { recursive: true, force: true })
+    for (let n = 1; n <= quantas; n++)
+      mkdirSync(join(espera, String(n)), { recursive: true, mode: 0o700 })
+    // O `mode` do mkdir recursivo passa pela umask: o chmod explícito vai de `mikoshi-executor` para baixo.
+    for (let d = espera; d !== join(HOME, '.cache'); d = dirname(d)) chmodSync(d, 0o700)
+    for (let n = 1; n <= quantas; n++) chmodSync(join(espera, String(n)), 0o700)
+    saida({ ok: true })
+  } else if (operacao === 'ambiente-plano') {
+    // A PUBLICAÇÃO POR PLANO no servidor do cliente (o `plano` do `ambiente.mjs`). O executor já conferiu a autorização; `modo` diz qual:
+    // `cartao` roda `plano` e `plano` ou `merge` rodam `plano-sem-cartao <ambiente> <modo>` (a ficha da VPS ainda pode recusar). O plano
+    // vem no STDIN `{ passos, conferir, opcoes, digests }` e o filho recebe o mesmo mais `esperas` (as pastas de espera, uma por passo
+    // `enviar`, na ordem). Este auxiliar é a última barreira da forma: confere tudo de novo e a conta das esperas é feita aqui.
+    const falhaPlano = (motivo) => saida({ ok: false, saida: motivo })
+    let plano = null
+    try {
+      plano = JSON.parse(lerTudoDoStdin().toString('utf8'))
+    } catch {
+      // ilegível
+    }
+    const objeto = (v) => v != null && typeof v === 'object' && !Array.isArray(v)
+    const passos = plano?.passos
+    const digests = plano?.digests
+    const conferir = plano?.conferir
+    const opcoes = plano?.opcoes
+    if (
+      !['cartao', 'plano', 'merge'].includes(a.modo) ||
+      !objeto(plano) ||
+      !Array.isArray(passos) ||
+      passos.length < 1 ||
+      passos.length > 25 ||
+      !passos.every(
+        (p) =>
+          objeto(p) &&
+          ((p.tipo === 'comando' &&
+            typeof p.comando === 'string' &&
+            p.comando.length >= 1 &&
+            p.comando.length <= 4000 &&
+            !p.comando.includes('\0')) ||
+            (p.tipo === 'enviar' &&
+              typeof p.origem === 'string' &&
+              p.origem.length <= 300 &&
+              typeof p.destino === 'string' &&
+              p.destino.length <= 300 &&
+              /^\/[A-Za-z0-9_./-]+$/.test(p.destino) &&
+              !p.destino.split('/').includes('..')))
+      ) ||
+      !Array.isArray(conferir) ||
+      conferir.length > 5 ||
+      !conferir.every(objeto) ||
+      !objeto(opcoes) ||
+      Object.keys(opcoes).length > 20 ||
+      !Object.entries(opcoes).every(
+        ([k, v]) =>
+          /^[A-Za-z]{1,40}$/.test(k) &&
+          (typeof v === 'boolean' ||
+            Number.isFinite(v) ||
+            (typeof v === 'string' && v.length <= 200 && !v.includes('\0')))
+      ) ||
+      !Array.isArray(digests) ||
+      digests.length !== passos.filter((p) => p.tipo === 'enviar').length ||
+      !digests.every((d) => typeof d === 'string' && /^[0-9a-fA-F]{16,128}$/.test(d))
+    ) {
+      falhaPlano('a forma do pedido de ambiente não é aceita')
+      return
+    }
+    // As pastas de espera: uma por `enviar`, só arquivo comum, cada uma nos tetos do envio e todas juntas em 400 MB.
+    const esperas = []
+    let arquivos = 0
+    let bytes = 0
+    for (let n = 1; n <= digests.length; n++) {
+      const dir = join(esperaDoEnvio(a.chave, a.id), String(n))
+      let st = null
+      try {
+        st = lstatSync(dir)
+      } catch {
+        // sem pasta
+      }
+      if (!st || !st.isDirectory() || st.isSymbolicLink()) {
+        falhaPlano('a área de espera do plano não existe')
+        return
+      }
+      const lista = contarEspera(dir)
+      if (lista.estourou || lista.estranho || !lista.arquivos) {
+        falhaPlano(
+          lista.estranho
+            ? 'a pasta de espera tem algo que não é arquivo comum'
+            : lista.estourou
+              ? `a pasta de espera passa dos tetos (${ENVIO_TOTAL_MAXIMO / (1024 * 1024)} MB e ${ENVIO_ARQUIVOS_MAXIMO} arquivos)`
+              : 'a pasta de espera está vazia'
+        )
+        return
+      }
+      arquivos += lista.arquivos
+      bytes += lista.bytes
+      esperas.push(dir)
+    }
+    if (bytes > PLANO_TOTAL_MAXIMO) {
+      falhaPlano(`o plano passa de ${PLANO_TOTAL_MAXIMO / (1024 * 1024)} MB no total`)
+      return
+    }
+    rodarAmbiente(a, {
+      subcomando: a.modo === 'cartao' ? 'plano' : 'plano-sem-cartao',
+      args: a.modo === 'cartao' ? [a.ambiente] : [a.ambiente, a.modo],
+      entrada: JSON.stringify({ passos, conferir, opcoes, digests, esperas }),
+      antiga: 'a ponte da VPS ainda não sabe publicar a pedido',
+      tetoMaximo: 30 * 60_000,
+      repassar: ['passos', 'conferencias', 'reload', 'limpeza'],
+      extra: { arquivos, bytes }
     })
   } else if (operacao === 'ambiente-dados') {
     // Os DADOS DE TESTE (criar ou limpar) a pedido de uma instância: com cartão o executor já conferiu o ok do dono; sem cartão a VPS

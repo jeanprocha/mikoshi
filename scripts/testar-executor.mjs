@@ -6497,7 +6497,7 @@ await caso(
       assert.match(r.motivo, motivo, JSON.stringify(campos).slice(0, 80))
     }
     no({ tipo: 'git' }, /tipo/)
-    for (const funcao of ['escrever', 'enviar', 'plano', 'SQL', 'Escrita', '', undefined, 7])
+    for (const funcao of ['escrever', 'enviar', 'publicar', 'SQL', 'Escrita', '', undefined, 7])
       no({ funcao }, /função/)
     for (const pasta of [
       'projetos/outro/A',
@@ -6641,16 +6641,21 @@ const aqui = dirname(fileURLToPath(import.meta.url))
 // Os subcomandos do lote B3b: o dublê registra também o stdin (ler-legado), a variável da impressão digital e, no envio, a pasta de espera
 // byte a byte (caminho -> base64) NO INSTANTE da chamada: é o que prova que a cópia estava inteira quando a VPS rodou.
 const sub = process.argv[3]
-const ehNovo = /^(envio|dados-de-teste|ler-legado)/.test(sub)
+const ehNovo = /^(envio|dados-de-teste|ler-legado|plano)/.test(sub)
 let stdin = null
-if (sub === 'ler-legado') { try { stdin = readFileSync(0, 'utf8') } catch { stdin = '(sem stdin)' } }
+if (sub === 'ler-legado' || /^plano/.test(sub)) { try { stdin = readFileSync(0, 'utf8') } catch { stdin = '(sem stdin)' } }
 let espera = null
-if (sub === 'envio' || sub === 'envio-de-prova') {
-  espera = {}
-  const anda = (d, pre) => { for (const e of readdirSync(d, { withFileTypes: true })) { if (e.isDirectory()) anda(d + '/' + e.name, pre + e.name + '/'); else espera[pre + e.name] = e.isSymbolicLink() ? 'LINK' : readFileSync(d + '/' + e.name).toString('base64') } }
-  anda(process.argv[5], '')
+const arvore = (raiz) => {
+  const o = {}
+  const anda = (d, pre) => { for (const e of readdirSync(d, { withFileTypes: true })) { if (e.isDirectory()) anda(d + '/' + e.name, pre + e.name + '/'); else o[pre + e.name] = e.isSymbolicLink() ? 'LINK' : readFileSync(d + '/' + e.name).toString('base64') } }
+  anda(raiz, '')
+  return o
 }
-appendFileSync(aqui + '/ambiente-chamadas.jsonl', JSON.stringify({ argv: process.argv.slice(2), acaoBase: process.env.MIKOSHI_ACAO_BASE ?? null, executor: process.env.MIKOSHI_EXECUTOR ?? null, branches: process.env.MIKOSHI_BRANCHES_DA_ATIVIDADE ?? null, digest: process.env.MIKOSHI_DIGEST_ESPERADO ?? null, stdin, espera }) + '\\n')
+if (sub === 'envio' || sub === 'envio-de-prova') espera = arvore(process.argv[5])
+// O plano (lote B4): as pastas de espera vêm no stdin ("esperas", uma por passo enviar, na ordem) e o dublê as registra byte a byte NO INSTANTE da chamada.
+let esperas = null
+if (/^plano/.test(sub)) { try { esperas = JSON.parse(stdin).esperas.map(arvore) } catch { esperas = '(ilegível)' } }
+appendFileSync(aqui + '/ambiente-chamadas.jsonl', JSON.stringify({ esperas, argv: process.argv.slice(2), acaoBase: process.env.MIKOSHI_ACAO_BASE ?? null, executor: process.env.MIKOSHI_EXECUTOR ?? null, branches: process.env.MIKOSHI_BRANCHES_DA_ATIVIDADE ?? null, digest: process.env.MIKOSHI_DIGEST_ESPERADO ?? null, stdin, espera }) + '\\n')
 const modo = readFileSync(aqui + '/ambiente-modo.txt', 'utf8').trim()
 console.log('ruído antes: só a ÚLTIMA linha vale')
 if (modo === 'lixo') { console.log('isto não é json'); process.exit(0) }
@@ -6660,6 +6665,7 @@ if (modo === 'cai') process.exit(2)
 if (modo === 'antigo' && (process.argv[3].startsWith('escrita') || ehNovo)) { console.log(JSON.stringify({ ok: false, saida: 'subcomando desconhecido: ' + process.argv[3], truncado: false, duracaoMs: 1 })); process.exit(1) }
 if (modo === 'cred') { console.log(JSON.stringify({ ok: true, saida: 'conectei em https://usuario:SENHA-NA-URL@host/x', truncado: false, duracaoMs: 1 })); process.exit(0) }
 if (modo === 'lento') await new Promise((r) => setTimeout(r, 1500))
+if (/^plano/.test(sub) && modo !== 'longo') { console.log(JSON.stringify({ ok: true, saida: 'feito: ' + sub, truncado: false, duracaoMs: 7, passos: [{ tipo: 'comando', ok: true, estado: 'rodou', saida: 'saída do passo 1' }, { tipo: 'enviar', ok: true, estado: 'enviado', saida: '3 arquivos' }], conferencias: [{ nome: 'pagina', ok: true, status: 200 }], reload: { feito: true }, limpeza: { feito: true }, naoDeveSeguir: 'x' })); process.exit(0) }
 if (ehNovo && modo !== 'longo') { console.log(JSON.stringify({ ok: true, saida: 'feito: ' + sub, truncado: false, duracaoMs: 7 })); process.exit(0) }
 // sem process.exit depois de uma saída grande: o processo sai sozinho, com o pipe já esvaziado
 if (modo === 'longo') console.log(JSON.stringify({ ok: true, saida: 'x'.repeat(300000), truncado: true, duracaoMs: 9 }))
@@ -6861,7 +6867,7 @@ await caso(
       plantarAmbiente(ctx)
       const recusas = [
         [{ funcao: 'escrever' }, /função/],
-        [{ funcao: 'plano' }, /função/],
+        [{ funcao: 'publicar' }, /função/],
         [{ funcao: 'enviar' }, /função/],
         [{ pasta: 'projetos/outro/A' }, /pasta/],
         [{ pasta: 'projetos/laboratorio/../outro' }, /pasta/],
@@ -12041,6 +12047,1263 @@ await caso(
     } finally {
       rmSync(lar, { recursive: true, force: true })
     }
+  }
+)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// LOTE B4, lado do executor: a PUBLICAÇÃO POR PLANO no servidor do cliente a pedido de uma atividade em instância (`funcao: 'plano'`).
+// É a ação mais forte do canal (envia pastas e roda comandos de escrita): a instância não é confiável e a autorização é conferida pelo
+// executor, por uma de três provas (cartão com ESTE plano, ok do plano, merge aprovado e já empurrado). O dublê de `ambiente.mjs` (acima)
+// registra argumentos, stdin e as pastas de espera, uma por passo `enviar`, byte a byte no instante da chamada.
+// ---------------------------------------------------------------------------------------------------------------------
+const ORIGEM_PLANO_2 = 'projetos/laboratorio/A/api'
+const DESTINO_PLANO_2 = '/var/www/api'
+const DIGEST_PLANO_2 = 'cd34ab12'.repeat(4)
+const CMD_PLANO_1 = 'cd /var/www && php artisan down; echo "$(date)" > `hostname`.txt'
+const CMD_PLANO_2 = 'php artisan up && sudo systemctl reload php8.3-fpm # $(id)'
+const planoDe = (extra = {}) => ({
+  passos: [
+    { tipo: 'comando', comando: CMD_PLANO_1 },
+    { tipo: 'enviar', origem: ORIGEM_ENVIO, destino: DESTINO_ENVIO },
+    { tipo: 'enviar', origem: ORIGEM_PLANO_2, destino: DESTINO_PLANO_2 },
+    { tipo: 'comando', comando: CMD_PLANO_2 }
+  ],
+  conferir: [{ nome: 'pagina', url: 'https://cliente.exemplo/login', esperado: 200 }],
+  digests: [DIGEST_ENVIO, DIGEST_PLANO_2],
+  opcoes: { recarregar: true, esperaSegundos: 3, rotulo: 'versao-7' },
+  autorizacao: 'cartao',
+  ...extra
+})
+const textoDoCartaoDoPlano = (plano) =>
+  [
+    'Posso executar este PLANO de publicação?',
+    ...plano.passos.map((p, i) =>
+      p.tipo === 'comando'
+        ? `${i + 1}. comando:\n${cercaDoComando(p.comando)}`
+        : `${i + 1}. enviar ${p.origem} para ${p.destino}`
+    ),
+    ...plano.digests.map((d) => `impressão digital: ${d}`),
+    'Só o botão Executar o plano roda.'
+  ].join('\n')
+const acaoDoPlano = (plano, extra = {}) => ({
+  funcao: 'plano',
+  ambiente: 'homolog',
+  pasta: 'projetos/laboratorio/A',
+  passos: plano.passos,
+  conferir: plano.conferir,
+  digests: plano.digests,
+  ...extra
+})
+const abrirCartaoDoPlano = (ctx, plano, c = {}) =>
+  abrirCartaoDeEscrita(ctx, SLUG_A, {
+    id: c.id,
+    texto: c.texto ?? textoDoCartaoDoPlano(plano),
+    acao: c.acao ?? acaoDoPlano(plano)
+  })
+const aprovarPlano = async (ctx, plano, c = {}, rotulo = 'Executar o plano — ok') => {
+  const cartao = await abrirCartaoDoPlano(ctx, plano, c)
+  await responderComoDono(ctx, SLUG_A, cartao, rotulo)
+  return cartao
+}
+const pedirPlano = (ctx, plano, campos = {}) =>
+  pedirAmb(ctx, SLUG_A, {
+    funcao: 'plano',
+    texto: JSON.stringify(plano),
+    timeoutMs: 1_800_000,
+    ...campos
+  })
+const respostaPlano = (ctx, plano, campos) =>
+  respostaDeAmb(ctx, SLUG_A, pedirPlano(ctx, plano, campos))
+/** As duas origens do plano na instância: a primeira é a do envio (3 arquivos); a segunda tem outro conteúdo, para provar qual vai para qual pasta. */
+const BINARIO_PLANO_2 = Buffer.from(Array.from({ length: 2000 }, (_, i) => (i * 31 + 7) % 256))
+const ARVORE_ESPERADA_DO_PLANO_2 = {
+  'index.php': Buffer.from('<?php echo "api";\n').toString('base64'),
+  'bin/x.dat': BINARIO_PLANO_2.toString('base64')
+}
+function plantarOrigensDoPlano(ctx) {
+  plantarOrigemDeEnvio(ctx)
+  const dir = join(casaDaInstanciaA(ctx), ORIGEM_PLANO_2)
+  mkdirSync(join(dir, 'bin'), { recursive: true })
+  writeFileSync(join(dir, 'index.php'), '<?php echo "api";\n')
+  writeFileSync(join(dir, 'bin/x.dat'), BINARIO_PLANO_2)
+}
+const semNada = (ctx, rotulo) =>
+  igual(
+    [
+      opsDe(ctx, 'listar-envio'),
+      opsDe(ctx, 'plano-espera'),
+      opsDe(ctx, 'envio-espera'),
+      opsDe(ctx, 'ambiente-plano'),
+      chamadasDoAmbiente(ctx).length
+    ],
+    [0, 0, 0, 0, 0],
+    `${rotulo}: nada foi copiado nem mandado à VPS`
+  )
+/** O cartão de ok do plano (`gate-plano`), como o de merge: a pergunta na instância chega à VPS pelo espelho. */
+async function abrirGatePlano(ctx, id) {
+  const perg = acaoArq(ctx, SLUG_A, 'pergunta.json')
+  writeFileSync(`${perg}.tmp`, JSON.stringify({ id, tipo: 'gate-plano', texto: 'plano?' }))
+  renameSync(`${perg}.tmp`, perg)
+  await ate(
+    ctx,
+    () => {
+      try {
+        return JSON.parse(readFileSync(vpsAt(ctx.m, SLUG_A, 'pergunta.json'), 'utf8')).id === id
+      } catch {
+        return false
+      }
+    },
+    'o cartão do plano na VPS'
+  )
+}
+
+await caso(
+  'B4 núcleo: o pedido do plano tem forma própria (1 a 25 passos, só comando e enviar, origem e destino pela régua do envio, um digest por enviar, conferir até 5, opções só de letras) e o cartão só vai com a autorização "cartao"; só o plano passa dos 10 min (30)',
+  () => {
+    const base = {
+      id: 'amb-12345678',
+      tipo: 'ambiente',
+      funcao: 'plano',
+      pasta: 'projetos/laboratorio/A',
+      ambiente: 'homolog',
+      timeoutMs: 1_800_000
+    }
+    const v = (plano, campos = {}, slug = SLUG_A) =>
+      validarPedidoDeAmbiente(
+        {
+          ...base,
+          texto: JSON.stringify(plano),
+          ...(plano.autorizacao === 'cartao' ? { cartao: '1766000000001' } : {}),
+          ...campos
+        },
+        'laboratorio',
+        slug
+      )
+    const bom = v({
+      ...planoDe(),
+      naoSegue: 'x',
+      passos: planoDe().passos.map((p) => ({ ...p, extra: 'cai' }))
+    })
+    assert.ok(bom.ok, bom.motivo)
+    igual(bom.funcao, 'plano')
+    igual(bom.plano, {
+      passos: planoDe().passos,
+      conferir: planoDe().conferir,
+      digests: planoDe().digests,
+      opcoes: planoDe().opcoes,
+      autorizacao: 'cartao'
+    })
+    igual([bom.cartao, bom.timeoutMs], ['1766000000001', 1_800_000])
+    // o tempo: só o plano passa dos 10 min; as outras funções continuam cortadas ali
+    igual(v(planoDe(), { timeoutMs: 99 * 3_600_000 }).timeoutMs, 1_800_000)
+    igual(v(planoDe(), { timeoutMs: 1 }).timeoutMs, 5000)
+    igual(limitarTimeout(99 * 60_000), 10 * 60_000)
+    igual(limitarTimeout(99 * 60_000, ACAO.TIMEOUT_PLANO_MAX_MS), 30 * 60_000)
+    for (const funcao of ['sql', 'comando', 'escrita', 'envio', 'dados-de-teste', 'ler-legado']) {
+      const texto =
+        funcao === 'envio'
+          ? JSON.stringify({ origem: ORIGEM_ENVIO, destino: DESTINO_ENVIO })
+          : funcao === 'dados-de-teste'
+            ? JSON.stringify({ operacao: 'criar' })
+            : funcao === 'ler-legado'
+              ? JSON.stringify({ rotas: ['a'] })
+              : 'select 1'
+      const o = validarPedidoDeAmbiente(
+        { ...base, funcao, texto, timeoutMs: 1_800_000 },
+        'laboratorio',
+        SLUG_A
+      )
+      assert.ok(o.ok, `${funcao}: ${o.motivo}`)
+      igual(o.timeoutMs, 10 * 60_000, `${funcao} continua cortada em 10 min`)
+    }
+    // recusas de forma
+    const passoComando = { tipo: 'comando', comando: 'ls' }
+    const umEnviar = { tipo: 'enviar', origem: ORIGEM_ENVIO, destino: DESTINO_ENVIO }
+    const sem = (plano) => ({ ...planoDe(), ...plano })
+    const recusa = (rotulo, plano, regex, campos) => {
+      const r = v(plano, campos)
+      igual(r.ok, false, `${rotulo}: ${JSON.stringify(r)}`)
+      assert.match(r.motivo, regex, rotulo)
+    }
+    recusa(
+      '26 passos',
+      sem({ passos: Array(26).fill(passoComando), digests: [] }),
+      /de 1 a 25 passos/
+    )
+    assert.ok(v(sem({ passos: Array(25).fill(passoComando), digests: [] })).ok, '25 passos passam')
+    recusa('0 passos', sem({ passos: [], digests: [] }), /de 1 a 25 passos/)
+    recusa('sem passos', { ...planoDe(), passos: undefined }, /de 1 a 25 passos/)
+    recusa(
+      'build',
+      sem({ passos: [{ tipo: 'build', comando: 'npm run build' }], digests: [] }),
+      /build/
+    )
+    recusa(
+      'tipo estranho',
+      sem({ passos: [{ tipo: 'apagar', comando: 'x' }], digests: [] }),
+      /"comando" ou "enviar"/
+    )
+    recusa('passo que não é objeto', sem({ passos: ['ls'], digests: [] }), /objeto/)
+    for (const comando of ['', 'a'.repeat(4001), 'a\0b', 7, undefined])
+      recusa(
+        `comando ${String(comando).slice(0, 8)}`,
+        sem({ passos: [{ tipo: 'comando', comando }], digests: [] }),
+        /comando do passo/
+      )
+    assert.ok(v(sem({ passos: [{ tipo: 'comando', comando: 'a'.repeat(4000) }], digests: [] })).ok)
+    recusa('digests de menos', sem({ digests: [DIGEST_ENVIO] }), /um hexadecimal/)
+    recusa(
+      'digests de mais',
+      sem({ digests: [DIGEST_ENVIO, DIGEST_ENVIO, DIGEST_ENVIO] }),
+      /um hexadecimal/
+    )
+    recusa('digest curto', sem({ digests: [DIGEST_ENVIO, 'abc'] }), /um hexadecimal/)
+    recusa(
+      'digest não hexadecimal',
+      sem({ digests: [DIGEST_ENVIO, 'zz'.repeat(16)] }),
+      /um hexadecimal/
+    )
+    recusa(
+      'digest num plano sem enviar',
+      sem({ passos: [passoComando], digests: [DIGEST_ENVIO] }),
+      /um hexadecimal/
+    )
+    recusa(
+      'origem de outro projeto',
+      sem({ passos: [{ ...umEnviar, origem: 'projetos/outro/x' }], digests: [DIGEST_ENVIO] }),
+      /origem/
+    )
+    recusa(
+      'origem com ..',
+      sem({
+        passos: [{ ...umEnviar, origem: 'projetos/laboratorio/../x/y' }],
+        digests: [DIGEST_ENVIO]
+      }),
+      /origem/
+    )
+    recusa(
+      'origem com espaço',
+      sem({
+        passos: [{ ...umEnviar, origem: 'projetos/laboratorio/a b' }],
+        digests: [DIGEST_ENVIO]
+      }),
+      /origem/
+    )
+    recusa(
+      'origem absoluta',
+      sem({ passos: [{ ...umEnviar, origem: '/etc' }], digests: [DIGEST_ENVIO] }),
+      /origem/
+    )
+    for (const destino of ['relativo', '/a/../b', '/a b', '/', `/${'a'.repeat(300)}`, 7])
+      recusa(
+        `destino ${String(destino).slice(0, 8)}`,
+        sem({ passos: [{ ...umEnviar, destino }], digests: [DIGEST_ENVIO] }),
+        /destino/
+      )
+    recusa('conferir de 6', sem({ conferir: Array(6).fill({ a: 1 }) }), /até 5 objetos/)
+    assert.ok(v(sem({ conferir: Array(5).fill({ a: 1 }) })).ok)
+    recusa('conferir que não é objeto', sem({ conferir: ['x'] }), /até 5 objetos/)
+    recusa('conferir grande', sem({ conferir: [{ a: 'x'.repeat(2000) }] }), /até 5 objetos/)
+    recusa('conferir que não é lista', sem({ conferir: { a: 1 } }), /até 5 objetos/)
+    recusa('autorização ausente', sem({ autorizacao: undefined }), /autorização do plano/)
+    recusa('autorização outra', sem({ autorizacao: 'dono' }), /autorização do plano/)
+    recusa('opção objeto', sem({ opcoes: { a: { b: 1 } } }), /valor de uma opção/)
+    recusa(
+      'opções demais',
+      sem({
+        opcoes: Object.fromEntries(
+          Array.from({ length: 21 }, (_, i) => [`k${'a'.repeat(i + 1)}`, 1])
+        )
+      }),
+      /objeto pequeno/
+    )
+    recusa('opções lista', sem({ opcoes: [1] }), /objeto pequeno/)
+    // as chaves fora do padrão não são repassadas (só `[A-Za-z]{1,40}`); sem opções vale `{}`
+    igual(
+      v(sem({ opcoes: { ok: 1, 'a-b': 1, a1: 2, [`${'x'.repeat(41)}`]: 3, __proto__x: 4 } })).plano
+        .opcoes,
+      { ok: 1 }
+    )
+    igual(v({ ...planoDe(), opcoes: undefined }).plano.opcoes, {})
+    // o cartão: obrigatório com "cartao", proibido com as outras duas
+    recusa('cartao sem cartão', planoDe(), /pede o id do cartão/, { cartao: undefined })
+    recusa('cartao com id torto', planoDe(), /só dígitos/, { cartao: 'abc' })
+    recusa(
+      'plano com cartão',
+      planoDe({ autorizacao: 'plano' }),
+      /só vai com a autorização "cartao"/,
+      { cartao: '1766000000001' }
+    )
+    recusa(
+      'merge com cartão',
+      planoDe({ autorizacao: 'merge' }),
+      /só vai com a autorização "cartao"/,
+      { cartao: '1766000000001' }
+    )
+    assert.ok(v(planoDe({ autorizacao: 'plano' })).ok)
+    assert.ok(
+      v(planoDe({ autorizacao: 'merge' }), { cartao: null }).ok,
+      'cartão null é cartão ausente'
+    )
+    // o texto: JSON de objeto, até 60 000 caracteres
+    for (const texto of ['não é json', '[]', 'null'])
+      assert.match(v(planoDe(), { texto }).motivo, /JSON/)
+    assert.match(v(planoDe(), { texto: 'x'.repeat(60_001) }).motivo, /de 1 a 60000/)
+    // o resultado: passos, conferências, reload e limpeza passam reduzidos; o resto é descartado; credencial sai; o teto vale
+    const cru = {
+      ok: true,
+      saida: 'feito',
+      duracaoMs: 5,
+      passos: [
+        { tipo: 'comando', ok: true, estado: 'rodou', saida: 'a'.repeat(5000), segredo: 'x' },
+        {
+          tipo: 'enviar',
+          ok: false,
+          estado: 'falhou',
+          saida: 'conectei em https://usuario:SENHA-NA-URL@host/x'
+        }
+      ],
+      conferencias: [{ nome: 'pagina', ok: true, status: 200, 'chave-ruim': 1, lista: [1] }],
+      reload: { feito: true },
+      limpeza: 'ok',
+      outroCampo: 1
+    }
+    const val = resultadoDeAmbienteValido(cru)
+    igual(Object.keys(val).sort(), [
+      'conferencias',
+      'duracaoMs',
+      'limpeza',
+      'ok',
+      'passos',
+      'reload',
+      'saida'
+    ])
+    igual(val.passos[0], { tipo: 'comando', ok: true, estado: 'rodou', saida: 'a'.repeat(4000) })
+    assert.ok(!val.passos[1].saida.includes('SENHA-NA-URL'), 'a credencial sai')
+    igual(val.conferencias, [{ nome: 'pagina', ok: true, status: 200 }])
+    igual([val.reload, val.limpeza], [{ feito: true }, 'ok'])
+    igual(
+      resultadoDeAmbienteValido({
+        ok: true,
+        saida: 'x',
+        passos: Array(26).fill({ tipo: 'comando', ok: true })
+      }).passos,
+      undefined
+    )
+    igual(resultadoDeAmbienteValido({ ok: true, saida: 'x', passos: ['x'] }).passos, undefined)
+    igual(
+      resultadoDeAmbienteValido({ ok: true, saida: 'x', conferencias: Array(6).fill({ a: 1 }) })
+        .conferencias,
+      undefined
+    )
+    igual(resultadoDeAmbienteValido({ ok: true, saida: 'x' }), { ok: true, saida: 'x' })
+    const enorme = resultadoDeAmbienteValido({
+      ok: true,
+      saida: 'z'.repeat(300_000),
+      passos: Array(25).fill({ tipo: 'comando', ok: true, estado: 'e', saida: 'y'.repeat(4000) }),
+      conferencias: Array(5).fill({ nome: 'n'.repeat(400), x: 'm'.repeat(400) })
+    })
+    assert.ok(
+      JSON.stringify(enorme).length <= AMBIENTE.PLANO_RESULTADO_MAXIMO,
+      String(JSON.stringify(enorme).length)
+    )
+    igual(enorme.passos.length, 25)
+  }
+)
+
+await caso(
+  'B4 núcleo: o cartão do plano compara o plano inteiro (comando, ordem, destino, digest, conferir) e o texto precisa mostrar cada comando, destino e digest; o botão "Executar o plano" só vale para o plano e o "Executar" só para as outras ações',
+  () => {
+    const ID = '1766000000042'
+    const pedido = (plano = planoDe()) => {
+      const o = validarPedidoDeAmbiente(
+        {
+          id: 'amb-12345678',
+          tipo: 'ambiente',
+          funcao: 'plano',
+          pasta: 'projetos/laboratorio/A',
+          ambiente: 'homolog',
+          texto: JSON.stringify(plano),
+          timeoutMs: 1_800_000,
+          cartao: ID
+        },
+        'laboratorio',
+        SLUG_A
+      )
+      assert.ok(o.ok, o.motivo)
+      return o
+    }
+    const perg = (plano, texto = textoDoCartaoDoPlano(plano), extra = {}) => ({
+      id: ID,
+      tipo: 'pergunta',
+      texto,
+      acao: acaoDoPlano(plano, extra)
+    })
+    const resp = (texto, extra = {}) => ({ id: ID, texto, ...extra })
+    const monta = (plano = planoDe(), rotulo = 'Executar o plano — ok', texto) => {
+      const reg = {}
+      igual(
+        notarCartaoDeEscrita(reg, {
+          id: 'c:pergunta.json',
+          de: 'inst',
+          objeto: perg(plano, texto),
+          agoraMs: 1
+        }),
+        true
+      )
+      notarCartaoDeEscrita(reg, {
+        id: 'c:resposta.json',
+        de: 'vps',
+        objeto: resp(rotulo),
+        agoraMs: 2
+      })
+      return reg
+    }
+    const decide = (reg, ped, agoraMs = 3) =>
+      decidirEscrita({ registro: reg, cartao: ID, pedido: ped, agoraMs })
+    const reg = monta()
+    igual(decide(reg, pedido()), { ok: true })
+    igual(Object.keys(reg[ID]).sort(), [
+      'acao',
+      'assinatura',
+      'consumido',
+      'contem',
+      'funcao',
+      'okDoPlano',
+      'okEmMs'
+    ])
+    igual(Object.keys(reg[ID].acao).sort(), ['ambiente', 'pasta', 'planoHash'])
+    assert.ok(!JSON.stringify(reg).includes('artisan'), 'o estado guarda só o hash do plano')
+    // o mesmo plano escrito com as chaves em outra ordem é o mesmo plano (JSON canônico)
+    const embaralhado = {
+      conferir: [{ esperado: 200, url: 'https://cliente.exemplo/login', nome: 'pagina' }],
+      digests: planoDe().digests,
+      passos: planoDe().passos.map((p) => Object.fromEntries(Object.entries(p).reverse()))
+    }
+    igual(decide(reg, pedido({ ...planoDe(), ...embaralhado })), { ok: true })
+    // UM caractere diferente em qualquer parte do plano do pedido
+    const troca = (i, campo, de, para) => {
+      const p = planoDe()
+      p.passos = p.passos.map((x) => ({ ...x }))
+      p.passos[i][campo] = p.passos[i][campo].replace(de, para)
+      return p
+    }
+    const outro = planoDe()
+    outro.digests = [DIGEST_ENVIO.slice(0, -1) + '0', DIGEST_PLANO_2]
+    const trocados = planoDe()
+    trocados.passos = [
+      trocados.passos[0],
+      trocados.passos[2],
+      trocados.passos[1],
+      trocados.passos[3]
+    ]
+    trocados.digests = [DIGEST_PLANO_2, DIGEST_ENVIO]
+    for (const [rotulo, plano] of [
+      ['comando', troca(0, 'comando', 'down', 'dowm')],
+      ['último comando', troca(3, 'comando', 'reload', 'reloaD')],
+      ['destino', troca(1, 'destino', 'novo', 'novO')],
+      ['origem', troca(2, 'origem', 'api', 'apl')],
+      ['digest', outro],
+      ['ordem dos passos', trocados],
+      [
+        'conferir',
+        {
+          ...planoDe(),
+          conferir: [{ nome: 'pagina', url: 'https://cliente.exemplo/login', esperado: 201 }]
+        }
+      ],
+      [
+        'passo a menos',
+        {
+          ...planoDe(),
+          passos: planoDe().passos.slice(0, 3),
+          digests: [DIGEST_ENVIO, DIGEST_PLANO_2].slice(0, 2)
+        }
+      ]
+    ])
+      assert.match(decide(reg, pedido(plano)).motivo, /ambiente, pasta ou plano diferentes/, rotulo)
+    assert.match(decide(reg, { ...pedido(), ambiente: 'producao' }).motivo, /plano diferentes/)
+    assert.match(
+      decide(reg, { ...pedido(), pasta: 'projetos/laboratorio/A/x' }).motivo,
+      /plano diferentes/
+    )
+    // o texto do cartão tem de mostrar cada comando, cada destino e cada digest
+    const p = planoDe()
+    for (const [rotulo, texto] of [
+      ['sem o 1º comando', textoDoCartaoDoPlano(p).replace(CMD_PLANO_1, '...')],
+      ['sem o 2º comando', textoDoCartaoDoPlano(p).replace(CMD_PLANO_2, '...')],
+      ['sem um destino', textoDoCartaoDoPlano(p).replace(DESTINO_PLANO_2, '...')],
+      ['sem o outro destino', textoDoCartaoDoPlano(p).replace(DESTINO_ENVIO, '...')],
+      ['sem um digest', textoDoCartaoDoPlano(p).replace(DIGEST_PLANO_2, '...')],
+      ['vazio', '']
+    ])
+      assert.match(
+        decide(monta(p, 'Executar o plano — ok', texto), pedido(p)).motivo,
+        /não mostra cada comando, cada destino e cada impressão digital/,
+        rotulo
+      )
+    // o botão: o "Executar" comum não vale para o plano; o do plano não vale para a escrita nem o envio
+    assert.match(
+      decide(monta(p, 'Executar — ok'), pedido()).motivo,
+      /não veio do botão "Executar o plano"/
+    )
+    for (const rotulo of [
+      'Executar o plano',
+      'Executar o plano -- ok',
+      'executar o plano — ok',
+      'Não executar — ok',
+      ''
+    ])
+      assert.match(decide(monta(p, rotulo), pedido()).motivo, /ainda não disse Executar/, rotulo)
+    assert.match(
+      decide(monta(p, 'Executar o plano — ok', undefined), {
+        ...pedido(),
+        funcao: 'escrita',
+        texto: 'x'
+      }).motivo,
+      /outra função/
+    )
+    const regEscrita = {}
+    notarCartaoDeEscrita(regEscrita, {
+      id: 'c:pergunta.json',
+      de: 'inst',
+      objeto: {
+        id: ID,
+        tipo: 'pergunta',
+        texto: cercaDoComando('x'),
+        acao: {
+          funcao: 'escrita',
+          ambiente: 'homolog',
+          pasta: 'projetos/laboratorio/A',
+          comando: 'x'
+        }
+      },
+      agoraMs: 1
+    })
+    notarCartaoDeEscrita(regEscrita, {
+      id: 'c:resposta.json',
+      de: 'vps',
+      objeto: resp('Executar o plano — ok'),
+      agoraMs: 2
+    })
+    assert.match(
+      decide(regEscrita, { ambiente: 'homolog', pasta: 'projetos/laboratorio/A', texto: 'x' })
+        .motivo,
+      /veio do botão do plano/
+    )
+    notarCartaoDeEscrita(regEscrita, {
+      id: 'c:resposta.json',
+      de: 'vps',
+      objeto: resp('Não executar — x'),
+      agoraMs: 3
+    })
+    igual(
+      regEscrita[ID].okDoPlano,
+      undefined,
+      'outra resposta retira também a marca do botão do plano'
+    )
+    // resposta com `respondidoPor` e do lado da instância nunca é o ok
+    const marcada = {}
+    notarCartaoDeEscrita(marcada, {
+      id: 'c:pergunta.json',
+      de: 'inst',
+      objeto: perg(p),
+      agoraMs: 1
+    })
+    notarCartaoDeEscrita(marcada, {
+      id: 'c:resposta.json',
+      de: 'vps',
+      objeto: resp('Executar o plano — ok', { respondidoPor: 'prazo' }),
+      agoraMs: 2
+    })
+    notarCartaoDeEscrita(marcada, {
+      id: 'c:resposta.json',
+      de: 'inst',
+      objeto: resp('Executar o plano — ok'),
+      agoraMs: 2
+    })
+    assert.match(decide(marcada, pedido()).motivo, /ainda não disse Executar/)
+    // uso único, 10 min e cartão reescrito
+    const unico = monta()
+    unico[ID].consumido = true
+    assert.match(decide(unico, pedido()).motivo, /já foi usado/)
+    assert.match(decide(monta(), pedido(), 2 + ESCRITA.OK_VALE_MS + 1).motivo, /passou de 10 min/)
+    const reescrito = monta()
+    notarCartaoDeEscrita(reescrito, {
+      id: 'c:pergunta.json',
+      de: 'inst',
+      objeto: perg(p, undefined, { passos: [...p.passos].reverse() }),
+      agoraMs: 5
+    })
+    assert.match(decide(reescrito, pedido()).motivo, /reescrito/)
+    // forma do cartão: build, tipo estranho, digests que não são texto não viram cartão
+    for (const extra of [
+      { passos: [{ tipo: 'build', comando: 'x' }] },
+      { passos: [{ tipo: 'comando' }] },
+      { passos: 'x' },
+      { digests: [7] },
+      { conferir: ['x'] },
+      { conferir: undefined }
+    ])
+      igual(
+        notarCartaoDeEscrita(
+          {},
+          { id: 'c:pergunta.json', de: 'inst', objeto: perg(p, undefined, extra), agoraMs: 1 }
+        ),
+        false,
+        JSON.stringify(extra)
+      )
+  }
+)
+
+await caso(
+  'B4 plano com cartão: o ok do dono ("Executar o plano — ") libera o plano; as duas origens chegam às pastas de espera 1 e 2 byte a byte, o ambiente.mjs recebe "plano" com os passos, a conferência, as opções, os digests e as esperas na ordem; o resultado com passos volta inteiro; a área some; o ok é de uso único (também depois de reiniciar); o registro e o estado não levam comando, origem, destino, conferência nem saída',
+  async () => {
+    const ctx = iniciarMulti()
+    const antes = [process.env.MIKOSHI_DIGEST_ESPERADO, process.env.MIKOSHI_ACAO_BASE]
+    try {
+      await lancarMulti(ctx)
+      plantarAmbiente(ctx)
+      plantarOrigensDoPlano(ctx)
+      process.env.MIKOSHI_DIGEST_ESPERADO = 'solta'.padEnd(32, '0') // o filho nunca herda a do ambiente de quem chama
+      process.env.MIKOSHI_ACAO_BASE = '/nao-deve-passar'
+      const plano = planoDe()
+      const cartao = await aprovarPlano(ctx, plano)
+      const id = pedirPlano(ctx, plano, { cartao })
+      const r = await respostaDeAmb(ctx, SLUG_A, id)
+      igual(r.ok, true, JSON.stringify(r))
+      igual([r.resultado.ok, r.resultado.saida], [true, 'feito: plano'])
+      igual(r.resultado.passos, [
+        { tipo: 'comando', ok: true, estado: 'rodou', saida: 'saída do passo 1' },
+        { tipo: 'enviar', ok: true, estado: 'enviado', saida: '3 arquivos' }
+      ])
+      igual(r.resultado.conferencias, [{ nome: 'pagina', ok: true, status: 200 }])
+      igual([r.resultado.reload, r.resultado.limpeza], [{ feito: true }, { feito: true }])
+      igual(r.resultado.naoDeveSeguir, undefined)
+      const c = chamadasDoAmbiente(ctx)
+      igual(c.length, 1)
+      igual(c[0].argv, [join(ctx.m.vpsReal, 'projetos/laboratorio/A'), 'plano', 'homolog'])
+      igual([c[0].acaoBase, c[0].digest, c[0].branches], [null, null, null])
+      const stdin = JSON.parse(c[0].stdin)
+      igual(
+        { ...stdin, esperas: undefined },
+        {
+          passos: plano.passos,
+          conferir: plano.conferir,
+          opcoes: plano.opcoes,
+          digests: plano.digests,
+          esperas: undefined
+        }
+      )
+      igual(stdin.esperas.length, 2)
+      igual(
+        stdin.esperas,
+        [1, 2].map((n) => esperasDoEnvio(ctx, id, String(n))),
+        'as pastas de espera numeradas, na ordem dos passos enviar'
+      )
+      igual(
+        c[0].esperas,
+        [ARVORE_ESPERADA_DO_ENVIO, ARVORE_ESPERADA_DO_PLANO_2],
+        'byte a byte, cada origem na sua pasta'
+      )
+      assert.ok(!existsSync(esperasDoEnvio(ctx, id)), 'a área de espera foi apagada')
+      igual(
+        [
+          opsDe(ctx, 'plano-espera'),
+          opsDe(ctx, 'ambiente-plano'),
+          opsDe(ctx, 'envio-apagar-espera'),
+          opsDe(ctx, 'envio-espera')
+        ],
+        [1, 1, 1, 0]
+      )
+      igual(
+        opsDe(ctx, 'listar-envio'),
+        2,
+        'uma listagem por passo enviar (o `semNada` conta esta op)'
+      )
+      igual(opsDeAmbiente(ctx) + opsDeEscrita(ctx), 0)
+      const linha = ctx.logs.find((l) => /ambiente a pedido plano /.test(l))
+      assert.match(
+        linha,
+        /ambiente a pedido plano homolog projetos\/laboratorio\/A \(2 comando\(s\), 2 envio\(s\), autorização cartao\): ok, 5 arquivo\(s\) e 0\.0 MB na espera em \d+ ms$/,
+        linha
+      )
+      semAmbienteNoRegistro(ctx, [
+        CMD_PLANO_1,
+        CMD_PLANO_2,
+        'artisan',
+        ORIGEM_ENVIO,
+        ORIGEM_PLANO_2,
+        DESTINO_ENVIO,
+        DESTINO_PLANO_2,
+        'cliente.exemplo',
+        'index.php',
+        'app.bin',
+        'saída do passo',
+        'feito: plano',
+        DIGEST_PLANO_2
+      ])
+      const emDisco = JSON.parse(readFileSync(join(ctx.m.estado, 'estado.json'), 'utf8'))
+      const g = emDisco.sessoes[chaveAt(SLUG_A)].cartoesDeEscrita[cartao]
+      igual([g.consumido, g.funcao, g.okDoPlano], [true, 'plano', true])
+      igual(Object.keys(g.acao).sort(), ['ambiente', 'pasta', 'planoHash'])
+      // uso único: o MESMO cartão não vale de novo, antes de qualquer cópia, nem depois de reiniciar o executor
+      const r2 = await respostaPlano(ctx, plano, { cartao })
+      igual(r2.ok, false)
+      assert.match(r2.saida, /já foi usado/)
+      igual([opsDe(ctx, 'plano-espera'), chamadasDoAmbiente(ctx).length], [1, 1])
+      ctx.exe = novoExecutor(ctx.m, ctx.d, () => ctx.t, { logs: ctx.logs, cfg: cfgMulti(ctx.m) })
+      const r3 = await respostaPlano(ctx, plano, { cartao })
+      assert.match(r3.saida, /já foi usado/)
+      igual([opsDe(ctx, 'plano-espera'), chamadasDoAmbiente(ctx).length], [1, 1])
+      // plano de um passo só, sem enviar: não há espera nem digest, e roda do mesmo jeito com o seu cartão
+      const so = {
+        ...planoDe(),
+        passos: [{ tipo: 'comando', comando: 'ls /var/www' }],
+        digests: [],
+        conferir: []
+      }
+      const cartao2 = await aprovarPlano(ctx, so)
+      const r4 = await respostaPlano(ctx, so, { cartao: cartao2 })
+      igual(r4.ok, true, JSON.stringify(r4))
+      const c4 = chamadasDoAmbiente(ctx)[1]
+      igual([JSON.parse(c4.stdin).esperas, c4.esperas], [[], []])
+      igual(
+        [opsDe(ctx, 'plano-espera'), opsDe(ctx, 'ambiente-plano')],
+        [1, 2],
+        'sem enviar não há área de espera'
+      )
+    } finally {
+      process.env.MIKOSHI_DIGEST_ESPERADO = antes[0]
+      if (antes[0] === undefined) delete process.env.MIKOSHI_DIGEST_ESPERADO
+      process.env.MIKOSHI_ACAO_BASE = antes[1]
+      if (antes[1] === undefined) delete process.env.MIKOSHI_ACAO_BASE
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'B4 plano com cartão, recusas: um caractere de diferença num comando, na ordem dos passos, num destino, num digest ou na conferência; texto do cartão sem um comando, destino ou digest; botão errado ("Executar —"); pasta diferente; cartão de outra função; "Executar o plano —" na escrita: tudo recusado, sem cópia e sem chamada à VPS, e o ok não é gasto',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarAmbiente(ctx)
+      plantarOrigensDoPlano(ctx)
+      const p = planoDe()
+      const rodada = async (
+        rotulo,
+        regex,
+        { pedido = p, cartaoDe = p, texto, acao, resposta, campos } = {}
+      ) => {
+        const cartao = await aprovarPlano(ctx, cartaoDe, { texto, acao }, resposta)
+        const r = await respostaPlano(ctx, pedido, { cartao, ...campos })
+        igual(r.ok, false, `${rotulo}: ${JSON.stringify(r)}`)
+        assert.match(r.saida, regex, rotulo)
+        igual(registroDeCartoes(ctx)[cartao].consumido, false, `${rotulo}: o ok não foi gasto`)
+        semNada(ctx, rotulo)
+      }
+      const copia = () => ({ ...planoDe(), passos: planoDe().passos.map((x) => ({ ...x })) })
+      const diferente = /ambiente, pasta ou plano diferentes/
+      let q = copia()
+      q.passos[0].comando = q.passos[0].comando.replace('down', 'dowm')
+      await rodada('comando', diferente, { pedido: q })
+      q = copia()
+      ;[q.passos[0], q.passos[3]] = [q.passos[3], q.passos[0]]
+      await rodada('ordem dos comandos', diferente, { pedido: q })
+      q = copia()
+      q.passos[2].destino = '/var/www/apj'
+      await rodada('destino', diferente, { pedido: q })
+      q = copia()
+      q.digests = [DIGEST_ENVIO, DIGEST_PLANO_2.replace(/.$/, '0')]
+      await rodada('digest', diferente, { pedido: q })
+      q = copia()
+      q.conferir = [{ nome: 'pagina', url: 'https://cliente.exemplo/login', esperado: 500 }]
+      await rodada('conferir', diferente, { pedido: q })
+      await rodada('pasta diferente', diferente, {
+        campos: { pasta: 'projetos/laboratorio/A/sub' }
+      })
+      const mostra = /não mostra cada comando, cada destino e cada impressão digital/
+      await rodada('texto sem um comando', mostra, {
+        texto: textoDoCartaoDoPlano(p).replace(CMD_PLANO_2, '...')
+      })
+      await rodada('texto sem um destino', mostra, {
+        texto: textoDoCartaoDoPlano(p).replace(DESTINO_PLANO_2, '...')
+      })
+      await rodada('texto sem um digest', mostra, {
+        texto: textoDoCartaoDoPlano(p).replace(DIGEST_ENVIO, '...')
+      })
+      await rodada('botão errado', /não veio do botão "Executar o plano"/, {
+        resposta: 'Executar — ok'
+      })
+      // o cartão de outra função (envio) não vale para o plano
+      const cartaoEnvio = await aprovarEnvio(ctx)
+      let r = await respostaPlano(ctx, p, { cartao: cartaoEnvio })
+      assert.match(r.saida, /outra função/)
+      // e o "Executar o plano —" não vale para uma escrita
+      const cartaoEscrita = await abrirCartaoDeEscrita(ctx, SLUG_A)
+      await responderComoDono(ctx, SLUG_A, cartaoEscrita, 'Executar o plano — pode rodar')
+      r = await respostaDeAmb(ctx, SLUG_A, pedirEscrita(ctx, { cartao: cartaoEscrita }))
+      igual(r.ok, false)
+      assert.match(r.saida, /veio do botão do plano/)
+      igual(opsDeEscrita(ctx), 0)
+      semNada(ctx, 'fim')
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'B4 plano com autorização "plano": sem o ok do plano visto pelo executor é recusado; resposta falsa escrita na instância, `respondidoPor`, `aprovado:false` e id de outro cartão não valem; com o gate-plano da instância e a resposta aprovada da VPS roda como plano-sem-cartao ... plano e vale enquanto a sessão viver (inclusive depois de reiniciar); um gate-plano novo zera; resposta de gate velho não ressuscita',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarAmbiente(ctx)
+      plantarOrigensDoPlano(ctx)
+      const plano = planoDe({ autorizacao: 'plano' })
+      const recusado = async (rotulo) => {
+        const r = await respostaPlano(ctx, plano)
+        igual(r.ok, false, `${rotulo}: ${JSON.stringify(r)}`)
+        assert.match(r.saida, /não viu o ok do plano/, rotulo)
+        semNada(ctx, rotulo)
+      }
+      await recusado('sem nada')
+      // 1. um arquivo da instância não prova nada
+      writeFileSync(
+        acaoArq(ctx, SLUG_A, 'resposta.json'),
+        JSON.stringify({ id: 'gp-falso-0001', aprovado: true })
+      )
+      await ate(ctx, () => true, 'um ciclo')
+      await recusado('resposta falsa na instância')
+      rmSync(acaoArq(ctx, SLUG_A, 'resposta.json'), { force: true })
+      // 2. o gate visto, mas respostas que NÃO são o ok do Jean
+      await abrirGatePlano(ctx, 'gp-0001-aaaa')
+      await recusado('gate sem resposta')
+      for (const resposta of [
+        { id: 'gp-0001-aaaa', texto: 'devolvido', aprovado: false },
+        { id: 'gp-0001-aaaa', texto: 'dublê', aprovado: true, respondidoPor: 'duble' },
+        { id: 'gp-0001-aaaa', texto: 'prazo', aprovado: true, respondidoPor: 'prazo' },
+        { id: 'gp-9999-outro', texto: 'de outro cartão', aprovado: true }
+      ]) {
+        await responderGate(ctx, SLUG_A, resposta)
+        igual(sessaoAt(ctx, SLUG_A).aprovPlano ?? null, null, JSON.stringify(resposta))
+        await recusado(JSON.stringify(resposta))
+      }
+      // 3. o ok do Jean
+      await responderGate(ctx, SLUG_A, {
+        id: 'gp-0001-aaaa',
+        texto: 'Aprovado pela tela.',
+        aprovado: true
+      })
+      igual(sessaoAt(ctx, SLUG_A).aprovPlano.id, 'gp-0001-aaaa')
+      const id = pedirPlano(ctx, plano)
+      const r = await respostaDeAmb(ctx, SLUG_A, id)
+      igual(r.ok, true, JSON.stringify(r))
+      igual(r.resultado.passos.length, 2)
+      const c = chamadasDoAmbiente(ctx)
+      igual(c[0].argv, [
+        join(ctx.m.vpsReal, 'projetos/laboratorio/A'),
+        'plano-sem-cartao',
+        'homolog',
+        'plano'
+      ])
+      igual(c[0].esperas, [ARVORE_ESPERADA_DO_ENVIO, ARVORE_ESPERADA_DO_PLANO_2])
+      igual(JSON.parse(c[0].stdin).digests, plano.digests)
+      assert.ok(!existsSync(esperasDoEnvio(ctx, id)))
+      assert.match(
+        ctx.logs.find((l) => /ambiente a pedido plano .*: ok, /.test(l)),
+        /\(2 comando\(s\), 2 envio\(s\), autorização plano\): ok, 5 arquivo\(s\)/
+      )
+      // 4. vale de novo (o ok do plano não é de uso único), e depois de reiniciar o executor
+      let r2 = await respostaPlano(ctx, plano)
+      igual(r2.ok, true, JSON.stringify(r2))
+      ctx.exe = novoExecutor(ctx.m, ctx.d, () => ctx.t, { logs: ctx.logs, cfg: cfgMulti(ctx.m) })
+      r2 = await respostaPlano(ctx, plano)
+      igual(r2.ok, true, JSON.stringify(r2))
+      igual(sessaoAt(ctx, SLUG_A).aprovPlano.id, 'gp-0001-aaaa', 'o estado guardou o ok do plano')
+      igual(chamadasDoAmbiente(ctx).length, 3)
+      // 5. um gate-plano NOVO, ainda sem resposta, zera o ok
+      await abrirGatePlano(ctx, 'gp-0002-bbbb')
+      igual(sessaoAt(ctx, SLUG_A).aprovPlano, null)
+      const antes = chamadasDoAmbiente(ctx).length
+      const r3 = await respostaPlano(ctx, plano)
+      igual(r3.ok, false)
+      assert.match(r3.saida, /não viu o ok do plano/)
+      igual(chamadasDoAmbiente(ctx).length, antes)
+      // 6. a resposta do gate VELHO, reapresentada, não ressuscita o ok: só o gate mais recente se aprova
+      await responderGate(ctx, SLUG_A, { id: 'gp-0001-aaaa', texto: 'de novo', aprovado: true })
+      igual(sessaoAt(ctx, SLUG_A).aprovPlano, null)
+      await responderGate(ctx, SLUG_A, { id: 'gp-0002-bbbb', texto: 'ok', aprovado: true })
+      igual(sessaoAt(ctx, SLUG_A).aprovPlano.id, 'gp-0002-bbbb')
+      const r4 = await respostaPlano(ctx, plano)
+      igual(r4.ok, true, JSON.stringify(r4))
+      // 7. o ok do plano NÃO vale para a autorização "cartao" nem para "merge"
+      const r5 = await respostaDeAmb(
+        ctx,
+        SLUG_A,
+        pedirPlano(ctx, planoDe({ autorizacao: 'merge' }))
+      )
+      assert.match(r5.saida, /merge precisa do ok do Jean/)
+      // 8. o cartão de MERGE aprovado não vale como ok do plano (são cartões diferentes)
+      await abrirGateDeMerge(ctx, SLUG_A, 'gm-0001-aaaa')
+      await abrirGatePlano(ctx, 'gp-0003-cccc')
+      await responderGate(ctx, SLUG_A, { id: 'gm-0001-aaaa', texto: 'ok', aprovado: true })
+      igual(sessaoAt(ctx, SLUG_A).aprovPlano, null, 'resposta de um id de merge não aprova o plano')
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'B4 plano com autorização "merge": sem o ok do merge, ou com o ok mas sem push na base, é recusado; push que o git rejeita não conta; com o ok e o push roda como plano-sem-cartao ... merge (vale também depois de reiniciar); ok vencido (30 min) recusa de novo; cartão junto de "merge" é recusado na forma',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarAmbiente(ctx)
+      plantarOrigensDoPlano(ctx)
+      const plano = planoDe({ autorizacao: 'merge' })
+      const sha = commitSolto(ctx, 'A')
+      const pushBase = (sha) => ['push', '--no-verify', 'origin', `${sha}:refs/heads/6.6.1`]
+      const recusado = async (rotulo, regex) => {
+        const r = await respostaPlano(ctx, plano)
+        igual(r.ok, false, `${rotulo}: ${JSON.stringify(r)}`)
+        assert.match(r.saida, regex, rotulo)
+        semNada(ctx, rotulo)
+      }
+      await recusado('sem merge', /merge precisa do ok do Jean/)
+      // com cartão junto: recusado na forma, antes de qualquer outra coisa
+      const rc = await respostaPlano(ctx, plano, { cartao: '1766000000001' })
+      assert.match(rc.saida, /só vai com a autorização "cartao"/)
+      semNada(ctx, 'cartão junto')
+      // o ok do merge, mas nenhum push na base ainda
+      await abrirGateDeMerge(ctx, SLUG_A, 'gm-0001-aaaa')
+      await responderGate(ctx, SLUG_A, {
+        id: 'gm-0001-aaaa',
+        texto: 'Aprovado pela tela.',
+        aprovado: true
+      })
+      igual(sessaoAt(ctx, SLUG_A).aprovMerge.id, 'gm-0001-aaaa')
+      await recusado('ok sem push', /ainda não foi empurrado para a base/)
+      // o push que o git rejeita (outra pessoa avançou o origin) não conta
+      outroEmpurra(ctx, 'A', '6.6.1', 'alheio.txt')
+      const rej = await pedir(ctx, 'A', pushBase(sha))
+      igual(rej.ok, false)
+      igual(sessaoAt(ctx, SLUG_A).pushNaBase ?? null, null)
+      await recusado('push rejeitado', /ainda não foi empurrado para a base/)
+      // o push de verdade: o clone da VPS e a instância conhecem o novo origin depois de um fetch
+      await pedir(ctx, 'A', ['fetch', 'origin'])
+      const bom = commitSolto(ctx, 'A', 'merge-bom.txt')
+      const ok = await pedir(ctx, 'A', pushBase(bom))
+      igual(ok.ok, true, ok.saida)
+      igual(sessaoAt(ctx, SLUG_A).pushNaBase.n, 1)
+      // agora roda
+      const id = pedirPlano(ctx, plano)
+      const r = await respostaDeAmb(ctx, SLUG_A, id)
+      igual(r.ok, true, JSON.stringify(r))
+      igual(chamadasDoAmbiente(ctx)[0].argv, [
+        join(ctx.m.vpsReal, 'projetos/laboratorio/A'),
+        'plano-sem-cartao',
+        'homolog',
+        'merge'
+      ])
+      assert.match(
+        ctx.logs.find((l) => /ambiente a pedido plano .*: ok, /.test(l)),
+        /autorização merge\): ok, 5 arquivo\(s\)/
+      )
+      // reiniciar não perde nem o ok do merge nem o push; o estado em disco os tem
+      ctx.exe = novoExecutor(ctx.m, ctx.d, () => ctx.t, { logs: ctx.logs, cfg: cfgMulti(ctx.m) })
+      igual(sessaoAt(ctx, SLUG_A).pushNaBase.n, 1)
+      const r2 = await respostaPlano(ctx, plano)
+      igual(r2.ok, true, JSON.stringify(r2))
+      // o ok do merge vence em 30 min: o push continua feito, mas a autorização acabou
+      ctx.t += ACAO.APROVACAO_VALE_MS + 60_000
+      const n = chamadasDoAmbiente(ctx).length
+      const r3 = await respostaPlano(ctx, plano)
+      igual(r3.ok, false)
+      assert.match(r3.saida, /merge precisa do ok do Jean/)
+      igual(chamadasDoAmbiente(ctx).length, n)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'B4 plano: forma, tetos e transporte: build, 26 passos, digests, origem fora da régua e cartão junto de "plano" são recusados SEM copiar nada; origem de 201 MB e o total de 400 MB recusam antes de qualquer byte sair (o ok não é gasto); ponte da VPS antiga é falha de transporte (a área some e o ok foi gasto); resultado da guarda é resultado; a área de espera some em todos os casos e o fim da atividade apaga as sobras',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarAmbiente(ctx)
+      plantarOrigensDoPlano(ctx)
+      const recusa = async (rotulo, plano, regex, campos) => {
+        const r = await respostaPlano(ctx, plano, campos)
+        igual(r.ok, false, `${rotulo}: ${JSON.stringify(r)}`)
+        assert.match(r.saida, regex, rotulo)
+        semNada(ctx, rotulo)
+      }
+      const pl = (extra) => planoDe({ autorizacao: 'plano', ...extra })
+      await recusa(
+        'build',
+        pl({ passos: [{ tipo: 'build', comando: 'npm run build' }], digests: [] }),
+        /build/
+      )
+      await recusa(
+        '26 passos',
+        pl({ passos: Array(26).fill({ tipo: 'comando', comando: 'ls' }), digests: [] }),
+        /de 1 a 25 passos/
+      )
+      await recusa('digests de menos', pl({ digests: [DIGEST_ENVIO] }), /um hexadecimal/)
+      await recusa(
+        'digests de mais',
+        pl({ digests: [DIGEST_ENVIO, DIGEST_ENVIO, DIGEST_ENVIO] }),
+        /um hexadecimal/
+      )
+      await recusa(
+        'origem fora da régua',
+        pl({
+          passos: [{ tipo: 'enviar', origem: 'projetos/outro/x', destino: '/a/b' }],
+          digests: [DIGEST_ENVIO]
+        }),
+        /origem/
+      )
+      await recusa(
+        'origem do projeto inteiro',
+        pl({
+          passos: [{ tipo: 'enviar', origem: 'projetos/laboratorio', destino: '/a/b' }],
+          digests: [DIGEST_ENVIO]
+        }),
+        /origem/
+      )
+      await recusa('cartão junto de plano', pl(), /só vai com a autorização "cartao"/, {
+        cartao: '1766000000001'
+      })
+      // o ok do plano (gate-plano aprovado pelo dono) para os casos de autorização "plano" mais abaixo
+      await abrirGatePlano(ctx, 'gp-0001-aaaa')
+      await responderGate(ctx, SLUG_A, { id: 'gp-0001-aaaa', texto: 'ok', aprovado: true })
+
+      // origem de 201 MB (esparsa): recusada na listagem, o ok do dono não é gasto
+      const grande = join(casaDaInstanciaA(ctx), 'projetos/laboratorio/A/grande')
+      mkdirSync(grande, { recursive: true })
+      writeFileSync(join(grande, 'enorme.bin'), '')
+      truncateSync(join(grande, 'enorme.bin'), 201 * 1024 * 1024)
+      const comGrande = planoDe({
+        passos: [
+          { tipo: 'enviar', origem: 'projetos/laboratorio/A/grande', destino: '/var/www/g' }
+        ],
+        digests: [DIGEST_ENVIO],
+        conferir: []
+      })
+      let cartao = await aprovarPlano(ctx, comGrande)
+      let r = await respostaPlano(ctx, comGrande, { cartao })
+      igual(r.ok, false)
+      assert.match(r.saida, /mais de 200 MB/)
+      igual(registroDeCartoes(ctx)[cartao].consumido, false)
+      igual(
+        [opsDe(ctx, 'plano-espera'), opsDe(ctx, 'ambiente-plano'), chamadasDoAmbiente(ctx).length],
+        [0, 0, 0]
+      )
+      // três pastas de 150 MB: cada uma cabe, o plano (450 MB) não: nenhuma é copiada
+      const tres = []
+      for (const n of ['t1', 't2', 't3']) {
+        const d = join(casaDaInstanciaA(ctx), `projetos/laboratorio/A/${n}`)
+        mkdirSync(d, { recursive: true })
+        writeFileSync(join(d, 'dados.bin'), '')
+        truncateSync(join(d, 'dados.bin'), 150 * 1024 * 1024)
+        tres.push({
+          tipo: 'enviar',
+          origem: `projetos/laboratorio/A/${n}`,
+          destino: `/var/www/${n}`
+        })
+      }
+      const somaGrande = planoDe({
+        passos: tres,
+        digests: [DIGEST_ENVIO, DIGEST_PLANO_2, DIGEST_ENVIO],
+        conferir: []
+      })
+      cartao = await aprovarPlano(ctx, somaGrande)
+      r = await respostaPlano(ctx, somaGrande, { cartao })
+      igual(r.ok, false)
+      assert.match(r.saida, /mais de 400 MB no total: nada foi copiado/)
+      igual(registroDeCartoes(ctx)[cartao].consumido, false, 'o ok não foi gasto')
+      igual(
+        [opsDe(ctx, 'plano-espera'), opsDe(ctx, 'ambiente-plano'), chamadasDoAmbiente(ctx).length],
+        [0, 0, 0]
+      )
+      // dois de 150 MB (300 MB) passam do teto da pasta? não: cada um cabe e a soma cabe em 400 MB
+      assert.ok(300 * 1024 * 1024 <= AMBIENTE.PLANO_TOTAL_MAXIMO)
+
+      // ponte da VPS antiga: falha de transporte, com a frase certa; o ok FOI gasto (a cópia já tinha ido) e a área some
+      modoDoAmbiente(ctx, 'antigo')
+      const plano = planoDe()
+      cartao = await aprovarPlano(ctx, plano)
+      const id = pedirPlano(ctx, plano, { cartao })
+      r = await respostaDeAmb(ctx, SLUG_A, id)
+      igual(r.ok, false)
+      assert.match(r.saida, /a ponte da VPS ainda não sabe publicar a pedido/)
+      igual(registroDeCartoes(ctx)[cartao].consumido, true)
+      assert.ok(!existsSync(esperasDoEnvio(ctx, id)), 'a área de espera some também na falha')
+      igual(opsDe(ctx, 'envio-apagar-espera'), 1)
+      // a guarda da VPS recusa: é RESULTADO (ok:true na resposta, ok:false no resultado) e a área some
+      modoDoAmbiente(ctx, 'guarda')
+      const p2 = pl()
+      const id2 = pedirPlano(ctx, p2)
+      r = await respostaDeAmb(ctx, SLUG_A, id2)
+      igual([r.ok, r.resultado.ok], [true, false], JSON.stringify(r))
+      assert.match(r.resultado.saida, /a guarda recusou/)
+      assert.ok(!existsSync(esperasDoEnvio(ctx, id2)))
+      assert.match(
+        ctx.logs.find((l) => /plano .*recusado pela guarda/.test(l)) ?? '',
+        /recusado pela guarda, 5 arquivo\(s\)/
+      )
+      // credencial na saída do ambiente.mjs sai antes de voltar à instância
+      modoDoAmbiente(ctx, 'cred')
+      r = await respostaPlano(ctx, pl())
+      assert.ok(!JSON.stringify(r).includes('SENHA-NA-URL'))
+
+      // o auxiliar da VPS, a última barreira: confere a forma e as esperas DE NOVO
+      modoDoAmbiente(ctx, 'ok')
+      const chave = chaveAt(SLUG_A)
+      const args = {
+        apelido: 'laboratorio',
+        pasta: 'projetos/laboratorio/A',
+        ambiente: 'homolog',
+        chave,
+        id: 'amb-0001-abcdef',
+        modo: 'plano',
+        timeoutMs: 20_000
+      }
+      const corpo = {
+        passos: [
+          { tipo: 'comando', comando: 'ls' },
+          { tipo: 'enviar', origem: ORIGEM_ENVIO, destino: DESTINO_ENVIO }
+        ],
+        conferir: [],
+        opcoes: { a: 1 },
+        digests: [DIGEST_ENVIO]
+      }
+      const chama = (extra = {}, c = corpo) =>
+        ctx.exe.vpsOp(
+          'ambiente-plano',
+          { ...args, ...extra },
+          { entrada: Buffer.from(JSON.stringify(c), 'utf8') }
+        )
+      const antes = chamadasDoAmbiente(ctx).length
+      for (const [extra, c, rotulo] of [
+        [{ modo: 'tudo' }, corpo, 'modo'],
+        [{}, { ...corpo, passos: [{ tipo: 'build', comando: 'x' }], digests: [] }, 'build'],
+        [
+          {},
+          { ...corpo, passos: Array(26).fill({ tipo: 'comando', comando: 'x' }), digests: [] },
+          '26 passos'
+        ],
+        [
+          {},
+          { ...corpo, passos: [{ tipo: 'comando', comando: 'a'.repeat(4001) }], digests: [] },
+          'comando grande'
+        ],
+        [
+          {},
+          { ...corpo, passos: [{ tipo: 'comando', comando: 'a\0b' }], digests: [] },
+          'comando com NUL'
+        ],
+        [{}, { ...corpo, digests: [] }, 'digests de menos'],
+        [{}, { ...corpo, digests: ['xyz'] }, 'digest fora da forma'],
+        [
+          {},
+          {
+            ...corpo,
+            passos: [{ ...corpo.passos[1], destino: '/a/../b' }],
+            digests: [DIGEST_ENVIO]
+          },
+          'destino com ..'
+        ],
+        [
+          {},
+          {
+            ...corpo,
+            passos: [{ ...corpo.passos[1], destino: 'relativo' }],
+            digests: [DIGEST_ENVIO]
+          },
+          'destino relativo'
+        ],
+        [{}, { ...corpo, conferir: Array(6).fill({}) }, 'conferir demais'],
+        [{}, { ...corpo, conferir: ['x'] }, 'conferir que não é objeto'],
+        [{}, { ...corpo, opcoes: { 'a-b': 1 } }, 'opção com chave fora do padrão'],
+        [{}, { ...corpo, opcoes: { a: { b: 1 } } }, 'opção que não é simples'],
+        [{}, { ...corpo, opcoes: undefined }, 'sem opções'],
+        [{ pasta: 'projetos/outro/A' }, corpo, 'pasta de outro apelido'],
+        [{ ambiente: 'a/b' }, corpo, 'ambiente com barra'],
+        [{}, corpo, 'sem área de espera']
+      ]) {
+        const x = await chama(extra, c)
+        igual(x.ok, false, `${rotulo}: ${JSON.stringify(x)}`)
+      }
+      igual(chamadasDoAmbiente(ctx).length, antes, 'nada rodou')
+      await ctx.exe.vpsOp('plano-espera', { chave, id: args.id, quantas: 1 })
+      let x = await chama()
+      assert.match(x.saida, /vazia/)
+      writeFileSync(join(esperasDoEnvio(ctx, args.id, '1'), 'a.txt'), 'a')
+      symlinkSync('/etc/hostname', join(esperasDoEnvio(ctx, args.id, '1'), 'ligacao'))
+      x = await chama()
+      igual(x.ok, false, 'link na espera')
+      rmSync(join(esperasDoEnvio(ctx, args.id, '1'), 'ligacao'))
+      for (const quantas of [0, 26, 1.5, '1'])
+        igual(
+          (await ctx.exe.vpsOp('plano-espera', { chave, id: args.id, quantas })).ok,
+          false,
+          String(quantas)
+        )
+      await ctx.exe.vpsOp('plano-espera', { chave, id: args.id, quantas: 1 })
+      writeFileSync(join(esperasDoEnvio(ctx, args.id, '1'), 'a.txt'), 'a')
+      x = await chama({ modo: 'cartao' })
+      igual([x.ok, x.arquivos, x.bytes], [true, 1, 1], JSON.stringify(x))
+      assert.match(x.resultado.saida, /feito: plano$/)
+      x = await chama({ modo: 'merge' })
+      igual(x.ok, true)
+      const d = chamadasDoAmbiente(ctx).slice(antes)
+      igual([d[0].argv[1], d[0].argv.length], ['plano', 3])
+      igual([d[1].argv[1], d[1].argv[3]], ['plano-sem-cartao', 'merge'])
+
+      // o fim da atividade apaga as áreas de espera (as do plano moram debaixo das do envio)
+      assert.ok(existsSync(esperasDoEnvio(ctx, args.id, '1')))
+      await ctx.exe.fecharTela(sessaoAt(ctx, SLUG_A))
+      assert.ok(!existsSync(esperasDoEnvio(ctx)), 'a pasta da sessão no envio sumiu')
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'B4: o pior caso de linha de comando das ops novas do plano (campos no teto) fica abaixo de 60 000 bytes; o plano inteiro vai no stdin',
+  () => {
+    const k = 'k'.repeat(64)
+    const base = join('/', 'x'.repeat(100))
+    let maior = 0
+    for (const [op, args] of Object.entries({
+      'ambiente-plano': {
+        apelido: 'a'.repeat(41),
+        pasta: `projetos/${'a'.repeat(290)}`,
+        ambiente: 'é'.repeat(60),
+        chave: k,
+        id: 'i'.repeat(64),
+        modo: 'cartao',
+        timeoutMs: 1_800_000,
+        base
+      },
+      'plano-espera': { chave: k, id: 'i'.repeat(64), quantas: 25, base }
+    })) {
+      const n = comandoDoAuxiliar('auxiliar-vps.mjs', op, args).length
+      maior = Math.max(maior, n)
+      assert.ok(n < 60_000, `${op}: ${n} bytes de linha de comando`)
+    }
+    console.log(`   · pior linha de comando das ops do plano: ${maior} bytes`)
   }
 )
 
