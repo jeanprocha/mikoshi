@@ -24,6 +24,7 @@ import { pastaIA } from './pastaIA'
 import { ambienteEmMontagem, esperarAmbiente, hostsDoAmbienteDePe, lerRegistroDoAmbiente } from './ambienteDaAtividade'
 import { repositoriosDefasadosNoPreview } from './preview'
 import { MAX_TEXTO_DE_DOCUMENTO } from './arquivoBaixado'
+import { recusaNaInstancia } from './instanciaDoExecutor'
 
 // O filho (`ponte/arquivo-baixado.mjs`) só importa vizinhos: a parte pura do arquivo baixado sai por este bundle.
 export * from './arquivoBaixado'
@@ -1541,6 +1542,9 @@ export type RespostaDaTela = {
  */
 export async function executarNaTela(c: ChamadaDeTela): Promise<RespostaDaTela> {
   const recusa = (texto: string): RespostaDaTela => ({ ok: false, recusada: true, texto: `Recusado, nada foi aberto: ${texto}` })
+  // Instância do executor: o Chromium, as sessões de tela e a VPN do cliente ficam na VPS. É a última guarda (as ferramentas recusam antes, sem esperar o ambiente).
+  const naInstancia = recusaNaInstancia('a prova de tela')
+  if (naInstancia) return recusa(naInstancia)
   let passos: PassoDeTela[] = []
   if (c.passos !== undefined) {
     const v = validarPassos(c.passos)

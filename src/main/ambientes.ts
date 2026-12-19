@@ -27,6 +27,8 @@ import { decidir, type Decisao } from './envelope'
 import { pastaIA } from './pastaIA'
 import type { PassoDaFichaAposOMerge, PlanoDaFichaAposOMerge, ConferenciaDaFichaAposOMerge, PublicacaoDaFicha } from './receitaDePublicacao'
 export type { PublicacaoDaFicha } from './receitaDePublicacao'
+// A costura única da instância do executor (recusas e `nomes-do-ambiente.json`): `ponte/ambiente.mjs` só importa deste bundle.
+export * from './instanciaDoExecutor'
 
 export type Ambiente = {
   /** Alias do `~/.ssh/config` da VPS. */

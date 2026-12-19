@@ -39,6 +39,7 @@ import { join } from 'path'
 import { chamadasRecentes, linhaDoIndice, DIAS_DO_INDICE, MAX_NO_CONTEXTO } from './indiceDoAmbiente'
 import { ambientesForaDaBase, avisoDosAmbientesForaDaBase } from './ambientesForaDaBase'
 import { ambienteDoProjetoFora, avisoDoAmbienteDoProjeto } from './ambienteDoProjeto'
+import { ARQUIVO_NOMES_DO_AMBIENTE, lerNomesDoAmbiente } from './instanciaDoExecutor'
 
 export type DecisaoDoProjeto = {
   id: string
@@ -478,7 +479,9 @@ export function linhasDeAmbientesComOrigem(achados: AmbienteComOrigem[]): string
 export function prefixosDoBancoDaPlataforma(home: string, apelido: string, fs: Pick<Fs, 'existsSync' | 'readFileSync'>): string[] {
   const arq = join(home, 'acessos', apelido, 'segredos.env')
   try {
-    if (!fs.existsSync(arq)) return []
+    // Sob a instância do executor não há `segredos.env` (fica na VPS): o executor grava só os NOMES que ela tem, e a linha do banco volta ao prompt.
+    // `consultar_ambiente` lá pede a leitura à VPS. Fora da instância `lerNomesDoAmbiente` devolve null e nada muda.
+    if (!fs.existsSync(arq)) return lerNomesDoAmbiente(join(home, 'acessos', apelido, ARQUIVO_NOMES_DO_AMBIENTE), fs)?.prefixosDoBanco ?? []
     const texto = fs.readFileSync(arq, 'utf8')
     return ['HML_', 'DEV_'].filter((p) => new RegExp(`^${p}(?:[A-Z0-9_]*?)DB_HOST=\\S`, 'm').test(texto))
   } catch {

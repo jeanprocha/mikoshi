@@ -47,6 +47,7 @@ import {
   type ProjetoDaArquiteta
 } from './atividades'
 import { lerAmbientes, mascararSegredosNaSaida } from './ambientes'
+import { PREFIXO_SEM_ACESSO_PELA_VPS, naInstancia, recusaNaInstancia, recusadoNaInstancia } from './instanciaDoExecutor'
 import { rodarMergeDeEnsaio, type EntradaDoEnsaio, type RelatorioDoEnsaio, type RepoParaEnsaio } from './mergeDeEnsaio'
 import { dataBrasilia, horaBrasilia } from './horaBrasilia'
 // Bloco 4 do checklist (2026-10-26): de onde vem cada ambiente, o índice das próprias chamadas ao ambiente e o estado
@@ -4292,6 +4293,24 @@ export async function blocoDoKitNaFaseDeAmbiente(pastaDoProjeto: string, pastaDa
 }
 
 /**
+ * A chamada de ambiente CHEGOU ao servidor? Só a que chegou abre a fase de ambiente, credita a observação e vira evidência citável. A recusa da
+ * guarda, o ambiente que não existe, a ficha ilegível, a VPN que não subiu e (18/12, atividade numa instância do executor) a leitura que a VPS
+ * não chegou a rodar — `sem acesso ao ambiente pela VPS: …` — NÃO chegaram: o servidor nunca foi tocado.
+ */
+export function chegouAoServidor(r: { ok: boolean; saida: string }): boolean {
+  return r.ok || !new RegExp(`^(recusado|ambiente ".*" não existe|não consegui ler os ambientes|VPN não subiu|${PREFIXO_SEM_ACESSO_PELA_VPS})`).test(r.saida)
+}
+
+/**
+ * A leitura pedida à VPS por uma atividade numa instância do executor não chegou a rodar (recusa do executor, transporte, tempo)? Diferente
+ * da recusa da guarda, que já contava como tentativa: aqui nada foi medido nem em lugar nenhum, então a chamada não credita observação (que
+ * destrava o ok de `marcar_fase`) nem vira linha em `consultas-ao-ambiente.md` e no índice como se fosse evidência.
+ */
+export function leituraSemAcessoPelaVps(r: { ok: boolean; saida: string }): boolean {
+  return !r.ok && r.saida.startsWith(PREFIXO_SEM_ACESSO_PELA_VPS)
+}
+
+/**
  * Envia o kit de leitura para a pasta da versão SEM depender do idioma do servidor (avaliação de 14/11, atividade de 15/11: a 2ª e a 3ª
  * leitura da PO falharam porque o `mkdir` do envio responde "File exists" em inglês e o código só reconhecia "já existe"). A pasta leva o
  * md5 do script, então pasta existente = o mesmo kit enviado antes. Primeiro um `ls -d` de leitura (mesmo ambiente, mesmo caminho do envio)
@@ -7412,6 +7431,8 @@ export async function previewParaOGate(opts: OpcoesArquiteta, a: Atividade, espe
     return `\n\n**Preview:** não subiu — ${String(err)}`
   }
   if (!config) return ''
+  // Instância do executor: o preview (e a URL dele, que é da VPS) ainda não sobe ali. A linha do cartão do merge diz isso, sem tentar subir nada.
+  if (naInstancia()) return '\n\n**Preview:** não sobe nesta atividade — ela roda numa instância do notebook do dono e o preview ainda só roda numa atividade aberta na VPS. Nada foi tentado.'
   // 16/11 (rodada 9, item 7a): atividade sem quem use o ambiente (só documentação) tira o cartão do merge SEM subir nem esperar nada: o cartão da atividade real
   // de documentação esperou 10 min (a subida do cartão derrubou o pré-aquecimento e refez o banco do zero) por um preview de texto.
   if (config.ambienteDaAtividade?.repositorios.length) {
@@ -7516,6 +7537,9 @@ export async function subirPreviewParaAArquiteta(opts: OpcoesArquiteta, a: Ativi
     return { ok: false, texto: `Preview: falhou: ${truncarNaFrase(String(err), 300)}` }
   }
   if (!config) return { ok: false, texto: 'Preview: este projeto não declarou como sobe o sistema (`<.IA>/environment/preview.json`). Sem isso não há preview — prove a mudança pelos testes e diga ao Jean que a tela não foi vista.' }
+  // Instância do executor: a URL do preview (127.0.0.1:47840/preview/…) é da VPS e não existe na instância; subir aqui devolveria um link morto.
+  const naoRodaNaInstancia = recusaNaInstancia('o preview da atividade')
+  if (naoRodaNaInstancia) return { ok: false, texto: `Preview: recusado: ${naoRodaNaInstancia}` }
   const repo = config.repositorio ? repositorioPorNome(opts.projeto, config.repositorio) : undefined
   if (config.repositorio && !repo) return { ok: false, texto: `Preview: falhou: o repositório "${config.repositorio}" do preview.json não existe neste projeto` }
   // 28/11/2026: `copia_nova` só vale onde o projeto diz como refazer a cópia; antes de derrubar o ambiente de pé, para a recusa não custar uma subida.
@@ -7627,6 +7651,9 @@ async function subirAmbienteDaAtividade(opts: OpcoesArquiteta, a: Atividade, cop
     return { ok: false, motivo: String(err) }
   }
   if (!config) return { ok: false, motivo: 'o projeto não declarou como sobe o sistema (preview.json)' }
+  // Última guarda da instância do executor (os gatilhos automáticos já nem chamam): sem preview ali, e a frase é a mesma de `subir_preview`.
+  const naoRodaNaInstancia = recusaNaInstancia('o ambiente de preview da atividade')
+  if (naoRodaNaInstancia) return { ok: false, motivo: naoRodaNaInstancia }
   const repo = config.repositorio ? repositorioPorNome(opts.projeto, config.repositorio) : undefined
   if (config.repositorio && !repo) return { ok: false, motivo: `o repositório "${config.repositorio}" do preview.json não existe neste projeto` }
   // Um preview por projeto (2 CPUs não aguentam dois): o de outra atividade ou sessão cai antes.
@@ -7644,6 +7671,8 @@ async function subirAmbienteDaAtividade(opts: OpcoesArquiteta, a: Atividade, cop
  * Fase de documentação, só de comentário, de ambiente, de medição ou que só mexeu em teste não dispara (`ehFaseDeCodigoOk`).
  */
 function dispararAmbienteNaFase(opts: OpcoesArquiteta, a: Atividade, fase: Fase): void {
+  // Instância do executor: sem ambiente de preview (ver `preAquecerAmbienteNoOkDoPlano`).
+  if (naInstancia()) return
   // 15/11 (etapa 2): a verificação desta fase já reiniciou o ambiente sobre o código dela (para o ensaio de API); reiniciar de novo
   // ao julgar "ok" repetiria ~30 s de subida sobre a mesma árvore.
   if (REINICIO_DA_VERIFICACAO.get(a.pasta) === fase.numero) {
@@ -7693,7 +7722,8 @@ function ensaioDaFaseDaVerificacao(opts: OpcoesArquiteta, a: Atividade, fase: Fa
   }
   const cobertos = config?.ambienteDaAtividade?.repositorios
   let semEnsaio: string | undefined
-  if (!cobertos?.length) semEnsaio = 'o projeto não declara ambiente da atividade (preview.json): sem ambiente, sem ensaio'
+  if (naInstancia()) semEnsaio = 'a atividade roda numa instância do notebook, onde o ambiente de preview ainda não sobe: sem ambiente, sem ensaio'
+  else if (!cobertos?.length) semEnsaio = 'o projeto não declara ambiente da atividade (preview.json): sem ambiente, sem ensaio'
   else {
     try {
       const tocados = repositoriosDoDiff(opts, a).map((r) => r.nome)
@@ -7753,6 +7783,8 @@ export function ambienteDaAtividadeTemQuemUse(opts: OpcoesArquiteta, a: Atividad
  * zero. Não bloqueia nada: falha vira só o registro `caiu` (com o motivo) e um evento no diário. Projeto sem `ambienteDaAtividade` não faz nada.
  */
 export function preAquecerAmbienteNoOkDoPlano(opts: OpcoesArquiteta, a: Atividade, registrar?: (secao: string, texto: string) => unknown): void {
+  // Instância do executor: não há ambiente de preview ali; tentar só deixaria o registro `caiu` e um aviso de falha que não é do código nem do ambiente do cliente.
+  if (naInstancia()) return
   try {
     const cobertos = lerConfigPreview(opts.projeto.pasta)?.ambienteDaAtividade?.repositorios
     if (!cobertos?.length) return
@@ -7810,6 +7842,8 @@ export function tratarResultadoDoPreaquecimento(opts: Pick<OpcoesArquiteta, 'emi
 
 /** Entrega à QA: o ambiente reinicia no código final (e grava a foto dele) quando o projeto declarou o ambiente e a atividade tocou um repositório coberto. */
 export function reiniciarAmbienteNaEntregaAQa(opts: OpcoesArquiteta, a: Atividade): void {
+  // Instância do executor: sem ambiente de preview (ver `preAquecerAmbienteNoOkDoPlano`).
+  if (naInstancia()) return
   try {
     const cobertos = lerConfigPreview(opts.projeto.pasta)?.ambienteDaAtividade?.repositorios
     if (!cobertos?.length) return
@@ -10406,8 +10440,6 @@ export function criarFerramentasArquiteta(
    * `abrirFaseDeAmbienteSePronta`. Chamada ANTES de `registrarObservacao`, que passa a creditar a tentativa recém-aberta.
    * Devolve a frase que a resposta da ferramenta leva ("a fase N foi aberta"), ou '' quando nada foi aberto.
    */
-  const chegouAoServidor = (r: { ok: boolean; saida: string }): boolean =>
-    r.ok || !/^(recusado|ambiente ".*" não existe|não consegui ler os ambientes|VPN não subiu)/.test(r.saida)
   function abrirFaseDeAmbienteDaChamada(): string {
     const f = atividades.abrirFaseDeAmbienteSePronta()
     return f
@@ -10499,7 +10531,7 @@ export function criarFerramentasArquiteta(
     if (!fases.some((f) => f.tipo === 'ambiente' && comandosDeAmbienteNaInstrucao(f.instrucao ?? '', nomes).length > 0)) return ''
     let mod: {
       avaliarLeitura?: (p: string, a: string, c: string) => { ok: boolean; motivo?: string }
-      avaliarEscrita?: (p: string, a: string, c: string) => { ok: boolean; motivo?: string }
+      avaliarEscrita?: (p: string, a: string, c: string, o?: { soGuarda?: boolean }) => { ok: boolean; motivo?: string }
     }
     try {
       mod = await import(CAMINHO_AMBIENTE_MJS)
@@ -10512,7 +10544,8 @@ export function criarFerramentasArquiteta(
       fases,
       nomes,
       (ambiente, comando) => {
-        const escrita = avaliarEscrita(opts.projeto.pasta, ambiente, comando)
+        // `soGuarda`: aqui só se confere a FORMA do comando da instrução da fase; a regra da instância (escrita ainda não roda lá) é de quem vai executar.
+        const escrita = avaliarEscrita(opts.projeto.pasta, ambiente, comando, { soGuarda: true })
         const daReceita = escrita.ok ? recusaDaReceita(ambiente, comando) : null
         return { leitura: avaliarLeitura(opts.projeto.pasta, ambiente, comando), escrita: daReceita ? { ok: false, motivo: daReceita } : escrita }
       },
@@ -11638,6 +11671,10 @@ export function criarFerramentasArquiteta(
     }
     const problemaPorque = validarTetos({ porque }, { porque: [10, 600, undefined, 'diga em duas ou três frases o que o plano publica e por quê.'] })
     if (problemaPorque) return recusa(problemaPorque)
+    // Atividade numa instância do executor (18/12): o plano ainda não roda ali (envio, troca no ar e o build de publicação). Recusa ANTES do cartão,
+    // para o dono não gastar o ok num plano que falharia no primeiro passo remoto; o plano continua podendo ser avaliado e aprovado (`avaliarPlano`).
+    const naoRodaNaInstancia = recusadoNaInstancia('a publicação no servidor do cliente (publicar_no_ambiente)')
+    if (naoRodaNaInstancia) return recusa(naoRodaNaInstancia)
     {
       const ativa = atividades.obterAtiva()
       const antesDoReview = ativa ? recusaDePublicacaoAntesDoReview(ativa, lista) : null
@@ -14792,11 +14829,13 @@ ${resp.resultado}`
           // Só abre a fase se a consulta chegou ao servidor: ambiente que não existe, recusa da guarda e VPN que não subiu não
           // colheram nada (a observação continua contando como sempre; a fase de ambiente é que não nasce de uma consulta vazia).
           const faseAberta = chegouAoServidor(r) ? abrirFaseDeAmbienteDaChamada() : ''
-          atividades.registrarObservacao()
+          // Atividade numa instância do executor: a VPS não chegou a rodar a leitura — não é observação nem evidência (ver `leituraSemAcessoPelaVps`).
+          const semAcessoPelaVps = leituraSemAcessoPelaVps(r)
+          if (!semAcessoPelaVps) atividades.registrarObservacao()
           const cauda = r.truncado ? '\n\n(saída truncada — mais de 200 KB, ficaram as últimas linhas)' : ''
           const corpo = `${guardarSaidaGrandeDoAmbiente(atividades.obterAtiva(), ambiente, consultaTexto, r.saida)}${cauda}`
           // A consulta vira evidência citável na pasta da atividade, onde o revisor lê (ver `registrarConsultaAoAmbiente`).
-          registrarConsultaAoAmbiente(opts, atividades.obterAtiva(), ambiente, tipo, consultaTexto, r.ok, corpo)
+          if (!semAcessoPelaVps) registrarConsultaAoAmbiente(opts, atividades.obterAtiva(), ambiente, tipo, consultaTexto, r.ok, corpo)
           // Bloco 4 (2026-10-26, caso 0.4c): "homologacao não existe" — lista os que existem e de qual arquivo vêm.
           const corpoFinal = r.ok ? corpo : complementoDeAmbienteInexistente(opts, corpo)
           opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: corpoFinal.slice(0, 4000), erro: !r.ok })
@@ -14851,6 +14890,9 @@ ${resp.resultado}`
           }
           const a = atividades.obterAtiva()
           if (!a) return fim('sem atividade ativa — a prova de tela é gravada na pasta da atividade (provas/tela-<hora>)', true)
+          // Instância do executor: o navegador, as sessões de tela e a VPN do cliente ficam na VPS. Recusa antes de esperar o ambiente ou abrir qualquer coisa.
+          const naoRodaNaInstancia = recusaNaInstancia('a prova de tela')
+          if (naoRodaNaInstancia) return fim(`Recusado, nada foi aberto: ${naoRodaNaInstancia}`, true)
           // 15/11 (ambiente por atividade): antes de decidir o login pelo preview de pé, espera o ambiente que a plataforma está subindo ou reiniciando.
           // Rodada 4 da REIN (item 6a): entrar_como "preview" também é uma URL do ambiente, mesmo sem passo de abrir.
           const esperaDoAmbiente = await aguardarAmbienteDaUrl(a.pasta, [url_inicial, ...(passos ?? []).filter((p) => p.acao === 'abrir').map((p) => p.url), ...(entrar_como === LOGIN_DO_PREVIEW ? [lerRegistroDoAmbiente(a.pasta)?.url] : [])])
@@ -15073,10 +15115,11 @@ ${resp.resultado}`
           if (leitura?.ok && mod.comando) {
             const r = await mod.comando(opts.projeto.pasta, ambiente, cmd)
             const faseAberta = chegouAoServidor(r) ? abrirFaseDeAmbienteDaChamada() : ''
-            atividades.registrarObservacao()
+            const semAcessoPelaVps = leituraSemAcessoPelaVps(r)
+            if (!semAcessoPelaVps) atividades.registrarObservacao()
             const cauda = r.truncado ? '\n\n(saída truncada — mais de 200 KB, ficaram as últimas linhas)' : ''
             const saida = guardarSaidaGrandeDoAmbiente(atividades.obterAtiva(), ambiente, cmd, r.saida)
-            registrarConsultaAoAmbiente(opts, atividades.obterAtiva(), ambiente, 'comando', cmd, r.ok, `${saida}${cauda}`)
+            if (!semAcessoPelaVps) registrarConsultaAoAmbiente(opts, atividades.obterAtiva(), ambiente, 'comando', cmd, r.ok, `${saida}${cauda}`)
             const corpo = `Era LEITURA: rodou sem cartão, como consultar_ambiente (use-a para ler; executar_no_ambiente é só para escrever).${r.ok ? '' : ' E FALHOU.'}\n\n${saida}${cauda}${faseAberta}`
             opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: corpo.slice(0, 4000), erro: !r.ok })
             return r.ok ? texto(corpo) : erro(corpo)
@@ -15594,6 +15637,9 @@ ${resp.resultado}`
         async ({ rotas, ambiente }) => {
           const ativa = atividades.obterAtiva()
           if (!ativa) return erro('sem atividade ativa: ler_legado grava o kit na provas/ da atividade.')
+          // Numa instância do executor o kit teria de ser ENVIADO ao servidor do cliente e rodado lá (escrita), o que ainda não vai pela VPS.
+          const naoRodaNaInstancia = recusadoNaInstancia('o ler_legado (ele envia o kit de prova ao servidor do cliente e o roda lá)')
+          if (naoRodaNaInstancia) return erro(naoRodaNaInstancia)
           const malFormadas = rotas.filter((r) => !/^[A-Za-z0-9][A-Za-z0-9/_.,:%=-]{0,200}$/.test(r.trim()) || r.includes('..'))
           if (malFormadas.length) return erro(`rota inválida: ${malFormadas.map((r) => `"${r}"`).join(', ')} — sem barra inicial, sem "..", sem "?" nem "&" (só letras, números e / _ . , : % = -).`)
           let fichas: ReturnType<typeof lerAmbientes>
@@ -15670,6 +15716,9 @@ ${resp.resultado}`
         DESCRICAO_VER_TELA,
         ESQUEMA_VER_TELA,
         async (args) => {
+          // Instância do executor: o navegador fica na VPS (mesma razão de `testar_na_tela`); `executarNaTela` também recusa, mas antes disso há a espera do ambiente.
+          const naoRodaNaInstancia = recusaNaInstancia('a prova de tela')
+          if (naoRodaNaInstancia) return erro(`Recusado, nada foi aberto: ${naoRodaNaInstancia}`)
           const ativa = atividades.obterAtiva()
           const espera = ativa ? await aguardarAmbienteDaUrl(ativa.pasta, [args.url]) : null
           if (espera?.esgotou) return erro(`o ambiente da atividade ainda está ${espera.estado === 'reiniciando' ? 'reiniciando' : 'subindo'} depois de 150 s de espera; repita a chamada daqui a pouco.`)

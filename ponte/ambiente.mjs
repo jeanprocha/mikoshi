@@ -48,6 +48,11 @@
  * ("o DKT mantém as regras de antes") e entrou em 06/12, também por decisão
  * dele: com o "sobe, opera, derruba" a prova de tela na homologação não se
  * sustentava.
+ *
+ * DENTRO DE UMA INSTÂNCIA DO EXECUTOR (`MIKOSHI_ACAO_BASE` no ambiente, 18/12): não há VPN, `segredos.env` nem ssh do cliente ali. `sql` e
+ * `comando` (a LEITURA) pedem à VPS pelo canal de `ambiente-por-procuracao.mjs`, que roda a CLI deste mesmo arquivo lá e devolve o resultado;
+ * a escrita, o envio, o plano de publicação e o resto ainda recusam cedo (`recusaNaInstancia`). Fora da instância nada muda. A CLI no fim
+ * IGNORA a variável de propósito: é ela que o executor chama na VPS, e um ambiente herdado não pode fazer a VPS pedir a si mesma.
  */
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -55,7 +60,8 @@ import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { lerAmbientes, guardaSql, mascararSegredosNaSaida, comandoRemotoPermitido, comandoRemotoDeEscrita, caminhosRelativosDeEscrita } from './ambientes.bundle.mjs'
+import { lerAmbientes, guardaSql, mascararSegredosNaSaida, comandoRemotoPermitido, comandoRemotoDeEscrita, caminhosRelativosDeEscrita, naInstancia, recusaNaInstancia, recusadoNaInstancia, lerNomesDoAmbiente, ARQUIVO_NOMES_DO_AMBIENTE } from './ambientes.bundle.mjs'
+import { pedirAoAmbientePelaVps } from './ambiente-por-procuracao.mjs'
 
 const AQUI = dirname(fileURLToPath(import.meta.url))
 const VPN_SH = process.env.AMBIENTE_VPN_SH || join(AQUI, 'vpn.sh')
@@ -252,8 +258,12 @@ function apelidoDe(pastaProjeto) {
  * ou `{ tipo: 'invalida', motivo }` — ficha estragada nunca vira "sobe a do DKT".
  */
 export function vpnDoProjeto(pastaProjeto) {
-  const apelido = apelidoDe(pastaProjeto)
-  const arquivo = join(ACESSOS, apelido, 'vpn', 'config.json')
+  return vpnDoApelido(apelidoDe(pastaProjeto))
+}
+
+/** `vpnDoProjeto` pelo apelido e por uma pasta de fichas qualquer: `ficha-para-instancia.mjs` lê a de `--home`, que não é a `ACESSOS` do processo. */
+export function vpnDoApelido(apelido, acessos = ACESSOS) {
+  const arquivo = join(acessos, apelido, 'vpn', 'config.json')
   if (!existsSync(arquivo)) return LEGADO_SNX.has(apelido) ? { tipo: 'snx-rs', apelido, alvos: [] } : { tipo: 'nenhuma', apelido }
   let cfg
   try {
@@ -456,7 +466,11 @@ function textoDesligadaAMao(m) {
 export async function garantirVpnDaAtividade(pastaProjeto) {
   const inicio = agora()
   const vpn = vpnDoProjeto(pastaProjeto)
-  if (vpn.tipo === 'nenhuma') return { ok: true, saida: `o projeto ${vpn.apelido} não usa VPN`, truncado: false, duracaoMs: 0 }
+  if (vpn.tipo === 'nenhuma') {
+    // Sob a instância do executor a ficha de VPN não existe (fica na VPS), então "não usa VPN" seria falso: o projeto pode usar, e é a VPS que a mantém.
+    if (naInstancia()) return { ok: true, saida: 'esta atividade roda numa instância do notebook: a VPN do cliente não existe aqui, é a VPS que a sobe e a mantém para as leituras do ambiente', truncado: false, duracaoMs: 0 }
+    return { ok: true, saida: `o projeto ${vpn.apelido} não usa VPN`, truncado: false, duracaoMs: 0 }
+  }
   if (vpn.tipo === 'invalida') return { ok: false, saida: vpn.motivo, truncado: false, duracaoMs: 0 }
   // Desligada à mão pelo Jean com a atividade viva (13/12): não sobe. Se ela está de pé mesmo assim, alguém a religou por fora da web
   // (a web apaga a marca no `ligar`): a marca já não diz a verdade, sai, e a VPN volta a ser da atividade.
@@ -733,6 +747,8 @@ export async function estado(pastaProjeto) {
  * VPN, roda, derruba — sempre (Fase 4, `comVpn`).
  */
 export async function comando(pastaProjeto, nomeAmbiente, cmd) {
+  // Sob a instância do executor a leitura roda NA VPS (guarda, VPN e ssh de lá): aqui só se pede e se devolve o resultado dela.
+  if (naInstancia()) return pedirAoAmbientePelaVps({ funcao: 'comando', pastaProjeto, nomeAmbiente, texto: cmd })
   const inicio = agora()
   let ambientes
   try {
@@ -784,7 +800,16 @@ const TIMEOUT_ESCRITA_MS = Number(process.env.AMBIENTE_TIMEOUT_ESCRITA_MS) || 30
  * `executar_no_ambiente` chama isto ANTES de perguntar, para nunca pedir o ok
  * de um comando que a guarda recusaria depois. Não sobe VPN nem toca o servidor.
  */
-export function avaliarEscrita(pastaProjeto, nomeAmbiente, cmd) {
+export function avaliarEscrita(pastaProjeto, nomeAmbiente, cmd, { soGuarda = false } = {}) {
+  // Sob a instância do executor a escrita no servidor ainda não vai pela VPS: recusa ANTES do cartão do dono, com a frase única.
+  // `soGuarda` é de quem só confere a forma do comando (o plano na avaliação, a instrução de uma fase), sem ir ao servidor.
+  const naoRoda = soGuarda ? null : recusaNaInstancia('escrever no servidor do cliente')
+  if (naoRoda) return { ok: false, motivo: naoRoda }
+  return avaliarEscritaDaGuarda(pastaProjeto, nomeAmbiente, cmd)
+}
+
+/** A guarda de escrita em si (ambiente existe, `escrita: true`, comando de escrita permitido), sem a regra da instância. */
+function avaliarEscritaDaGuarda(pastaProjeto, nomeAmbiente, cmd) {
   let ambientes
   try {
     ambientes = lerAmbientes(pastaProjeto)
@@ -858,7 +883,15 @@ async function escritaSemVpn(previa, cmd) {
  */
 const NOME_DE_SEGREDO = /^\.env(?!\.(?:example|sample|dist|template)$)|\.pem$|\.key$|^id_(?:rsa|dsa|ecdsa|ed25519)|^\.netrc$|^\.npmrc$|^credentials(?:\.json)?$/i
 
-export function avaliarEnvio(pastaProjeto, nomeAmbiente, origem, destino, origensExtras = []) {
+export function avaliarEnvio(pastaProjeto, nomeAmbiente, origem, destino, origensExtras = [], { soGuarda = false } = {}) {
+  // Como em `avaliarEscrita`: o envio de arquivos ainda não vai pela VPS sob a instância do executor; recusa antes do cartão.
+  const naoRoda = soGuarda ? null : recusaNaInstancia('enviar arquivos ao servidor do cliente')
+  if (naoRoda) return { ok: false, motivo: naoRoda }
+  return avaliarEnvioDaGuarda(pastaProjeto, nomeAmbiente, origem, destino, origensExtras)
+}
+
+/** A guarda do envio em si, sem a regra da instância (é a que o plano de publicação usa ao ser avaliado). */
+function avaliarEnvioDaGuarda(pastaProjeto, nomeAmbiente, origem, destino, origensExtras = []) {
   let ambientes
   try {
     ambientes = lerAmbientes(pastaProjeto)
@@ -1381,7 +1414,7 @@ export function avaliarPlano(pastaProjeto, nomeAmbiente, passos, conferencias = 
         problemas.push(`passo ${n} (enviar): falta "origem" ou "destino"`)
         return
       }
-      const previa = avaliarEnvio(pastaProjeto, nomeAmbiente, p.origem, p.destino, origensExtras)
+      const previa = avaliarEnvioDaGuarda(pastaProjeto, nomeAmbiente, p.origem, p.destino, origensExtras)
       if (!previa.ok) problemas.push(`passo ${n} (${rotulo}): ${previa.motivo}`)
       else if (destinosCriados.has(p.destino)) problemas.push(`passo ${n} (${rotulo}): o passo ${destinosCriados.get(p.destino)} já cria esse destino, e o envio nunca sobrescreve`)
       else destinosCriados.set(p.destino, n)
@@ -1394,7 +1427,7 @@ export function avaliarPlano(pastaProjeto, nomeAmbiente, passos, conferencias = 
         return
       }
       const rotulo = `\`${p.comando}\``
-      const previa = avaliarEscrita(pastaProjeto, nomeAmbiente, p.comando)
+      const previa = avaliarEscritaDaGuarda(pastaProjeto, nomeAmbiente, p.comando)
       if (!previa.ok) problemas.push(`passo ${n} (${rotulo}): ${previa.motivo}`)
       else {
         // 26/10 (REIN): `mv 6.6.0 6.6.0.anterior` querendo a pasta do Web (escritaExtra) cairia em <pasta>/6.6.0 e só
@@ -1586,6 +1619,10 @@ async function limparBackupsVelhos(alvo, itens) {
 
 export async function executarPlano(pastaProjeto, nomeAmbiente, passos, conferencias = [], origensExtras = [], opcoes = {}) {
   const inicio = agora()
+  // Sob a instância do executor o plano (envio, troca no ar, build local de publicação) ainda não roda: `avaliarPlano` continua valendo, para o
+  // plano poder ser avaliado e aprovado; só a execução recusa. Antes do build local, que seria o primeiro passo a rodar e falharia no remoto.
+  const naoRoda = recusadoNaInstancia('publicar no servidor do cliente')
+  if (naoRoda) return { ok: false, recusado: true, saida: naoRoda, passos: [], conferencias: [], duracaoMs: agora() - inicio }
   const plano = avaliarPlano(pastaProjeto, nomeAmbiente, passos, conferencias, origensExtras, opcoes)
   if (!plano.ok) return { ok: false, recusado: true, saida: `recusado: ${plano.problemas.join('; ')}`, passos: [], conferencias: [], duracaoMs: agora() - inicio }
   const naoRodou = (item) => ({ n: item.n, tipo: item.tipo, rotulo: item.rotulo, estado: 'nao-rodou', ok: false, saida: '', truncado: false, duracaoMs: 0 })
@@ -1761,12 +1798,19 @@ export function fonteDoBanco(pastaProjeto, nomeAmbiente, amb) {
 
 /** Os prefixos (`HML_`, `DEV_`) que têm banco na ficha da plataforma (`<prefixo>DB_HOST` preenchido); `[]` sem ficha. Só os nomes, nunca o valor. */
 export function prefixosDoBancoDaPlataforma(pastaProjeto) {
+  const pastaDoApelido = join(ACESSOS, apelidoDe(pastaProjeto))
   try {
-    const texto = readFileSync(join(ACESSOS, apelidoDe(pastaProjeto), 'segredos.env'), 'utf8')
-    return ['HML_', 'DEV_'].filter((p) => new RegExp(`^${p}(?:[A-Z0-9_]*?)DB_HOST=\\S`, 'm').test(texto))
+    const texto = readFileSync(join(pastaDoApelido, 'segredos.env'), 'utf8')
+    return prefixosDoBancoNoTexto(texto)
   } catch {
-    return []
+    // Sob a instância do executor não há `segredos.env`: o executor grava os NOMES que a VPS tem (`nomes-do-ambiente.json`). Fora dela, [].
+    return lerNomesDoAmbiente(join(pastaDoApelido, ARQUIVO_NOMES_DO_AMBIENTE), { existsSync, readFileSync })?.prefixosDoBanco ?? []
   }
+}
+
+/** Os prefixos (`HML_`, `DEV_`) com `<prefixo>DB_HOST` preenchido num `segredos.env`. Só os nomes; é o que `ficha-para-instancia.mjs` também manda para a instância. */
+export function prefixosDoBancoNoTexto(texto) {
+  return ['HML_', 'DEV_'].filter((p) => new RegExp(`^${p}(?:[A-Z0-9_]*?)DB_HOST=\\S`, 'm').test(texto))
 }
 
 /** Um valor no arquivo de opções do cliente MariaDB, entre aspas e escapado (igual à tela). */
@@ -1884,6 +1928,8 @@ async function sqlSemVpn(pastaProjeto, nomeAmbiente, amb, query) {
  * derruba — sempre (Fase 4, `comVpn`).
  */
 export async function sql(pastaProjeto, nomeAmbiente, query) {
+  // Mesma razão de `comando`: o banco, o `segredos.env` e a VPN são da VPS.
+  if (naInstancia()) return pedirAoAmbientePelaVps({ funcao: 'sql', pastaProjeto, nomeAmbiente, texto: query })
   const inicio = agora()
   let ambientes = {}
   let semArquivo = null
@@ -1950,6 +1996,9 @@ export function comLimiteAcrescentado(query, dialeto) {
 // stdout e sai com código 0 (ok) ou 1 (recusado/falhou) — nunca stack trace
 // cru, mesmo em erro inesperado.
 async function main() {
+  // A CLI é o que o executor roda NA VPS para atender o pedido de uma instância: aqui `sql` e `comando` executam de verdade, sempre. Um
+  // `MIKOSHI_ACAO_BASE` herdado (de um shell de atividade, de um serviço mal configurado) faria a VPS pedir a si mesma e esperar para sempre.
+  delete process.env.MIKOSHI_ACAO_BASE
   const [, , pastaProjeto, subcomando, ...resto] = process.argv
   if (!pastaProjeto || !subcomando) {
     process.stdout.write(

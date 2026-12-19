@@ -16,6 +16,7 @@ import { closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import { homedir, tmpdir } from 'os'
 import { dirname, join, resolve } from 'path'
 import { pastaIA } from './pastaIA'
+import { recusaNaInstancia } from './instanciaDoExecutor'
 
 /**
  * `env`: variáveis fixas do projeto para o comando (rodada 1 da rein-vendedores, 08/11: `PREVIEW_FONTE=ctrle` para o preview rodar
@@ -594,6 +595,9 @@ export async function subirPreview(args: {
   /** Falso do teste: o `docker` que a derrubada (teto estourado, comando que morreu) usa para conferir os contêineres. */
   docker?: ExecutorDeDocker
 }): Promise<{ ok: true; preview: PreviewVivo } | { ok: false; motivo: string }> {
+  // Instância do executor (18/12): a URL que o preview devolve (porta local da VPS) não existe lá. Última guarda: quem chama já recusa antes.
+  const naoRodaNaInstancia = recusaNaInstancia('o preview da atividade')
+  if (naoRodaNaInstancia) return { ok: false, motivo: naoRodaNaInstancia }
   const origem = (args.origem ?? process.env.MIKOSHI_PREVIEW_ORIGEM ?? ORIGEM_PADRAO).replace(/\/$/, '')
   const base = `/preview/${args.slug}/`
   const ttlMin = args.config.ttlMin ?? TTL_PADRAO_MIN
@@ -932,6 +936,9 @@ export async function subirPreviewDaArvore(args: {
   /** Falso do teste: prepara o cache da atividade sem tocar em disco. */
   prepararCache?: typeof prepararCacheDaAtividade
 }): Promise<ResultadoPreviewDaArvore> {
+  // Instância do executor: antes do `derrubarPreview` abaixo, que mexeria em processo e contêiner que não são desta máquina.
+  const naoRodaNaInstancia = recusaNaInstancia('o preview da atividade')
+  if (naoRodaNaInstancia) return { ok: false, motivo: naoRodaNaInstancia }
   const fotografar = args.fotografar ?? fotografarArvore
   const subir = args.subir ?? subirPreview
   const reiniciado = previewDePe(args.pastaAtividade) !== null

@@ -53,6 +53,7 @@ import {
 } from '../navegador'
 import { copiaRefeitaDesde, criteriosDoAmbiente, faseEhDeRepositorioCoberto, fotoDaProva, lerRegistroDoAmbiente } from '../ambienteDaAtividade'
 import { pastaIA } from '../pastaIA'
+import { naInstancia, recusaNaInstancia } from '../instanciaDoExecutor'
 import { lerConfigPreview } from '../preview'
 import { horaLocal } from '../publicacaoNoAr'
 import {
@@ -1622,6 +1623,9 @@ async function chamarApiUmaVez(
   const nomeDaCredencial = args.credencial?.trim() || undefined
   if (nomeDaCredencial) {
     const nada = 'Nada foi enviado.'
+    // Atividade numa instância do executor: as credenciais da ficha ficam na VPS e não descem. Sem `credencial` a chamada segue (host público funciona).
+    const naoRodaNaInstancia = recusaNaInstancia('a chamada de API com `credencial` (a credencial da ficha fica na VPS, não na instância)')
+    if (naoRodaNaInstancia) return recusa(`recusado: ${naoRodaNaInstancia}`)
     if (ctx.papelAtual().papel !== 'qa') return recusa(`credencial é só da QA. ${nada}`)
     if (args.metodo !== 'POST') return recusa(`credencial é só para POST. ${nada}`)
     if (typeof args.corpo !== 'object' || corpo === undefined || !corpo.includes('{{senha}}')) return recusa(`credencial pede um corpo JSON com {{senha}}. ${nada}`)
@@ -1692,8 +1696,10 @@ async function chamarApiUmaVez(
       url: requisicaoMascarada.url,
       erro: true
     })
+    // Na instância do executor a rede é a do notebook: endereço atrás da VPN do cliente não é alcançado daqui, e isso não é falha do endereço nem da atividade.
+    const notaDaInstancia = !abortou && naInstancia() ? `\nObservação: esta atividade roda numa instância do notebook do dono, onde a VPN do cliente não existe; um endereço atrás dela não é alcançado daqui (a VPS, sim). Se este é um host do cliente, registre a prova como pendência para uma atividade na VPS; não peça ao dono para ligar a VPN.` : ''
     return recusa(
-      `${args.metodo} ${requisicaoMascarada.url}: ${motivo}.\nbloqueio: ${motivo} — se a causa não é óbvia, relate este bloqueio literal e marque o critério como nao-testavel-aqui; repetir a mesma chamada dá o mesmo resultado.\nGravado em: ${prova.relativa}`
+      `${args.metodo} ${requisicaoMascarada.url}: ${motivo}.\nbloqueio: ${motivo} — se a causa não é óbvia, relate este bloqueio literal e marque o critério como nao-testavel-aqui; repetir a mesma chamada dá o mesmo resultado.${notaDaInstancia}\nGravado em: ${prova.relativa}`
     )
   }
   let texto = ''
@@ -1991,6 +1997,10 @@ export async function dadosDeTeste(
   deps: DependenciasDosDados
 ): Promise<Resposta> {
   if (ctx.papelAtual().papel === 'po') return recusa('a PO não cria nem apaga dado: ela só olha o produto (ver_tela e chamar_api de leitura). Massa de teste é da QA, depois do plano.')
+  // Instância do executor: os comandos de `dadosDeTeste` são escrita no servidor do cliente, que ainda não vai pela VPS. Antes da guarda, para a frase não
+  // sair repetida por comando nem culpar a ficha ("quem corrige é o Jean"): a ficha está certa.
+  const naoRodaNaInstancia = recusaNaInstancia('criar ou limpar dado de teste (dados_de_teste)')
+  if (naoRodaNaInstancia) return recusa(`recusado: ${naoRodaNaInstancia}`)
   const a = ctx.atividades.obterAtiva()
   if (!a) return recusa('sem atividade ativa — a saída dos comandos é gravada na pasta da atividade (provas/qa/dados-<acao>-<n>.txt).')
   let config: ConfigNavegador | null

@@ -9,7 +9,11 @@
 // Roda NA VPS, pelo executor, que grava o resultado na instância:
 //   node ficha-para-instancia.mjs <apelido> [--home <dir>]
 // Sai com 0 e imprime, na última linha do stdout, um JSON de uma linha:
-//   {"estado":"ausente"} | {"estado":"invalida","motivo":"..."} | {"estado":"ok","markdown":"...","resumo":{tipo,deploy,identidade}}
+//   {"estado":"ausente"} | {"estado":"invalida","motivo":"..."} | {"estado":"ok","markdown":"...","resumo":{tipo,deploy,identidade},"nomes":{...}}
+// `nomes` (só no estado ok, 18/12) são NOMES do ambiente do cliente, nunca valor: `{ prefixosDoBanco: ["HML_", "DEV_"], vpn: { tipo, ligarNaAtividade } }`.
+// Sem `segredos.env` na instância o prompt dos agentes perdia a linha "banco da plataforma"; o executor grava isto em
+// `~/acessos/<apelido>/nomes-do-ambiente.json` (600) e a instância volta a saber que há banco para `consultar_ambiente`. Só prefixo, tipo e marca:
+// nada de valor do segredos.env, perfil, host ou alvo da VPN.
 // Código diferente de 0 só para erro interno (argumento faltando ou torto, bundle que não carrega, sintética que não se reler igual);
 // a mensagem vai ao stderr e nunca leva conteúdo da ficha.
 //
@@ -71,6 +75,29 @@ function essencial(p) {
  */
 export class ErroInterno extends Error {}
 
+/** O mesmo teste do perfil de `PERFIL_VALIDO` em `ambiente.mjs`. */
+const PERFIL_VALIDO = /^[A-Za-z0-9._-]{1,40}$/
+
+/**
+ * A VPN do projeto reduzida ao que desce: o tipo e a marca `ligarNaAtividade`. É a mesma leitura de `vpnDoApelido` (ambiente.mjs), copiada de
+ * propósito: este script só carrega o `arquiteta.bundle.mjs` (o executor o roda com esses dois arquivos), e a suíte confere que os dois dão
+ * o mesmo tipo e a mesma marca para cada forma de ficha. Ficha estragada vira `invalida`, nunca a VPN de outro projeto.
+ */
+export function vpnParaNomes(home, apelido, fs = { existsSync, readFileSync }) {
+  const arquivo = join(home, 'acessos', apelido, 'vpn', 'config.json')
+  if (!fs.existsSync(arquivo)) return { tipo: apelido === 'dkt' ? 'snx-rs' : 'nenhuma', ligarNaAtividade: false }
+  let cfg
+  try {
+    cfg = JSON.parse(fs.readFileSync(arquivo, 'utf8'))
+  } catch {
+    return { tipo: 'invalida', ligarNaAtividade: false }
+  }
+  if (cfg?.tipo === 'nenhuma') return { tipo: 'nenhuma', ligarNaAtividade: false }
+  if (cfg?.tipo === 'snx-rs') return { tipo: 'snx-rs', ligarNaAtividade: cfg.ligarNaAtividade === true }
+  if (cfg?.tipo === 'openvpn3' && typeof cfg.perfil === 'string' && PERFIL_VALIDO.test(cfg.perfil)) return { tipo: 'openvpn3', ligarNaAtividade: cfg.ligarNaAtividade === true }
+  return { tipo: 'invalida', ligarNaAtividade: false }
+}
+
 export function fichaParaInstancia({ home, apelido, modulo, fs = { existsSync, readFileSync } }) {
   const lido = modulo.lerFicha(home, apelido, fs)
   if (lido.estado === 'ausente') return { estado: 'ausente' }
@@ -88,11 +115,24 @@ export function fichaParaInstancia({ home, apelido, modulo, fs = { existsSync, r
     throw new ErroInterno('a ficha sintética relida traz integração')
   }
 
+  const nomes = nomesDoAmbiente({ home, apelido, modulo, fs })
   return {
     estado: 'ok',
     markdown,
-    resumo: { tipo: lido.politica.tipo, deploy: lido.politica.deploy, identidade: Boolean(lido.politica.identidadeDosCommits) }
+    resumo: { tipo: lido.politica.tipo, deploy: lido.politica.deploy, identidade: Boolean(lido.politica.identidadeDosCommits) },
+    ...(nomes ? { nomes } : {})
   }
+}
+
+/**
+ * Os prefixos de banco são os que `prefixosDoBancoDaPlataforma` (o leitor do prompt, do mesmo bundle) devolve na VPS: só `HML_` e `DEV_`,
+ * pelo `<prefixo>DB_HOST` preenchido, e nunca o valor. Bundle sem a função: sem `nomes` (a instância fica como antes, sem a linha do banco).
+ */
+function nomesDoAmbiente({ home, apelido, modulo, fs }) {
+  if (typeof modulo.prefixosDoBancoDaPlataforma !== 'function') return null
+  const prefixos = modulo.prefixosDoBancoDaPlataforma(home, apelido, fs)
+  const prefixosDoBanco = ['HML_', 'DEV_'].filter((p) => Array.isArray(prefixos) && prefixos.includes(p))
+  return { prefixosDoBanco, vpn: vpnParaNomes(home, apelido, fs) }
 }
 
 /** `<apelido> [--home <dir>]`; devolve `{ apelido, home }` ou `{ erro }`. */
