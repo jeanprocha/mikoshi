@@ -16,6 +16,7 @@ import {
   closeSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -92,6 +93,71 @@ const tamanhoDe = (arq) => {
   } catch {
     return 0
   }
+}
+
+function listarParaEnvio() {
+  // A lista do que um ENVIO leva: os arquivos comuns da pasta `origem` (relativa à casa), sem seguir link nenhum e SEM filtrar por nome
+  // (a impressão digital que o dono aprovou é da pasta inteira; quem recusa nome de segredo é a guarda da VPS). A instância não é
+  // confiável, mas este é o lado dela: a regra do que PODE sair é conferida de novo no executor; aqui o que importa é não seguir
+  // link para fora e parar nos tetos (200 MB e 5000 arquivos) sem listar o resto do disco.
+  const apelido = a.apelido
+  const segs = typeof a.origem === 'string' && a.origem.length <= 300 ? a.origem.split('/') : []
+  const simples = segs.length >= 3 && segs.every((x) => /^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(x))
+  const noProjeto = simples && segs[0] === 'projetos' && segs[1] === apelido
+  const naProva = simples && segs[0] === 'atividades' && segs[1] === a.slug && segs[2] === 'provas'
+  if (typeof apelido !== 'string' || !(noProjeto || naProva)) {
+    saida({ ok: false, motivo: 'a origem não é uma pasta desta atividade' })
+    return
+  }
+  const raizReal = (rel) => {
+    try {
+      return realpathSync(join(HOME, rel))
+    } catch {
+      return null
+    }
+  }
+  const dir = raizReal(a.origem)
+  const casa = raizReal(noProjeto ? `projetos/${apelido}` : `atividades/${a.slug}/provas`)
+  if (!dir || !casa || (dir !== casa && !dir.startsWith(`${casa}/`))) {
+    saida({
+      ok: false,
+      motivo: 'a origem não existe, ou é um link que sai da pasta da atividade'
+    })
+    return
+  }
+  const TOTAL = 200 * 1024 * 1024
+  const ARQUIVOS = 5000
+  const arquivos = []
+  let bytes = 0
+  let estourou = null
+  const andar = (d, prefixo) => {
+    let entradas = []
+    try {
+      entradas = readdirSync(d, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const e of entradas) {
+      if (estourou) return
+      const rel = prefixo ? `${prefixo}/${e.name}` : e.name
+      if (e.isDirectory()) andar(join(d, e.name), rel)
+      else if (e.isFile()) {
+        let tam = 0
+        try {
+          tam = lstatSync(join(d, e.name)).size
+        } catch {
+          continue // sumiu no meio da listagem
+        }
+        arquivos.push(rel)
+        bytes += tam
+        if (arquivos.length > ARQUIVOS) estourou = `mais de ${ARQUIVOS} arquivos`
+        else if (bytes > TOTAL) estourou = `mais de ${TOTAL / (1024 * 1024)} MB`
+      }
+    }
+  }
+  andar(dir, '')
+  if (estourou) saida({ ok: false, motivo: `a pasta tem ${estourou}: nada foi copiado` })
+  else saida({ ok: true, arquivos, bytes })
 }
 
 /** Todos os arquivos de uma pasta: `{ 'rel/caminho': 'tam:mtimeSeg' }`. Só arquivos comuns (links e pastas vazias não contam). */
@@ -500,6 +566,8 @@ try {
   } else if (operacao === 'listar') {
     const raiz = a.raiz === 'backlog' ? 'backlog' : 'atividades'
     saida({ lista: listarPasta(join(HOME, raiz, seguro(a.slug, 'slug'))) })
+  } else if (operacao === 'listar-envio') {
+    listarParaEnvio()
   } else if (operacao === 'estado-da-atividade') {
     // O `estado` que a ponte deixou em `atividades/<slug>/atividade.json` (null: sem arquivo ou ilegível). O executor só o lê para
     // saber se uma atividade `registrada` chegou a ser assumida; quem muda o estado é sempre a ponte.

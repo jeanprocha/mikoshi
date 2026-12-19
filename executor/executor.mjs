@@ -56,6 +56,7 @@ import {
   citaBranch,
   validarPedidoDeAmbiente,
   resultadoDeAmbienteValido,
+  AMBIENTE,
   validarNomesDoAmbiente,
   decidirEscrita,
   notarCartaoDeEscrita,
@@ -2116,15 +2117,27 @@ export class Executor {
     }
     const ini = Date.now()
     const escrita = v.funcao === 'escrita'
-    // O registro da prova de tela leva a função, a pasta, QUANTOS passos e o tamanho do texto: nunca os passos (podem ter texto digitado).
+    const comCartao = AMBIENTE.FUNCOES_COM_CARTAO.includes(v.funcao)
+    const cartaoNoLog = comCartao ? (v.cartao ? ', com cartão' : ', sem cartão') : ''
+    // O registro leva a função, a pasta, QUANTOS passos e o tamanho do texto: nunca os passos (podem ter texto digitado). O do envio, a
+    // quantidade e o tamanho do que foi para a espera (`atenderEnvio` acrescenta): nunca origem, destino nem nome de arquivo. O dos
+    // dados de teste leva a operação (criar ou limpar); o do legado, QUANTAS rotas: nunca a rota.
     const quem =
       v.funcao === 'tela'
         ? `tela ${v.pasta} (${v.passos} passo(s), texto de ${v.texto.length} caracteres)`
-        : `${v.funcao} ${v.ambiente} ${v.pasta} (texto de ${v.texto.length} caracteres${escrita ? (v.cartao ? ', com cartão' : ', sem cartão') : ''})`
+        : v.funcao === 'envio'
+          ? `envio ${v.ambiente} ${v.pasta} (${v.cartao ? 'com cartão' : 'sem cartão'})`
+          : v.funcao === 'dados-de-teste'
+            ? `dados-de-teste ${v.operacao} ${v.ambiente} ${v.pasta} (${v.cartao ? 'com cartão' : 'sem cartão'})`
+            : v.funcao === 'ler-legado'
+              ? `ler-legado ${v.ambiente} ${v.pasta} (${v.rotas.length} rota(s))`
+              : `${v.funcao} ${v.ambiente} ${v.pasta} (texto de ${v.texto.length} caracteres${cartaoNoLog})`
     if (v.funcao === 'tela') return this.atenderTela(s, v, entrega, quem, ini)
-    // A escrita COM cartão só roda se o executor viu o ok do dono (ver `decidirEscrita`); o ok é de uso único e fica marcado e salvo
-    // ANTES de mandar à VPS, para uma queda no meio não deixar rodar duas vezes. Sem cartão a VPS decide (prova pela ficha dela).
-    if (escrita && v.cartao) {
+    if (v.funcao === 'envio') return this.atenderEnvio(s, v, entrega, quem, ini)
+    // A escrita e os dados de teste COM cartão só rodam se o executor viu o ok do dono (ver `decidirEscrita`); o ok é de uso único e
+    // fica marcado e salvo ANTES de mandar à VPS, para uma queda no meio não deixar rodar duas vezes. Sem cartão a VPS decide (prova
+    // pela ficha dela).
+    if (comCartao && v.cartao) {
       const c = await this.conferirOkDaEscrita(s, v)
       if (!c.ok)
         return entrega(
@@ -2134,40 +2147,70 @@ export class Executor {
     }
     let r
     try {
-      const x = escrita
-        ? await this.vpsOp(
-            'ambiente-escrever',
-            {
-              apelido: s.apelido,
-              pasta: v.pasta,
-              ambiente: v.ambiente,
-              modo: v.cartao ? 'cartao' : 'prova',
-              timeoutMs: v.timeoutMs
-            },
-            {
-              // O texto e as branches vão no stdin (nenhum dos dois pode pesar na linha de comando). As branches são as que ESTA sessão
-              // publicou, do estado do executor: nada que a instância escreve entra aqui. Só a prova sem cartão as usa.
-              entrada: Buffer.from(
-                JSON.stringify({
-                  texto: v.texto,
-                  ...(v.cartao ? {} : { branches: this.branchesPublicadas(s) })
-                }),
-                'utf8'
-              ),
-              timeoutMs: v.timeoutMs + 30_000
-            }
-          )
-        : await this.vpsOp(
-            'ambiente-ler',
-            {
-              apelido: s.apelido,
-              pasta: v.pasta,
-              funcao: v.funcao,
-              ambiente: v.ambiente,
-              timeoutMs: v.timeoutMs
-            },
-            { entrada: Buffer.from(v.texto, 'utf8'), timeoutMs: v.timeoutMs + 30_000 }
-          )
+      const x =
+        v.funcao === 'dados-de-teste'
+          ? await this.vpsOp(
+              'ambiente-dados',
+              {
+                apelido: s.apelido,
+                pasta: v.pasta,
+                ambiente: v.ambiente,
+                modo: v.cartao ? 'cartao' : 'prova',
+                operacao: v.operacao,
+                ...(v.ambienteDoTexto ? { ambienteDoTexto: v.ambienteDoTexto } : {}),
+                timeoutMs: v.timeoutMs
+              },
+              { timeoutMs: v.timeoutMs + 30_000 }
+            )
+          : v.funcao === 'ler-legado'
+            ? await this.vpsOp(
+                'ambiente-legado',
+                {
+                  apelido: s.apelido,
+                  pasta: v.pasta,
+                  ambiente: v.ambiente,
+                  timeoutMs: v.timeoutMs
+                },
+                {
+                  // As rotas vão no stdin (como o texto da leitura): a linha de comando do ssh já leva o código inteiro do auxiliar.
+                  entrada: Buffer.from(JSON.stringify({ rotas: v.rotas }), 'utf8'),
+                  timeoutMs: v.timeoutMs + 30_000
+                }
+              )
+            : escrita
+              ? await this.vpsOp(
+                  'ambiente-escrever',
+                  {
+                    apelido: s.apelido,
+                    pasta: v.pasta,
+                    ambiente: v.ambiente,
+                    modo: v.cartao ? 'cartao' : 'prova',
+                    timeoutMs: v.timeoutMs
+                  },
+                  {
+                    // O texto e as branches vão no stdin (nenhum dos dois pode pesar na linha de comando). As branches são as que ESTA sessão
+                    // publicou, do estado do executor: nada que a instância escreve entra aqui. Só a prova sem cartão as usa.
+                    entrada: Buffer.from(
+                      JSON.stringify({
+                        texto: v.texto,
+                        ...(v.cartao ? {} : { branches: this.branchesPublicadas(s) })
+                      }),
+                      'utf8'
+                    ),
+                    timeoutMs: v.timeoutMs + 30_000
+                  }
+                )
+              : await this.vpsOp(
+                  'ambiente-ler',
+                  {
+                    apelido: s.apelido,
+                    pasta: v.pasta,
+                    funcao: v.funcao,
+                    ambiente: v.ambiente,
+                    timeoutMs: v.timeoutMs
+                  },
+                  { entrada: Buffer.from(v.texto, 'utf8'), timeoutMs: v.timeoutMs + 30_000 }
+                )
       const resultado = x.ok === true ? resultadoDeAmbienteValido(x.resultado) : null
       if (resultado) r = { ok: true, resultado }
       else
@@ -2316,16 +2359,155 @@ export class Executor {
     }
   }
 
+  /**
+   * O ENVIO de uma pasta da instância para o servidor do cliente. A pasta `origem` (da instância) é copiada para uma área de espera só
+   * desta chamada na VPS e é a VPS que a envia (`ambiente.mjs envio`): a instância não tem VPN nem credencial. Com cartão, o ok do dono
+   * é conferido aqui e a impressão digital que o dono LEU no cartão vai à VPS (`MIKOSHI_DIGEST_ESPERADO`), que recalcula a da pasta de
+   * espera e recusa se diferir: o que chegou ao servidor é o que o dono aprovou. Sem cartão, a VPS decide pela ficha dela
+   * (`envio-de-prova`). A área de espera é apagada SEMPRE ao fim. Nunca lança: falha vira `ok: false`.
+   */
+  async atenderEnvio(s, v, entrega, quem, ini) {
+    const chave = chaveVpsDe(s)
+    let r
+    let espera = null
+    let recusa = null
+    let comEspera = false
+    try {
+      if (v.cartao) {
+        // Confere (sem consumir) antes de copiar: pedido sem ok do dono não custa a cópia de até 200 MB.
+        const c = await this.conferirOkDaEscrita(s, v, { consumir: false })
+        if (!c.ok) recusa = c.motivo
+      }
+      if (recusa === null) {
+        comEspera = true
+        espera = await this.levarOrigemParaEspera(s, v)
+        let digest = null
+        if (v.cartao) {
+          // O ok é consumido e salvo AGORA, depois da cópia e antes de mandar à VPS (uma queda no meio não deixa enviar duas vezes).
+          const c = await this.conferirOkDaEscrita(s, v)
+          if (!c.ok) recusa = c.motivo
+          else digest = c.digest
+        }
+        if (recusa === null) {
+          const x = await this.vpsOp(
+            'ambiente-envio',
+            {
+              apelido: s.apelido,
+              pasta: v.pasta,
+              ambiente: v.ambiente,
+              chave,
+              id: v.id,
+              destino: v.destino,
+              modo: v.cartao ? 'cartao' : 'prova',
+              ...(digest ? { digest } : {}),
+              timeoutMs: v.timeoutMs
+            },
+            { timeoutMs: v.timeoutMs + 30_000 }
+          )
+          const resultado = x.ok === true ? resultadoDeAmbienteValido(x.resultado) : null
+          if (resultado) {
+            r = { ok: true, resultado }
+            // Quanto foi para a espera, na conta da VPS (a que vale); sem ela, a da instância.
+            if (Number.isFinite(x.arquivos) && Number.isFinite(x.bytes))
+              espera = { arquivos: x.arquivos, bytes: x.bytes }
+          } else
+            r = {
+              ok: false,
+              saida:
+                x.ok === true
+                  ? 'a VPS devolveu um resultado fora da forma'
+                  : motivoCurto(semCredencial(x.saida))
+            }
+        }
+      }
+    } catch (e) {
+      r = { ok: false, saida: `o executor não conseguiu: ${motivoCurto(semCredencial(e.message))}` }
+    } finally {
+      // Sempre: a área de espera tem a cópia da pasta (pode ter dado do cliente) e não pode ficar na VPS.
+      if (comEspera)
+        await this.vpsOp('envio-apagar-espera', { chave, id: v.id }).catch((e) =>
+          this.logErro(s.chave, `${s.chave}: área de espera do envio não foi apagada: ${e.message}`)
+        )
+    }
+    if (recusa !== null)
+      return entrega(
+        { ok: false, saida: recusa },
+        `ambiente a pedido ${quem}: recusado (${recusa})`
+      )
+    // Só a quantidade e o tamanho do que foi para a espera: nunca nome de arquivo, origem, destino nem saída.
+    const estado = !r.ok ? `falhou (${r.saida})` : r.resultado.ok ? 'ok' : 'recusado pela guarda'
+    const mb = espera
+      ? `, ${espera.arquivos} arquivo(s) e ${(espera.bytes / (1024 * 1024)).toFixed(1)} MB na espera`
+      : ''
+    await entrega(r, `ambiente a pedido ${quem}: ${estado}${mb} em ${Date.now() - ini} ms`)
+  }
+  /**
+   * Copia a pasta `origem` da instância para a área de espera do envio na VPS (`<casa>/.cache/mikoshi-executor/envio/<chave>/<id>`,
+   * modo 700), pelo mesmo caminho do histórico (tar da instância para o tar da VPS). Só arquivo comum entra (link não vai e não é
+   * seguido) e NENHUM nome é filtrado aqui: a impressão digital tem de bater com a que o dono aprovou, e quem recusa nome de segredo
+   * é a guarda da VPS (recusa o envio inteiro). A lista vem da instância (não confiável) e é conferida de novo aqui; os tetos
+   * (200 MB e 5000 arquivos) valem antes de qualquer byte sair. Devolve `{ arquivos, bytes }`; qualquer falha lança.
+   */
+  async levarOrigemParaEspera(s, v) {
+    const l = await this.instOp(s.instancia, 'listar-envio', {
+      origem: v.origem,
+      apelido: s.apelido,
+      slug: s.slug ?? null
+    })
+    if (l.ok !== true)
+      throw new Error(String(l.motivo ?? 'a origem não pôde ser lida').slice(0, 200))
+    const arquivos = l.arquivos
+    if (
+      !Array.isArray(arquivos) ||
+      arquivos.length > AMBIENTE.ENVIO_ARQUIVOS_MAXIMO ||
+      arquivos.some(
+        (a) =>
+          typeof a !== 'string' ||
+          !a ||
+          a.length > 400 ||
+          a.includes('\0') ||
+          a.startsWith('/') ||
+          a.split('/').some((p) => !p || p === '.' || p === '..')
+      )
+    )
+      throw new Error('a instância devolveu a lista de arquivos do envio fora da forma')
+    const bytes = Number.isFinite(l.bytes) ? l.bytes : 0
+    if (bytes > AMBIENTE.ENVIO_TOTAL_MAXIMO)
+      throw new Error(
+        `a pasta passa de ${AMBIENTE.ENVIO_TOTAL_MAXIMO / (1024 * 1024)} MB: nada foi copiado`
+      )
+    if (!arquivos.length)
+      throw new Error('a pasta de origem está vazia (ou só tem links): nada a enviar')
+    const R = this.raizVpsSh
+    const H = this.homeDe(s.instancia)
+    const espera = `${R}/.cache/mikoshi-executor/envio/${chaveVpsDe(s)}/${v.id}`
+    // A VPS prepara a área (apaga o resto de uma chamada com o mesmo id, cria em 700) e só então a cópia começa.
+    await this.vpsOp('envio-espera', { chave: chaveVpsDe(s), id: v.id })
+    const c = await canalizar(
+      () =>
+        this.instancia.spawnarNa(s.instancia, `tar -c -C ${aspas(`${H}/${v.origem}`)} --null -T -`),
+      () => this.vps.spawnar(`tar -x --no-same-owner -C "${espera}"`),
+      { entradaOrigem: Buffer.from(arquivos.join('\0')) }
+    )
+    if (!c.ok)
+      throw new Error(
+        `a pasta não chegou à área de espera (instância ${c.origem.codigo}, vps ${c.destino.codigo})`
+      )
+    return { arquivos: arquivos.length, bytes }
+  }
+
   /** Os nomes das branches que ESTA sessão publicou, de todos os repositórios (sem repetição, em ordem). */
   branchesPublicadas(s) {
     return [...new Set(Object.values(s.publicadas ?? {}).flatMap((m) => Object.keys(m)))].sort()
   }
   /**
-   * O ok do dono para uma escrita com cartão, conferido contra o que o ESPELHO viu (`decidirEscrita`). Se o pedido chegou antes de o
-   * executor ver a pergunta ou a resposta (o ok chega pelo espelho, uns segundos depois), espera até `ESPERA_DO_OK_MS` olhando o
-   * estado que o espelho alimenta; qualquer outra recusa é imediata. Aprovado: marca `consumido` e SALVA antes de devolver.
+   * O ok do dono para uma escrita, um envio ou dados de teste com cartão, conferido contra o que o ESPELHO viu (`decidirEscrita`). Se o
+   * pedido chegou antes de o executor ver a pergunta ou a resposta (o ok chega pelo espelho, uns segundos depois), espera até
+   * `ESPERA_DO_OK_MS` olhando o estado que o espelho alimenta; qualquer outra recusa é imediata. Aprovado: marca `consumido` e SALVA
+   * antes de devolver. Com `consumir: false` só confere (o envio confere ANTES de copiar a pasta, para um pedido forjado não custar
+   * a cópia, e consome depois dela, para uma cópia que falha não queimar o ok do dono).
    */
-  async conferirOkDaEscrita(s, v) {
+  async conferirOkDaEscrita(s, v, { consumir = true } = {}) {
     const ini = this.agora()
     for (;;) {
       const d = decidirEscrita({
@@ -2335,8 +2517,10 @@ export class Executor {
         agoraMs: this.agora()
       })
       if (d.ok) {
-        s.cartoesDeEscrita[v.cartao].consumido = true
-        this.salvar()
+        if (consumir) {
+          s.cartoesDeEscrita[v.cartao].consumido = true
+          this.salvar()
+        }
         return d
       }
       if (!d.aguardar || this.parando || this.agora() - ini >= ESCRITA.ESPERA_DO_OK_MS) return d

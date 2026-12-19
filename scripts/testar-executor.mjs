@@ -6634,20 +6634,33 @@ await caso(
 // --- o canal de ambiente de ponta a ponta ----------------------------------------------------------------------------
 // O dublê de `ambiente.mjs`: grava o que recebeu (argumentos e as duas variáveis que o filho NÃO pode herdar) e responde conforme o modo.
 const AMBIENTE_FALSO = `
-import { appendFileSync, readFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 const aqui = dirname(fileURLToPath(import.meta.url))
-appendFileSync(aqui + '/ambiente-chamadas.jsonl', JSON.stringify({ argv: process.argv.slice(2), acaoBase: process.env.MIKOSHI_ACAO_BASE ?? null, executor: process.env.MIKOSHI_EXECUTOR ?? null, branches: process.env.MIKOSHI_BRANCHES_DA_ATIVIDADE ?? null }) + '\\n')
+// Os subcomandos do lote B3b: o dublê registra também o stdin (ler-legado), a variável da impressão digital e, no envio, a pasta de espera
+// byte a byte (caminho -> base64) NO INSTANTE da chamada: é o que prova que a cópia estava inteira quando a VPS rodou.
+const sub = process.argv[3]
+const ehNovo = /^(envio|dados-de-teste|ler-legado)/.test(sub)
+let stdin = null
+if (sub === 'ler-legado') { try { stdin = readFileSync(0, 'utf8') } catch { stdin = '(sem stdin)' } }
+let espera = null
+if (sub === 'envio' || sub === 'envio-de-prova') {
+  espera = {}
+  const anda = (d, pre) => { for (const e of readdirSync(d, { withFileTypes: true })) { if (e.isDirectory()) anda(d + '/' + e.name, pre + e.name + '/'); else espera[pre + e.name] = e.isSymbolicLink() ? 'LINK' : readFileSync(d + '/' + e.name).toString('base64') } }
+  anda(process.argv[5], '')
+}
+appendFileSync(aqui + '/ambiente-chamadas.jsonl', JSON.stringify({ argv: process.argv.slice(2), acaoBase: process.env.MIKOSHI_ACAO_BASE ?? null, executor: process.env.MIKOSHI_EXECUTOR ?? null, branches: process.env.MIKOSHI_BRANCHES_DA_ATIVIDADE ?? null, digest: process.env.MIKOSHI_DIGEST_ESPERADO ?? null, stdin, espera }) + '\\n')
 const modo = readFileSync(aqui + '/ambiente-modo.txt', 'utf8').trim()
 console.log('ruído antes: só a ÚLTIMA linha vale')
 if (modo === 'lixo') { console.log('isto não é json'); process.exit(0) }
 if (modo === 'forma') { console.log(JSON.stringify({ ok: 'sim', saida: 'x' })); process.exit(0) }
 if (modo === 'guarda') { console.log(JSON.stringify({ ok: false, saida: 'a guarda recusou: só leitura', truncado: false, duracaoMs: 3 })); process.exit(1) }
 if (modo === 'cai') process.exit(2)
-if (modo === 'antigo' && process.argv[3].startsWith('escrita')) { console.log(JSON.stringify({ ok: false, saida: 'subcomando desconhecido: ' + process.argv[3], truncado: false, duracaoMs: 1 })); process.exit(1) }
+if (modo === 'antigo' && (process.argv[3].startsWith('escrita') || ehNovo)) { console.log(JSON.stringify({ ok: false, saida: 'subcomando desconhecido: ' + process.argv[3], truncado: false, duracaoMs: 1 })); process.exit(1) }
 if (modo === 'cred') { console.log(JSON.stringify({ ok: true, saida: 'conectei em https://usuario:SENHA-NA-URL@host/x', truncado: false, duracaoMs: 1 })); process.exit(0) }
 if (modo === 'lento') await new Promise((r) => setTimeout(r, 1500))
+if (ehNovo && modo !== 'longo') { console.log(JSON.stringify({ ok: true, saida: 'feito: ' + sub, truncado: false, duracaoMs: 7 })); process.exit(0) }
 // sem process.exit depois de uma saída grande: o processo sai sozinho, com o pipe já esvaziado
 if (modo === 'longo') console.log(JSON.stringify({ ok: true, saida: 'x'.repeat(300000), truncado: true, duracaoMs: 9 }))
 else console.log(JSON.stringify({ ok: true, saida: 'linhas: ' + process.argv[4] + ':' + process.argv[5].length, truncado: false, duracaoMs: 12 }))
@@ -7484,7 +7497,7 @@ await caso(
     // o cartão é coisa da escrita: numa leitura não passa
     assert.match(
       validarPedidoDeAmbiente({ ...bom, funcao: 'sql' }, 'laboratorio').motivo,
-      /só a escrita leva cartão/
+      /levam cartão/
     )
     igual(cercaDoComando('x'), '```\nx\n```')
 
@@ -7978,11 +7991,7 @@ await caso(
       await recusa({ cartao: '1766999999999' }, /não viu esse cartão/, 'cartão desconhecido')
       // cartão fora da forma, e cartão numa leitura
       await recusa({ cartao: 'abc' }, /cartão/, 'cartão não numérico')
-      await recusa(
-        { funcao: 'sql', cartao: '1766000000001' },
-        /só a escrita leva cartão/,
-        'cartão na leitura'
-      )
+      await recusa({ funcao: 'sql', cartao: '1766000000001' }, /levam cartão/, 'cartão na leitura')
       igual(opsDeEscrita(ctx) + opsDeAmbiente(ctx), 0, 'nada foi à VPS')
       igual(chamadasDoAmbiente(ctx).length, 0)
     } finally {
@@ -8487,7 +8496,7 @@ await caso(
       no({ destino }, /destino/)
     no({}, /destino/, null) // sessão sem slug
     no({ ambiente: 'homolog' }, /ambiente "tela"/)
-    no({ cartao: '123' }, /só a escrita leva cartão/)
+    no({ cartao: '123' }, /levam cartão/)
     no({ pasta: 'projetos/outro' }, /pasta/)
     for (const texto of [
       'isto não é json',
@@ -10076,6 +10085,1073 @@ await caso(
     } finally {
       await limpar(dois)
     }
+  }
+)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// LOTE B3b, lado do executor: o ENVIO de arquivos, os DADOS DE TESTE e a leitura do LEGADO no servidor do cliente, a pedido de uma
+// atividade em instância, pelo canal do ambiente. O ok do dono (escrita, envio, dados de teste) é conferido pelo executor; o que
+// dispensa cartão a VPS decide pela ficha dela. O dublê de `ambiente.mjs` (acima) registra argumentos, variáveis, stdin e a pasta de espera.
+// ---------------------------------------------------------------------------------------------------------------------
+const ORIGEM_ENVIO = 'projetos/laboratorio/A/dist'
+const DESTINO_ENVIO = '/var/www/app/novo'
+const DIGEST_ENVIO = 'ab12cd34'.repeat(4)
+const BINARIO_DO_ENVIO = Buffer.from(Array.from({ length: 3000 }, (_, i) => (i * 13 + 5) % 256))
+const casaDaInstanciaA = (ctx) => ctx.d.casa(nomeAt(SLUG_A))
+const esperasDoEnvio = (ctx, ...p) =>
+  join(ctx.m.vpsHome, '.cache', 'mikoshi-executor', 'envio', `at-${SLUG_A}`, ...p)
+const opsDe = (ctx, op) => ctx.d.ops.filter((o) => o.op === op).length
+/** A pasta de origem na instância: subpasta, binário e um arquivo oculto (que NÃO é filtrado: a impressão digital é da pasta inteira). */
+function plantarOrigemDeEnvio(ctx, rel = ORIGEM_ENVIO) {
+  const dir = join(casaDaInstanciaA(ctx), rel)
+  mkdirSync(join(dir, 'sub/fundo'), { recursive: true })
+  writeFileSync(join(dir, 'index.html'), '<h1>oi</h1>\n')
+  writeFileSync(join(dir, 'sub/app.bin'), BINARIO_DO_ENVIO)
+  writeFileSync(join(dir, 'sub/fundo/.oculto'), 'oculto não é filtrado\n')
+  return dir
+}
+const ARVORE_ESPERADA_DO_ENVIO = {
+  'index.html': Buffer.from('<h1>oi</h1>\n').toString('base64'),
+  'sub/app.bin': BINARIO_DO_ENVIO.toString('base64'),
+  'sub/fundo/.oculto': Buffer.from('oculto não é filtrado\n').toString('base64')
+}
+/** O cartão de envio como a ponte o abrirá: `acao` e um texto que mostra origem, destino e impressão digital. */
+function abrirCartaoDeEnvio(ctx, c = {}) {
+  const origem = c.origem ?? ORIGEM_ENVIO
+  const destino = c.destino ?? DESTINO_ENVIO
+  const digest = c.digest ?? DIGEST_ENVIO
+  return abrirCartaoDeEscrita(ctx, SLUG_A, {
+    id: c.id,
+    texto:
+      c.texto ??
+      `Posso ENVIAR esta pasta?\n- de: ${origem}\n- para: ${destino}\n- impressão digital: ${digest}\nSó o botão Executar envia.`,
+    acao: c.acao ?? {
+      funcao: 'envio',
+      ambiente: c.ambiente ?? 'homolog',
+      pasta: c.pasta ?? 'projetos/laboratorio/A',
+      origem,
+      destino,
+      digest,
+      arquivos: 3,
+      bytes: 3100
+    }
+  })
+}
+/** O pedido de envio da instância. `texto` (objeto) completa o padrão; o resto vai no envelope. */
+function pedirEnvio(ctx, { texto = {}, ...campos } = {}) {
+  return pedirAmb(ctx, SLUG_A, {
+    funcao: 'envio',
+    texto: JSON.stringify({ origem: ORIGEM_ENVIO, destino: DESTINO_ENVIO, ...texto }),
+    timeoutMs: 600_000,
+    ...campos
+  })
+}
+const aprovarEnvio = async (ctx, c = {}) => {
+  const cartao = await abrirCartaoDeEnvio(ctx, c)
+  await responderComoDono(ctx, SLUG_A, cartao, 'Executar — ok')
+  return cartao
+}
+const respostaEnvio = (ctx, campos) => respostaDeAmb(ctx, SLUG_A, pedirEnvio(ctx, campos))
+
+await caso(
+  'B3b núcleo: o pedido de envio, dados de teste e legado tem forma própria (origem dentro de projetos/<apelido> ou provas/ da atividade, destino absoluto, operação criar/limpar, 1 a 5 rotas) e só os dois primeiros e a escrita levam cartão',
+  () => {
+    const base = {
+      id: 'amb-12345678',
+      tipo: 'ambiente',
+      funcao: 'envio',
+      pasta: 'projetos/laboratorio/A',
+      ambiente: 'homolog',
+      texto: JSON.stringify({ origem: ORIGEM_ENVIO, destino: DESTINO_ENVIO }),
+      timeoutMs: 600_000
+    }
+    const v = (campos, slug = SLUG_A) =>
+      validarPedidoDeAmbiente({ ...base, ...campos }, 'laboratorio', slug)
+    const bom = v({ cartao: '1766000000001' })
+    assert.ok(bom.ok, bom.motivo)
+    igual(
+      [bom.funcao, bom.origem, bom.destino, bom.cartao],
+      ['envio', ORIGEM_ENVIO, DESTINO_ENVIO, '1766000000001']
+    )
+    for (const origem of [
+      'projetos/laboratorio/A/dist',
+      'projetos/laboratorio/x',
+      `atividades/${SLUG_A}/provas`,
+      `atividades/${SLUG_A}/provas/tela-20261219-101500/sub`
+    ])
+      assert.ok(v({ texto: JSON.stringify({ origem, destino: '/x/y' }) }).ok, origem)
+    const ruimOrigem = (origem, rotulo = origem) => {
+      const r = v({ texto: JSON.stringify({ origem, destino: '/x/y' }) })
+      igual(r.ok, false, rotulo)
+      assert.match(r.motivo, /origem/, rotulo)
+    }
+    for (const origem of [
+      'projetos/laboratorio', // o projeto inteiro não é um envio
+      'projetos/outro/x',
+      'projetos/laboratorio/../outro/x',
+      'projetos/laboratorio//x',
+      'projetos/laboratorio/.git/x',
+      'projetos/laboratorio/.env',
+      'projetos/laboratorio/a b',
+      '/home/x/projetos/laboratorio/A',
+      'atividades/outra-atividade/provas/x',
+      `atividades/${SLUG_A}`,
+      `atividades/${SLUG_A}/rascunho`,
+      `atividades/${SLUG_A}/provas/../../x`,
+      'projetos/laboratorio/' + 'a'.repeat(300),
+      '',
+      7,
+      null
+    ])
+      ruimOrigem(origem)
+    igual(
+      v({ texto: JSON.stringify({ origem: `atividades/${SLUG_A}/provas`, destino: '/x' }) }, null)
+        .ok,
+      false,
+      'sem slug, provas não vale'
+    )
+    for (const destino of ['/var/www/x.novo', '/a', `/${'a'.repeat(299)}`]) {
+      const r = v({ texto: JSON.stringify({ origem: ORIGEM_ENVIO, destino }) })
+      assert.ok(r.ok, destino)
+    }
+    for (const destino of [
+      'var/www',
+      './x',
+      '/a/../b',
+      '/a b',
+      '/',
+      '/a;rm',
+      `/${'a'.repeat(300)}`,
+      '',
+      7,
+      null
+    ]) {
+      const r = v({ texto: JSON.stringify({ origem: ORIGEM_ENVIO, destino }) })
+      igual(r.ok, false, String(destino))
+      assert.match(r.motivo, /destino/)
+    }
+    for (const texto of ['não é json', '[]', '"x"', 'null'])
+      assert.match(v({ texto }).motivo, /JSON/)
+
+    const dados = (t, campos = {}) =>
+      validarPedidoDeAmbiente(
+        {
+          ...base,
+          funcao: 'dados-de-teste',
+          texto: JSON.stringify(t),
+          timeoutMs: 600_000,
+          ...campos
+        },
+        'laboratorio',
+        SLUG_A
+      )
+    igual(dados({ operacao: 'criar' }).operacao, 'criar')
+    igual(dados({ operacao: 'limpar', ambiente: 'homolog' }).ambienteDoTexto, 'homolog')
+    igual(dados({ operacao: 'criar' }).ambienteDoTexto, undefined)
+    assert.ok(dados({ operacao: 'criar' }, { cartao: '1766000000001' }).ok)
+    for (const t of [
+      { operacao: 'apagar' },
+      {},
+      { operacao: 1 },
+      { operacao: 'criar', ambiente: 'a/b' }
+    ])
+      igual(dados(t).ok, false, JSON.stringify(t))
+    assert.match(
+      dados({ operacao: 'criar', ambiente: 'producao' }).motivo,
+      /mesmo do pedido/,
+      'o ambiente do texto é o do cartão'
+    )
+
+    const legado = (t, campos = {}) =>
+      validarPedidoDeAmbiente(
+        { ...base, funcao: 'ler-legado', texto: JSON.stringify(t), timeoutMs: 420_000, ...campos },
+        'laboratorio',
+        SLUG_A
+      )
+    igual(legado({ rotas: ['/a', 'b'] }).rotas, ['/a', 'b'])
+    assert.ok(legado({ rotas: Array(5).fill('x'.repeat(300)) }).ok)
+    for (const t of [
+      {},
+      { rotas: [] },
+      { rotas: 'x' },
+      { rotas: Array(6).fill('x') },
+      { rotas: [''] },
+      { rotas: ['x'.repeat(301)] },
+      { rotas: ['a\nb'] },
+      { rotas: ['a\r'] },
+      { rotas: ['a\0b'] },
+      { rotas: [7] }
+    ])
+      igual(legado(t).ok, false, JSON.stringify(t).slice(0, 60))
+    assert.match(legado({ rotas: ['x'] }, { cartao: '1766000000001' }).motivo, /levam cartão/)
+  }
+)
+
+await caso(
+  'B3b núcleo: o cartão de envio e o de dados de teste guardam só hashes e a impressão digital; cada um vale só para a sua função (e para o que o dono leu); envio devolve o digest do cartão; dados de teste confere a operação',
+  () => {
+    const ID = '1766000000001'
+    const perg = (acao, texto, extra = {}) => ({ id: ID, tipo: 'pergunta', texto, acao, ...extra })
+    const acaoEnvio = {
+      funcao: 'envio',
+      ambiente: 'homolog',
+      pasta: 'projetos/laboratorio/A',
+      origem: ORIGEM_ENVIO,
+      destino: DESTINO_ENVIO,
+      digest: DIGEST_ENVIO,
+      arquivos: 3,
+      bytes: 9
+    }
+    const textoEnvio = `de ${ORIGEM_ENVIO} para ${DESTINO_ENVIO} (${DIGEST_ENVIO})`
+    const acaoDados = {
+      funcao: 'dados-de-teste',
+      ambiente: 'homolog',
+      pasta: 'projetos/laboratorio/A',
+      operacao: 'criar'
+    }
+    const notaP = (reg, objeto, agoraMs = 1) =>
+      notarCartaoDeEscrita(reg, { id: 'c:pergunta.json', de: 'inst', objeto, agoraMs })
+    const notaR = (reg, texto, agoraMs = 2, extra = {}) =>
+      notarCartaoDeEscrita(reg, {
+        id: 'c:resposta.json',
+        de: 'vps',
+        objeto: { id: ID, texto, ...extra },
+        agoraMs
+      })
+    const pedidoEnvio = {
+      funcao: 'envio',
+      ambiente: 'homolog',
+      pasta: 'projetos/laboratorio/A',
+      origem: ORIGEM_ENVIO,
+      destino: DESTINO_ENVIO
+    }
+    const pedidoDados = {
+      funcao: 'dados-de-teste',
+      ambiente: 'homolog',
+      pasta: 'projetos/laboratorio/A',
+      operacao: 'criar'
+    }
+    const decide = (reg, pedido, agoraMs = 3) =>
+      decidirEscrita({ registro: reg, cartao: ID, pedido, agoraMs })
+
+    // envio: o que fica guardado são hashes, nunca a origem nem o destino
+    const reg = {}
+    assert.ok(notaP(reg, perg(acaoEnvio, textoEnvio)))
+    notaR(reg, 'Executar — ok')
+    const guardado = JSON.stringify(reg)
+    assert.ok(!guardado.includes(ORIGEM_ENVIO) && !guardado.includes(DESTINO_ENVIO), guardado)
+    igual(Object.keys(reg[ID]).sort(), [
+      'acao',
+      'assinatura',
+      'consumido',
+      'contem',
+      'funcao',
+      'okEmMs'
+    ])
+    igual(Object.keys(reg[ID].acao).sort(), [
+      'ambiente',
+      'destinoHash',
+      'digest',
+      'origemHash',
+      'pasta'
+    ])
+    igual(decide(reg, pedidoEnvio), { ok: true, digest: DIGEST_ENVIO })
+    // o que tem de bater: ambiente, pasta, origem e destino
+    for (const [campo, valor] of [
+      ['ambiente', 'outro'],
+      ['pasta', 'projetos/laboratorio/B'],
+      ['origem', `${ORIGEM_ENVIO}2`],
+      ['destino', `${DESTINO_ENVIO}x`]
+    ]) {
+      const r = decide(reg, { ...pedidoEnvio, [campo]: valor })
+      igual(r.ok, false, campo)
+      assert.match(r.motivo, /não é o que o cartão mostrou/)
+      assert.ok(!r.motivo.includes(ORIGEM_ENVIO) && !r.motivo.includes(DESTINO_ENVIO))
+    }
+    // uma função não vale para a outra, nos dois sentidos
+    assert.match(
+      decide(reg, { ...pedidoEnvio, funcao: 'escrita', texto: 'x' }).motivo,
+      /outra função/
+    )
+    assert.match(decide(reg, pedidoDados).motivo, /outra função/)
+    const regEscrita = {}
+    notaP(
+      regEscrita,
+      perg(
+        { funcao: 'escrita', ambiente: 'homolog', pasta: 'projetos/laboratorio/A', comando: 'x' },
+        `a\n${cercaDoComando('x')}\nb`
+      )
+    )
+    notaR(regEscrita, 'Executar — ok')
+    assert.match(decide(regEscrita, pedidoEnvio).motivo, /outra função/)
+    igual(
+      decide(regEscrita, { ambiente: 'homolog', pasta: 'projetos/laboratorio/A', texto: 'x' }),
+      { ok: true }
+    )
+    // o texto do cartão tem de mostrar origem, destino e digest (cada um)
+    for (const texto of [
+      `para ${DESTINO_ENVIO} (${DIGEST_ENVIO})`,
+      `de ${ORIGEM_ENVIO} (${DIGEST_ENVIO})`,
+      `de ${ORIGEM_ENVIO} para ${DESTINO_ENVIO}`,
+      ''
+    ]) {
+      const r2 = {}
+      notaP(r2, perg(acaoEnvio, texto))
+      notaR(r2, 'Executar — ok')
+      assert.match(
+        decide(r2, pedidoEnvio).motivo,
+        /não mostra a origem, o destino e a impressão digital/,
+        texto
+      )
+    }
+    // digest fora da forma (curto, não hexadecimal) não vira cartão
+    for (const digest of ['abc', 'zz'.repeat(16), 'a'.repeat(129), 7, undefined])
+      igual(notaP({}, perg({ ...acaoEnvio, digest }, textoEnvio)), false, String(digest))
+    // a mesma pergunta reescrita com outro destino: contestada
+    notaP(reg, perg({ ...acaoEnvio, destino: '/outro/lugar' }, textoEnvio))
+    assert.match(decide(reg, pedidoEnvio).motivo, /reescrito/)
+    // o mesmo id que era escrita e reaparece como envio: contestado
+    const trocada = {}
+    notaP(
+      trocada,
+      perg(
+        { funcao: 'escrita', ambiente: 'homolog', pasta: 'p', comando: 'x' },
+        cercaDoComando('x')
+      )
+    )
+    notaP(trocada, perg(acaoEnvio, textoEnvio))
+    igual(trocada[ID].contestado, true)
+    // uso único, ok de mais de 10 min, "Não executar" e resposta com respondidoPor
+    const unico = {}
+    notaP(unico, perg(acaoEnvio, textoEnvio))
+    notaR(unico, 'Executar — ok', 2, { respondidoPor: 'prazo' })
+    assert.match(decide(unico, pedidoEnvio).motivo, /ainda não disse Executar/)
+    notaR(unico, 'Executar — ok')
+    assert.ok(decide(unico, pedidoEnvio).ok)
+    unico[ID].consumido = true
+    assert.match(decide(unico, pedidoEnvio).motivo, /já foi usado/)
+    const velho = {}
+    notaP(velho, perg(acaoEnvio, textoEnvio))
+    notaR(velho, 'Executar — ok')
+    assert.match(decide(velho, pedidoEnvio, 2 + ESCRITA.OK_VALE_MS + 1).motivo, /passou de 10 min/)
+
+    // dados de teste: ambiente, pasta e operação
+    const rd = {}
+    notaP(rd, perg(acaoDados, 'Criar dados de teste em homolog?'))
+    notaR(rd, 'Executar — ok')
+    igual(Object.keys(rd[ID]).sort(), [
+      'acao',
+      'assinatura',
+      'consumido',
+      'contem',
+      'funcao',
+      'okEmMs'
+    ])
+    igual(rd[ID].funcao, 'dados-de-teste')
+    igual(decide(rd, pedidoDados), { ok: true })
+    for (const [campo, valor] of [
+      ['ambiente', 'outro'],
+      ['pasta', 'projetos/laboratorio/B'],
+      ['operacao', 'limpar']
+    ])
+      assert.match(
+        decide(rd, { ...pedidoDados, [campo]: valor }).motivo,
+        /ambiente, pasta ou operação diferentes/
+      )
+    assert.match(decide(rd, pedidoEnvio).motivo, /outra função/)
+    for (const operacao of ['apagar', undefined, 7])
+      igual(notaP({}, perg({ ...acaoDados, operacao }, 'x')), false, String(operacao))
+    // o teto de 50 vale para os três tipos juntos
+    const grande = {}
+    for (let i = 0; i < 70; i++)
+      notaP(
+        grande,
+        perg(i % 2 ? acaoEnvio : acaoDados, textoEnvio, { id: String(1766000000000 + i) })
+      )
+    igual(Object.keys(grande).length, 50)
+  }
+)
+
+await caso(
+  'envio: com o cartão do dono a pasta da instância (subpasta, binário, arquivo oculto) chega à área de espera da VPS byte a byte, o ambiente.mjs recebe "envio", a pasta de espera, o destino e o digest DO CARTÃO (não o do ambiente de quem chama); a área some; o ok é de uso único; o registro e o estado não levam origem, destino, nomes nem a saída',
+  async () => {
+    const ctx = iniciarMulti()
+    const antes = [process.env.MIKOSHI_DIGEST_ESPERADO, process.env.MIKOSHI_ACAO_BASE]
+    try {
+      await lancarMulti(ctx)
+      plantarAmbiente(ctx)
+      plantarOrigemDeEnvio(ctx)
+      process.env.MIKOSHI_DIGEST_ESPERADO = 'solta'.padEnd(32, '0') // o filho nunca herda a do ambiente de quem chama
+      process.env.MIKOSHI_ACAO_BASE = '/nao-deve-passar'
+      const cartao = await aprovarEnvio(ctx)
+      const id = pedirEnvio(ctx, { cartao })
+      const r = await respostaDeAmb(ctx, SLUG_A, id)
+      igual(r.ok, true, JSON.stringify(r))
+      igual([r.resultado.ok, r.resultado.saida], [true, 'feito: envio'])
+      const c = chamadasDoAmbiente(ctx)
+      igual(c.length, 1)
+      igual(c[0].argv.slice(0, 3), [
+        join(ctx.m.vpsReal, 'projetos/laboratorio/A'),
+        'envio',
+        'homolog'
+      ])
+      assert.match(
+        c[0].argv[3],
+        new RegExp(`/\\.cache/mikoshi-executor/envio/at-${SLUG_A}/${id}$`),
+        c[0].argv[3]
+      )
+      for (const proibido of ['/atividades/', '/sessoes/', '/projetos/'])
+        assert.ok(!c[0].argv[3].includes(proibido), proibido)
+      igual(c[0].argv[4], DESTINO_ENVIO)
+      igual(c[0].argv.length, 5)
+      igual(c[0].digest, DIGEST_ENVIO, 'o digest do cartão')
+      igual(c[0].acaoBase, null)
+      igual(
+        c[0].espera,
+        ARVORE_ESPERADA_DO_ENVIO,
+        'a pasta inteira, byte a byte, no instante da chamada'
+      )
+      // a área de espera some, e a conta foi feita: preparar, enviar, apagar
+      assert.ok(!existsSync(esperasDoEnvio(ctx, id)), 'a área de espera foi apagada')
+      igual(
+        [
+          opsDe(ctx, 'envio-espera'),
+          opsDe(ctx, 'ambiente-envio'),
+          opsDe(ctx, 'envio-apagar-espera')
+        ],
+        [1, 1, 1]
+      )
+      igual(opsDeAmbiente(ctx) + opsDeEscrita(ctx), 0)
+      // o registro
+      const linha = ctx.logs.find((l) => /ambiente a pedido envio /.test(l))
+      assert.match(
+        linha,
+        /ambiente a pedido envio homolog projetos\/laboratorio\/A \(com cartão\): ok, 3 arquivo\(s\) e 0\.0 MB na espera em \d+ ms$/,
+        linha
+      )
+      semAmbienteNoRegistro(ctx, [
+        ORIGEM_ENVIO,
+        DESTINO_ENVIO,
+        'index.html',
+        'app.bin',
+        'oculto',
+        'feito: envio'
+      ])
+      // o estado em disco: o cartão consumido e só os hashes
+      const emDisco = JSON.parse(readFileSync(join(ctx.m.estado, 'estado.json'), 'utf8'))
+      const g = emDisco.sessoes[chaveAt(SLUG_A)].cartoesDeEscrita[cartao]
+      igual(g.consumido, true)
+      igual(g.funcao, 'envio')
+      igual(Object.keys(g.acao).sort(), [
+        'ambiente',
+        'destinoHash',
+        'digest',
+        'origemHash',
+        'pasta'
+      ])
+      // uso único: outro pedido com o MESMO cartão é recusado antes de qualquer cópia
+      const r2 = await respostaEnvio(ctx, { cartao })
+      igual(r2.ok, false)
+      assert.match(r2.saida, /já foi usado/)
+      igual([opsDe(ctx, 'envio-espera'), chamadasDoAmbiente(ctx).length], [1, 1])
+      // depois de reiniciar o executor continua gasto
+      ctx.exe = novoExecutor(ctx.m, ctx.d, () => ctx.t, { logs: ctx.logs, cfg: cfgMulti(ctx.m) })
+      const r3 = await respostaEnvio(ctx, { cartao })
+      assert.match(r3.saida, /já foi usado/)
+      igual(chamadasDoAmbiente(ctx).length, 1)
+    } finally {
+      for (const [nome, valor] of [
+        ['MIKOSHI_DIGEST_ESPERADO', antes[0]],
+        ['MIKOSHI_ACAO_BASE', antes[1]]
+      ])
+        if (valor === undefined) delete process.env[nome]
+        else process.env[nome] = valor
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'envio: o que o dono não leu não passa: origem, destino, ambiente ou pasta diferentes dos do cartão, texto do cartão sem origem, destino ou digest, cartão de outra função (nos dois sentidos), cartão reescrito, cartão sem ok; tudo recusado ANTES de copiar nada e a frase nunca repete origem nem destino',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarAmbiente(ctx)
+      plantarOrigemDeEnvio(ctx)
+      plantarOrigemDeEnvio(ctx, 'projetos/laboratorio/A/outra')
+      const recusa = async (campos, motivo, rotulo) => {
+        const r = await respostaEnvio(ctx, campos)
+        igual(r.ok, false, `${rotulo}: ${JSON.stringify(r)}`)
+        assert.match(r.saida, motivo, rotulo)
+        for (const nao of [ORIGEM_ENVIO, DESTINO_ENVIO, 'laboratorio/A/outra'])
+          assert.ok(!r.saida.includes(nao), `${rotulo}: a frase repete ${nao}`)
+      }
+      let cartao = await aprovarEnvio(ctx)
+      await recusa(
+        { cartao, texto: { origem: 'projetos/laboratorio/A/outra' } },
+        /origem ou destino diferentes/,
+        'origem'
+      )
+      await recusa(
+        { cartao, texto: { destino: '/var/www/app/novo2' } },
+        /origem ou destino diferentes/,
+        'destino'
+      )
+      await recusa({ cartao, ambiente: 'outro' }, /ambiente, pasta/, 'ambiente')
+      await recusa({ cartao, pasta: 'projetos/laboratorio/B' }, /ambiente, pasta/, 'pasta')
+      cartao = await aprovarEnvio(ctx, { texto: `de ${ORIGEM_ENVIO} (${DIGEST_ENVIO})` })
+      await recusa(
+        { cartao },
+        /não mostra a origem, o destino e a impressão digital/,
+        'sem destino no texto'
+      )
+      cartao = await aprovarEnvio(ctx, { texto: `para ${DESTINO_ENVIO} (${DIGEST_ENVIO})` })
+      await recusa({ cartao }, /não mostra a origem/, 'sem origem no texto')
+      cartao = await aprovarEnvio(ctx, { texto: `de ${ORIGEM_ENVIO} para ${DESTINO_ENVIO}` })
+      await recusa({ cartao }, /não mostra a origem/, 'sem digest no texto')
+      // o cartão de escrita não vale para o envio, e o de envio não vale para a escrita
+      const escrita = await abrirCartaoDeEscrita(ctx, SLUG_A)
+      await responderComoDono(ctx, SLUG_A, escrita, 'Executar — ok')
+      await recusa({ cartao: escrita }, /outra função/, 'escrita no envio')
+      cartao = await aprovarEnvio(ctx)
+      const re = await respostaDeAmb(ctx, SLUG_A, pedirEscrita(ctx, { cartao }))
+      igual(re.ok, false)
+      assert.match(re.saida, /outra função/)
+      // o cartão reescrito depois de aberto
+      cartao = await abrirCartaoDeEnvio(ctx)
+      await abrirCartaoDeEnvio(ctx, {
+        id: cartao,
+        destino: '/outro/lugar',
+        texto: `${ORIGEM_ENVIO} /outro/lugar ${DIGEST_ENVIO}`
+      })
+      await responderComoDono(ctx, SLUG_A, cartao, 'Executar — ok')
+      await recusa({ cartao }, /reescrito/, 'reescrito')
+      // sem o ok do dono: espera os 20 s e recusa
+      cartao = await abrirCartaoDeEnvio(ctx)
+      const t0 = ctx.t
+      await recusa({ cartao }, /ainda não disse Executar/, 'sem ok')
+      assert.ok(ctx.t - t0 >= ESCRITA.ESPERA_DO_OK_MS, 'esperou pelo ok')
+      // e "Não executar" não é ok
+      cartao = await abrirCartaoDeEnvio(ctx)
+      await responderComoDono(ctx, SLUG_A, cartao, 'Não executar — não')
+      await recusa({ cartao }, /ainda não disse Executar/, 'Não executar')
+      igual(
+        [opsDe(ctx, 'envio-espera'), opsDe(ctx, 'ambiente-envio'), chamadasDoAmbiente(ctx).length],
+        [0, 0, 0],
+        'nada foi copiado nem enviado'
+      )
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'envio: a origem fora de projetos/<apelido> e de provas/ desta atividade, com "..", de outra atividade, e o destino relativo ou com ".." são recusados sem copiar nada; origem que não existe ou vazia (ou só com links) é recusada com motivo; falha antes do envio não queima o ok do dono',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarAmbiente(ctx)
+      plantarOrigemDeEnvio(ctx)
+      const cartao = await aprovarEnvio(ctx)
+      const recusa = async (texto, motivo, rotulo, campos = {}) => {
+        const r = await respostaEnvio(ctx, { texto, ...campos })
+        igual(r.ok, false, `${rotulo}: ${JSON.stringify(r)}`)
+        assert.match(r.saida, motivo, rotulo)
+      }
+      for (const origem of [
+        'projetos/outro/dist',
+        'projetos/laboratorio/../outro/dist',
+        'projetos/laboratorio',
+        `atividades/outra-atividade/provas/tela-1`,
+        `atividades/${SLUG_A}/provas/../../x`,
+        `atividades/${SLUG_A}/rascunho`,
+        '/etc',
+        'projetos/laboratorio/A/.git'
+      ])
+        await recusa({ origem }, /origem/, origem)
+      for (const destino of ['var/www/x', '/a/../etc', '/a b', ''])
+        await recusa({ destino }, /destino/, destino || 'vazio')
+      igual(opsDe(ctx, 'envio-espera') + chamadasDoAmbiente(ctx).length, 0, 'nenhuma cópia')
+      // uma origem válida que não existe, vazia, e só com links
+      await recusa({ origem: 'projetos/laboratorio/A/nao-existe' }, /não existe/, 'inexistente')
+      mkdirSync(join(casaDaInstanciaA(ctx), 'projetos/laboratorio/A/vazia'), { recursive: true })
+      await recusa({ origem: 'projetos/laboratorio/A/vazia' }, /vazia/, 'vazia')
+      const soLinks = join(casaDaInstanciaA(ctx), 'projetos/laboratorio/A/solinks')
+      mkdirSync(soLinks, { recursive: true })
+      symlinkSync('/etc/hostname', join(soLinks, 'l'))
+      await recusa({ origem: 'projetos/laboratorio/A/solinks' }, /vazia/, 'só links')
+      // uma origem que é um link para fora da pasta do projeto
+      symlinkSync('/etc', join(casaDaInstanciaA(ctx), 'projetos/laboratorio/A/fuga'))
+      await recusa(
+        { origem: 'projetos/laboratorio/A/fuga' },
+        /não existe, ou é um link/,
+        'link para fora'
+      )
+      igual(chamadasDoAmbiente(ctx).length, 0)
+      igual(opsDe(ctx, 'ambiente-envio'), 0)
+      // a falha da cópia (acima, no cartão ainda não usado) não queimou o ok: o mesmo cartão agora vale
+      const dist = join(casaDaInstanciaA(ctx), ORIGEM_ENVIO)
+      renameSync(dist, `${dist}.guardada`)
+      const dado = await respostaEnvio(ctx, { cartao })
+      renameSync(`${dist}.guardada`, dist)
+      igual(dado.ok, false)
+      assert.match(dado.saida, /não existe/)
+      assert.ok(
+        !sessaoAt(ctx, SLUG_A).cartoesDeEscrita[cartao].consumido,
+        'o ok não foi gasto por uma cópia que falhou'
+      )
+      const r = await respostaEnvio(ctx, { cartao })
+      igual(r.ok, true, JSON.stringify(r))
+      igual(chamadasDoAmbiente(ctx).length, 1)
+      assert.ok(sessaoAt(ctx, SLUG_A).cartoesDeEscrita[cartao].consumido)
+      // o que sobrou da espera nunca fica: nenhuma pasta debaixo da sessão
+      assert.ok(!existsSync(esperasDoEnvio(ctx)) || readdirSync(esperasDoEnvio(ctx)).length === 0)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'envio: sem cartão vai como envio-de-prova (sem a variável do digest, mesmo com uma solta no ambiente de quem chama) e vale também para a pasta de provas da atividade; link na origem não é copiado nem seguido; arquivo oculto e nome de segredo SEGUEM (a guarda é da VPS); resultado ok:false do ambiente.mjs é resultado; ponte da VPS antiga é falha de transporte; a área some em todos os casos',
+  async () => {
+    const ctx = iniciarMulti()
+    const antes = process.env.MIKOSHI_DIGEST_ESPERADO
+    try {
+      await lancarMulti(ctx)
+      plantarAmbiente(ctx)
+      const dir = plantarOrigemDeEnvio(ctx)
+      writeFileSync(join(dir, '.env'), 'SEGREDO=1')
+      symlinkSync('/etc/hostname', join(dir, 'ligacao'))
+      mkdirSync(join(dir, 'pasta-real'))
+      writeFileSync(join(dir, 'pasta-real/x.txt'), 'x')
+      symlinkSync(join(dir, 'pasta-real'), join(dir, 'pasta-link'))
+      process.env.MIKOSHI_DIGEST_ESPERADO = 'solta'.padEnd(32, '0')
+      let id = pedirEnvio(ctx)
+      let r = await respostaDeAmb(ctx, SLUG_A, id)
+      igual(r.ok, true, JSON.stringify(r))
+      let c = chamadasDoAmbiente(ctx)
+      igual(c.length, 1)
+      igual([c[0].argv[1], c[0].digest], ['envio-de-prova', null])
+      igual(
+        c[0].espera,
+        {
+          ...ARVORE_ESPERADA_DO_ENVIO,
+          '.env': Buffer.from('SEGREDO=1').toString('base64'),
+          'pasta-real/x.txt': Buffer.from('x').toString('base64')
+        },
+        'sem link e sem filtro por nome'
+      )
+      assert.match(
+        ctx.logs.filter((l) => /ambiente a pedido envio/.test(l)).at(-1),
+        /envio homolog projetos\/laboratorio\/A \(sem cartão\): ok, 5 arquivo\(s\) e 0\.0 MB na espera/
+      )
+      // a pasta de provas da atividade (e uma subpasta dela)
+      const provas = join(casaDaInstanciaA(ctx), `atividades/${SLUG_A}/provas/tela-20261219-101500`)
+      mkdirSync(provas, { recursive: true })
+      writeFileSync(join(provas, 'captura.png'), BINARIO_DO_ENVIO)
+      r = await respostaEnvio(ctx, { texto: { origem: `atividades/${SLUG_A}/provas` } })
+      igual(r.ok, true, JSON.stringify(r))
+      c = chamadasDoAmbiente(ctx)
+      igual(Object.keys(c[1].espera), ['tela-20261219-101500/captura.png'])
+      // a guarda da VPS recusou: é resultado
+      modoDoAmbiente(ctx, 'guarda')
+      r = await respostaEnvio(ctx)
+      igual([r.ok, r.resultado.ok], [true, false])
+      assert.match(r.resultado.saida, /a guarda recusou/)
+      assert.match(
+        ctx.logs.filter((l) => /ambiente a pedido envio/.test(l)).at(-1),
+        /recusado pela guarda/
+      )
+      // ponte antiga: falha de transporte, e a mesma em modo com cartão
+      modoDoAmbiente(ctx, 'antigo')
+      r = await respostaEnvio(ctx)
+      igual(r.ok, false)
+      assert.match(r.saida, /a ponte da VPS ainda não sabe enviar arquivos a pedido/)
+      const cartao = await aprovarEnvio(ctx)
+      r = await respostaEnvio(ctx, { cartao })
+      igual(r.ok, false)
+      assert.match(r.saida, /ainda não sabe enviar arquivos/)
+      // em todos os casos a área foi apagada
+      igual(opsDe(ctx, 'envio-apagar-espera'), opsDe(ctx, 'envio-espera'))
+      assert.ok(!existsSync(esperasDoEnvio(ctx)) || readdirSync(esperasDoEnvio(ctx)).length === 0)
+      // (o estado guarda os nomes das pastas espelhadas de provas/, de outro mecanismo: 'captura.png' não entra na conferência)
+      semAmbienteNoRegistro(ctx, [DESTINO_ENVIO, 'SEGREDO', 'x.txt', 'pasta-real'])
+    } finally {
+      if (antes === undefined) delete process.env.MIKOSHI_DIGEST_ESPERADO
+      else process.env.MIKOSHI_DIGEST_ESPERADO = antes
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'envio: os tetos (mais de 200 MB, mais de 5000 arquivos) recusam antes de copiar qualquer byte; o auxiliar da VPS valida de novo (modo, destino, digest, área de espera, tetos) e o fim da atividade apaga as áreas de espera do envio',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarAmbiente(ctx)
+      const grande = join(casaDaInstanciaA(ctx), 'projetos/laboratorio/A/grande')
+      mkdirSync(grande, { recursive: true })
+      writeFileSync(join(grande, 'enorme.bin'), '')
+      truncateSync(join(grande, 'enorme.bin'), 201 * 1024 * 1024) // esparso: não custa disco
+      let r = await respostaEnvio(ctx, { texto: { origem: 'projetos/laboratorio/A/grande' } })
+      igual(r.ok, false)
+      assert.match(r.saida, /mais de 200 MB/)
+      const muitos = join(casaDaInstanciaA(ctx), 'projetos/laboratorio/A/muitos')
+      mkdirSync(muitos, { recursive: true })
+      for (let i = 0; i < 5001; i++) writeFileSync(join(muitos, `f${i}`), '')
+      r = await respostaEnvio(ctx, { texto: { origem: 'projetos/laboratorio/A/muitos' } })
+      igual(r.ok, false)
+      assert.match(r.saida, /mais de 5000 arquivos/)
+      igual(
+        [opsDe(ctx, 'envio-espera'), chamadasDoAmbiente(ctx).length],
+        [0, 0],
+        'nada foi copiado'
+      )
+      // exatamente 5000 passa
+      rmSync(join(muitos, 'f0'))
+      rmSync(join(muitos, 'f1'))
+      writeFileSync(join(muitos, 'f1'), 'x')
+      r = await respostaEnvio(ctx, { texto: { origem: 'projetos/laboratorio/A/muitos' } })
+      igual(r.ok, true, JSON.stringify(r))
+      igual(Object.keys(chamadasDoAmbiente(ctx)[0].espera).length, 5000)
+
+      // o auxiliar da VPS: a última barreira da forma
+      const args = {
+        apelido: 'laboratorio',
+        pasta: 'projetos/laboratorio/A',
+        ambiente: 'homolog',
+        chave: chaveAt(SLUG_A),
+        id: 'amb-0001-abcdef',
+        destino: DESTINO_ENVIO,
+        modo: 'prova',
+        timeoutMs: 20_000
+      }
+      await ctx.exe.vpsOp('envio-espera', { chave: args.chave, id: args.id })
+      writeFileSync(join(esperasDoEnvio(ctx, args.id), 'a.txt'), 'a')
+      const antes = chamadasDoAmbiente(ctx).length
+      const chama = (extra) => ctx.exe.vpsOp('ambiente-envio', { ...args, ...extra })
+      for (const [extra, rotulo] of [
+        [{ modo: 'tudo' }, 'modo'],
+        [{ destino: 'relativo' }, 'destino relativo'],
+        [{ destino: '/a/../b' }, 'destino com ..'],
+        [{ destino: '/a b' }, 'destino com espaço'],
+        [{ digest: DIGEST_ENVIO }, 'prova com digest'],
+        [{ modo: 'cartao' }, 'cartão sem digest'],
+        [{ modo: 'cartao', digest: 'xyz' }, 'digest fora da forma'],
+        [{ id: 'amb-9999-naoexiste' }, 'sem área de espera'],
+        [{ pasta: 'projetos/outro/A' }, 'pasta de outro apelido'],
+        [{ ambiente: 'a/b' }, 'ambiente com barra']
+      ]) {
+        const x = await chama(extra)
+        igual(x.ok, false, `${rotulo}: ${JSON.stringify(x)}`)
+      }
+      igual(chamadasDoAmbiente(ctx).length, antes, 'nada rodou')
+      // espera vazia e com link: recusadas
+      await ctx.exe.vpsOp('envio-espera', { chave: args.chave, id: 'amb-0002-vazia00' })
+      let x = await chama({ id: 'amb-0002-vazia00' })
+      assert.match(x.saida, /vazia/)
+      symlinkSync('/etc/hostname', join(esperasDoEnvio(ctx, args.id), 'ligacao'))
+      x = await chama({})
+      igual(x.ok, false, 'link na espera')
+      rmSync(join(esperasDoEnvio(ctx, args.id), 'ligacao'))
+      // forma boa nos dois modos
+      x = await chama({})
+      igual([x.ok, x.arquivos, x.bytes], [true, 1, 1], JSON.stringify(x))
+      x = await chama({ modo: 'cartao', digest: DIGEST_ENVIO })
+      igual(x.ok, true)
+      const d = chamadasDoAmbiente(ctx).slice(antes)
+      igual([d[0].argv[1], d[0].digest], ['envio-de-prova', null])
+      igual([d[1].argv[1], d[1].digest], ['envio', DIGEST_ENVIO])
+
+      // o fim da atividade apaga as áreas de espera do envio (junto das da prova de tela)
+      assert.ok(existsSync(esperasDoEnvio(ctx, args.id)))
+      await ctx.exe.fecharTela(sessaoAt(ctx, SLUG_A))
+      assert.ok(!existsSync(esperasDoEnvio(ctx)), 'a pasta da sessão no envio sumiu')
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+const DADOS = (operacao, extra = {}) => JSON.stringify({ operacao, ...extra })
+const pedirDados = (ctx, texto, campos = {}) =>
+  pedirAmb(ctx, SLUG_A, { funcao: 'dados-de-teste', texto, timeoutMs: 600_000, ...campos })
+const abrirCartaoDeDados = (ctx, c = {}) =>
+  abrirCartaoDeEscrita(ctx, SLUG_A, {
+    id: c.id,
+    texto: c.texto ?? 'Criar os dados de teste em homolog? Só o botão Executar roda.',
+    acao: {
+      funcao: 'dados-de-teste',
+      ambiente: c.ambiente ?? 'homolog',
+      pasta: c.pasta ?? 'projetos/laboratorio/A',
+      operacao: c.operacao ?? 'criar'
+    }
+  })
+
+await caso(
+  'dados de teste: com o cartão do dono roda "dados-de-teste <operacao> [ambiente]" e o ok é de uso único; sem cartão roda "dados-de-teste-sem-cartao"; operação diferente da do cartão, ambiente do texto diferente do pedido, operação inválida e cartão de outra função são recusados sem ir à VPS; ponte antiga é falha de transporte; o registro leva a operação',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarAmbiente(ctx)
+      const dir = join(ctx.m.vpsReal, 'projetos/laboratorio/A')
+      let cartao = await abrirCartaoDeDados(ctx)
+      await responderComoDono(ctx, SLUG_A, cartao, 'Executar — ok')
+      let r = await respostaDeAmb(ctx, SLUG_A, pedirDados(ctx, DADOS('criar'), { cartao }))
+      igual(r.ok, true, JSON.stringify(r))
+      igual(r.resultado.saida, 'feito: dados-de-teste')
+      let c = chamadasDoAmbiente(ctx)
+      igual(
+        c[0].argv,
+        [dir, 'dados-de-teste', 'criar'],
+        'sem ambiente no texto, sem argumento a mais'
+      )
+      igual([c[0].digest, c[0].branches], [null, null])
+      assert.match(
+        ctx.logs.filter((l) => /ambiente a pedido dados-de-teste/.test(l)).at(-1),
+        /dados-de-teste criar homolog projetos\/laboratorio\/A \(com cartão\): ok em \d+ ms$/
+      )
+      // uso único
+      r = await respostaDeAmb(ctx, SLUG_A, pedirDados(ctx, DADOS('criar'), { cartao }))
+      igual(r.ok, false)
+      assert.match(r.saida, /já foi usado/)
+      // o ambiente do texto, quando vem, vai como argumento (e é o do pedido)
+      cartao = await abrirCartaoDeDados(ctx, { operacao: 'limpar' })
+      await responderComoDono(ctx, SLUG_A, cartao, 'Executar — ok')
+      r = await respostaDeAmb(
+        ctx,
+        SLUG_A,
+        pedirDados(ctx, DADOS('limpar', { ambiente: 'homolog' }), { cartao })
+      )
+      igual(r.ok, true, JSON.stringify(r))
+      c = chamadasDoAmbiente(ctx)
+      igual(c[1].argv, [dir, 'dados-de-teste', 'limpar', 'homolog'])
+      // sem cartão: a VPS decide
+      r = await respostaDeAmb(ctx, SLUG_A, pedirDados(ctx, DADOS('criar')))
+      igual(r.ok, true, JSON.stringify(r))
+      igual(chamadasDoAmbiente(ctx)[2].argv, [dir, 'dados-de-teste-sem-cartao', 'criar'])
+      assert.match(
+        ctx.logs.filter((l) => /ambiente a pedido dados-de-teste/.test(l)).at(-1),
+        /\(sem cartão\): ok/
+      )
+      // recusas: nada vai à VPS
+      const antes = [chamadasDoAmbiente(ctx).length, opsDe(ctx, 'ambiente-dados')]
+      cartao = await abrirCartaoDeDados(ctx, { operacao: 'criar' })
+      await responderComoDono(ctx, SLUG_A, cartao, 'Executar — ok')
+      for (const [texto, motivo, rotulo, campos] of [
+        [DADOS('limpar'), /operação diferentes/, 'operação diferente da do cartão', { cartao }],
+        [DADOS('criar'), /ambiente, pasta/, 'ambiente diferente', { cartao, ambiente: 'outro' }],
+        [
+          DADOS('criar'),
+          /ambiente, pasta/,
+          'pasta diferente',
+          { cartao, pasta: 'projetos/laboratorio/B' }
+        ],
+        [DADOS('apagar'), /"criar" ou "limpar"/, 'operação inválida', {}],
+        [
+          DADOS('criar', { ambiente: 'producao' }),
+          /mesmo do pedido/,
+          'ambiente do texto diferente',
+          {}
+        ],
+        ['{}', /"criar" ou "limpar"/, 'sem operação', {}]
+      ]) {
+        r = await respostaDeAmb(ctx, SLUG_A, pedirDados(ctx, texto, campos))
+        igual(r.ok, false, rotulo)
+        assert.match(r.saida, motivo, rotulo)
+      }
+      // o cartão de envio (e o de escrita) não vale para dados de teste
+      const doEnvio = await aprovarEnvio(ctx)
+      r = await respostaDeAmb(ctx, SLUG_A, pedirDados(ctx, DADOS('criar'), { cartao: doEnvio }))
+      assert.match(r.saida, /outra função/)
+      const daEscrita = await abrirCartaoDeEscrita(ctx, SLUG_A)
+      await responderComoDono(ctx, SLUG_A, daEscrita, 'Executar — ok')
+      r = await respostaDeAmb(ctx, SLUG_A, pedirDados(ctx, DADOS('criar'), { cartao: daEscrita }))
+      assert.match(r.saida, /outra função/)
+      igual([chamadasDoAmbiente(ctx).length, opsDe(ctx, 'ambiente-dados')], antes, 'nada foi à VPS')
+      // ponte antiga e guarda
+      modoDoAmbiente(ctx, 'guarda')
+      r = await respostaDeAmb(ctx, SLUG_A, pedirDados(ctx, DADOS('criar')))
+      igual([r.ok, r.resultado.ok], [true, false])
+      modoDoAmbiente(ctx, 'antigo')
+      r = await respostaDeAmb(ctx, SLUG_A, pedirDados(ctx, DADOS('criar')))
+      igual(r.ok, false)
+      assert.match(r.saida, /ainda não sabe criar dados de teste a pedido/)
+      // o auxiliar da VPS valida a operação de novo
+      for (const extra of [
+        { operacao: 'apagar' },
+        { operacao: undefined },
+        { modo: 'tudo' },
+        { ambienteDoTexto: 'a/b' }
+      ]) {
+        const x = await ctx.exe.vpsOp('ambiente-dados', {
+          apelido: 'laboratorio',
+          pasta: 'projetos/laboratorio/A',
+          ambiente: 'homolog',
+          modo: 'prova',
+          operacao: 'criar',
+          timeoutMs: 20_000,
+          ...extra
+        })
+        igual(x.ok, false, JSON.stringify(extra))
+      }
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'legado: as rotas chegam ao ambiente.mjs "ler-legado <ambiente>" no stdin, exatas (aspas, acento, crase, cifrão); 6 rotas, rota com quebra de linha ou vazia e pedido com cartão são recusados sem ir à VPS; o registro leva só QUANTAS rotas; guarda e ponte antiga; o auxiliar valida de novo',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarAmbiente(ctx)
+      const pedirLegado = (rotas, campos = {}) =>
+        respostaDeAmb(
+          ctx,
+          SLUG_A,
+          pedirAmb(ctx, SLUG_A, {
+            funcao: 'ler-legado',
+            texto: JSON.stringify({ rotas }),
+            timeoutMs: 420_000,
+            ...campos
+          })
+        )
+      const rotas = ['/legado/pedido?id=7&x="a b"', 'cadastro/açúcar', "$(id) `x` 'y'"]
+      let r = await pedirLegado(rotas)
+      igual(r.ok, true, JSON.stringify(r))
+      igual(r.resultado.saida, 'feito: ler-legado')
+      let c = chamadasDoAmbiente(ctx)
+      igual(c.length, 1)
+      igual(c[0].argv, [join(ctx.m.vpsReal, 'projetos/laboratorio/A'), 'ler-legado', 'homolog'])
+      igual(JSON.parse(c[0].stdin), { rotas }, 'as rotas exatas no stdin')
+      igual(c[0].digest, null)
+      igual(opsDe(ctx, 'ambiente-legado'), 1)
+      const linha = ctx.logs.find((l) => /ambiente a pedido ler-legado/.test(l))
+      assert.match(
+        linha,
+        /ler-legado homolog projetos\/laboratorio\/A \(3 rota\(s\)\): ok em \d+ ms$/,
+        linha
+      )
+      semAmbienteNoRegistro(ctx, [
+        'cadastro',
+        'legado/pedido',
+        'açúcar',
+        '$(id)',
+        'feito: ler-legado'
+      ])
+      // recusas
+      const cartao = await abrirCartaoDeEscrita(ctx, SLUG_A)
+      await responderComoDono(ctx, SLUG_A, cartao, 'Executar — ok')
+      for (const [valor, campos, motivo, rotulo] of [
+        [Array(6).fill('/x'), {}, /de 1 a 5 textos/, 'seis rotas'],
+        [[], {}, /de 1 a 5 textos/, 'nenhuma rota'],
+        [['/a\n/b'], {}, /sem quebra de linha/, 'quebra de linha'],
+        [[''], {}, /de 1 a 5 textos/, 'rota vazia'],
+        [['x'.repeat(301)], {}, /de 1 a 5 textos/, 'rota longa'],
+        [['/a'], { cartao }, /levam cartão/, 'com cartão']
+      ]) {
+        r = await pedirLegado(valor, campos)
+        igual(r.ok, false, rotulo)
+        assert.match(r.saida, motivo, rotulo)
+      }
+      igual(
+        [chamadasDoAmbiente(ctx).length, opsDe(ctx, 'ambiente-legado')],
+        [1, 1],
+        'nada foi à VPS'
+      )
+      // guarda (resultado) e ponte antiga (transporte)
+      modoDoAmbiente(ctx, 'guarda')
+      r = await pedirLegado(['/a'])
+      igual([r.ok, r.resultado.ok], [true, false])
+      modoDoAmbiente(ctx, 'antigo')
+      r = await pedirLegado(['/a'])
+      igual(r.ok, false)
+      assert.match(r.saida, /ainda não sabe ler o legado a pedido/)
+      // o auxiliar da VPS: forma do stdin
+      const args = {
+        apelido: 'laboratorio',
+        pasta: 'projetos/laboratorio/A',
+        ambiente: 'homolog',
+        timeoutMs: 20_000
+      }
+      const antes = chamadasDoAmbiente(ctx).length
+      for (const entrada of [
+        'não é json',
+        '{}',
+        JSON.stringify({ rotas: Array(6).fill('x') }),
+        JSON.stringify({ rotas: ['a\nb'] }),
+        JSON.stringify({ rotas: [7] })
+      ]) {
+        const x = await ctx.exe.vpsOp('ambiente-legado', args, { entrada: Buffer.from(entrada) })
+        igual(x.ok, false, entrada)
+      }
+      igual(chamadasDoAmbiente(ctx).length, antes)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'B3b: o pior caso de linha de comando das ops novas (campos no teto) fica abaixo de 60 000 bytes, e o stdin leva as rotas',
+  () => {
+    const k = 'k'.repeat(64)
+    const base = join('/', 'x'.repeat(100))
+    const pasta = `projetos/${'a'.repeat(290)}`
+    const comum = {
+      apelido: 'a'.repeat(41),
+      pasta,
+      ambiente: 'é'.repeat(60),
+      timeoutMs: 600_000,
+      base
+    }
+    const pior = {
+      'auxiliar-vps.mjs': {
+        'ambiente-envio': {
+          ...comum,
+          chave: k,
+          id: 'i'.repeat(64),
+          destino: `/${'d'.repeat(299)}`,
+          modo: 'cartao',
+          digest: 'f'.repeat(128)
+        },
+        'ambiente-dados': {
+          ...comum,
+          modo: 'cartao',
+          operacao: 'limpar',
+          ambienteDoTexto: 'é'.repeat(60)
+        },
+        'ambiente-legado': comum,
+        'envio-espera': { chave: k, id: 'i'.repeat(64), base },
+        'envio-apagar-espera': { chave: k, id: 'i'.repeat(64), base }
+      },
+      'auxiliar-instancia.mjs': {
+        'listar-envio': {
+          origem: `projetos/laboratorio/${'o'.repeat(270)}`,
+          apelido: 'a'.repeat(41),
+          slug: 's'.repeat(160),
+          base
+        }
+      }
+    }
+    let maior = 0
+    for (const [arquivo, ops] of Object.entries(pior))
+      for (const [op, args] of Object.entries(ops)) {
+        const n = comandoDoAuxiliar(arquivo, op, args).length
+        maior = Math.max(maior, n)
+        assert.ok(n < 60_000, `${arquivo} ${op}: ${n} bytes de linha de comando`)
+      }
+    console.log(`   · pior linha de comando das ops novas: ${maior} bytes`)
   }
 )
 

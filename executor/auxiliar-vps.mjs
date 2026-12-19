@@ -331,12 +331,18 @@ const arqDe = (chave, arquivo) =>
 const saida = (obj) => process.stdout.write(JSON.stringify(obj))
 
 /**
- * Roda o `ambiente.mjs` da ponte da VPS para uma instância (leitura e escrita), sem shell e com tudo validado de novo: apelido, pasta
- * (realpath dentro de `projetos/<apelido>`), nome do ambiente e texto. `subcomando` é o que vai de segundo argumento. O filho não
- * herda as variáveis que dizem "estou numa instância" nem uma `MIKOSHI_BRANCHES_DA_ATIVIDADE` solta: só a que `envExtra` põe.
+ * Roda o `ambiente.mjs` da ponte da VPS para uma instância (leitura, escrita, envio, dados de teste e legado), sem shell e com tudo
+ * validado de novo: apelido, pasta (realpath dentro de `projetos/<apelido>`), nome do ambiente e texto. `subcomando` é o que vai de
+ * segundo argumento; o que vem depois é `[ambiente, texto]` ou, quando a função tem outra forma, `args` (e então o texto não existe:
+ * quem chama validou o que leva). `entrada` vai no stdin. `antiga` é a frase de falha de transporte quando a ponte da VPS ainda não
+ * conhece o subcomando. O filho não herda as variáveis que dizem "estou numa instância", uma `MIKOSHI_BRANCHES_DA_ATIVIDADE` solta
+ * nem um `MIKOSHI_DIGEST_ESPERADO` solto: só as que `envExtra` põe. `extra` entra no resultado de sucesso do transporte.
  * Escreve na saída o JSON `{ ok, resultado }` ou `{ ok: false, saida: motivo }` (falha de transporte).
  */
-function rodarAmbiente(a, { subcomando, texto, escrita = false, envExtra = {} }) {
+function rodarAmbiente(
+  a,
+  { subcomando, texto, antiga = null, envExtra = {}, args = null, entrada = null, extra = {} }
+) {
   const apelido = a.apelido
   if (typeof apelido !== 'string' || !/^[a-z0-9][a-z0-9-]{0,40}$/.test(apelido))
     throw new Error('apelido inválido')
@@ -349,10 +355,11 @@ function rodarAmbiente(a, { subcomando, texto, escrita = false, envExtra = {} })
     seg.slice(2).some((x) => !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(x) || x === '.git') ||
     typeof a.ambiente !== 'string' ||
     !/^[\p{L}\p{N}_.-]{1,60}$/u.test(a.ambiente) ||
-    !texto ||
-    texto.length > 60_000 ||
-    texto.includes('\0') ||
-    Buffer.byteLength(texto, 'utf8') > 120_000
+    (args === null &&
+      (!texto ||
+        texto.length > 60_000 ||
+        texto.includes('\0') ||
+        Buffer.byteLength(texto, 'utf8') > 120_000))
   ) {
     falha('a forma do pedido de ambiente não é aceita')
     return
@@ -378,15 +385,21 @@ function rodarAmbiente(a, { subcomando, texto, escrita = false, envExtra = {} })
   delete env.MIKOSHI_ACAO_BASE
   delete env.MIKOSHI_EXECUTOR
   delete env.MIKOSHI_BRANCHES_DA_ATIVIDADE
+  delete env.MIKOSHI_DIGEST_ESPERADO
   Object.assign(env, envExtra)
-  const r = spawnSync(process.execPath, [script, dir, subcomando, a.ambiente, texto], {
-    encoding: 'utf8',
-    timeout: teto,
-    killSignal: 'SIGKILL',
-    maxBuffer: 4 << 20,
-    stdio: ['ignore', 'pipe', 'ignore'],
-    env
-  })
+  const r = spawnSync(
+    process.execPath,
+    [script, dir, subcomando, ...(args ?? [a.ambiente, texto])],
+    {
+      encoding: 'utf8',
+      timeout: teto,
+      killSignal: 'SIGKILL',
+      maxBuffer: 4 << 20,
+      ...(entrada === null ? {} : { input: entrada }),
+      stdio: [entrada === null ? 'ignore' : 'pipe', 'pipe', 'ignore'],
+      env
+    }
+  )
   if (r.error?.code === 'ETIMEDOUT') {
     falha(`tempo esgotado (${teto / 1000} s)`)
     return
@@ -401,12 +414,12 @@ function rodarAmbiente(a, { subcomando, texto, escrita = false, envExtra = {} })
   } catch {
     // ilegível
   }
-  // Ponte da VPS antiga: não conhece o subcomando de escrita e o diz. É falha de transporte (nada rodou), não resposta da guarda.
+  // Ponte da VPS antiga: não conhece o subcomando e o diz. É falha de transporte (nada rodou), não resposta da guarda.
   if (
-    escrita &&
+    antiga &&
     /subcomando desconhecido/i.test(typeof o?.saida === 'string' ? o.saida : String(r.stdout ?? ''))
   ) {
-    falha('a ponte da VPS ainda não sabe escrever a pedido')
+    falha(antiga)
     return
   }
   if (
@@ -432,7 +445,8 @@ function rodarAmbiente(a, { subcomando, texto, escrita = false, envExtra = {} })
       saida: semCredencial(o.saida).slice(0, 256 * 1024),
       ...(typeof o.truncado === 'boolean' ? { truncado: o.truncado } : {}),
       ...(Number.isFinite(o.duracaoMs) ? { duracaoMs: o.duracaoMs } : {})
-    }
+    },
+    ...extra
   })
 }
 // ---------------------------------------------------------------------------------------------------------------------
@@ -448,6 +462,37 @@ const idDeTela = (id) => {
 }
 const esperaDaTela = (chave, id) =>
   join(HOME, ...TELA_ESPERA, seguro(chave, 'chave'), ...(id == null ? [] : [idDeTela(id)]))
+// A área de espera do ENVIO (a cópia da pasta da instância que a VPS manda ao servidor do cliente): mesma ideia da prova de tela, outra
+// pasta, para uma limpeza nunca levar a da outra.
+const ENVIO_ESPERA = ['.cache', 'mikoshi-executor', 'envio']
+const esperaDoEnvio = (chave, id) =>
+  join(HOME, ...ENVIO_ESPERA, seguro(chave, 'chave'), ...(id == null ? [] : [idDeTela(id)]))
+const ENVIO_TOTAL_MAXIMO = 200 * 1024 * 1024
+const ENVIO_ARQUIVOS_MAXIMO = 5000
+/**
+ * Conta o que há numa área de espera de envio: arquivos comuns (link e o que não é arquivo nem pasta contam como `estranho` e travam)
+ * e bytes, parando nos tetos. SEM filtro por nome: o envio leva a pasta inteira que o dono aprovou; nome de segredo é a guarda da ponte.
+ */
+function contarEspera(raiz) {
+  let arquivos = 0
+  let bytes = 0
+  let estourou = false
+  let estranho = false
+  const andar = (dir) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (estourou || estranho) return
+      const c = join(dir, e.name)
+      if (e.isDirectory()) andar(c)
+      else if (e.isFile()) {
+        arquivos++
+        bytes += lstatSync(c).size
+        if (arquivos > ENVIO_ARQUIVOS_MAXIMO || bytes > ENVIO_TOTAL_MAXIMO) estourou = true
+      } else estranho = true // link ou outra coisa na espera: o executor nunca copia isso, então algo mexeu na área
+    }
+  }
+  andar(raiz)
+  return { arquivos, bytes, estourou, estranho }
+}
 const apelidoDe = (apelido) => {
   if (typeof apelido !== 'string' || !/^[a-z0-9][a-z0-9-]{0,40}$/.test(apelido))
     throw new Error('apelido inválido')
@@ -1690,9 +1735,119 @@ async function main() {
     rodarAmbiente(a, {
       subcomando: a.modo === 'cartao' ? 'escrita' : 'escrita-de-prova',
       texto: entrada.texto,
-      escrita: true,
+      antiga: 'a ponte da VPS ainda não sabe escrever a pedido',
       envExtra:
         a.modo === 'prova' ? { MIKOSHI_BRANCHES_DA_ATIVIDADE: JSON.stringify(branches) } : {}
+    })
+  } else if (operacao === 'envio-espera') {
+    // Prepara a área de espera de UM envio: apaga o resto de uma chamada com o mesmo id que caiu no meio e cria a pasta em 700 (o
+    // `mode` do mkdir recursivo passa pela umask, por isso o chmod explícito de `mikoshi-executor` para baixo).
+    const espera = esperaDoEnvio(a.chave, a.id)
+    rmSync(espera, { recursive: true, force: true })
+    mkdirSync(espera, { recursive: true, mode: 0o700 })
+    for (let d = espera; d !== join(HOME, '.cache'); d = dirname(d)) chmodSync(d, 0o700)
+    saida({ ok: true })
+  } else if (operacao === 'envio-apagar-espera') {
+    // A área de UM envio (`id`) ou, sem `id`, de todas as da sessão. Só se apaga debaixo de `~/.cache/mikoshi-executor/envio/`.
+    rmSync(esperaDoEnvio(a.chave, a.id ?? null), { recursive: true, force: true })
+    saida({ ok: true })
+  } else if (operacao === 'ambiente-envio') {
+    // O ENVIO de uma pasta (já na área de espera, copiada pelo executor) ao servidor do cliente, pelo `ambiente.mjs`. Com cartão
+    // (`modo: 'cartao'`), o executor já conferiu o ok do dono e manda a impressão digital do cartão: o `ambiente.mjs` recalcula a da
+    // pasta de espera e recusa se diferir. Sem cartão (`modo: 'prova'`), roda `envio-de-prova` e a ficha da VPS decide.
+    const falhaEnvio = (motivo) => saida({ ok: false, saida: motivo })
+    const destino = a.destino
+    const digest = a.digest
+    if (
+      !['cartao', 'prova'].includes(a.modo) ||
+      typeof destino !== 'string' ||
+      destino.length > 300 ||
+      !/^\/[A-Za-z0-9_./-]+$/.test(destino) ||
+      destino.split('/').includes('..') ||
+      (a.modo === 'cartao'
+        ? typeof digest !== 'string' || !/^[0-9a-fA-F]{16,128}$/.test(digest)
+        : digest !== undefined)
+    ) {
+      falhaEnvio('a forma do pedido de ambiente não é aceita')
+      return
+    }
+    const espera = esperaDoEnvio(a.chave, a.id)
+    let st = null
+    try {
+      st = lstatSync(espera)
+    } catch {
+      // sem área
+    }
+    if (!st || !st.isDirectory() || st.isSymbolicLink()) {
+      falhaEnvio('a área de espera do envio não existe')
+      return
+    }
+    // A conta do que está na espera é feita AQUI (a da instância foi só uma amostra): só arquivo comum, nos tetos.
+    const lista = contarEspera(espera)
+    if (lista.estourou || lista.estranho || !lista.arquivos) {
+      falhaEnvio(
+        lista.estranho
+          ? 'a pasta de espera tem algo que não é arquivo comum'
+          : lista.estourou
+            ? `a pasta de espera passa dos tetos (${ENVIO_TOTAL_MAXIMO / (1024 * 1024)} MB e ${ENVIO_ARQUIVOS_MAXIMO} arquivos)`
+            : 'a pasta de espera está vazia'
+      )
+      return
+    }
+    rodarAmbiente(a, {
+      subcomando: a.modo === 'cartao' ? 'envio' : 'envio-de-prova',
+      args: [a.ambiente, espera, destino],
+      antiga: 'a ponte da VPS ainda não sabe enviar arquivos a pedido',
+      envExtra: a.modo === 'cartao' ? { MIKOSHI_DIGEST_ESPERADO: digest } : {},
+      extra: { arquivos: lista.arquivos, bytes: lista.bytes }
+    })
+  } else if (operacao === 'ambiente-dados') {
+    // Os DADOS DE TESTE (criar ou limpar) a pedido de uma instância: com cartão o executor já conferiu o ok do dono; sem cartão a VPS
+    // decide pela ficha dela (`dados-de-teste-sem-cartao`). O `ambiente` do texto, se veio, é o do pedido (o executor confere).
+    if (
+      !['cartao', 'prova'].includes(a.modo) ||
+      !['criar', 'limpar'].includes(a.operacao) ||
+      (a.ambienteDoTexto !== undefined &&
+        (typeof a.ambienteDoTexto !== 'string' ||
+          !/^[\p{L}\p{N}_.-]{1,60}$/u.test(a.ambienteDoTexto)))
+    ) {
+      saida({ ok: false, saida: 'a forma do pedido de ambiente não é aceita' })
+      return
+    }
+    rodarAmbiente(a, {
+      subcomando: a.modo === 'cartao' ? 'dados-de-teste' : 'dados-de-teste-sem-cartao',
+      args: [a.operacao, ...(a.ambienteDoTexto !== undefined ? [a.ambienteDoTexto] : [])],
+      antiga: 'a ponte da VPS ainda não sabe criar dados de teste a pedido'
+    })
+  } else if (operacao === 'ambiente-legado') {
+    // A LEITURA do legado (1 a 5 rotas, só leitura, sem cartão): as rotas vêm no stdin como `{ rotas }` e seguem no stdin do filho.
+    let entrada = null
+    try {
+      entrada = JSON.parse(lerTudoDoStdin().toString('utf8'))
+    } catch {
+      // ilegível
+    }
+    const rotas = entrada?.rotas
+    if (
+      !Array.isArray(rotas) ||
+      rotas.length < 1 ||
+      rotas.length > 5 ||
+      rotas.some(
+        (r) =>
+          typeof r !== 'string' ||
+          r.length < 1 ||
+          r.length > 300 ||
+          [...r].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)
+      )
+    ) {
+      saida({ ok: false, saida: 'a forma do pedido de ambiente não é aceita' })
+      return
+    }
+    rodarAmbiente(a, {
+      subcomando: 'ler-legado',
+      args: [a.ambiente],
+      entrada: JSON.stringify({ rotas }),
+      antiga: 'a ponte da VPS ainda não sabe ler o legado a pedido'
     })
   } else if (operacao === 'tela-rodar') {
     rodarTela(a, lerTudoDoStdin().toString('utf8'))
@@ -1705,6 +1860,7 @@ async function main() {
     // O fim de uma atividade: apaga as áreas de espera da sessão e, com `slug`, manda o `tela-pela-vps.mjs` apagar as sessões de login
     // dela (que moram na VPS). Script ausente = ponte da VPS ainda sem a prova de tela: nada a limpar, e não é falha.
     rmSync(esperaDaTela(a.chave, null), { recursive: true, force: true })
+    rmSync(esperaDoEnvio(a.chave, null), { recursive: true, force: true }) // as do envio moram ao lado: o mesmo fim de atividade
     if (a.slug == null) {
       saida({ ok: true, script: 'sem-slug' })
       return

@@ -779,8 +779,8 @@ export function validarPedidoDeAcao(p) {
 // ---------------------------------------------------------------------------------------------------------------------
 // O segundo canal da procuração: o ambiente do cliente (banco de homologação, comando remoto). A VPN, a credencial, as guardas e a
 // máscara de segredo moram no `ambiente.mjs` da VPS; aqui só a forma do pedido, os tetos e a conferência do ok do dono para a
-// ESCRITA (a instância não é confiável: o ok que ela cita só vale se o executor o VIU passar pelo espelho). Envio e plano NÃO
-// passam por este canal.
+// ESCRITA, o ENVIO e os DADOS DE TESTE (a instância não é confiável: o ok que ela cita só vale se o executor o VIU passar pelo
+// espelho). O plano de publicação NÃO passa por este canal.
 // ---------------------------------------------------------------------------------------------------------------------
 export const AMBIENTE = {
   TEXTO_MAXIMO: 60_000,
@@ -788,7 +788,16 @@ export const AMBIENTE = {
   TEXTO_MAXIMO_BYTES: 120_000,
   /** A saída que a função devolve à instância (a do git é 64 KB; leitura de banco precisa de mais). */
   SAIDA_MAXIMA: 256 * 1024,
-  FUNCOES: ['sql', 'comando', 'escrita', 'tela'],
+  FUNCOES: ['sql', 'comando', 'escrita', 'tela', 'envio', 'dados-de-teste', 'ler-legado'],
+  /** As funções que só rodam com o ok do dono (cartão) ou, sem cartão, pela prova que a ficha da VPS reconhece. */
+  FUNCOES_COM_CARTAO: ['escrita', 'envio', 'dados-de-teste'],
+  /** A pasta de espera do envio (cópia da instância para a VPS): tetos conferidos ANTES de qualquer byte seguir para o servidor. */
+  ENVIO_TOTAL_MAXIMO: 200 * 1024 * 1024,
+  ENVIO_ARQUIVOS_MAXIMO: 5000,
+  DESTINO_MAXIMO: 300,
+  /** A leitura do legado: de 1 a 5 rotas de até 300 caracteres. */
+  LEGADO_ROTAS_MAXIMO: 5,
+  ROTA_MAXIMA: 300,
   /** A prova de tela: lista de passos de 1 a 40 (o mesmo teto de `testar_na_tela`), e o nome da pasta do resultado dentro de `provas/`. */
   TELA_PASSOS_MAXIMO: 40,
   TELA_NOME_DA_PASTA: /^tela-\d{8}-\d{6}(-\d{1,2})?$/
@@ -810,7 +819,9 @@ export function validarPedidoDeAmbiente(p, apelido, slug = null) {
   const nao = (motivo) => ({ ok: false, id: p.id, motivo })
   if (p.tipo !== 'ambiente') return nao('tipo de pedido não aceito neste canal (só "ambiente")')
   if (!AMBIENTE.FUNCOES.includes(p.funcao))
-    return nao('a função tem de ser "sql", "comando", "escrita" ou "tela"')
+    return nao(
+      'a função tem de ser "sql", "comando", "escrita", "tela", "envio", "dados-de-teste" ou "ler-legado"'
+    )
   if (
     typeof p.pasta !== 'string' ||
     p.pasta.length > 300 ||
@@ -829,9 +840,11 @@ export function validarPedidoDeAmbiente(p, apelido, slug = null) {
     Buffer.byteLength(p.texto, 'utf8') > AMBIENTE.TEXTO_MAXIMO_BYTES
   )
     return nao(`o texto tem de ter de 1 a ${AMBIENTE.TEXTO_MAXIMO} caracteres, sem NUL`)
-  // O id do cartão que autoriza: só a escrita o leva, e só dígitos (o id do cartão é `Date.now()` em texto).
+  // O id do cartão que autoriza: só a escrita, o envio e os dados de teste o levam, e só dígitos (o id do cartão é `Date.now()` em
+  // texto). A leitura do legado nunca tem cartão: o que ela faz (ler) não pede ok, e um cartão nela seria um ok que o dono não deu.
   if (p.cartao !== undefined && p.cartao !== null) {
-    if (p.funcao !== 'escrita') return nao('só a escrita leva cartão')
+    if (!AMBIENTE.FUNCOES_COM_CARTAO.includes(p.funcao))
+      return nao('só a escrita, o envio e os dados de teste levam cartão')
     if (typeof p.cartao !== 'string' || !/^[0-9]{1,20}$/.test(p.cartao))
       return nao('o cartão tem de ser o id do cartão (só dígitos, até 20)')
   }
@@ -877,6 +890,12 @@ export function validarPedidoDeAmbiente(p, apelido, slug = null) {
       )
     tela = { destino: p.destino, passos: semPassos ? 0 : o.passos.length }
   }
+  let forma = {}
+  if (p.funcao === 'envio' || p.funcao === 'dados-de-teste' || p.funcao === 'ler-legado') {
+    const f = formaDoTextoDeAmbiente(p.funcao, p.texto, p.ambiente, apelido, slug)
+    if (!f.ok) return nao(f.motivo)
+    forma = f.campos
+  }
   return {
     ok: true,
     id: p.id,
@@ -886,8 +905,108 @@ export function validarPedidoDeAmbiente(p, apelido, slug = null) {
     texto: p.texto,
     timeoutMs: limitarTimeout(p.timeoutMs),
     cartao: typeof p.cartao === 'string' ? p.cartao : null,
-    ...tela
+    ...tela,
+    ...forma
   }
+}
+
+/** Um segmento de caminho que vai para `tar -C` e para o servidor: ASCII sem espaço, sem começar por ponto (nada de `.git`, `.env`, `..`). */
+const SEGMENTO_DE_ENVIO_OK = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/
+
+/**
+ * A `origem` de um envio: relativa à casa da instância, DENTRO de `projetos/<apelido>/` (um nível abaixo, no mínimo: o projeto inteiro
+ * não é um envio) ou de `atividades/<slug>/provas/` (a própria pasta de provas também vale). Devolve o motivo ou null. A instância
+ * não é confiável: o auxiliar dela confere o realpath de novo, mas a regra do que PODE sair é esta.
+ */
+export function motivoDaOrigemDeEnvio(origem, apelido, slug) {
+  if (typeof origem !== 'string' || !origem || origem.length > 300)
+    return 'a origem tem de ser um caminho relativo à casa, de até 300 caracteres'
+  const seg = origem.split('/')
+  if (seg.some((x) => !SEGMENTO_DE_ENVIO_OK.test(x)))
+    return 'a origem tem de ter só segmentos simples (letras, números, "_", "." e "-"), sem "..", sem segmento vazio e sem segmento começando por ponto'
+  const noProjeto = seg.length >= 3 && seg[0] === 'projetos' && seg[1] === apelido
+  const naProva =
+    typeof slug === 'string' &&
+    NOME_DE_SLUG_OK.test(slug) &&
+    seg.length >= 3 &&
+    seg[0] === 'atividades' &&
+    seg[1] === slug &&
+    seg[2] === 'provas'
+  if (!noProjeto && !naProva)
+    return 'a origem tem de ficar dentro de projetos/<esta atividade> ou de atividades/<esta atividade>/provas'
+  return null
+}
+
+/** O `destino` de um envio: absoluto no servidor, só `[\w./-]`, sem `..`, até 300 caracteres. */
+export const destinoDeEnvioOk = (d) =>
+  typeof d === 'string' &&
+  d.length <= AMBIENTE.DESTINO_MAXIMO &&
+  /^\/[A-Za-z0-9_./-]+$/.test(d) &&
+  !d.split('/').includes('..')
+
+/** Uma rota do legado: 1 a 300 caracteres, sem quebra de linha, sem NUL e sem outro caractere de controle. */
+const rotaDeLegadoOk = (r) =>
+  typeof r === 'string' &&
+  r.length >= 1 &&
+  r.length <= AMBIENTE.ROTA_MAXIMA &&
+  ![...r].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127) // sem controle: nem quebra de linha nem NUL
+
+/**
+ * A forma do `texto` (sempre um JSON em texto) das três funções novas. `campos` é o que o executor usa depois: nunca o texto cru.
+ * - envio: `{ origem, destino }`; - dados-de-teste: `{ operacao: criar|limpar, ambiente? }` (o `ambiente` do texto, se vier, é o do
+ *   pedido: o cartão cobre UM ambiente, e outro no texto rodaria em lugar que o dono não viu); - ler-legado: `{ rotas: [1 a 5] }`.
+ * Campo a mais no texto é ignorado (só os conhecidos seguem), nunca repassado.
+ */
+function formaDoTextoDeAmbiente(funcao, texto, ambiente, apelido, slug) {
+  const nao = (motivo) => ({ ok: false, motivo })
+  let o = null
+  try {
+    o = JSON.parse(texto)
+  } catch {
+    // não é JSON
+  }
+  if (o == null || typeof o !== 'object' || Array.isArray(o))
+    return nao('o texto tem de ser um objeto JSON')
+  if (funcao === 'envio') {
+    const m = motivoDaOrigemDeEnvio(o.origem, apelido, slug)
+    if (m) return nao(m)
+    if (!destinoDeEnvioOk(o.destino))
+      return nao(
+        'o destino tem de ser um caminho absoluto no servidor (letras, números, "_", ".", "/" e "-"), sem "..", de até 300 caracteres'
+      )
+    return { ok: true, campos: { origem: o.origem, destino: o.destino } }
+  }
+  if (funcao === 'dados-de-teste') {
+    if (o.operacao !== 'criar' && o.operacao !== 'limpar')
+      return nao('a operação dos dados de teste tem de ser "criar" ou "limpar"')
+    if (o.ambiente !== undefined) {
+      if (typeof o.ambiente !== 'string' || !AMBIENTE_NOME_OK.test(o.ambiente))
+        return nao(
+          'o ambiente do texto tem de ter de 1 a 60 caracteres (letras, números, "_", "." e "-")'
+        )
+      if (o.ambiente !== ambiente)
+        return nao(
+          'o ambiente do texto tem de ser o mesmo do pedido (o cartão cobre um ambiente só)'
+        )
+    }
+    return {
+      ok: true,
+      campos: {
+        operacao: o.operacao,
+        ...(o.ambiente !== undefined ? { ambienteDoTexto: o.ambiente } : {})
+      }
+    }
+  }
+  if (
+    !Array.isArray(o.rotas) ||
+    o.rotas.length < 1 ||
+    o.rotas.length > AMBIENTE.LEGADO_ROTAS_MAXIMO ||
+    !o.rotas.every(rotaDeLegadoOk)
+  )
+    return nao(
+      `as rotas têm de ser de 1 a ${AMBIENTE.LEGADO_ROTAS_MAXIMO} textos de 1 a ${AMBIENTE.ROTA_MAXIMA} caracteres, sem quebra de linha`
+    )
+  return { ok: true, campos: { rotas: o.rotas } }
 }
 
 /** Lista de até 100 textos de até 200 caracteres (nomes, nunca valores): o que o resultado de ambiente aceita como "lista de nomes". */
@@ -934,21 +1053,59 @@ export const cercaDoComando = (comando) => '```\n' + comando + '\n```'
 
 const hashDe = (t) => createHash('sha256').update(t, 'utf8').digest('hex')
 
+/** A impressão digital que o cartão de envio mostra ao dono: de 16 a 128 caracteres hexadecimais. */
+const DIGEST_OK = /^[0-9a-fA-F]{16,128}$/
+
 /**
- * O que o executor guarda de uma pergunta vinda da INSTÂNCIA (`pergunta.json`): `null` se não é um cartão de escrita. O comando em si
- * NÃO fica no estado (até 60 000 caracteres por cartão): só o hash dele, que basta para comparar byte a byte com o do pedido.
- * `assinatura` identifica o cartão inteiro, para notar que o mesmo `id` foi reescrito com outro conteúdo.
+ * O que o executor guarda de uma pergunta vinda da INSTÂNCIA (`pergunta.json`): `null` se não é cartão de escrita, de envio ou de
+ * dados de teste. O que é grande NÃO fica no estado (o comando tem até 60 000 caracteres): só o hash dele, que basta para comparar
+ * byte a byte com o do pedido. `assinatura` identifica o cartão inteiro, para notar que o mesmo `id` foi reescrito com outro conteúdo.
+ * O cartão de ESCRITA guarda a mesma forma de sempre (sem o campo `funcao`: ausente quer dizer escrita), para o estado já salvo valer.
  */
 export function cartaoDeEscrita(o) {
   if (o == null || typeof o !== 'object' || Array.isArray(o)) return null
   if (typeof o.id !== 'string' || !/^[0-9]{1,20}$/.test(o.id)) return null
   const a = o.acao
-  if (o.tipo !== 'pergunta' || a == null || typeof a !== 'object' || a.funcao !== 'escrita')
-    return null
-  if ([a.ambiente, a.pasta, a.comando].some((x) => typeof x !== 'string' || !x)) return null
-  const acao = { ambiente: a.ambiente, pasta: a.pasta, comandoHash: hashDe(a.comando) }
-  const contem = typeof o.texto === 'string' && o.texto.includes(cercaDoComando(a.comando))
-  return { id: o.id, acao, contem, assinatura: hashDe(JSON.stringify([acao, contem])) }
+  if (o.tipo !== 'pergunta' || a == null || typeof a !== 'object') return null
+  const texto = typeof o.texto === 'string' ? o.texto : ''
+  const forma = (campos) => campos.every((x) => typeof x === 'string' && x)
+  let funcao = null
+  let acao = null
+  let contem = false
+  if (a.funcao === 'escrita') {
+    if (!forma([a.ambiente, a.pasta, a.comando])) return null
+    funcao = 'escrita'
+    acao = { ambiente: a.ambiente, pasta: a.pasta, comandoHash: hashDe(a.comando) }
+    contem = texto.includes(cercaDoComando(a.comando))
+  } else if (a.funcao === 'envio') {
+    if (!forma([a.ambiente, a.pasta, a.origem, a.destino, a.digest]) || !DIGEST_OK.test(a.digest))
+      return null
+    funcao = 'envio'
+    acao = {
+      ambiente: a.ambiente,
+      pasta: a.pasta,
+      origemHash: hashDe(a.origem),
+      destinoHash: hashDe(a.destino),
+      digest: a.digest
+    }
+    // O dono tem de ter LIDO onde a pasta sai, para onde vai e a impressão digital do que vai (a que a VPS recalcula e confere).
+    contem = texto.includes(a.origem) && texto.includes(a.destino) && texto.includes(a.digest)
+  } else if (a.funcao === 'dados-de-teste') {
+    if (!forma([a.ambiente, a.pasta]) || (a.operacao !== 'criar' && a.operacao !== 'limpar'))
+      return null
+    funcao = 'dados-de-teste'
+    acao = { ambiente: a.ambiente, pasta: a.pasta, operacao: a.operacao }
+    contem = true // não há comando nem pasta para ler: o cartão é só o ambiente e a operação, que o pedido tem de repetir
+  } else return null
+  return {
+    id: o.id,
+    funcao,
+    acao,
+    contem,
+    assinatura: hashDe(
+      JSON.stringify(funcao === 'escrita' ? [acao, contem] : [funcao, acao, contem])
+    )
+  }
 }
 
 /**
@@ -970,10 +1127,11 @@ export function notarCartaoDeEscrita(registro, { id, de, objeto, agoraMs }) {
       r.contestado = true
       return true
     }
-    // Pergunta comum (sem `acao` de escrita) de um id que nunca foi cartão de escrita: não é conosco.
+    // Pergunta comum (sem `acao` de escrita, de envio ou de dados de teste) de um id que nunca foi cartão desses: não é conosco.
     if (!c) return false
     registro[cid] = {
       ...(r ?? { consumido: false, okEmMs: null }),
+      ...(c.funcao !== 'escrita' ? { funcao: c.funcao } : {}),
       acao: c.acao,
       contem: c.contem,
       assinatura: c.assinatura
@@ -1010,9 +1168,12 @@ function cortarCartoes(registro) {
 }
 
 /**
- * Pode rodar esta escrita com o cartão citado? `{ ok: true }` ou `{ ok: false, motivo, aguardar }` (`aguardar`: ainda falta o
- * espelho ver a pergunta ou a resposta, vale esperar um pouco). Os motivos são frases fixas: nunca repetem o comando. NÃO consome o
- * ok: quem roda marca `consumido` e salva ANTES de mandar à VPS.
+ * Pode rodar este pedido (escrita, envio ou dados de teste: `pedido.funcao`, escrita se faltar) com o cartão citado? `{ ok: true }`
+ * (no envio, com o `digest` do cartão, que é o que vai à VPS) ou `{ ok: false, motivo, aguardar }` (`aguardar`: ainda falta o espelho
+ * ver a pergunta ou a resposta, vale esperar um pouco). Os motivos são frases fixas: nunca repetem o comando, a origem nem o destino.
+ * NÃO consome o ok: quem roda marca `consumido` e salva ANTES de mandar à VPS. O que tem de bater, por função: escrita = ambiente,
+ * pasta e comando; envio = ambiente, pasta, origem e destino (o texto do cartão mostra origem, destino e digest); dados de teste =
+ * ambiente, pasta e operação. Um cartão de uma função nunca vale para outra.
  */
 export function decidirEscrita({ registro, cartao, pedido, agoraMs }) {
   const nao = (motivo, aguardar = false) => ({ ok: false, motivo, aguardar })
@@ -1021,22 +1182,36 @@ export function decidirEscrita({ registro, cartao, pedido, agoraMs }) {
   if (r.consumido) return nao('o ok desse cartão já foi usado: cada ok vale para uma execução só')
   if (r.contestado) return nao('o cartão foi reescrito depois de aberto: peça um cartão novo')
   if (!r.acao) return nao('o executor ainda não viu a pergunta desse cartão vir da instância', true)
-  if (
-    r.acao.ambiente !== pedido.ambiente ||
-    r.acao.pasta !== pedido.pasta ||
-    r.acao.comandoHash !== hashDe(pedido.texto)
-  )
+  const funcao = pedido.funcao ?? 'escrita'
+  if ((r.funcao ?? 'escrita') !== funcao)
+    return nao('esse cartão é de outra função: o ok do dono vale só para o que ele leu')
+  const bate =
+    r.acao.ambiente === pedido.ambiente &&
+    r.acao.pasta === pedido.pasta &&
+    (funcao === 'envio'
+      ? r.acao.origemHash === hashDe(String(pedido.origem)) &&
+        r.acao.destinoHash === hashDe(String(pedido.destino))
+      : funcao === 'dados-de-teste'
+        ? r.acao.operacao === pedido.operacao
+        : r.acao.comandoHash === hashDe(pedido.texto))
+  if (!bate)
     return nao(
-      'o pedido não é o que o cartão mostrou ao dono (ambiente, pasta ou comando diferentes)'
+      funcao === 'envio'
+        ? 'o pedido não é o que o cartão mostrou ao dono (ambiente, pasta, origem ou destino diferentes)'
+        : funcao === 'dados-de-teste'
+          ? 'o pedido não é o que o cartão mostrou ao dono (ambiente, pasta ou operação diferentes)'
+          : 'o pedido não é o que o cartão mostrou ao dono (ambiente, pasta ou comando diferentes)'
     )
   if (!r.contem)
     return nao(
-      'o texto do cartão não mostra o comando entre cercas: o dono não o leu como vai rodar'
+      funcao === 'envio'
+        ? 'o texto do cartão não mostra a origem, o destino e a impressão digital: o dono não leu o que vai'
+        : 'o texto do cartão não mostra o comando entre cercas: o dono não o leu como vai rodar'
     )
   if (r.okEmMs == null) return nao('o dono ainda não disse Executar nesse cartão', true)
   if (agoraMs < r.okEmMs || agoraMs - r.okEmMs > ESCRITA.OK_VALE_MS)
     return nao(`o ok do dono passou de ${ESCRITA.OK_VALE_MS / 60_000} min: peça um cartão novo`)
-  return { ok: true }
+  return funcao === 'envio' ? { ok: true, digest: r.acao.digest } : { ok: true }
 }
 
 /**
