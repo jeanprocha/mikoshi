@@ -777,9 +777,10 @@ export function validarPedidoDeAcao(p) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// O segundo canal da procuração: a LEITURA do ambiente do cliente (banco de homologação, comando remoto de leitura). A VPN, a
-// credencial, as guardas de leitura e a máscara de segredo moram no `ambiente.mjs` da VPS; aqui só a forma do pedido e os tetos.
-// Escrita, envio e plano NÃO passam por este canal.
+// O segundo canal da procuração: o ambiente do cliente (banco de homologação, comando remoto). A VPN, a credencial, as guardas e a
+// máscara de segredo moram no `ambiente.mjs` da VPS; aqui só a forma do pedido, os tetos e a conferência do ok do dono para a
+// ESCRITA (a instância não é confiável: o ok que ela cita só vale se o executor o VIU passar pelo espelho). Envio e plano NÃO
+// passam por este canal.
 // ---------------------------------------------------------------------------------------------------------------------
 export const AMBIENTE = {
   TEXTO_MAXIMO: 60_000,
@@ -787,7 +788,7 @@ export const AMBIENTE = {
   TEXTO_MAXIMO_BYTES: 120_000,
   /** A saída que a função devolve à instância (a do git é 64 KB; leitura de banco precisa de mais). */
   SAIDA_MAXIMA: 256 * 1024,
-  FUNCOES: ['sql', 'comando']
+  FUNCOES: ['sql', 'comando', 'escrita']
 }
 export const AMBIENTE_NOME_OK = /^[\p{L}\p{N}_.-]{1,60}$/u
 
@@ -804,7 +805,7 @@ export function validarPedidoDeAmbiente(p, apelido) {
   const nao = (motivo) => ({ ok: false, id: p.id, motivo })
   if (p.tipo !== 'ambiente') return nao('tipo de pedido não aceito neste canal (só "ambiente")')
   if (!AMBIENTE.FUNCOES.includes(p.funcao))
-    return nao('só leitura vai por este canal: a função tem de ser "sql" ou "comando"')
+    return nao('a função tem de ser "sql", "comando" ou "escrita"')
   if (
     typeof p.pasta !== 'string' ||
     p.pasta.length > 300 ||
@@ -823,6 +824,12 @@ export function validarPedidoDeAmbiente(p, apelido) {
     Buffer.byteLength(p.texto, 'utf8') > AMBIENTE.TEXTO_MAXIMO_BYTES
   )
     return nao(`o texto tem de ter de 1 a ${AMBIENTE.TEXTO_MAXIMO} caracteres, sem NUL`)
+  // O id do cartão que autoriza: só a escrita o leva, e só dígitos (o id do cartão é `Date.now()` em texto).
+  if (p.cartao !== undefined && p.cartao !== null) {
+    if (p.funcao !== 'escrita') return nao('só a escrita leva cartão')
+    if (typeof p.cartao !== 'string' || !/^[0-9]{1,20}$/.test(p.cartao))
+      return nao('o cartão tem de ser o id do cartão (só dígitos, até 20)')
+  }
   return {
     ok: true,
     id: p.id,
@@ -830,7 +837,8 @@ export function validarPedidoDeAmbiente(p, apelido) {
     pasta: p.pasta,
     ambiente: p.ambiente,
     texto: p.texto,
-    timeoutMs: limitarTimeout(p.timeoutMs)
+    timeoutMs: limitarTimeout(p.timeoutMs),
+    cartao: typeof p.cartao === 'string' ? p.cartao : null
   }
 }
 
@@ -845,6 +853,140 @@ export function resultadoDeAmbienteValido(r) {
     ...(Number.isFinite(r.duracaoMs) ? { duracaoMs: r.duracaoMs } : {})
   }
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A escrita no ambiente do cliente: o ok do dono conferido pelo executor (no molde do cartão de merge).
+// ---------------------------------------------------------------------------------------------------------------------
+export const ESCRITA = {
+  /** O rótulo do botão que vale como ok: o clique vira `texto` começando por `<rótulo> — ` (qualquer outro, inclusive "Não executar", não vale). */
+  PREFIXO_DO_OK: 'Executar — ',
+  /** O ok vale por este tempo a partir da hora em que o executor o viu (e uma vez só). */
+  OK_VALE_MS: 10 * 60_000,
+  /** Cartões de escrita guardados por sessão (os mais recentes): o estado não cresce. */
+  CARTOES_GUARDADOS: 50,
+  /** Pedido que chega antes do ok (corrida do espelho) espera este tempo antes de ser recusado. */
+  ESPERA_DO_OK_MS: 20_000
+}
+
+/** O que o dono lê no cartão: o comando entre cercas (três crases, quebra de linha, comando, quebra de linha, três crases). */
+export const cercaDoComando = (comando) => '```\n' + comando + '\n```'
+
+const hashDe = (t) => createHash('sha256').update(t, 'utf8').digest('hex')
+
+/**
+ * O que o executor guarda de uma pergunta vinda da INSTÂNCIA (`pergunta.json`): `null` se não é um cartão de escrita. O comando em si
+ * NÃO fica no estado (até 60 000 caracteres por cartão): só o hash dele, que basta para comparar byte a byte com o do pedido.
+ * `assinatura` identifica o cartão inteiro, para notar que o mesmo `id` foi reescrito com outro conteúdo.
+ */
+export function cartaoDeEscrita(o) {
+  if (o == null || typeof o !== 'object' || Array.isArray(o)) return null
+  if (typeof o.id !== 'string' || !/^[0-9]{1,20}$/.test(o.id)) return null
+  const a = o.acao
+  if (o.tipo !== 'pergunta' || a == null || typeof a !== 'object' || a.funcao !== 'escrita')
+    return null
+  if ([a.ambiente, a.pasta, a.comando].some((x) => typeof x !== 'string' || !x)) return null
+  const acao = { ambiente: a.ambiente, pasta: a.pasta, comandoHash: hashDe(a.comando) }
+  const contem = typeof o.texto === 'string' && o.texto.includes(cercaDoComando(a.comando))
+  return { id: o.id, acao, contem, assinatura: hashDe(JSON.stringify([acao, contem])) }
+}
+
+/**
+ * Anota na sessão (`registro`, `{ [id]: {...} }`) o que o espelho viu passar. Pergunta `de: 'inst'` e resposta `de: 'vps'`: um arquivo
+ * da instância nunca prova que o dono respondeu, e uma pergunta que vem da VPS não é cartão de escrita. Devolve true se mudou algo.
+ * - Pergunta: a primeira vista guarda a forma; se o MESMO `id` reaparece com outro conteúdo (ou sem `acao`), o cartão fica `contestado`
+ *   para sempre (o dono pode ter lido outra coisa). Cartão visto uma vez e ok já consumido não volta a valer.
+ * - Resposta: vale com `texto` começando por `Executar — ` e sem `respondidoPor` (o dublê da rodada de teste, o prazo e a conferência
+ *   do chat gravam a marca). Outra resposta ao mesmo cartão (ex.: "Não executar") retira o ok que ainda não foi usado.
+ */
+export function notarCartaoDeEscrita(registro, { id, de, objeto, agoraMs }) {
+  if (objeto == null || typeof objeto !== 'object' || typeof objeto.id !== 'string') return false
+  const cid = objeto.id
+  if (id === 'c:pergunta.json' && de === 'inst') {
+    const c = cartaoDeEscrita(objeto)
+    const r = registro[cid]
+    if (r?.assinatura !== undefined) {
+      if (r.assinatura === (c?.assinatura ?? 'sem-acao')) return false
+      r.contestado = true
+      return true
+    }
+    // Pergunta comum (sem `acao` de escrita) de um id que nunca foi cartão de escrita: não é conosco.
+    if (!c) return false
+    registro[cid] = {
+      ...(r ?? { consumido: false, okEmMs: null }),
+      acao: c.acao,
+      contem: c.contem,
+      assinatura: c.assinatura
+    }
+    cortarCartoes(registro)
+    return true
+  }
+  if (id === 'c:resposta.json' && de === 'vps') {
+    if (!/^[0-9]{1,20}$/.test(cid)) return false
+    const vale =
+      typeof objeto.texto === 'string' &&
+      objeto.texto.startsWith(ESCRITA.PREFIXO_DO_OK) &&
+      objeto.respondidoPor == null
+    let r = registro[cid]
+    // Resposta comum a um cartão qualquer (sem registro) não vira registro: só o "Executar" pode ser o ok de uma escrita. A resposta
+    // pode chegar no mesmo ciclo da pergunta (a VPS é lida antes da instância), então guarda-se o ok mesmo sem a pergunta ainda.
+    if (!r && !vale) return false
+    r ??= registro[cid] = { consumido: false, okEmMs: null }
+    if (vale) {
+      if (r.okEmMs != null) return false
+      r.okEmMs = agoraMs
+    } else if (r.okEmMs != null) r.okEmMs = null
+    else return false
+    cortarCartoes(registro)
+    return true
+  }
+  return false
+}
+
+/** Fica com os `CARTOES_GUARDADOS` mais recentes (pelo id, que é a hora em milissegundos). */
+function cortarCartoes(registro) {
+  const ids = Object.keys(registro).sort((x, y) => Number(x) - Number(y))
+  for (const velho of ids.slice(0, -ESCRITA.CARTOES_GUARDADOS)) delete registro[velho]
+}
+
+/**
+ * Pode rodar esta escrita com o cartão citado? `{ ok: true }` ou `{ ok: false, motivo, aguardar }` (`aguardar`: ainda falta o
+ * espelho ver a pergunta ou a resposta, vale esperar um pouco). Os motivos são frases fixas: nunca repetem o comando. NÃO consome o
+ * ok: quem roda marca `consumido` e salva ANTES de mandar à VPS.
+ */
+export function decidirEscrita({ registro, cartao, pedido, agoraMs }) {
+  const nao = (motivo, aguardar = false) => ({ ok: false, motivo, aguardar })
+  const r = registro?.[cartao]
+  if (!r) return nao('o executor não viu esse cartão passar: sem ok do dono não há escrita', true)
+  if (r.consumido) return nao('o ok desse cartão já foi usado: cada ok vale para uma execução só')
+  if (r.contestado) return nao('o cartão foi reescrito depois de aberto: peça um cartão novo')
+  if (!r.acao) return nao('o executor ainda não viu a pergunta desse cartão vir da instância', true)
+  if (
+    r.acao.ambiente !== pedido.ambiente ||
+    r.acao.pasta !== pedido.pasta ||
+    r.acao.comandoHash !== hashDe(pedido.texto)
+  )
+    return nao(
+      'o pedido não é o que o cartão mostrou ao dono (ambiente, pasta ou comando diferentes)'
+    )
+  if (!r.contem)
+    return nao(
+      'o texto do cartão não mostra o comando entre cercas: o dono não o leu como vai rodar'
+    )
+  if (r.okEmMs == null) return nao('o dono ainda não disse Executar nesse cartão', true)
+  if (agoraMs < r.okEmMs || agoraMs - r.okEmMs > ESCRITA.OK_VALE_MS)
+    return nao(`o ok do dono passou de ${ESCRITA.OK_VALE_MS / 60_000} min: peça um cartão novo`)
+  return { ok: true }
+}
+
+/**
+ * A ficha das guardas do cliente (`ambientes.json` e `preview.json` da `.IA/environment`, em qualquer nível: `<projeto>/.IA/...` ou
+ * `<repo>/docs/.IA/...`) define o que a Mikoshi pode ler e ESCREVER no ambiente do cliente, e quem a mantém é o dono, pela web, na
+ * VPS. A instância não é confiável: uma ficha adulterada lá e devolvida no fechamento passaria a valer na VPS. Por isso estes
+ * caminhos (relativos ao repositório ou à pasta do projeto) NUNCA voltam da instância, nem criados, nem alterados, nem apagados.
+ */
+export const esteCaminhoDeIAFicaNaVps = (caminho) =>
+  typeof caminho === 'string' &&
+  /^(docs\/)?\.IA\/environment\/(ambientes|preview)\.json$/.test(caminho)
 
 /**
  * Os NOMES do ambiente (sem segredo) que a VPS devolve junto da ficha sintética: `{ prefixosDoBanco: [...], vpn?: { tipo,

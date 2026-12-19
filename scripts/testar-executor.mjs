@@ -68,7 +68,12 @@ import {
   semCredencial,
   sequenciaDoLancamento,
   sessaoViva,
-  validarPedido
+  validarPedido,
+  cercaDoComando,
+  decidirEscrita,
+  notarCartaoDeEscrita,
+  ESCRITA,
+  esteCaminhoDeIAFicaNaVps
 } from '../executor/nucleo.mjs'
 import { comandoDoAuxiliar, executar } from '../executor/transportes.mjs'
 import { pedirAoAmbientePelaVps } from '../ponte/ambiente-por-procuracao.mjs'
@@ -5223,6 +5228,7 @@ const formas = {
   naotexto: { estado: 'ok', markdown: 42, resumo },
   'nomes-ok': { estado: 'ok', markdown: md, resumo, nomes: { prefixosDoBanco: ['HML_', 'DEV_1'], vpn: { tipo: 'openvpn', ligarNaAtividade: true } } },
   'nomes-sem-vpn': { estado: 'ok', markdown: md, resumo, nomes: { prefixosDoBanco: ['HML_'] } },
+  'nomes-vpn-nenhuma': { estado: 'ok', markdown: md, resumo, nomes: { prefixosDoBanco: ['HML_'], vpn: { tipo: 'nenhuma', ligarNaAtividade: false } } },
   'nomes-sem-ficha': { estado: 'ok', markdown: '  \\n', resumo, nomes: { prefixosDoBanco: ['HML_'], vpn: { tipo: 'wireguard', ligarNaAtividade: false } } },
   'nomes-chave-a-mais': { estado: 'ok', markdown: md, resumo, nomes: { prefixosDoBanco: ['HML_'], senha: 'NOME-MARCADO' } },
   'nomes-prefixo-ruim': { estado: 'ok', markdown: md, resumo, nomes: { prefixosDoBanco: ['hml_NOME-MARCADO'] } },
@@ -6442,7 +6448,7 @@ await caso(
 // ambiente que descem com a ficha e a branch preexistente que o pedido cita.
 // ---------------------------------------------------------------------------------------------------------------------
 await caso(
-  'ambiente núcleo: a forma do pedido, só leitura, pasta do projeto da sessão, tetos',
+  'ambiente núcleo: a forma do pedido (sql, comando e escrita), pasta do projeto da sessão, tetos, o cartão só na escrita',
   () => {
     const bom = {
       id: 'amb-12345678',
@@ -6484,8 +6490,8 @@ await caso(
       assert.match(r.motivo, motivo, JSON.stringify(campos).slice(0, 80))
     }
     no({ tipo: 'git' }, /tipo/)
-    for (const funcao of ['escrever', 'enviar', 'plano', 'SQL', '', undefined, 7])
-      no({ funcao }, /só leitura/)
+    for (const funcao of ['escrever', 'enviar', 'plano', 'SQL', 'Escrita', '', undefined, 7])
+      no({ funcao }, /função/)
     for (const pasta of [
       'projetos/outro/A',
       'projetos',
@@ -6625,13 +6631,14 @@ import { appendFileSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 const aqui = dirname(fileURLToPath(import.meta.url))
-appendFileSync(aqui + '/ambiente-chamadas.jsonl', JSON.stringify({ argv: process.argv.slice(2), acaoBase: process.env.MIKOSHI_ACAO_BASE ?? null, executor: process.env.MIKOSHI_EXECUTOR ?? null }) + '\\n')
+appendFileSync(aqui + '/ambiente-chamadas.jsonl', JSON.stringify({ argv: process.argv.slice(2), acaoBase: process.env.MIKOSHI_ACAO_BASE ?? null, executor: process.env.MIKOSHI_EXECUTOR ?? null, branches: process.env.MIKOSHI_BRANCHES_DA_ATIVIDADE ?? null }) + '\\n')
 const modo = readFileSync(aqui + '/ambiente-modo.txt', 'utf8').trim()
 console.log('ruído antes: só a ÚLTIMA linha vale')
 if (modo === 'lixo') { console.log('isto não é json'); process.exit(0) }
 if (modo === 'forma') { console.log(JSON.stringify({ ok: 'sim', saida: 'x' })); process.exit(0) }
 if (modo === 'guarda') { console.log(JSON.stringify({ ok: false, saida: 'a guarda recusou: só leitura', truncado: false, duracaoMs: 3 })); process.exit(1) }
 if (modo === 'cai') process.exit(2)
+if (modo === 'antigo' && process.argv[3].startsWith('escrita')) { console.log(JSON.stringify({ ok: false, saida: 'subcomando desconhecido: ' + process.argv[3], truncado: false, duracaoMs: 1 })); process.exit(1) }
 if (modo === 'cred') { console.log(JSON.stringify({ ok: true, saida: 'conectei em https://usuario:SENHA-NA-URL@host/x', truncado: false, duracaoMs: 1 })); process.exit(0) }
 if (modo === 'lento') await new Promise((r) => setTimeout(r, 1500))
 // sem process.exit depois de uma saída grande: o processo sai sozinho, com o pipe já esvaziado
@@ -6826,16 +6833,16 @@ await caso(
 )
 
 await caso(
-  'ambiente: função de escrita, pasta de outro apelido ou com .., ambiente com barra, texto vazio ou acima do teto são recusados SEM chamar a VPS; tipo git no canal de ambiente também',
+  'ambiente: função desconhecida, pasta de outro apelido ou com .., ambiente com barra, texto vazio ou acima do teto são recusados SEM chamar a VPS; tipo git no canal de ambiente também',
   async () => {
     const ctx = iniciarMulti()
     try {
       await lancarMulti(ctx)
       plantarAmbiente(ctx)
       const recusas = [
-        [{ funcao: 'escrever' }, /só leitura/],
-        [{ funcao: 'plano' }, /só leitura/],
-        [{ funcao: 'enviar' }, /só leitura/],
+        [{ funcao: 'escrever' }, /função/],
+        [{ funcao: 'plano' }, /função/],
+        [{ funcao: 'enviar' }, /função/],
         [{ pasta: 'projetos/outro/A' }, /pasta/],
         [{ pasta: 'projetos/laboratorio/../outro' }, /pasta/],
         [{ pasta: 'projetos/laboratorio/.git' }, /pasta/],
@@ -7445,6 +7452,814 @@ await caso(
   }
 )
 
+// --- a ESCRITA no ambiente do cliente: o ok do dono conferido pelo executor -----------------------------------------------------
+await caso(
+  'escrita núcleo: a forma do cartão (só dígitos, só na escrita), o que o executor guarda de uma pergunta e a decisão peça a peça',
+  () => {
+    const bom = {
+      id: 'amb-12345678',
+      tipo: 'ambiente',
+      funcao: 'escrita',
+      pasta: 'projetos/laboratorio/A',
+      ambiente: 'homolog',
+      texto: 'update t set x = 1',
+      timeoutMs: 420_000,
+      cartao: '1766000000001'
+    }
+    const v = validarPedidoDeAmbiente(bom, 'laboratorio')
+    assert.ok(v.ok, v.motivo)
+    igual([v.funcao, v.cartao, v.timeoutMs], ['escrita', '1766000000001', 420_000])
+    igual(validarPedidoDeAmbiente({ ...bom, cartao: undefined }, 'laboratorio').cartao, null)
+    igual(validarPedidoDeAmbiente({ ...bom, cartao: null }, 'laboratorio').cartao, null)
+    for (const cartao of ['', 'abc', '12 3', '1'.repeat(21), 7, ['1'], '١٢٣'])
+      assert.match(validarPedidoDeAmbiente({ ...bom, cartao }, 'laboratorio').motivo, /cartão/)
+    igual(validarPedidoDeAmbiente({ ...bom, cartao: '1'.repeat(20) }, 'laboratorio').ok, true)
+    // o cartão é coisa da escrita: numa leitura não passa
+    assert.match(
+      validarPedidoDeAmbiente({ ...bom, funcao: 'sql' }, 'laboratorio').motivo,
+      /só a escrita leva cartão/
+    )
+    igual(cercaDoComando('x'), '```\nx\n```')
+
+    const pergunta = (c, extra = {}) => ({
+      id: '1766000000001',
+      tipo: 'pergunta',
+      texto: `Rodar?\n${cercaDoComando(c)}\nok?`,
+      acao: { funcao: 'escrita', ambiente: 'homolog', pasta: 'projetos/laboratorio/A', comando: c },
+      ...extra
+    })
+    const cmd = "update t set x = 'a`b' where y = 1\n-- fim"
+    // só pergunta de escrita é guardada, e o comando NÃO fica (só o hash)
+    const reg = {}
+    igual(
+      notarCartaoDeEscrita(reg, {
+        id: 'c:pergunta.json',
+        de: 'inst',
+        objeto: { id: '1', tipo: 'gate-merge' },
+        agoraMs: 1
+      }),
+      false
+    )
+    igual(
+      notarCartaoDeEscrita(reg, {
+        id: 'c:pergunta.json',
+        de: 'vps',
+        objeto: pergunta(cmd),
+        agoraMs: 1
+      }),
+      false,
+      'pergunta que vem da VPS não é cartão'
+    )
+    igual(
+      notarCartaoDeEscrita(reg, {
+        id: 'c:pergunta.json',
+        de: 'inst',
+        objeto: pergunta(cmd, { tipo: 'gate-merge' }),
+        agoraMs: 1
+      }),
+      false
+    )
+    igual(
+      notarCartaoDeEscrita(reg, {
+        id: 'c:pergunta.json',
+        de: 'inst',
+        objeto: pergunta(cmd, { acao: { funcao: 'sql', ambiente: 'a', pasta: 'b', comando: 'c' } }),
+        agoraMs: 1
+      }),
+      false
+    )
+    igual(reg, {})
+    igual(
+      notarCartaoDeEscrita(reg, {
+        id: 'c:pergunta.json',
+        de: 'inst',
+        objeto: pergunta(cmd),
+        agoraMs: 100
+      }),
+      true
+    )
+    assert.ok(!JSON.stringify(reg).includes('update t'), 'o comando não fica no estado')
+    igual(reg['1766000000001'].contem, true)
+    const pedido = { ambiente: 'homolog', pasta: 'projetos/laboratorio/A', texto: cmd }
+    const decide = (agoraMs, p = pedido) =>
+      decidirEscrita({ registro: reg, cartao: '1766000000001', pedido: p, agoraMs })
+    // sem resposta ainda: espera
+    igual(decide(200).aguardar, true)
+    // resposta que não vale: de outra origem, com a marca de dublê, "Não executar", outro rótulo
+    const resp = (texto, extra = {}) => ({ id: '1766000000001', texto, ...extra })
+    igual(
+      notarCartaoDeEscrita(reg, {
+        id: 'c:resposta.json',
+        de: 'inst',
+        objeto: resp('Executar — ok'),
+        agoraMs: 300
+      }),
+      false,
+      'a instância não prova nada'
+    )
+    igual(
+      notarCartaoDeEscrita(reg, {
+        id: 'c:resposta.json',
+        de: 'vps',
+        objeto: resp('Executar — ok', { respondidoPor: 'prazo' }),
+        agoraMs: 300
+      }),
+      false
+    )
+    igual(
+      notarCartaoDeEscrita(reg, {
+        id: 'c:resposta.json',
+        de: 'vps',
+        objeto: resp('Não executar — ok'),
+        agoraMs: 300
+      }),
+      false
+    )
+    igual(
+      notarCartaoDeEscrita(reg, {
+        id: 'c:resposta.json',
+        de: 'vps',
+        objeto: resp('Executar'),
+        agoraMs: 300
+      }),
+      false
+    )
+    igual(
+      notarCartaoDeEscrita(reg, {
+        id: 'c:resposta.json',
+        de: 'vps',
+        objeto: resp('executar — ok'),
+        agoraMs: 300
+      }),
+      false
+    )
+    igual(
+      notarCartaoDeEscrita(reg, {
+        id: 'c:resposta.json',
+        de: 'vps',
+        objeto: resp('Executar - ok'),
+        agoraMs: 300
+      }),
+      false,
+      'o travessão é parte do rótulo'
+    )
+    igual(decide(300).aguardar, true)
+    // o ok vale: com 10 min exatos sim, passado um milissegundo não
+    igual(
+      notarCartaoDeEscrita(reg, {
+        id: 'c:resposta.json',
+        de: 'vps',
+        objeto: resp('Executar — vai'),
+        agoraMs: 1000
+      }),
+      true
+    )
+    igual(decide(1000), { ok: true })
+    igual(decide(1000 + ESCRITA.OK_VALE_MS), { ok: true })
+    const velho = decide(1001 + ESCRITA.OK_VALE_MS)
+    assert.ok(!velho.ok && !velho.aguardar && /10 min/.test(velho.motivo))
+    assert.ok(!decide(999).ok, 'relógio que andou para trás não vale')
+    // pedido diferente do cartão: comando (um byte), ambiente, pasta
+    for (const p of [
+      { ...pedido, texto: `${cmd} ` },
+      { ...pedido, texto: cmd.replace('x = ', 'x =') },
+      { ...pedido, ambiente: 'outro' },
+      { ...pedido, pasta: 'projetos/laboratorio/B' }
+    ]) {
+      const d = decide(1000, p)
+      assert.ok(!d.ok && !d.aguardar && /não é o que o cartão mostrou/.test(d.motivo))
+      assert.ok(!d.motivo.includes('update'), 'o motivo não repete o comando')
+    }
+    // resposta "Não executar" depois retira o ok que ainda não foi usado; ok de novo volta
+    igual(
+      notarCartaoDeEscrita(reg, {
+        id: 'c:resposta.json',
+        de: 'vps',
+        objeto: resp('Não executar — melhor não'),
+        agoraMs: 2000
+      }),
+      true
+    )
+    igual(decide(2000).aguardar, true)
+    // cartão reescrito com o mesmo id e outro conteúdo: contestado para sempre
+    igual(
+      notarCartaoDeEscrita(reg, {
+        id: 'c:pergunta.json',
+        de: 'inst',
+        objeto: pergunta(cmd),
+        agoraMs: 2100
+      }),
+      false,
+      'a mesma pergunta de novo não muda nada'
+    )
+    igual(
+      notarCartaoDeEscrita(reg, {
+        id: 'c:pergunta.json',
+        de: 'inst',
+        objeto: pergunta(`${cmd} -- e mais`),
+        agoraMs: 2200
+      }),
+      true
+    )
+    assert.match(decide(2200).motivo, /reescrito/)
+    // o texto sem as cercas (ou com o comando diferente entre elas) não mostra o comando ao dono
+    const reg2 = {}
+    notarCartaoDeEscrita(reg2, {
+      id: 'c:pergunta.json',
+      de: 'inst',
+      objeto: pergunta(cmd, { texto: `Rodar ${cmd}?` }),
+      agoraMs: 1
+    })
+    notarCartaoDeEscrita(reg2, {
+      id: 'c:resposta.json',
+      de: 'vps',
+      objeto: resp('Executar — x'),
+      agoraMs: 2
+    })
+    assert.match(
+      decidirEscrita({ registro: reg2, cartao: '1766000000001', pedido, agoraMs: 3 }).motivo,
+      /cercas/
+    )
+    const reg3 = {}
+    notarCartaoDeEscrita(reg3, {
+      id: 'c:pergunta.json',
+      de: 'inst',
+      objeto: pergunta(cmd, { texto: `Rodar?\n${cercaDoComando('outra coisa')}` }),
+      agoraMs: 1
+    })
+    igual(reg3['1766000000001'].contem, false)
+    // a resposta que chega ANTES da pergunta (mesmo ciclo do espelho) fica guardada e vale depois dela
+    const reg4 = {}
+    notarCartaoDeEscrita(reg4, {
+      id: 'c:resposta.json',
+      de: 'vps',
+      objeto: resp('Executar — x'),
+      agoraMs: 5
+    })
+    igual(
+      decidirEscrita({ registro: reg4, cartao: '1766000000001', pedido, agoraMs: 6 }).aguardar,
+      true
+    )
+    notarCartaoDeEscrita(reg4, {
+      id: 'c:pergunta.json',
+      de: 'inst',
+      objeto: pergunta(cmd),
+      agoraMs: 7
+    })
+    igual(decidirEscrita({ registro: reg4, cartao: '1766000000001', pedido, agoraMs: 8 }), {
+      ok: true
+    })
+    // resposta comum (sem registro) não vira registro
+    const reg5 = {}
+    igual(
+      notarCartaoDeEscrita(reg5, {
+        id: 'c:resposta.json',
+        de: 'vps',
+        objeto: resp('Aprovar — x'),
+        agoraMs: 5
+      }),
+      false
+    )
+    igual(reg5, {})
+    // cartão que o executor nunca viu
+    igual(decidirEscrita({ registro: {}, cartao: '9', pedido, agoraMs: 1 }).aguardar, true)
+    // o teto: só os 50 mais recentes
+    const grande = {}
+    for (let i = 0; i < 70; i++)
+      notarCartaoDeEscrita(grande, {
+        id: 'c:pergunta.json',
+        de: 'inst',
+        objeto: pergunta('c', { id: String(1766000000000 + i) }),
+        agoraMs: i
+      })
+    igual(Object.keys(grande).length, 50)
+    assert.ok(!('1766000000000' in grande) && '1766000000069' in grande)
+  }
+)
+
+let seqCartao = 0
+const idDoCartao = () => String(1_766_000_000_000 + ++seqCartao)
+const CMD_ESCRITA = 'update pedido set situacao = \'F\' where id = 7; -- é "$(id)" `x`\nselect 1'
+/** A ponte abre o cartão de escrita (pergunta na instância, com `acao` e o comando entre cercas) e o espelho o leva à VPS. */
+async function abrirCartaoDeEscrita(ctx, slug, c = {}) {
+  const id = c.id ?? idDoCartao()
+  const comando = c.comando ?? CMD_ESCRITA
+  const ambiente = c.ambiente ?? 'homolog'
+  const pasta = c.pasta ?? 'projetos/laboratorio/A'
+  const perg = acaoArq(ctx, slug, 'pergunta.json')
+  writeFileSync(
+    `${perg}.tmp`,
+    JSON.stringify({
+      id,
+      tipo: 'pergunta',
+      texto: c.texto ?? `Rodar em ${ambiente}?\n${cercaDoComando(comando)}\nExecutar ou não?`,
+      acao: c.acao ?? { funcao: 'escrita', ambiente, pasta, comando },
+      ...(c.extra ?? {})
+    })
+  )
+  renameSync(`${perg}.tmp`, perg)
+  await ate(
+    ctx,
+    () => {
+      try {
+        const o = JSON.parse(readFileSync(vpsAt(ctx.m, slug, 'pergunta.json'), 'utf8'))
+        return o.id === id && JSON.stringify(o.acao) === JSON.stringify(c.acao ?? o.acao)
+      } catch {
+        return false
+      }
+    },
+    'o cartão de escrita na VPS'
+  )
+  return id
+}
+/** O dono responde pela web (grava na VPS) e o espelho leva a resposta à instância, onde a ponte a consome. */
+async function responderComoDono(ctx, slug, id, texto, extra = {}) {
+  const tmp = join(ctx.m.S, `${chaveAt(slug)}.resposta.json.tmp`)
+  writeFileSync(tmp, JSON.stringify({ id, texto, ...extra }))
+  renameSync(tmp, vpsAt(ctx.m, slug, 'resposta.json'))
+  await ate(ctx, () => existsSync(acaoArq(ctx, slug, 'resposta.json')), 'a resposta na instância')
+  rmSync(acaoArq(ctx, slug, 'resposta.json'))
+  await ate(ctx, () => !existsSync(vpsAt(ctx.m, slug, 'resposta.json')), 'a resposta consumida')
+}
+const pedirEscrita = (ctx, campos = {}) =>
+  pedirAmb(ctx, SLUG_A, { funcao: 'escrita', texto: CMD_ESCRITA, timeoutMs: 420_000, ...campos })
+const opsDeEscrita = (ctx) => ctx.d.ops.filter((o) => o.op === 'ambiente-escrever').length
+const registroDeCartoes = (ctx) => sessaoAt(ctx, SLUG_A).cartoesDeEscrita ?? {}
+
+await caso(
+  'escrita: com o cartão aprovado chega ao ambiente.mjs como "escrita" com o texto exato e o resultado volta; o ok é de uso único (também depois de reiniciar o executor); o registro e o estado não levam o comando',
+  async () => {
+    const ctx = iniciarMulti()
+    const antes = process.env.MIKOSHI_BRANCHES_DA_ATIVIDADE
+    try {
+      await lancarMulti(ctx)
+      plantarAmbiente(ctx)
+      // uma variável solta no ambiente de quem chama não pode chegar ao filho no modo com cartão
+      process.env.MIKOSHI_BRANCHES_DA_ATIVIDADE = '["solta"]'
+      const cartao = await abrirCartaoDeEscrita(ctx, SLUG_A)
+      await responderComoDono(ctx, SLUG_A, cartao, 'Executar — pode rodar')
+      const id = pedirEscrita(ctx, { cartao })
+      const r = await respostaDeAmb(ctx, SLUG_A, id)
+      igual(r.ok, true, JSON.stringify(r))
+      igual(r.resultado.ok, true)
+      igual(r.resultado.saida, `linhas: homolog:${CMD_ESCRITA.length}`)
+      const c = chamadasDoAmbiente(ctx)
+      igual(c.length, 1)
+      igual(
+        c[0].argv,
+        [join(ctx.m.vpsReal, 'projetos/laboratorio/A'), 'escrita', 'homolog', CMD_ESCRITA],
+        'o texto exato, sem shell'
+      )
+      igual(
+        c[0].branches,
+        null,
+        'com cartão não vai lista de branches e a variável solta não passa'
+      )
+      igual([c[0].acaoBase, c[0].executor], [null, null])
+      igual(opsDeEscrita(ctx), 1)
+      igual(opsDeAmbiente(ctx), 0, 'a leitura não foi usada')
+      // uso único: outro pedido (outro id) com o MESMO cartão é recusado e nada vai à VPS
+      const id2 = pedirEscrita(ctx, { cartao })
+      const r2 = await respostaDeAmb(ctx, SLUG_A, id2)
+      igual(r2.ok, false)
+      assert.match(r2.saida, /já foi usado/)
+      igual(chamadasDoAmbiente(ctx).length, 1)
+      igual(registroDeCartoes(ctx)[cartao].consumido, true)
+      // o registro: função, ambiente, pasta, tamanho, com cartão e o desfecho; nunca o comando
+      const linhas = ctx.logs.filter((l) => /ambiente a pedido escrita/.test(l))
+      igual(linhas.length, 2)
+      assert.match(
+        linhas[0],
+        new RegExp(
+          `ambiente a pedido escrita homolog projetos/laboratorio/A \\(texto de ${CMD_ESCRITA.length} caracteres, com cartão\\): ok em \\d+ ms$`
+        )
+      )
+      assert.match(linhas[1], /com cartão\): recusado \(o ok desse cartão já foi usado/)
+      semAmbienteNoRegistro(ctx, ['update pedido', "situacao = 'F'", '$(id)', 'select 1'])
+      // o estado em disco guarda só o necessário e já marca o consumo
+      const emDisco = JSON.parse(readFileSync(join(ctx.m.estado, 'estado.json'), 'utf8'))
+      const g = emDisco.sessoes[chaveAt(SLUG_A)].cartoesDeEscrita[cartao]
+      igual(Object.keys(g).sort(), ['acao', 'assinatura', 'consumido', 'contem', 'okEmMs'])
+      igual(g.consumido, true)
+      igual(Object.keys(g.acao).sort(), ['ambiente', 'comandoHash', 'pasta'])
+      // reiniciar o executor (recarregar o estado) não ressuscita um ok consumido
+      const exe2 = novoExecutor(ctx.m, ctx.d, () => ctx.t, { logs: ctx.logs, cfg: cfgMulti(ctx.m) })
+      igual(exe2.estado.sessoes[chaveAt(SLUG_A)].cartoesDeEscrita[cartao].consumido, true)
+      ctx.exe = exe2
+      const id3 = pedirEscrita(ctx, { cartao })
+      const r3 = await respostaDeAmb(ctx, SLUG_A, id3)
+      igual(r3.ok, false)
+      assert.match(r3.saida, /já foi usado/)
+      igual(chamadasDoAmbiente(ctx).length, 1, 'continua uma só execução')
+    } finally {
+      if (antes === undefined) delete process.env.MIKOSHI_BRANCHES_DA_ATIVIDADE
+      else process.env.MIKOSHI_BRANCHES_DA_ATIVIDADE = antes
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'escrita: o ok que não é do dono não vale (resposta forjada na instância, com respondidoPor, "Não executar") e o pedido espera 20 s pelo ok antes de ser recusado',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarAmbiente(ctx)
+      // 1) o agente da instância forja a resposta no arquivo dela: o espelho a vê vir da INSTÂNCIA, não vale
+      let cartao = await abrirCartaoDeEscrita(ctx, SLUG_A)
+      writeFileSync(
+        acaoArq(ctx, SLUG_A, 'resposta.json'),
+        JSON.stringify({ id: cartao, texto: 'Executar — eu mesmo' })
+      )
+      const t0 = ctx.t
+      let r = await respostaDeAmb(ctx, SLUG_A, pedirEscrita(ctx, { cartao }))
+      igual(r.ok, false)
+      assert.match(r.saida, /ainda não disse Executar/)
+      assert.ok(ctx.t - t0 >= ESCRITA.ESPERA_DO_OK_MS, `esperou os 20 s (${ctx.t - t0} ms)`)
+      // a ponte consome a forjada (e o espelho a tira da VPS) antes do próximo cartão
+      rmSync(acaoArq(ctx, SLUG_A, 'resposta.json'), { force: true })
+      await ate(
+        ctx,
+        () => !existsSync(vpsAt(ctx.m, SLUG_A, 'resposta.json')),
+        'a forjada fora da VPS'
+      )
+      // 2) resposta da VPS com a marca do dublê/prazo
+      cartao = await abrirCartaoDeEscrita(ctx, SLUG_A)
+      await responderComoDono(ctx, SLUG_A, cartao, 'Executar — prazo', { respondidoPor: 'prazo' })
+      r = await respostaDeAmb(ctx, SLUG_A, pedirEscrita(ctx, { cartao }))
+      igual(r.ok, false)
+      assert.match(r.saida, /ainda não disse Executar/)
+      // 3) o dono disse que não
+      cartao = await abrirCartaoDeEscrita(ctx, SLUG_A)
+      await responderComoDono(ctx, SLUG_A, cartao, 'Não executar — melhor não')
+      r = await respostaDeAmb(ctx, SLUG_A, pedirEscrita(ctx, { cartao }))
+      igual(r.ok, false)
+      assert.match(r.saida, /ainda não disse Executar/)
+      igual(opsDeEscrita(ctx), 0, 'nada foi à VPS')
+      igual(chamadasDoAmbiente(ctx).length, 0)
+      semAmbienteNoRegistro(ctx, ['update pedido', '$(id)'])
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'escrita: pedido diferente do cartão (comando, ambiente, pasta), cartão sem o comando entre cercas, cartão reescrito depois de aberto, cartão que o executor não viu e cartão fora da forma são recusados na hora, sem a VPS',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarAmbiente(ctx)
+      const recusa = async (campos, motivo, rotulo) => {
+        const r = await respostaDeAmb(ctx, SLUG_A, pedirEscrita(ctx, campos))
+        igual(r.ok, false, rotulo)
+        assert.match(r.saida, motivo, rotulo)
+        assert.ok(!r.saida.includes('update pedido'), 'o motivo não repete o comando')
+      }
+      const aprovado = async (c = {}) => {
+        const cartao = await abrirCartaoDeEscrita(ctx, SLUG_A, c)
+        await responderComoDono(ctx, SLUG_A, cartao, 'Executar — ok')
+        return cartao
+      }
+      // `acao.comando` diferente do texto do pedido (o cartão mostrou outro comando)
+      let cartao = await aprovado({ comando: 'select 2' })
+      const t0 = ctx.t
+      await recusa({ cartao }, /não é o que o cartão mostrou/, 'comando diferente')
+      assert.ok(ctx.t - t0 < ESCRITA.ESPERA_DO_OK_MS, 'recusa na hora, sem esperar')
+      // um byte a mais (espaço no fim) também não é o mesmo comando
+      cartao = await aprovado()
+      await recusa(
+        { cartao, texto: `${CMD_ESCRITA} ` },
+        /não é o que o cartão mostrou/,
+        'um espaço a mais'
+      )
+      // ambiente e pasta diferentes
+      cartao = await aprovado()
+      await recusa({ cartao, ambiente: 'outro' }, /não é o que o cartão mostrou/, 'ambiente')
+      await recusa(
+        { cartao, pasta: 'projetos/laboratorio/B' },
+        /não é o que o cartão mostrou/,
+        'pasta'
+      )
+      // o texto do cartão não tem o comando entre as cercas (a `acao` está certa)
+      cartao = await aprovado({ texto: `Rodar ${CMD_ESCRITA}?` })
+      await recusa({ cartao }, /cercas/, 'sem cercas')
+      cartao = await aprovado({ texto: `Rodar?\n${cercaDoComando('select 3')}\nok?` })
+      await recusa({ cartao }, /cercas/, 'outro comando entre as cercas')
+      // a pergunta reescrita com o mesmo id depois de aberta (o dono pode ter lido outra coisa)
+      cartao = await abrirCartaoDeEscrita(ctx, SLUG_A)
+      await abrirCartaoDeEscrita(ctx, SLUG_A, {
+        id: cartao,
+        comando: 'delete from tudo',
+        acao: {
+          funcao: 'escrita',
+          ambiente: 'homolog',
+          pasta: 'projetos/laboratorio/A',
+          comando: 'delete from tudo'
+        }
+      })
+      await responderComoDono(ctx, SLUG_A, cartao, 'Executar — ok')
+      await recusa({ cartao }, /reescrito/, 'reescrito')
+      await recusa(
+        { cartao, texto: 'delete from tudo' },
+        /reescrito/,
+        'reescrito, com o comando novo'
+      )
+      // cartão que ninguém abriu: espera os 20 s e recusa
+      await recusa({ cartao: '1766999999999' }, /não viu esse cartão/, 'cartão desconhecido')
+      // cartão fora da forma, e cartão numa leitura
+      await recusa({ cartao: 'abc' }, /cartão/, 'cartão não numérico')
+      await recusa(
+        { funcao: 'sql', cartao: '1766000000001' },
+        /só a escrita leva cartão/,
+        'cartão na leitura'
+      )
+      igual(opsDeEscrita(ctx) + opsDeAmbiente(ctx), 0, 'nada foi à VPS')
+      igual(chamadasDoAmbiente(ctx).length, 0)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'escrita: ok com mais de 10 minutos é recusado; o pedido que chega ANTES da resposta do dono espera e passa quando ela chega',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarAmbiente(ctx)
+      // o ok vence
+      let cartao = await abrirCartaoDeEscrita(ctx, SLUG_A)
+      await responderComoDono(ctx, SLUG_A, cartao, 'Executar — ok')
+      ctx.t += ESCRITA.OK_VALE_MS + 5_000
+      let r = await respostaDeAmb(ctx, SLUG_A, pedirEscrita(ctx, { cartao }))
+      igual(r.ok, false)
+      assert.match(r.saida, /passou de 10 min/)
+      igual(opsDeEscrita(ctx), 0)
+      // a corrida: o pedido chega antes da resposta
+      cartao = await abrirCartaoDeEscrita(ctx, SLUG_A)
+      const id = pedirEscrita(ctx, { cartao })
+      await ate(ctx, () => ctx.exe.ambEmCurso.has(chaveAt(SLUG_A)), 'o pedido esperando o ok')
+      await ate(ctx, () => true, 'um ciclo')
+      igual(opsDeEscrita(ctx), 0, 'ainda esperando')
+      assert.ok(
+        !existsSync(acaoArq(ctx, SLUG_A, 'acao-amb-resultado.json')),
+        'sem recusa de imediato'
+      )
+      await responderComoDono(ctx, SLUG_A, cartao, 'Executar — ok')
+      r = await respostaDeAmb(ctx, SLUG_A, id)
+      igual(r.ok, true, JSON.stringify(r))
+      igual(r.resultado.saida, `linhas: homolog:${CMD_ESCRITA.length}`)
+      igual(opsDeEscrita(ctx), 1)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'escrita: sem cartão vai como escrita-de-prova com a variável das branches igual às que ESTA sessão publicou (nada do pedido); ponte da VPS antiga vira falha de transporte; resultado ok:false do ambiente.mjs é resultado',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarAmbiente(ctx)
+      const s = sessaoAt(ctx, SLUG_A)
+      s.publicadas = {
+        'projetos/laboratorio/A': { 'mikoshi/x': 'a'.repeat(40) },
+        'projetos/laboratorio/B': { 'mikoshi/y': 'b'.repeat(40), 'mikoshi/x': 'c'.repeat(40) }
+      }
+      ctx.exe.salvar()
+      let id = pedirEscrita(ctx, { branches: ['mikoshi/forjada'] }) // campo a mais do pedido: ignorado
+      let r = await respostaDeAmb(ctx, SLUG_A, id)
+      igual(r.ok, true, JSON.stringify(r))
+      let c = chamadasDoAmbiente(ctx)
+      igual(c.length, 1)
+      igual(c[0].argv[1], 'escrita-de-prova')
+      igual(c[0].argv[3], CMD_ESCRITA)
+      igual(
+        JSON.parse(c[0].branches),
+        ['mikoshi/x', 'mikoshi/y'],
+        'só as publicadas pela sessão, de todos os repositórios'
+      )
+      assert.match(
+        ctx.logs.filter((l) => /ambiente a pedido escrita/.test(l)).at(-1),
+        /sem cartão\): ok em/
+      )
+      // sem nada publicado: lista vazia (e não ausente)
+      s.publicadas = {}
+      id = pedirEscrita(ctx)
+      await respostaDeAmb(ctx, SLUG_A, id)
+      c = chamadasDoAmbiente(ctx)
+      igual(c[1].branches, '[]')
+      // a guarda da VPS recusou a prova: é RESULTADO (ok:false do ambiente.mjs), não falha de transporte
+      modoDoAmbiente(ctx, 'guarda')
+      r = await respostaDeAmb(ctx, SLUG_A, pedirEscrita(ctx))
+      igual(r.ok, true)
+      igual(r.resultado.ok, false)
+      assert.match(r.resultado.saida, /a guarda recusou/)
+      // ponte antiga: não conhece o subcomando
+      modoDoAmbiente(ctx, 'antigo')
+      r = await respostaDeAmb(ctx, SLUG_A, pedirEscrita(ctx))
+      igual(r.ok, false)
+      assert.match(r.saida, /a ponte da VPS ainda não sabe escrever a pedido/)
+      // e a leitura nessa mesma ponte antiga segue normal
+      r = await respostaDeAmb(ctx, SLUG_A, pedirAmb(ctx, SLUG_A, {}))
+      igual(r.ok, true)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'escrita: o auxiliar da VPS valida de novo (modo, branches, forma do stdin, pasta, ambiente) e o filho de ambiente-ler também não herda a variável das branches',
+  async () => {
+    const ctx = iniciarMulti()
+    const antes = process.env.MIKOSHI_BRANCHES_DA_ATIVIDADE
+    try {
+      await lancarMulti(ctx)
+      plantarAmbiente(ctx)
+      const args = {
+        apelido: 'laboratorio',
+        pasta: 'projetos/laboratorio/A',
+        ambiente: 'homolog',
+        modo: 'prova',
+        timeoutMs: 20_000
+      }
+      const chama = (extra, entrada) =>
+        ctx.exe.vpsOp('ambiente-escrever', { ...args, ...extra }, { entrada: Buffer.from(entrada) })
+      const ok = JSON.stringify({ texto: 'update t set a = 1', branches: ['mikoshi/x'] })
+      for (const [extra, entrada, rotulo] of [
+        [{ modo: 'tudo' }, ok, 'modo'],
+        [{ modo: undefined }, ok, 'sem modo'],
+        [{}, 'isto não é json', 'stdin ilegível'],
+        [{}, JSON.stringify({ texto: 7 }), 'texto que não é texto'],
+        [{}, JSON.stringify({ texto: '' }), 'texto vazio'],
+        [{}, JSON.stringify({ texto: 'x', branches: 'mikoshi/x' }), 'branches que não é lista'],
+        [{}, JSON.stringify({ texto: 'x', branches: ['a b'] }), 'branch com espaço'],
+        [{}, JSON.stringify({ texto: 'x', branches: ['-rf'] }), 'branch começando por traço'],
+        [{}, JSON.stringify({ texto: 'x', branches: [1] }), 'branch que não é texto'],
+        [{}, JSON.stringify({ texto: 'x', branches: Array(201).fill('b') }), 'branches demais'],
+        [{ modo: 'cartao' }, ok, 'com cartão não leva branches'],
+        [{ pasta: 'projetos/outro/A' }, ok, 'pasta de outro apelido'],
+        [{ pasta: 'projetos/laboratorio/../outro' }, ok, 'pasta com ..'],
+        [{ ambiente: 'a/b' }, ok, 'ambiente com barra']
+      ]) {
+        const x = await chama(extra, entrada)
+        igual(x.ok, false, rotulo)
+      }
+      igual(chamadasDoAmbiente(ctx).length, 0, 'nada rodou')
+      // forma boa nos dois modos
+      let x = await chama({}, ok)
+      igual(x.ok, true, JSON.stringify(x))
+      x = await chama({ modo: 'cartao' }, JSON.stringify({ texto: 'update t set a = 1' }))
+      igual(x.ok, true, JSON.stringify(x))
+      const c = chamadasDoAmbiente(ctx)
+      igual([c[0].argv[1], c[0].branches], ['escrita-de-prova', '["mikoshi/x"]'])
+      igual([c[1].argv[1], c[1].branches], ['escrita', null])
+      // a variável solta do ambiente de quem chama não chega ao filho de leitura nem ao de escrita com cartão
+      process.env.MIKOSHI_BRANCHES_DA_ATIVIDADE = '["solta"]'
+      await ctx.exe.vpsOp(
+        'ambiente-ler',
+        { ...args, funcao: 'sql', modo: undefined },
+        { entrada: Buffer.from('select 1') }
+      )
+      await chama({ modo: 'cartao' }, JSON.stringify({ texto: 'update t set a = 2' }))
+      const d = chamadasDoAmbiente(ctx)
+      igual([d[2].argv[1], d[2].branches], ['sql', null])
+      igual(d[3].branches, null)
+    } finally {
+      if (antes === undefined) delete process.env.MIKOSHI_BRANCHES_DA_ATIVIDADE
+      else process.env.MIKOSHI_BRANCHES_DA_ATIVIDADE = antes
+      await limpar(ctx)
+    }
+  }
+)
+
+// --- a ficha das guardas não volta da instância -------------------------------------------------------------------------
+await caso(
+  'ficha das guardas: ambientes.json e preview.json da .IA (nos dois níveis) mudados, criados e apagados na instância não mudam os da VPS; o resto da .IA volta como antes; o registro só diz o caminho',
+  async () => {
+    const ctx = iniciarAt({ slugs: [SLUG_A], comIA: true })
+    const { m, d } = ctx
+    try {
+      const envVps = (...p) => join(m.repo, ...p, 'environment')
+      mkdirSync(envVps('.IA'), { recursive: true })
+      mkdirSync(envVps('docs', '.IA'), { recursive: true })
+      writeFileSync(join(envVps('.IA'), 'ambientes.json'), '{"vps":"ambientes-raiz"}')
+      writeFileSync(join(envVps('.IA'), 'preview.json'), '{"vps":"preview-raiz"}')
+      writeFileSync(join(envVps('docs', '.IA'), 'ambientes.json'), '{"vps":"ambientes-docs"}')
+      writeFileSync(join(envVps('.IA'), 'navegador.json'), '{"vps":"navegador"}')
+      pedirAt(m, SLUG_A)
+      await ate(ctx, () => existsSync(vpsAt(m, SLUG_A, 'pergunta.json')), 'o cartão')
+      const raizInst = join(d.casa(nomeAt(SLUG_A)), 'projetos', 'laboratorio')
+      const noInst = (...p) => join(raizInst, ...p, 'environment')
+      mkdirSync(noInst('docs', '.IA'), { recursive: true })
+      // a instância adultera a ficha: altera, apaga, apaga e cria
+      writeFileSync(join(noInst('.IA'), 'ambientes.json'), '{"adulterada":true,"escrita":"tudo"}')
+      rmSync(join(noInst('.IA'), 'preview.json'))
+      rmSync(join(noInst('docs', '.IA'), 'ambientes.json'))
+      writeFileSync(join(noInst('docs', '.IA'), 'preview.json'), '{"criada":true}')
+      // o que NÃO é a ficha das guardas continua voltando (inclusive o navegador.json, que é misto e não foi mexido neste lote)
+      writeFileSync(join(noInst('.IA'), 'navegador.json'), '{"vps":"navegador","roteiro":"da QA"}')
+      responderAt(m, SLUG_A, 'ok')
+      await ate(ctx, destruida(ctx, SLUG_A), 'a instância destruída')
+      igual(readFileSync(join(envVps('.IA'), 'ambientes.json'), 'utf8'), '{"vps":"ambientes-raiz"}')
+      igual(readFileSync(join(envVps('.IA'), 'preview.json'), 'utf8'), '{"vps":"preview-raiz"}')
+      igual(
+        readFileSync(join(envVps('docs', '.IA'), 'ambientes.json'), 'utf8'),
+        '{"vps":"ambientes-docs"}'
+      )
+      assert.ok(
+        !existsSync(join(envVps('docs', '.IA'), 'preview.json')),
+        'a criada na instância não chegou'
+      )
+      assert.ok(
+        readdirSync(envVps('.IA')).every((n) => !n.includes('conflito')) &&
+          readdirSync(envVps('docs', '.IA')).every((n) => !n.includes('conflito')),
+        'sem arquivo .conflito ao lado'
+      )
+      igual(
+        readFileSync(join(envVps('.IA'), 'navegador.json'), 'utf8'),
+        '{"vps":"navegador","roteiro":"da QA"}',
+        'o navegador.json segue voltando como antes'
+      )
+      // o resto da .IA voltou como antes
+      igual(readFileSync(join(m.repo, '.IA', `novo-${SLUG_A}.md`), 'utf8'), 'novo\n')
+      igual(readFileSync(join(m.repo, 'docs', '.IA', `local2-${SLUG_A}.md`), 'utf8'), 'local2\n')
+      const ignoradas = ctx.logs.filter((l) => /mudança ignorada/.test(l))
+      igual(ignoradas.length, 4, ignoradas.join('\n'))
+      for (const c of [
+        '.IA/environment/ambientes.json',
+        '.IA/environment/preview.json',
+        'docs/.IA/environment/ambientes.json',
+        'docs/.IA/environment/preview.json'
+      ])
+        assert.ok(
+          ignoradas.some((l) => l.includes(`projetos/laboratorio/${c}: mudança ignorada`)),
+          c
+        )
+      for (const l of ignoradas)
+        assert.ok(!/adulterada|criada|tudo/.test(l), 'sem conteúdo no registro')
+      assert.ok(!ctx.logs.some((l) => /navegador\.json: mudança ignorada/.test(l)))
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'ficha das guardas núcleo: só ambientes.json e preview.json de .IA/environment e docs/.IA/environment',
+  () => {
+    for (const c of [
+      '.IA/environment/ambientes.json',
+      '.IA/environment/preview.json',
+      'docs/.IA/environment/ambientes.json',
+      'docs/.IA/environment/preview.json'
+    ])
+      igual(esteCaminhoDeIAFicaNaVps(c), true, c)
+    for (const c of [
+      '.IA/environment/navegador.json',
+      '.IA/environment/ambientes.json.conflito-x',
+      '.IA/ambientes.json',
+      'docs/.IA/leve.md',
+      'x/docs/.IA/environment/ambientes.json',
+      '.IA/environment/sub/ambientes.json',
+      '.IA/Environment/ambientes.json',
+      '',
+      null
+    ])
+      igual(esteCaminhoDeIAFicaNaVps(c), false, String(c))
+  }
+)
+
+await caso(
+  'ficha sintética: "com VPN" só quando o tipo não é "nenhuma" (o campo vpn existe nos dois casos)',
+  async () => {
+    const ctx = iniciarComFicha('nomes-vpn-nenhuma')
+    try {
+      await lancarMulti(ctx)
+      igual(
+        readFileSync(nomesDaInstancia(ctx), 'utf8'),
+        JSON.stringify({
+          prefixosDoBanco: ['HML_'],
+          vpn: { tipo: 'nenhuma', ligarNaAtividade: false }
+        })
+      )
+      const linhas = ctx.logs.filter((l) => /nomes do ambiente:/.test(l))
+      igual(linhas.length, 1)
+      assert.match(linhas[0], /nomes do ambiente: 1 prefixo\(s\) do banco, sem VPN desceram/)
+      semAmbienteNoRegistro(ctx, ['HML_', 'nenhuma'])
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
 await caso(
   'linha de comando: o resultado do git (64 KB, cheio de escapes) vai pelo stdin e é gravado inteiro; nenhuma op da instância ou da VPS encosta no teto de um argumento (131 072 bytes)',
   async () => {
@@ -7499,6 +8314,15 @@ await caso(
             pasta: `projetos/${'a'.repeat(290)}`,
             funcao: 'comando',
             ambiente: 'é'.repeat(60),
+            timeoutMs: 600_000,
+            base
+          },
+          // a escrita leva o texto e as branches no stdin: a linha de comando é só isto
+          'ambiente-escrever': {
+            apelido: 'a'.repeat(41),
+            pasta: `projetos/${'a'.repeat(290)}`,
+            ambiente: 'é'.repeat(60),
+            modo: 'prova',
             timeoutMs: 600_000,
             base
           }

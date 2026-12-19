@@ -57,6 +57,10 @@ import {
   validarPedidoDeAmbiente,
   resultadoDeAmbienteValido,
   validarNomesDoAmbiente,
+  decidirEscrita,
+  notarCartaoDeEscrita,
+  ESCRITA,
+  esteCaminhoDeIAFicaNaVps,
   semCredencial
 } from './nucleo.mjs'
 
@@ -972,6 +976,7 @@ export class Executor {
         else if (Buffer.byteLength(m, 'utf8') > 8 * 1024)
           [estado, motivo] = ['markdown-fora-do-padrao', 'passa de 8 KB']
         else markdown = m
+        // "com VPN" só quando o tipo é uma VPN de verdade: `nenhuma` também chega como campo `vpn` e não é VPN.
         // Os nomes do ambiente (só nomes, sem segredo): campo que a ponte nova devolve. Ausente (ponte antiga) não é erro; fora da
         // forma não grava e vai ao registro SEM os nomes.
         if (r.nomes !== undefined) {
@@ -1019,7 +1024,7 @@ export class Executor {
         // Só contagens no registro: os nomes (prefixos, tipo da VPN) nunca.
         if (r.nomes === true)
           this.log(
-            `${s.chave}: nomes do ambiente: ${nomes._prefixos} prefixo(s) do banco${nomes.vpn ? ', com VPN' : ', sem VPN'} desceram para a instância`
+            `${s.chave}: nomes do ambiente: ${nomes._prefixos} prefixo(s) do banco${nomes.vpn && nomes.vpn.tipo !== 'nenhuma' ? ', com VPN' : ', sem VPN'} desceram para a instância`
           )
         else
           this.logErro(
@@ -1578,7 +1583,10 @@ export class Executor {
             inst: { existe: !!r?.existe, hash: r?.hash ?? '' }
           }
           if (a.id === 'c:pergunta.json' && de === 'inst' && a.tipo === 'copiar') cartaoNovo = true
-          if (a.tipo === 'copiar') this.notarGateDeMerge(s, a.id, de, lidos[a.id]?.b64)
+          if (a.tipo === 'copiar') {
+            this.notarGateDeMerge(s, a.id, de, lidos[a.id]?.b64)
+            this.notarCartaoDeEscrita(s, a.id, de, lidos[a.id]?.b64)
+          }
         }
         for (const a of mesclar) guardado[a.id] = await this.mesclarPonto(s, a, lidos[a.id])
         if (!prontos.length) continue
@@ -1911,6 +1919,21 @@ export class Executor {
       )
     }
   }
+  /**
+   * O mesmo molde para o cartão da ESCRITA no ambiente do cliente: a pergunta que o espelho viu vir da instância (com `acao` e o comando
+   * entre cercas no texto) e a resposta "Executar — ..." que viu vir da VPS ficam no estado da sessão (`cartoesDeEscrita`, só o
+   * necessário, ver `notarCartaoDeEscrita`). O que a instância escreve na pasta dela nunca prova o ok do dono.
+   */
+  notarCartaoDeEscrita(s, id, de, b64) {
+    if (!b64 || (id !== 'c:pergunta.json' && id !== 'c:resposta.json')) return
+    let o
+    try {
+      o = JSON.parse(Buffer.from(b64, 'base64').toString('utf8'))
+    } catch {
+      return
+    }
+    notarCartaoDeEscrita((s.cartoesDeEscrita ??= {}), { id, de, objeto: o, agoraMs: this.agora() })
+  }
   /** O ok do cartão de merge está de pé (visto pelo executor, há menos de 30 min)? */
   aprovacaoDoMerge(s) {
     return aprovacaoVale(s.aprovMerge, this.agora())
@@ -2074,19 +2097,54 @@ export class Executor {
       return entrega({ ok: false, saida: v.motivo }, `ambiente a pedido recusado: ${v.motivo}`)
     }
     const ini = Date.now()
+    const escrita = v.funcao === 'escrita'
+    const quem = `${v.funcao} ${v.ambiente} ${v.pasta} (texto de ${v.texto.length} caracteres${escrita ? (v.cartao ? ', com cartão' : ', sem cartão') : ''})`
+    // A escrita COM cartão só roda se o executor viu o ok do dono (ver `decidirEscrita`); o ok é de uso único e fica marcado e salvo
+    // ANTES de mandar à VPS, para uma queda no meio não deixar rodar duas vezes. Sem cartão a VPS decide (prova pela ficha dela).
+    if (escrita && v.cartao) {
+      const c = await this.conferirOkDaEscrita(s, v)
+      if (!c.ok)
+        return entrega(
+          { ok: false, saida: c.motivo },
+          `ambiente a pedido ${quem}: recusado (${c.motivo})`
+        )
+    }
     let r
     try {
-      const x = await this.vpsOp(
-        'ambiente-ler',
-        {
-          apelido: s.apelido,
-          pasta: v.pasta,
-          funcao: v.funcao,
-          ambiente: v.ambiente,
-          timeoutMs: v.timeoutMs
-        },
-        { entrada: Buffer.from(v.texto, 'utf8'), timeoutMs: v.timeoutMs + 30_000 }
-      )
+      const x = escrita
+        ? await this.vpsOp(
+            'ambiente-escrever',
+            {
+              apelido: s.apelido,
+              pasta: v.pasta,
+              ambiente: v.ambiente,
+              modo: v.cartao ? 'cartao' : 'prova',
+              timeoutMs: v.timeoutMs
+            },
+            {
+              // O texto e as branches vão no stdin (nenhum dos dois pode pesar na linha de comando). As branches são as que ESTA sessão
+              // publicou, do estado do executor: nada que a instância escreve entra aqui. Só a prova sem cartão as usa.
+              entrada: Buffer.from(
+                JSON.stringify({
+                  texto: v.texto,
+                  ...(v.cartao ? {} : { branches: this.branchesPublicadas(s) })
+                }),
+                'utf8'
+              ),
+              timeoutMs: v.timeoutMs + 30_000
+            }
+          )
+        : await this.vpsOp(
+            'ambiente-ler',
+            {
+              apelido: s.apelido,
+              pasta: v.pasta,
+              funcao: v.funcao,
+              ambiente: v.ambiente,
+              timeoutMs: v.timeoutMs
+            },
+            { entrada: Buffer.from(v.texto, 'utf8'), timeoutMs: v.timeoutMs + 30_000 }
+          )
       const resultado = x.ok === true ? resultadoDeAmbienteValido(x.resultado) : null
       if (resultado) r = { ok: true, resultado }
       else
@@ -2102,10 +2160,35 @@ export class Executor {
     }
     // O registro leva a função, o ambiente, a pasta, o TAMANHO do texto e o desfecho: nunca a consulta nem a saída (que podem trazer dado do cliente).
     const estado = !r.ok ? `falhou (${r.saida})` : r.resultado.ok ? 'ok' : 'recusado pela guarda'
-    await entrega(
-      r,
-      `ambiente a pedido ${v.funcao} ${v.ambiente} ${v.pasta} (texto de ${v.texto.length} caracteres): ${estado} em ${Date.now() - ini} ms`
-    )
+    await entrega(r, `ambiente a pedido ${quem}: ${estado} em ${Date.now() - ini} ms`)
+  }
+
+  /** Os nomes das branches que ESTA sessão publicou, de todos os repositórios (sem repetição, em ordem). */
+  branchesPublicadas(s) {
+    return [...new Set(Object.values(s.publicadas ?? {}).flatMap((m) => Object.keys(m)))].sort()
+  }
+  /**
+   * O ok do dono para uma escrita com cartão, conferido contra o que o ESPELHO viu (`decidirEscrita`). Se o pedido chegou antes de o
+   * executor ver a pergunta ou a resposta (o ok chega pelo espelho, uns segundos depois), espera até `ESPERA_DO_OK_MS` olhando o
+   * estado que o espelho alimenta; qualquer outra recusa é imediata. Aprovado: marca `consumido` e SALVA antes de devolver.
+   */
+  async conferirOkDaEscrita(s, v) {
+    const ini = this.agora()
+    for (;;) {
+      const d = decidirEscrita({
+        registro: s.cartoesDeEscrita,
+        cartao: v.cartao,
+        pedido: v,
+        agoraMs: this.agora()
+      })
+      if (d.ok) {
+        s.cartoesDeEscrita[v.cartao].consumido = true
+        this.salvar()
+        return d
+      }
+      if (!d.aguardar || this.parando || this.agora() - ini >= ESCRITA.ESPERA_DO_OK_MS) return d
+      await this.dormir(500)
+    }
   }
 
   /** Valida o pedido contra a sessão e o executa. Nunca lança: qualquer falha vira `{ ok: false, saida }`. */
@@ -2521,9 +2604,15 @@ export class Executor {
     const agora = await this.instOp(s.instancia, 'ia-retrato', { repos: Object.keys(s.ia) })
     for (const [rel, arquivos] of Object.entries(agora.repos)) {
       const base = s.ia[rel] ?? {}
-      const mudados = Object.keys(arquivos)
-        .filter((c) => base[c] !== arquivos[c])
-        .sort()
+      const mudou = [...new Set([...Object.keys(arquivos), ...Object.keys(base)])].filter(
+        (c) => base[c] !== arquivos[c]
+      )
+      // A ficha das guardas (criada, alterada ou apagada na instância) não volta: a versão da VPS é a que vale. Só o caminho no registro.
+      for (const c of mudou.filter(esteCaminhoDeIAFicaNaVps).sort())
+        this.log(
+          `${s.chave}: .IA ${rel}/${c}: mudança ignorada (a ficha das guardas não volta da instância)`
+        )
+      const mudados = mudou.filter((c) => c in arquivos && !esteCaminhoDeIAFicaNaVps(c)).sort()
       for (let i = 0; i < mudados.length; i += 50) {
         const caminhos = mudados.slice(i, i + 50)
         const lidos = await this.instOp(s.instancia, 'ia-ler', { repo: rel, caminhos })

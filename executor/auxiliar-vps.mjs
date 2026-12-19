@@ -328,6 +328,112 @@ const arqDe = (chave, arquivo) =>
   join(SESSOES, `${seguro(chave, 'chave')}.${arquivo === 'err' ? 'err' : 'jsonl'}`)
 
 const saida = (obj) => process.stdout.write(JSON.stringify(obj))
+
+/**
+ * Roda o `ambiente.mjs` da ponte da VPS para uma instância (leitura e escrita), sem shell e com tudo validado de novo: apelido, pasta
+ * (realpath dentro de `projetos/<apelido>`), nome do ambiente e texto. `subcomando` é o que vai de segundo argumento. O filho não
+ * herda as variáveis que dizem "estou numa instância" nem uma `MIKOSHI_BRANCHES_DA_ATIVIDADE` solta: só a que `envExtra` põe.
+ * Escreve na saída o JSON `{ ok, resultado }` ou `{ ok: false, saida: motivo }` (falha de transporte).
+ */
+function rodarAmbiente(a, { subcomando, texto, escrita = false, envExtra = {} }) {
+  const apelido = a.apelido
+  if (typeof apelido !== 'string' || !/^[a-z0-9][a-z0-9-]{0,40}$/.test(apelido))
+    throw new Error('apelido inválido')
+  const falha = (motivo) => saida({ ok: false, saida: motivo })
+  const seg = typeof a.pasta === 'string' && a.pasta.length <= 300 ? a.pasta.split('/') : []
+  if (
+    seg.length < 2 ||
+    seg[0] !== 'projetos' ||
+    seg[1] !== apelido ||
+    seg.slice(2).some((x) => !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(x) || x === '.git') ||
+    typeof a.ambiente !== 'string' ||
+    !/^[\p{L}\p{N}_.-]{1,60}$/u.test(a.ambiente) ||
+    !texto ||
+    texto.length > 60_000 ||
+    texto.includes('\0') ||
+    Buffer.byteLength(texto, 'utf8') > 120_000
+  ) {
+    falha('a forma do pedido de ambiente não é aceita')
+    return
+  }
+  const script = join(PONTE, 'ambiente.mjs')
+  if (!existsSync(script)) {
+    falha('o ambiente.mjs não está na ponte da VPS')
+    return
+  }
+  let dir
+  try {
+    const pasta = realpathSync(join(HOME, a.pasta))
+    const raiz = realpathSync(join(HOME, 'projetos', apelido))
+    if (!statSync(pasta).isDirectory() || (pasta !== raiz && !pasta.startsWith(raiz + sep)))
+      throw new Error('fora')
+    dir = join(HOME, a.pasta)
+  } catch {
+    falha('a pasta não é uma pasta de projetos/<apelido> desta VPS')
+    return
+  }
+  const teto = Math.min(600_000, Math.max(5_000, Number(a.timeoutMs) || 60_000))
+  const env = { ...process.env }
+  delete env.MIKOSHI_ACAO_BASE
+  delete env.MIKOSHI_EXECUTOR
+  delete env.MIKOSHI_BRANCHES_DA_ATIVIDADE
+  Object.assign(env, envExtra)
+  const r = spawnSync(process.execPath, [script, dir, subcomando, a.ambiente, texto], {
+    encoding: 'utf8',
+    timeout: teto,
+    killSignal: 'SIGKILL',
+    maxBuffer: 4 << 20,
+    stdio: ['ignore', 'pipe', 'ignore'],
+    env
+  })
+  if (r.error?.code === 'ETIMEDOUT') {
+    falha(`tempo esgotado (${teto / 1000} s)`)
+    return
+  }
+  // Saída 1 com JSON válido É resultado (a guarda recusou, o SQL deu erro). Outro código, ou lixo no stdout, é falha de transporte.
+  let o = null
+  try {
+    const linhas = String(r.stdout ?? '')
+      .split('\n')
+      .filter((l) => l.trim())
+    o = JSON.parse(linhas[linhas.length - 1])
+  } catch {
+    // ilegível
+  }
+  // Ponte da VPS antiga: não conhece o subcomando de escrita e o diz. É falha de transporte (nada rodou), não resposta da guarda.
+  if (
+    escrita &&
+    /subcomando desconhecido/i.test(typeof o?.saida === 'string' ? o.saida : String(r.stdout ?? ''))
+  ) {
+    falha('a ponte da VPS ainda não sabe escrever a pedido')
+    return
+  }
+  if (
+    (r.status !== 0 && r.status !== 1) ||
+    r.error ||
+    !o ||
+    typeof o !== 'object' ||
+    Array.isArray(o) ||
+    typeof o.ok !== 'boolean' ||
+    typeof o.saida !== 'string'
+  ) {
+    falha(
+      r.error
+        ? 'o ambiente.mjs não pôde rodar'
+        : `o ambiente.mjs não devolveu um resultado legível (código ${r.status})`
+    )
+    return
+  }
+  saida({
+    ok: true,
+    resultado: {
+      ok: o.ok,
+      saida: semCredencial(o.saida).slice(0, 256 * 1024),
+      ...(typeof o.truncado === 'boolean' ? { truncado: o.truncado } : {}),
+      ...(Number.isFinite(o.duracaoMs) ? { duracaoMs: o.duracaoMs } : {})
+    }
+  })
+}
 const sha1 = (dados) => createHash('sha1').update(dados).digest('hex')
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -990,6 +1096,12 @@ async function main() {
     for (const { caminho, b64, base, baseB64 } of itens) {
       relSeguro(caminho)
       if (!/^(\.IA|docs\/\.IA)\//.test(caminho)) throw new Error('caminho fora da .IA')
+      // Defesa em profundidade: a ficha das guardas do cliente (o que pode ser lido e escrito lá) é do dono, na VPS; o executor já não a
+      // devolve, e se um pedido a trouxer mesmo assim a VPS a ignora.
+      if (/^(docs\/)?\.IA\/environment\/(ambientes|preview)\.json$/.test(caminho)) {
+        r[caminho] = 'ignorado'
+        continue
+      }
       const alvo = join(raizRepo, caminho)
       // Nada de escrever por um link: o caminho tem de sair debaixo do repositório de verdade.
       let pai = dirname(alvo)
@@ -1378,98 +1490,46 @@ async function main() {
     }
   } else if (operacao === 'ambiente-ler') {
     // A LEITURA do ambiente do cliente a pedido de uma instância (que não tem VPN nem credencial): roda o `ambiente.mjs` da ponte
-    // da VPS, que tem as guardas de leitura, a VPN e a máscara de segredo. Este auxiliar é a última barreira da FORMA: valida tudo
-    // de novo, sem shell (vetor de argumentos), e o `texto` vem no STDIN (a linha de comando do ssh já leva o código inteiro deste
-    // arquivo e um argumento do Linux passa de 128 KB com facilidade). Nunca lê ambientes.json nem segredos.
-    const apelido = a.apelido
-    if (typeof apelido !== 'string' || !/^[a-z0-9][a-z0-9-]{0,40}$/.test(apelido))
-      throw new Error('apelido inválido')
-    const falha = (motivo) => saida({ ok: false, saida: motivo })
-    const seg = typeof a.pasta === 'string' && a.pasta.length <= 300 ? a.pasta.split('/') : []
-    const texto = lerTudoDoStdin().toString('utf8')
-    if (
-      !['sql', 'comando'].includes(a.funcao) ||
-      seg.length < 2 ||
-      seg[0] !== 'projetos' ||
-      seg[1] !== apelido ||
-      seg.slice(2).some((x) => !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(x) || x === '.git') ||
-      typeof a.ambiente !== 'string' ||
-      !/^[\p{L}\p{N}_.-]{1,60}$/u.test(a.ambiente) ||
-      !texto ||
-      texto.length > 60_000 ||
-      texto.includes('\0') ||
-      Buffer.byteLength(texto, 'utf8') > 120_000
-    ) {
-      falha('a forma do pedido de ambiente não é aceita')
+    // da VPS, que tem as guardas de leitura, a VPN e a máscara de segredo. Este auxiliar é a última barreira da FORMA (`rodarAmbiente`):
+    // valida tudo de novo, sem shell, e o `texto` vem no STDIN (a linha de comando do ssh já leva o código inteiro deste arquivo e um
+    // argumento do Linux passa de 128 KB com facilidade). Nunca lê ambientes.json nem segredos.
+    if (!['sql', 'comando'].includes(a.funcao)) {
+      saida({ ok: false, saida: 'a forma do pedido de ambiente não é aceita' })
       return
     }
-    const script = join(PONTE, 'ambiente.mjs')
-    if (!existsSync(script)) {
-      falha('o ambiente.mjs não está na ponte da VPS')
-      return
-    }
-    let dir
+    rodarAmbiente(a, { subcomando: a.funcao, texto: lerTudoDoStdin().toString('utf8') })
+  } else if (operacao === 'ambiente-escrever') {
+    // A ESCRITA no ambiente do cliente a pedido de uma instância. O executor já conferiu o ok do dono (modo `cartao`: roda `escrita`)
+    // ou deixa a VPS decidir pela ficha dela (modo `prova`: roda `escrita-de-prova`, sem cartão, e o `ambiente.mjs` recusa o que a ficha
+    // não reconhece como prova). Na prova, as branches que ESTA atividade publicou vão na variável MIKOSHI_BRANCHES_DA_ATIVIDADE: vêm
+    // do estado do executor, nunca da instância. O stdin é `{ texto, branches? }` (as branches não pesam na linha de comando).
+    let entrada = null
     try {
-      const pasta = realpathSync(join(HOME, a.pasta))
-      const raiz = realpathSync(join(HOME, 'projetos', apelido))
-      if (!statSync(pasta).isDirectory() || (pasta !== raiz && !pasta.startsWith(raiz + sep)))
-        throw new Error('fora')
-      dir = join(HOME, a.pasta)
-    } catch {
-      falha('a pasta não é uma pasta de projetos/<apelido> desta VPS')
-      return
-    }
-    const teto = Math.min(600_000, Math.max(5_000, Number(a.timeoutMs) || 60_000))
-    // O filho não herda as variáveis que dizem "estou numa instância": sem isto a VPS pediria a si mesma.
-    const env = { ...process.env }
-    delete env.MIKOSHI_ACAO_BASE
-    delete env.MIKOSHI_EXECUTOR
-    const r = spawnSync(process.execPath, [script, dir, a.funcao, a.ambiente, texto], {
-      encoding: 'utf8',
-      timeout: teto,
-      killSignal: 'SIGKILL',
-      maxBuffer: 4 << 20,
-      stdio: ['ignore', 'pipe', 'ignore'],
-      env
-    })
-    if (r.error?.code === 'ETIMEDOUT') {
-      falha(`tempo esgotado (${teto / 1000} s)`)
-      return
-    }
-    // Saída 1 com JSON válido É resultado (a guarda recusou, o SQL deu erro). Outro código, ou lixo no stdout, é falha de transporte.
-    let o = null
-    try {
-      const linhas = String(r.stdout ?? '')
-        .split('\n')
-        .filter((l) => l.trim())
-      o = JSON.parse(linhas[linhas.length - 1])
+      entrada = JSON.parse(lerTudoDoStdin().toString('utf8'))
     } catch {
       // ilegível
     }
+    const branches = entrada?.branches ?? []
     if (
-      (r.status !== 0 && r.status !== 1) ||
-      r.error ||
-      !o ||
-      typeof o !== 'object' ||
-      Array.isArray(o) ||
-      typeof o.ok !== 'boolean' ||
-      typeof o.saida !== 'string'
+      !['cartao', 'prova'].includes(a.modo) ||
+      entrada == null ||
+      typeof entrada.texto !== 'string' ||
+      !Array.isArray(branches) ||
+      branches.length > 200 ||
+      branches.some(
+        (b) => typeof b !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$/.test(b)
+      ) ||
+      (a.modo === 'cartao' && entrada.branches !== undefined)
     ) {
-      falha(
-        r.error
-          ? 'o ambiente.mjs não pôde rodar'
-          : `o ambiente.mjs não devolveu um resultado legível (código ${r.status})`
-      )
+      saida({ ok: false, saida: 'a forma do pedido de ambiente não é aceita' })
       return
     }
-    saida({
-      ok: true,
-      resultado: {
-        ok: o.ok,
-        saida: semCredencial(o.saida).slice(0, 256 * 1024),
-        ...(typeof o.truncado === 'boolean' ? { truncado: o.truncado } : {}),
-        ...(Number.isFinite(o.duracaoMs) ? { duracaoMs: o.duracaoMs } : {})
-      }
+    rodarAmbiente(a, {
+      subcomando: a.modo === 'cartao' ? 'escrita' : 'escrita-de-prova',
+      texto: entrada.texto,
+      escrita: true,
+      envExtra:
+        a.modo === 'prova' ? { MIKOSHI_BRANCHES_DA_ATIVIDADE: JSON.stringify(branches) } : {}
     })
   } else if (operacao === 'apagar-branch') {
     // Tira `refs/heads/<branch>` do clone SÓ se ela está exatamente no sha dado (compare-and-swap do `update-ref -d`) e não é o HEAD
