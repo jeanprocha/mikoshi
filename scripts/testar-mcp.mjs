@@ -807,7 +807,7 @@ const antes = j(retrato(casa))
     'listar_atividades recusa situação e limite fora do contrato',
     (await chamar('listar_atividades', { projeto: 'rein', situacao: 'mortas' })).erro &&
       (await chamar('listar_atividades', { projeto: 'rein', limite: 500 })).erro &&
-      (await chamar('listar_atividades', { projeto: 'rein', limite: '3' })).erro
+      (await chamar('listar_atividades', { projeto: 'rein', limite: 'três' })).erro
   )
 
   const a = await chamar('ver_atividade', { atividade: VIVA })
@@ -3805,7 +3805,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
         ],
         [
           'linhas esperadas em texto',
-          { ...pedido, linhasEsperadas: '1' },
+          { ...pedido, linhasEsperadas: 'um' },
           'linhasEsperadas: o número de linhas que previa_no_banco devolveu'
         ],
         [
@@ -6329,6 +6329,66 @@ else {
     ok('casca: tools/list traz as mesmas 38 ferramentas do servidor direto', msgs[1]?.result?.tools?.length === 38, msgs[1]?.result?.tools?.length)
     ok('casca: tools/call de leitura lê a casa de MIKOSHI_HOME', JSON.parse(msgs[2]?.result?.content?.[0]?.text ?? '{}').cartoes?.[0]?.atividade === VIVA, j(msgs[2]).slice(0, 300))
     ok('casca: ping responde vazio e método desconhecido volta como -32601 do filho', j(msgs[3]?.result) === '{}' && msgs[4]?.error?.code === -32601, j([msgs[3], msgs[4]]))
+  }
+
+  // a2. tipos que chegam como texto (sessão com a lista de ferramentas velha) são ajustados ao esquema de agora
+  {
+    const esq = {
+      properties: {
+        b: { type: 'boolean' }, i: { type: 'integer' }, n: { type: 'number' }, l: { type: 'array' },
+        o: { type: 'object' }, s: { type: 'string' }, multi: { type: ['boolean', 'null'] }, semTipo: {}
+      }
+    }
+    const aj = (a) => M.ajustarAoEsquema(esq, a)
+    ok('tipos: booleano em texto (espaços e caixa) vira booleano', aj({ b: ' TRUE ' }).b === true && aj({ b: 'false' }).b === false, j(aj({ b: ' TRUE ' })))
+    ok('tipos: texto que não é booleano fica como veio', aj({ b: 'sim' }).b === 'sim')
+    ok('tipos: inteiro e número em texto viram número', aj({ i: '5' }).i === 5 && aj({ i: '-3' }).i === -3 && aj({ n: '1.5' }).n === 1.5 && aj({ n: '2' }).n === 2, j(aj({ i: '5', n: '1.5' })))
+    ok('tipos: "1.5" em inteiro e texto não numérico ficam como vieram', aj({ i: '1.5' }).i === '1.5' && aj({ n: 'abc' }).n === 'abc' && aj({ i: '' }).i === '')
+    ok('tipos: lista e objeto em JSON viram o tipo declarado', j(aj({ l: '[1,2]' }).l) === '[1,2]' && aj({ o: '{"a":1}' }).o?.a === 1, j(aj({ l: '[1,2]', o: '{"a":1}' })))
+    ok('tipos: JSON inválido ou de tipo errado fica como veio', aj({ l: '[1,' }).l === '[1,' && aj({ l: '{}' }).l === '{}' && aj({ o: '[]' }).o === '[]' && aj({ o: 'null' }).o === 'null')
+    ok('tipos: parâmetro string nunca converte', aj({ s: 'true' }).s === 'true' && aj({ s: '5' }).s === '5')
+    ok('tipos: valor já tipado, null, não declarado, lista de tipos e sem tipo não mudam', aj({ b: true, i: 7, l: [1] }).b === true && aj({ i: null }).i === null && aj({ x: 'true' }).x === 'true' && aj({ multi: 'true' }).multi === 'true' && aj({ semTipo: 'true' }).semTipo === 'true')
+    const entrada = { b: 'true', i: '5' }
+    const saida = aj(entrada)
+    ok('tipos: a entrada não é mutada e a saída é outro objeto', entrada.b === 'true' && entrada.i === '5' && saida !== entrada && saida.b === true)
+
+    const recebidos = []
+    const servidorDeTipos = M.criarServidor([
+      {
+        name: 'eco',
+        description: 'devolve o que recebeu',
+        inputSchema: { type: 'object', additionalProperties: false, properties: { b: { type: 'boolean' }, i: { type: 'integer' }, l: { type: 'array' }, s: { type: 'string' } } },
+        executar: async (a) => (recebidos.push(a), 'ok')
+      }
+    ])
+    const r = await servidorDeTipos.atender(pedidoDe(1, 'tools/call', { name: 'eco', arguments: { b: 'true', i: '5', l: '["a"]', s: 'true' } }))
+    ok('tipos: pelo servidor, booleano, inteiro e lista em texto chegam tipados ao executar', !r.result?.isError && recebidos[0]?.b === true && recebidos[0]?.i === 5 && j(recebidos[0]?.l) === '["a"]' && recebidos[0]?.s === 'true', j([r, recebidos]))
+    const estranho = await servidorDeTipos.atender(pedidoDe(2, 'tools/call', { name: 'eco', arguments: { b: 'true', novo: '1' } }))
+    ok('tipos: argumento desconhecido continua recusado', estranho.result?.isError === true && estranho.result.content[0].text.includes('argumento desconhecido: novo') && recebidos.length === 1, j(estranho))
+  }
+
+  // a3. pela casca de verdade: leitura com inteiro e booleano mandados como texto responde sem erro de tipo
+  {
+    const entrada = [
+      pedidoDe(1, 'tools/call', { name: 'listar_atividades', arguments: { projeto: 'rein', limite: '5', com_testes: 'true' } }),
+      pedidoDe(2, 'tools/call', { name: 'listar_atividades', arguments: { projeto: 'rein', limite: 5, com_testes: true } })
+    ]
+      .map((m) => JSON.stringify(m))
+      .join('\n')
+    const r = spawnSync(process.execPath, ['--no-warnings', relative(casa, ARQUIVO_DO_SERVIDOR)], {
+      cwd: casa,
+      input: entrada + '\n',
+      env: { ...process.env, MIKOSHI_HOME: casa },
+      encoding: 'utf8',
+      timeout: 30_000
+    })
+    let msgs = []
+    try {
+      msgs = r.stdout.split('\n').filter(Boolean).map((l) => JSON.parse(l))
+    } catch {
+      msgs = []
+    }
+    ok('casca: listar_atividades com limite e com_testes como TEXTO responde sem erro, igual ao pedido tipado', msgs.length === 2 && !msgs[0].result?.isError && !msgs[1].result?.isError && msgs[0].result?.content?.[0]?.text === msgs[1].result?.content?.[0]?.text, j(msgs).slice(0, 500))
   }
 
   // b. código trocado no meio: a resposta nova chega pela MESMA casca e UMA list_changed vem depois dela

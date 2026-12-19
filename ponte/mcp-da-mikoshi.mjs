@@ -89,6 +89,52 @@ function argumentosForaDoEsquema(esquema, argumentos) {
 }
 
 /**
+ * Devolve os argumentos com o tipo que o esquema ATUAL da ferramenta declara, quando o cliente os mandou como texto.
+ * Por quê: a sessão do Claude Code guarda a lista de ferramentas de quando abriu. Em 19/12/2026 a
+ * `mudar_regras_do_repositorio` ganhou o booleano `baseAndaSozinha`; uma sessão aberta antes chamou com `true`,
+ * mas como o parâmetro não existe no esquema que ELA guardou, o cliente o mandou como texto ("true") e a
+ * ferramenta recusou. Isto só é possível porque o filho da casca carrega o esquema de agora. Só converte para
+ * o tipo declarado (texto simples em `type`) e deixa como veio o que não converte limpo: a ferramenta reclama
+ * do jeito dela. Parâmetro `string` nunca é tocado. Função pura: devolve objeto novo.
+ */
+export function ajustarAoEsquema(esquema, argumentos) {
+  if (argumentos === null || typeof argumentos !== 'object' || Array.isArray(argumentos)) {
+    return argumentos
+  }
+  const props = esquema?.properties ?? {}
+  const novo = { ...argumentos }
+  for (const [nome, valor] of Object.entries(argumentos)) {
+    if (typeof valor !== 'string') continue
+    const tipo = props[nome]?.type
+    if (typeof tipo !== 'string') continue
+    const texto = valor.trim()
+    if (tipo === 'boolean') {
+      const t = texto.toLowerCase()
+      if (t === 'true') novo[nome] = true
+      else if (t === 'false') novo[nome] = false
+    } else if (tipo === 'integer') {
+      if (/^-?\d+$/.test(texto)) novo[nome] = Number(texto)
+    } else if (tipo === 'number') {
+      if (/^-?\d+(\.\d+)?$/.test(texto) && Number.isFinite(Number(texto))) {
+        novo[nome] = Number(texto)
+      }
+    } else if (tipo === 'array' || tipo === 'object') {
+      try {
+        const v = JSON.parse(valor)
+        const certo =
+          tipo === 'array'
+            ? Array.isArray(v)
+            : v !== null && typeof v === 'object' && !Array.isArray(v)
+        if (certo) novo[nome] = v
+      } catch {
+        // JSON inválido: fica como veio.
+      }
+    }
+  }
+  return novo
+}
+
+/**
  * Monta o servidor em cima de uma lista de ferramentas ({ name, description, inputSchema, executar }).
  * Separado do stdio para a suíte chamar `atender` direto, sem processo filho.
  * `instrucoes` é o texto que o cliente mostra ao modelo junto das ferramentas: o lugar das regras que valem
@@ -153,7 +199,7 @@ export function criarServidor(ferramentas, { instrucoes } = {}) {
     if (method === 'tools/call') {
       const ferramenta = porNome.get(params?.name)
       if (!ferramenta) return falha(id, ERRO.parametros, `ferramenta desconhecida: ${params?.name}`)
-      const argumentos = params.arguments ?? {}
+      const argumentos = ajustarAoEsquema(ferramenta.inputSchema, params.arguments ?? {})
       const recusa = argumentosForaDoEsquema(ferramenta.inputSchema, argumentos)
       if (recusa) return resposta(id, { ...conteudo(recusa), isError: true })
       try {
