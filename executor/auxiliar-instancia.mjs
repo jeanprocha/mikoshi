@@ -400,10 +400,37 @@ try {
     } catch {
       // sem pedido
     }
+    // O pedido de leitura do ambiente do cliente (`<chave>.acao-amb.json`) é OUTRO canal, com o seu próprio arquivo de resultado. Pedido
+    // grande demais não se lê inteiro, mas o `id` (nos primeiros bytes) deixa o executor responder a recusa em vez de a ponte esperar.
+    let acaoAmb = null
+    try {
+      const arq = join(SESSOES, `${chave}.acao-amb.json`)
+      const st = statSync(arq)
+      if (st.isFile()) {
+        if (st.size <= 64 * 1024) acaoAmb = { texto: readFileSync(arq, 'utf8') }
+        else {
+          // O `id` costuma abrir o arquivo, mas a ordem das chaves não é contrato: olha o começo e o fim.
+          const fd = openSync(arq, 'r')
+          const ponta = (de) => {
+            const b = Buffer.alloc(2048)
+            return b.toString('utf8', 0, readSync(fd, b, 0, b.length, de))
+          }
+          const trechos = [ponta(0), ponta(Math.max(0, st.size - 2048))]
+          closeSync(fd)
+          const id = trechos
+            .map((x) => /"id"\s*:\s*"([A-Za-z0-9-]{8,64})"/.exec(x)?.[1])
+            .find(Boolean)
+          acaoAmb = { grande: true, id: id ?? null }
+        }
+      }
+    } catch {
+      // sem pedido
+    }
     const repos = {}
     for (const rel of a.repos ?? []) repos[rel] = refsDe(rel)
     saida({
       acao,
+      acaoAmb,
       arquivos,
       jsonl: { tam: tamanhoDe(join(SESSOES, `${chave}.jsonl`)) },
       err: { tam: tamanhoDe(join(SESSOES, `${chave}.err`)) },
@@ -594,11 +621,16 @@ try {
   } else if (operacao === 'acao-gravar') {
     // O resultado do pedido (atômico), e só DEPOIS o `.acao.json` some: a ponte espera o resultado, não o sumiço do pedido. O pedido
     // só é apagado se ainda for o MESMO id (um novo pedido que a ponte já tenha escrito não pode ser perdido).
+    // `canal: 'amb'` é o pedido de ambiente (`.acao-amb.json` / `.acao-amb-resultado.json`): o resultado vem no STDIN, porque pode
+    // chegar a 256 KB e a linha de comando já leva o código deste arquivo.
     const base = join(SESSOES, seguro(a.chave, 'chave'))
-    escreverAtomico(`${base}.acao-resultado.json`, JSON.stringify(a.resultado))
+    const canal = a.canal === 'amb' ? '.acao-amb' : '.acao'
+    const resultado =
+      a.canal === 'amb' ? JSON.parse(lerTudoDoStdin().toString('utf8')) : a.resultado
+    escreverAtomico(`${base}${canal}-resultado.json`, JSON.stringify(resultado))
     try {
-      if (JSON.parse(readFileSync(`${base}.acao.json`, 'utf8')).id === a.resultado.id)
-        rmSync(`${base}.acao.json`, { force: true })
+      if (JSON.parse(readFileSync(`${base}${canal}.json`, 'utf8')).id === resultado.id)
+        rmSync(`${base}${canal}.json`, { force: true })
     } catch {
       // sem pedido, ou JSON ilegível (a ponte o reescreve)
     }
@@ -624,24 +656,56 @@ try {
         // ilegível: sem decisões
       }
     }
+    // Os nomes do ambiente (sem segredo) vêm nos argumentos (são pequenos) e a forma é conferida aqui também: nada a mais passa.
+    let nomes = null
+    const n = a.nomes
+    if (n && typeof n === 'object' && !Array.isArray(n)) {
+      const v = n.vpn
+      const prefixosOk =
+        Array.isArray(n.prefixosDoBanco) &&
+        n.prefixosDoBanco.length <= 20 &&
+        n.prefixosDoBanco.every((x) => typeof x === 'string' && /^[A-Z0-9_]{1,40}$/.test(x))
+      const vpnOk =
+        v === undefined ||
+        (v &&
+          typeof v === 'object' &&
+          !Array.isArray(v) &&
+          Object.keys(v).every((k) => k === 'tipo' || k === 'ligarNaAtividade') &&
+          typeof v.tipo === 'string' &&
+          /^[a-z0-9-]{1,20}$/.test(v.tipo) &&
+          typeof v.ligarNaAtividade === 'boolean')
+      if (
+        prefixosOk &&
+        vpnOk &&
+        Object.keys(n).every((k) => k === 'prefixosDoBanco' || k === 'vpn')
+      )
+        nomes = JSON.stringify({
+          prefixosDoBanco: n.prefixosDoBanco,
+          ...(v !== undefined
+            ? { vpn: { tipo: v.tipo, ligarNaAtividade: v.ligarNaAtividade } }
+            : {})
+        })
+    }
     const grava = (dir, nome, dados) => {
       const tmp = join(dir, `.${nome}.tmp-${process.pid}`)
       writeFileSync(tmp, dados, { mode: 0o600 })
       chmodSync(tmp, 0o600)
       renameSync(tmp, join(dir, nome))
     }
-    if (typeof a.markdown === 'string' || decisoes !== null) {
+    if (typeof a.markdown === 'string' || decisoes !== null || nomes !== null) {
       const dir = join(raiz, apelido)
       mkdirSync(dir, { recursive: true, mode: 0o700 })
       chmodSync(raiz, 0o700)
       chmodSync(dir, 0o700)
       if (typeof a.markdown === 'string') grava(dir, 'ACESSOS.md', a.markdown)
       if (decisoes !== null) grava(dir, 'decisoes.json', decisoes)
+      if (nomes !== null) grava(dir, 'nomes-do-ambiente.json', nomes)
     }
     saida({
       ok: true,
       gravada: typeof a.markdown === 'string',
-      decisoes: decisoes !== null ? total : null
+      decisoes: decisoes !== null ? total : null,
+      nomes: nomes !== null
     })
   } else if (operacao === 'fatos-gravar') {
     // Os fatos de ambiente do projeto (stdin, texto) viram um ARQUIVO COMUM `claude/<apelido>/fatos-de-ambiente.md`, 600. Na VPS ele

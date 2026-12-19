@@ -680,8 +680,12 @@ export function exclusoesDoTar(apelido, protegidos) {
 }
 
 /** Tira `usuario[:senha]@` de toda URL `esquema://...` de um texto: nada que vá para log, resultado ou instância leva credencial. */
-export const semCredencial = (t) =>
-  String(t ?? '').replace(/([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/@\s]*@/g, '$1')
+export const semCredencial = (t) => {
+  const s = String(t ?? '')
+  // Sem "://" não há URL: e o esquema limitado a 41 caracteres mantém a busca linear. Com `*` solto, uma corrida longa de letras
+  // (um blob base64 numa linha de 256 KB de resultado) fazia o regex testar cada início até o fim da corrida: minutos de CPU.
+  return s.includes('://') ? s.replace(/([A-Za-z][A-Za-z0-9+.-]{0,40}:\/\/)[^/@\s]*@/g, '$1') : s
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // O git remoto a pedido da instância. A instância não tem credencial nem rede até o cliente: ela PEDE (arquivo `.acao.json`) e o
@@ -772,26 +776,153 @@ export function validarPedidoDeAcao(p) {
   }
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// O segundo canal da procuração: a LEITURA do ambiente do cliente (banco de homologação, comando remoto de leitura). A VPN, a
+// credencial, as guardas de leitura e a máscara de segredo moram no `ambiente.mjs` da VPS; aqui só a forma do pedido e os tetos.
+// Escrita, envio e plano NÃO passam por este canal.
+// ---------------------------------------------------------------------------------------------------------------------
+export const AMBIENTE = {
+  TEXTO_MAXIMO: 60_000,
+  /** Um argumento de linha de comando no Linux tem teto de 128 KB: o texto vai em UTF-8, então o teto é em bytes também. */
+  TEXTO_MAXIMO_BYTES: 120_000,
+  /** A saída que a função devolve à instância (a do git é 64 KB; leitura de banco precisa de mais). */
+  SAIDA_MAXIMA: 256 * 1024,
+  FUNCOES: ['sql', 'comando']
+}
+export const AMBIENTE_NOME_OK = /^[\p{L}\p{N}_.-]{1,60}$/u
+
 /**
- * Por que uma branch NÃO pode ser publicada por `push -u` (ou null se pode). Só vale branch que nasceu nesta atividade: a base
- * nunca, e nenhuma que já existisse em `refs/heads` ou em `refs/remotes/origin` do clone quando a instância foi criada, a não ser
- * que ESTA sessão a tenha publicado antes (aí é só mais um push da mesma).
+ * O pedido de leitura que a ponte deixou em `<chave>.acao-amb.json`, conferido contra a SESSÃO (`apelido`): a pasta é do projeto
+ * dela e nada mais. `{ ok, id, funcao, pasta, ambiente, texto, timeoutMs }` ou `{ ok: false, id?, motivo }` (com `id` quando há a
+ * quem responder). O que a instância escreve não é confiável: o auxiliar da VPS confere tudo DE NOVO.
  */
-export function motivoDeNaoPublicar({
+export function validarPedidoDeAmbiente(p, apelido) {
+  if (p == null || typeof p !== 'object' || Array.isArray(p))
+    return { ok: false, motivo: 'o pedido de ambiente não é um objeto' }
+  if (typeof p.id !== 'string' || !ID_DA_ACAO.test(p.id))
+    return { ok: false, motivo: 'o id do pedido de ambiente está fora do padrão' }
+  const nao = (motivo) => ({ ok: false, id: p.id, motivo })
+  if (p.tipo !== 'ambiente') return nao('tipo de pedido não aceito neste canal (só "ambiente")')
+  if (!AMBIENTE.FUNCOES.includes(p.funcao))
+    return nao('só leitura vai por este canal: a função tem de ser "sql" ou "comando"')
+  if (
+    typeof p.pasta !== 'string' ||
+    p.pasta.length > 300 ||
+    !repositorioDoProjeto(p.pasta, apelido)
+  )
+    return nao('a pasta tem de ser projetos/<apelido da atividade> ou algo dentro dela')
+  if (typeof p.ambiente !== 'string' || !AMBIENTE_NOME_OK.test(p.ambiente))
+    return nao(
+      'o nome do ambiente tem de ter de 1 a 60 caracteres (letras, números, "_", "." e "-")'
+    )
+  if (
+    typeof p.texto !== 'string' ||
+    p.texto.length < 1 ||
+    p.texto.length > AMBIENTE.TEXTO_MAXIMO ||
+    p.texto.includes('\0') ||
+    Buffer.byteLength(p.texto, 'utf8') > AMBIENTE.TEXTO_MAXIMO_BYTES
+  )
+    return nao(`o texto tem de ter de 1 a ${AMBIENTE.TEXTO_MAXIMO} caracteres, sem NUL`)
+  return {
+    ok: true,
+    id: p.id,
+    funcao: p.funcao,
+    pasta: p.pasta,
+    ambiente: p.ambiente,
+    texto: p.texto,
+    timeoutMs: limitarTimeout(p.timeoutMs)
+  }
+}
+
+/** Do resultado que a VPS devolveu, só o que tem a forma de `ambiente.mjs`: `{ ok, saida, truncado?, duracaoMs? }` ou null. */
+export function resultadoDeAmbienteValido(r) {
+  if (r == null || typeof r !== 'object' || Array.isArray(r)) return null
+  if (typeof r.ok !== 'boolean' || typeof r.saida !== 'string') return null
+  return {
+    ok: r.ok,
+    saida: semCredencial(r.saida).slice(0, AMBIENTE.SAIDA_MAXIMA),
+    ...(typeof r.truncado === 'boolean' ? { truncado: r.truncado } : {}),
+    ...(Number.isFinite(r.duracaoMs) ? { duracaoMs: r.duracaoMs } : {})
+  }
+}
+
+/**
+ * Os NOMES do ambiente (sem segredo) que a VPS devolve junto da ficha sintética: `{ prefixosDoBanco: [...], vpn?: { tipo,
+ * ligarNaAtividade } }`. O que volta da VPS é dado, não confiança: forma estrita, nenhuma chave a mais. Devolve `{ ok, texto,
+ * prefixos, vpn }` (`texto` é o JSON reserializado, o que se grava) ou `{ ok: false, motivo }`.
+ */
+export function validarNomesDoAmbiente(n) {
+  const nao = (motivo) => ({ ok: false, motivo })
+  if (n == null || typeof n !== 'object' || Array.isArray(n)) return nao('não é um objeto')
+  if (Object.keys(n).some((k) => k !== 'prefixosDoBanco' && k !== 'vpn')) return nao('chave a mais')
+  const p = n.prefixosDoBanco
+  if (!Array.isArray(p) || p.length > 20) return nao('prefixosDoBanco não é uma lista de até 20')
+  if (p.some((x) => typeof x !== 'string' || !/^[A-Z0-9_]{1,40}$/.test(x)))
+    return nao('prefixo fora do padrão')
+  const saida = { prefixosDoBanco: [...p] }
+  if (n.vpn !== undefined) {
+    const v = n.vpn
+    if (v == null || typeof v !== 'object' || Array.isArray(v)) return nao('vpn não é um objeto')
+    if (Object.keys(v).some((k) => k !== 'tipo' && k !== 'ligarNaAtividade'))
+      return nao('chave a mais na vpn')
+    if (typeof v.tipo !== 'string' || !/^[a-z0-9-]{1,20}$/.test(v.tipo))
+      return nao('tipo da vpn fora do padrão')
+    if (typeof v.ligarNaAtividade !== 'boolean') return nao('ligarNaAtividade não é booleano')
+    saida.vpn = { tipo: v.tipo, ligarNaAtividade: v.ligarNaAtividade }
+  }
+  return {
+    ok: true,
+    texto: JSON.stringify(saida),
+    prefixos: p.length,
+    vpn: saida.vpn !== undefined
+  }
+}
+
+/**
+ * Uma branch é citada no texto do pedido da atividade? "Nome exato": a ocorrência é uma corrida INTEIRA de caracteres que podem fazer
+ * parte de nome de branch (`[A-Za-z0-9._/-]`), de modo que `feat/x` citado não libera `feat/x-2` nem `feat/xy` (nem a URL que
+ * termina nele: a barra antes é caractere de nome). Pontos no fim da corrida são pontuação da frase (git não aceita nome terminado em
+ * "."), então "continuar na feat/x." cita `feat/x`. Sensível a maiúsculas.
+ */
+export function citaBranch(texto, branch) {
+  if (typeof texto !== 'string' || typeof branch !== 'string' || !branch) return false
+  for (const m of texto.matchAll(/[A-Za-z0-9._/-]+/g))
+    if (m[0].replace(/\.+$/, '') === branch) return true
+  return false
+}
+
+/**
+ * Se uma branch pode ser publicada por `push -u`: `{ motivo, porCitacao }` (`motivo` null = pode). A base e HEAD nunca. Branch NASCIDA
+ * nesta atividade sempre pode. Branch PREEXISTENTE (estava em `refs/heads` ou em `refs/remotes/origin` do clone quando a instância
+ * foi criada, ou já existe no remoto agora: `noRemoto`) só pode se o NOME EXATO dela está no pedido (`pedidoCita`) ou se ESTA sessão
+ * já a publicou (`publicadas`: aí é só mais um push da mesma).
+ */
+export function decidirPush({
   branch,
   base,
   inicial = {},
   remotasIniciais = {},
-  publicadas = {}
+  publicadas = {},
+  noRemoto = false,
+  pedidoCita = false
 }) {
   if (branch === base)
-    return `${branch} é a base do repositório: só o merge, com o ok do Jean, a altera`
-  if (branch === 'HEAD') return 'HEAD não é nome de branch'
-  if (branch in publicadas) return null
-  if (branch in inicial || branch in remotasIniciais)
-    return `${branch} já existia antes desta atividade: só se publica branch nascida nela`
-  return null
+    return {
+      motivo: `${branch} é a base do repositório: só o merge, com o ok do Jean, a altera`,
+      porCitacao: false
+    }
+  if (branch === 'HEAD') return { motivo: 'HEAD não é nome de branch', porCitacao: false }
+  if (branch in publicadas) return { motivo: null, porCitacao: false }
+  if (branch in inicial || branch in remotasIniciais || noRemoto) {
+    if (pedidoCita) return { motivo: null, porCitacao: true }
+    return {
+      motivo: `${branch} já existia antes desta atividade e o pedido não a cita: só se publica branch nascida na atividade ou citada no pedido`,
+      porCitacao: false
+    }
+  }
+  return { motivo: null, porCitacao: false }
 }
+export const motivoDeNaoPublicar = (p) => decidirPush(p).motivo
 
 /** O ok do cartão de merge vale por 30 min a partir da hora em que o executor o viu. */
 export const aprovacaoVale = (aprov, agoraMs) =>
@@ -800,8 +931,8 @@ export const aprovacaoVale = (aprov, agoraMs) =>
   agoraMs - aprov.emMs <= ACAO.APROVACAO_VALE_MS &&
   agoraMs >= aprov.emMs
 
-/** Aparar a saída de um git: sem credencial na URL, até 64 KB. */
-export const aparar = (t) =>
+/** Aparar a saída de um git: sem credencial na URL, até 64 KB (`max` para outro canal; o motivo de uma recusa também passa por aqui). */
+export const aparar = (t, max = ACAO.SAIDA_MAXIMA) =>
   semCredencial(String(t ?? ''))
     .trim()
-    .slice(0, ACAO.SAIDA_MAXIMA)
+    .slice(0, max)

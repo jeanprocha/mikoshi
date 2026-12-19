@@ -489,8 +489,12 @@ function formaGit(args) {
 }
 
 /** `esquema://usuario[:senha]@` -> `esquema://`: nada que o git imprima leva credencial do remoto para a instância. */
-const semCredencial = (t) =>
-  String(t ?? '').replace(/([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/@\s]*@/g, '$1')
+const semCredencial = (t) => {
+  const s = String(t ?? '')
+  // Sem "://" não há URL: e o esquema limitado a 41 caracteres mantém a busca linear. Com `*` solto, uma corrida longa de letras
+  // (um blob base64 numa linha de 256 KB de resultado) fazia o regex testar cada início até o fim da corrida: minutos de CPU.
+  return s.includes('://') ? s.replace(/([A-Za-z][A-Za-z0-9+.-]{0,40}:\/\/)[^/@\s]*@/g, '$1') : s
+}
 
 /** Dos shas dados, os que são commits que este clone TEM (uma única chamada ao git). */
 function commitsQueExistem(repo, shas) {
@@ -1339,7 +1343,9 @@ async function main() {
     saida({
       estado: o.estado,
       ...(typeof o.motivo === 'string' ? { motivo: o.motivo.slice(0, 200) } : {}),
-      ...(o.markdown !== undefined ? { markdown: o.markdown } : {})
+      ...(o.markdown !== undefined ? { markdown: o.markdown } : {}),
+      // Os nomes do ambiente (sem segredo) seguem como vierem, só limitados em tamanho: quem confere a forma é o executor.
+      ...(o.nomes !== undefined && JSON.stringify(o.nomes).length <= 8192 ? { nomes: o.nomes } : {})
     })
   } else if (operacao === 'decisoes-do-projeto') {
     // As DECISÕES REGISTRADAS do dono (`acessos/<apelido>/decisoes.json`, texto dele, sem credencial) que descem com a ficha: sem
@@ -1370,6 +1376,101 @@ async function main() {
         saida({ estado: 'invalido' })
       else saida({ estado: 'ok', decisoes: JSON.stringify(o), total: o.decisoes.length })
     }
+  } else if (operacao === 'ambiente-ler') {
+    // A LEITURA do ambiente do cliente a pedido de uma instância (que não tem VPN nem credencial): roda o `ambiente.mjs` da ponte
+    // da VPS, que tem as guardas de leitura, a VPN e a máscara de segredo. Este auxiliar é a última barreira da FORMA: valida tudo
+    // de novo, sem shell (vetor de argumentos), e o `texto` vem no STDIN (a linha de comando do ssh já leva o código inteiro deste
+    // arquivo e um argumento do Linux passa de 128 KB com facilidade). Nunca lê ambientes.json nem segredos.
+    const apelido = a.apelido
+    if (typeof apelido !== 'string' || !/^[a-z0-9][a-z0-9-]{0,40}$/.test(apelido))
+      throw new Error('apelido inválido')
+    const falha = (motivo) => saida({ ok: false, saida: motivo })
+    const seg = typeof a.pasta === 'string' && a.pasta.length <= 300 ? a.pasta.split('/') : []
+    const texto = lerTudoDoStdin().toString('utf8')
+    if (
+      !['sql', 'comando'].includes(a.funcao) ||
+      seg.length < 2 ||
+      seg[0] !== 'projetos' ||
+      seg[1] !== apelido ||
+      seg.slice(2).some((x) => !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(x) || x === '.git') ||
+      typeof a.ambiente !== 'string' ||
+      !/^[\p{L}\p{N}_.-]{1,60}$/u.test(a.ambiente) ||
+      !texto ||
+      texto.length > 60_000 ||
+      texto.includes('\0') ||
+      Buffer.byteLength(texto, 'utf8') > 120_000
+    ) {
+      falha('a forma do pedido de ambiente não é aceita')
+      return
+    }
+    const script = join(PONTE, 'ambiente.mjs')
+    if (!existsSync(script)) {
+      falha('o ambiente.mjs não está na ponte da VPS')
+      return
+    }
+    let dir
+    try {
+      const pasta = realpathSync(join(HOME, a.pasta))
+      const raiz = realpathSync(join(HOME, 'projetos', apelido))
+      if (!statSync(pasta).isDirectory() || (pasta !== raiz && !pasta.startsWith(raiz + sep)))
+        throw new Error('fora')
+      dir = join(HOME, a.pasta)
+    } catch {
+      falha('a pasta não é uma pasta de projetos/<apelido> desta VPS')
+      return
+    }
+    const teto = Math.min(600_000, Math.max(5_000, Number(a.timeoutMs) || 60_000))
+    // O filho não herda as variáveis que dizem "estou numa instância": sem isto a VPS pediria a si mesma.
+    const env = { ...process.env }
+    delete env.MIKOSHI_ACAO_BASE
+    delete env.MIKOSHI_EXECUTOR
+    const r = spawnSync(process.execPath, [script, dir, a.funcao, a.ambiente, texto], {
+      encoding: 'utf8',
+      timeout: teto,
+      killSignal: 'SIGKILL',
+      maxBuffer: 4 << 20,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env
+    })
+    if (r.error?.code === 'ETIMEDOUT') {
+      falha(`tempo esgotado (${teto / 1000} s)`)
+      return
+    }
+    // Saída 1 com JSON válido É resultado (a guarda recusou, o SQL deu erro). Outro código, ou lixo no stdout, é falha de transporte.
+    let o = null
+    try {
+      const linhas = String(r.stdout ?? '')
+        .split('\n')
+        .filter((l) => l.trim())
+      o = JSON.parse(linhas[linhas.length - 1])
+    } catch {
+      // ilegível
+    }
+    if (
+      (r.status !== 0 && r.status !== 1) ||
+      r.error ||
+      !o ||
+      typeof o !== 'object' ||
+      Array.isArray(o) ||
+      typeof o.ok !== 'boolean' ||
+      typeof o.saida !== 'string'
+    ) {
+      falha(
+        r.error
+          ? 'o ambiente.mjs não pôde rodar'
+          : `o ambiente.mjs não devolveu um resultado legível (código ${r.status})`
+      )
+      return
+    }
+    saida({
+      ok: true,
+      resultado: {
+        ok: o.ok,
+        saida: semCredencial(o.saida).slice(0, 256 * 1024),
+        ...(typeof o.truncado === 'boolean' ? { truncado: o.truncado } : {}),
+        ...(Number.isFinite(o.duracaoMs) ? { duracaoMs: o.duracaoMs } : {})
+      }
+    })
   } else if (operacao === 'apagar-branch') {
     // Tira `refs/heads/<branch>` do clone SÓ se ela está exatamente no sha dado (compare-and-swap do `update-ref -d`) e não é o HEAD
     // do clone. É a limpeza da branch que a atividade devolveu e já apagou do remoto; NUNCA mexe em outra ref (por isso não é o

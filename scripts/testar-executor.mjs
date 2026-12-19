@@ -46,6 +46,12 @@ import {
   interpretarGit,
   limitarTimeout,
   motivoDeNaoPublicar,
+  decidirPush,
+  citaBranch,
+  validarPedidoDeAmbiente,
+  resultadoDeAmbienteValido,
+  validarNomesDoAmbiente,
+  AMBIENTE,
   validarPedidoDeAcao,
   diffIncremental,
   diffReconciliar,
@@ -3940,7 +3946,8 @@ function montarMundoMulti({
   lista = true,
   pastaDeA = null,
   protegidosDeA = PROTEGIDOS_A,
-  slugs = [SLUG_A]
+  slugs = [SLUG_A],
+  textoDoPedido = null
 } = {}) {
   const m = montarMundoAt({ slugs, posFechamento: false })
   rmSync(join(m.vpsHome, 'projetos', 'laboratorio'), { recursive: true, force: true })
@@ -3993,6 +4000,9 @@ function montarMundoMulti({
   for (const slug of slugs) {
     const pedidoArq = join(m.S, `${chaveAt(slug)}.pedido.json`)
     const pedido = JSON.parse(readFileSync(pedidoArq, 'utf8'))
+    // O texto que o dono escreveu, como a web o grava (base64): é o que decide se uma branch preexistente pode ser publicada.
+    if (textoDoPedido != null)
+      pedido.pedidoBase64 = Buffer.from(textoDoPedido, 'utf8').toString('base64')
     pedido.projeto = {
       apelido: 'laboratorio',
       ...(lista
@@ -5201,7 +5211,15 @@ const formas = {
   grande: { estado: 'ok', markdown: 'x'.repeat(8193) + '${FICHA_SECRETA}', resumo },
   nul: { estado: 'ok', markdown: 'a\\u0000b ${FICHA_SECRETA}', resumo },
   vazio: { estado: 'ok', markdown: '  \\n', resumo },
-  naotexto: { estado: 'ok', markdown: 42, resumo }
+  naotexto: { estado: 'ok', markdown: 42, resumo },
+  'nomes-ok': { estado: 'ok', markdown: md, resumo, nomes: { prefixosDoBanco: ['HML_', 'DEV_1'], vpn: { tipo: 'openvpn', ligarNaAtividade: true } } },
+  'nomes-sem-vpn': { estado: 'ok', markdown: md, resumo, nomes: { prefixosDoBanco: ['HML_'] } },
+  'nomes-sem-ficha': { estado: 'ok', markdown: '  \\n', resumo, nomes: { prefixosDoBanco: ['HML_'], vpn: { tipo: 'wireguard', ligarNaAtividade: false } } },
+  'nomes-chave-a-mais': { estado: 'ok', markdown: md, resumo, nomes: { prefixosDoBanco: ['HML_'], senha: 'NOME-MARCADO' } },
+  'nomes-prefixo-ruim': { estado: 'ok', markdown: md, resumo, nomes: { prefixosDoBanco: ['hml_NOME-MARCADO'] } },
+  'nomes-lista-grande': { estado: 'ok', markdown: md, resumo, nomes: { prefixosDoBanco: Array.from({ length: 21 }, (_, i) => 'P' + i + '_') } },
+  'nomes-vpn-ruim': { estado: 'ok', markdown: md, resumo, nomes: { prefixosDoBanco: ['HML_'], vpn: { tipo: 'openvpn', ligarNaAtividade: 'sim', x: 1 } } },
+  'nomes-lixo': { estado: 'ok', markdown: md, resumo, nomes: 'NOME-MARCADO' }
 }
 if (modo === 'lixo') console.log('isto não é json ${FICHA_SECRETA}')
 else console.log(JSON.stringify(formas[modo]))
@@ -6393,6 +6411,826 @@ await caso(
       igual(readFileSync(join(d, 'README.md'), 'utf8'), 'sujo de propósito\n')
       igual(sessaoAt(ctx, SLUG_A).refs['projetos/laboratorio'].base, 'qualquer-branch')
       assert.ok(!ctx.logs.some((l) => /a cópia saiu/.test(l)))
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// O SEGUNDO CANAL da procuração: a leitura do ambiente do cliente (`<chave>.acao-amb.json` -> `ambiente-ler` na VPS), os nomes do
+// ambiente que descem com a ficha e a branch preexistente que o pedido cita.
+// ---------------------------------------------------------------------------------------------------------------------
+await caso(
+  'ambiente núcleo: a forma do pedido, só leitura, pasta do projeto da sessão, tetos',
+  () => {
+    const bom = {
+      id: 'amb-12345678',
+      tipo: 'ambiente',
+      funcao: 'sql',
+      pasta: 'projetos/laboratorio/A',
+      ambiente: 'homolog-1',
+      texto: 'select 1',
+      timeoutMs: 240_000
+    }
+    const v = validarPedidoDeAmbiente(bom, 'laboratorio')
+    assert.ok(v.ok, v.motivo)
+    igual(
+      [v.id, v.funcao, v.pasta, v.ambiente, v.texto, v.timeoutMs],
+      ['amb-12345678', 'sql', 'projetos/laboratorio/A', 'homolog-1', 'select 1', 240_000]
+    )
+    assert.ok(
+      validarPedidoDeAmbiente(
+        { ...bom, funcao: 'comando', pasta: 'projetos/laboratorio' },
+        'laboratorio'
+      ).ok
+    )
+    assert.ok(validarPedidoDeAmbiente({ ...bom, ambiente: 'Homologação_2.x' }, 'laboratorio').ok)
+    igual(validarPedidoDeAmbiente({ ...bom, timeoutMs: 1 }, 'laboratorio').timeoutMs, 5000)
+    igual(validarPedidoDeAmbiente({ ...bom, timeoutMs: 'x' }, 'laboratorio').timeoutMs, 60_000)
+    igual(
+      validarPedidoDeAmbiente({ ...bom, timeoutMs: 99 * 60_000 }, 'laboratorio').timeoutMs,
+      600_000
+    )
+    igual(
+      validarPedidoDeAmbiente({ ...bom, texto: 'x'.repeat(AMBIENTE.TEXTO_MAXIMO) }, 'laboratorio')
+        .ok,
+      true
+    )
+    const no = (campos, motivo) => {
+      const r = validarPedidoDeAmbiente({ ...bom, ...campos }, 'laboratorio')
+      assert.ok(!r.ok, JSON.stringify(campos).slice(0, 80))
+      igual(r.id, 'amb-12345678', 'recusa com id: há a quem responder')
+      assert.match(r.motivo, motivo, JSON.stringify(campos).slice(0, 80))
+    }
+    no({ tipo: 'git' }, /tipo/)
+    for (const funcao of ['escrever', 'enviar', 'plano', 'SQL', '', undefined, 7])
+      no({ funcao }, /só leitura/)
+    for (const pasta of [
+      'projetos/outro/A',
+      'projetos',
+      'projetos/laboratorio/../outro',
+      'projetos/laboratorio/.git',
+      'projetos/laboratorio/.oculta',
+      'projetos/laboratorio//A',
+      'projetos/laboratorio/',
+      '/projetos/laboratorio',
+      'projetos/laboratoriox',
+      'projetos/laboratorio/a b',
+      'projetos/laboratorio/a;b',
+      'laboratorio/A',
+      '',
+      null
+    ])
+      no({ pasta }, /pasta/)
+    for (const ambiente of ['a/b', '', 'a'.repeat(61), 'a b', 'a;b', '../x', 7, undefined])
+      no({ ambiente }, /ambiente/)
+    for (const texto of ['', 'x'.repeat(AMBIENTE.TEXTO_MAXIMO + 1), 'a\u0000b', 7, undefined])
+      no({ texto }, /texto/)
+    // sem id legível não há a quem responder
+    for (const id of ['curto', 'a b c d e f g', 7, undefined]) {
+      const r = validarPedidoDeAmbiente({ ...bom, id }, 'laboratorio')
+      assert.ok(!r.ok && r.id === undefined)
+    }
+    assert.ok(!validarPedidoDeAmbiente(null, 'laboratorio').ok)
+    assert.ok(!validarPedidoDeAmbiente([], 'laboratorio').ok)
+    // a saída do resultado: forma de `ambiente.mjs`, sem credencial, até 256 KB
+    const rv = resultadoDeAmbienteValido({
+      ok: true,
+      saida: 'x https://u:s@h/y',
+      truncado: false,
+      duracaoMs: 5
+    })
+    igual(rv, { ok: true, saida: 'x https://h/y', truncado: false, duracaoMs: 5 })
+    igual(resultadoDeAmbienteValido({ ok: 'sim', saida: '' }), null)
+    igual(resultadoDeAmbienteValido({ ok: true, saida: 7 }), null)
+    igual(
+      resultadoDeAmbienteValido({ ok: false, saida: 'y'.repeat(300_000) }).saida.length,
+      256 * 1024
+    )
+    igual(aparar('x'.repeat(500), 300).length, 300)
+    // uma corrida longa de letras (blob base64 numa saída de 256 KB) não pode custar minutos de regex
+    const t0 = Date.now()
+    igual(semCredencial('x'.repeat(300_000)).length, 300_000)
+    igual(semCredencial(`${'a'.repeat(100_000)} ssh://u:p@h/x`), `${'a'.repeat(100_000)} ssh://h/x`)
+    assert.ok(Date.now() - t0 < 2000, `semCredencial lento: ${Date.now() - t0} ms`)
+  }
+)
+
+await caso('nomes do ambiente núcleo: forma estrita, nenhuma chave a mais', () => {
+  const ok = (n) => {
+    const r = validarNomesDoAmbiente(n)
+    assert.ok(r.ok, `${JSON.stringify(n)}: ${r.motivo}`)
+    return r
+  }
+  igual(ok({ prefixosDoBanco: [] }).texto, '{"prefixosDoBanco":[]}')
+  const r = ok({
+    prefixosDoBanco: ['HML_', 'X1'],
+    vpn: { tipo: 'open-vpn1', ligarNaAtividade: false }
+  })
+  igual(JSON.parse(r.texto), {
+    prefixosDoBanco: ['HML_', 'X1'],
+    vpn: { tipo: 'open-vpn1', ligarNaAtividade: false }
+  })
+  igual([r.prefixos, r.vpn], [2, true])
+  ok({ prefixosDoBanco: Array.from({ length: 20 }, (_, i) => `P${i}_`) })
+  ok({ prefixosDoBanco: ['A'.repeat(40)] })
+  const ruins = [
+    null,
+    [],
+    'x',
+    {},
+    { prefixosDoBanco: 'HML_' },
+    { prefixosDoBanco: ['hml_'] },
+    { prefixosDoBanco: ['A'.repeat(41)] },
+    { prefixosDoBanco: [''] },
+    { prefixosDoBanco: [7] },
+    { prefixosDoBanco: Array.from({ length: 21 }, (_, i) => `P${i}_`) },
+    { prefixosDoBanco: [], extra: 1 },
+    { prefixosDoBanco: [], vpn: null },
+    { prefixosDoBanco: [], vpn: [] },
+    { prefixosDoBanco: [], vpn: { tipo: 'Open', ligarNaAtividade: true } },
+    { prefixosDoBanco: [], vpn: { tipo: 'a'.repeat(21), ligarNaAtividade: true } },
+    { prefixosDoBanco: [], vpn: { tipo: 'openvpn' } },
+    { prefixosDoBanco: [], vpn: { tipo: 'openvpn', ligarNaAtividade: 'sim' } },
+    { prefixosDoBanco: [], vpn: { tipo: 'openvpn', ligarNaAtividade: true, x: 1 } }
+  ]
+  for (const n of ruins) assert.ok(!validarNomesDoAmbiente(n).ok, JSON.stringify(n))
+})
+
+await caso(
+  'branch preexistente núcleo: citaBranch exige o nome exato; decidirPush separa nascida, preexistente e base',
+  () => {
+    assert.ok(citaBranch('Continue na feat/x, por favor', 'feat/x'))
+    assert.ok(citaBranch('na branch `feat/x`.', 'feat/x'))
+    assert.ok(citaBranch('feat/x', 'feat/x'))
+    assert.ok(citaBranch('(feat/x) e "feat/y"', 'feat/y'))
+    assert.ok(citaBranch('use feat/x...', 'feat/x'), 'pontuação no fim da frase')
+    assert.ok(!citaBranch('use feat/x-2', 'feat/x'))
+    assert.ok(!citaBranch('use feat/xy', 'feat/x'))
+    assert.ok(!citaBranch('use feat/x/sub', 'feat/x'))
+    assert.ok(!citaBranch('use afeat/x', 'feat/x'))
+    assert.ok(!citaBranch('use origin/feat/x', 'feat/x'))
+    assert.ok(!citaBranch('use feat/x.1', 'feat/x'))
+    assert.ok(!citaBranch('use Feat/X', 'feat/x'))
+    assert.ok(!citaBranch('', 'feat/x') && !citaBranch(null, 'feat/x') && !citaBranch('feat/x', ''))
+    const p = { base: 'b', inicial: { legado: 'a' }, remotasIniciais: { remota: 'b' } }
+    igual(decidirPush({ ...p, branch: 'nova' }), { motivo: null, porCitacao: false })
+    igual(decidirPush({ ...p, branch: 'legado', pedidoCita: true }), {
+      motivo: null,
+      porCitacao: true
+    })
+    igual(decidirPush({ ...p, branch: 'remota', pedidoCita: true }), {
+      motivo: null,
+      porCitacao: true
+    })
+    igual(decidirPush({ ...p, branch: 'so-remoto', noRemoto: true, pedidoCita: true }), {
+      motivo: null,
+      porCitacao: true
+    })
+    const r = decidirPush({ ...p, branch: 'so-remoto', noRemoto: true })
+    assert.match(r.motivo, /já existia/)
+    assert.match(r.motivo, /pedido não a cita/)
+    assert.match(r.motivo, /nascida na atividade ou citada no pedido/)
+    assert.match(decidirPush({ ...p, branch: 'b', pedidoCita: true }).motivo, /base/)
+    assert.match(decidirPush({ ...p, branch: 'HEAD', pedidoCita: true }).motivo, /HEAD/)
+    igual(decidirPush({ ...p, branch: 'legado', publicadas: { legado: 'x' } }).motivo, null)
+  }
+)
+
+// --- o canal de ambiente de ponta a ponta ----------------------------------------------------------------------------
+// O dublê de `ambiente.mjs`: grava o que recebeu (argumentos e as duas variáveis que o filho NÃO pode herdar) e responde conforme o modo.
+const AMBIENTE_FALSO = `
+import { appendFileSync, readFileSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+const aqui = dirname(fileURLToPath(import.meta.url))
+appendFileSync(aqui + '/ambiente-chamadas.jsonl', JSON.stringify({ argv: process.argv.slice(2), acaoBase: process.env.MIKOSHI_ACAO_BASE ?? null, executor: process.env.MIKOSHI_EXECUTOR ?? null }) + '\\n')
+const modo = readFileSync(aqui + '/ambiente-modo.txt', 'utf8').trim()
+console.log('ruído antes: só a ÚLTIMA linha vale')
+if (modo === 'lixo') { console.log('isto não é json'); process.exit(0) }
+if (modo === 'forma') { console.log(JSON.stringify({ ok: 'sim', saida: 'x' })); process.exit(0) }
+if (modo === 'guarda') { console.log(JSON.stringify({ ok: false, saida: 'a guarda recusou: só leitura', truncado: false, duracaoMs: 3 })); process.exit(1) }
+if (modo === 'cai') process.exit(2)
+if (modo === 'cred') { console.log(JSON.stringify({ ok: true, saida: 'conectei em https://usuario:SENHA-NA-URL@host/x', truncado: false, duracaoMs: 1 })); process.exit(0) }
+if (modo === 'lento') await new Promise((r) => setTimeout(r, 1500))
+// sem process.exit depois de uma saída grande: o processo sai sozinho, com o pipe já esvaziado
+if (modo === 'longo') console.log(JSON.stringify({ ok: true, saida: 'x'.repeat(300000), truncado: true, duracaoMs: 9 }))
+else console.log(JSON.stringify({ ok: true, saida: 'linhas: ' + process.argv[4] + ':' + process.argv[5].length, truncado: false, duracaoMs: 12 }))
+`
+let seqAmb = 0
+function plantarAmbiente(ctx, modo = 'ok') {
+  const ponte = join(ctx.m.vpsHome, 'mikoshi-ponte')
+  writeFileSync(join(ponte, 'ambiente.mjs'), AMBIENTE_FALSO)
+  writeFileSync(join(ponte, 'ambiente-modo.txt'), modo)
+}
+const modoDoAmbiente = (ctx, modo) =>
+  writeFileSync(join(ctx.m.vpsHome, 'mikoshi-ponte', 'ambiente-modo.txt'), modo)
+const chamadasDoAmbiente = (ctx) => {
+  const arq = join(ctx.m.vpsHome, 'mikoshi-ponte', 'ambiente-chamadas.jsonl')
+  return existsSync(arq)
+    ? readFileSync(arq, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => JSON.parse(l))
+    : []
+}
+const opsDeAmbiente = (ctx) => ctx.d.ops.filter((o) => o.op === 'ambiente-ler').length
+/** Grava um pedido de ambiente como a ponte (atômico). Devolve o `id`. */
+function pedirAmb(ctx, slug, campos = {}) {
+  const id = campos.id ?? `amb-${String(++seqAmb).padStart(4, '0')}-teste`
+  const arq = acaoArq(ctx, slug, 'acao-amb.json')
+  writeFileSync(
+    `${arq}.tmp`,
+    JSON.stringify({
+      id, // primeiro, como no contrato (a ordem das chaves não é lei, mas é assim que a ponte grava)
+      em: new Date(ctx.t).toISOString(),
+      tipo: 'ambiente',
+      funcao: 'sql',
+      pasta: 'projetos/laboratorio/A',
+      ambiente: 'homolog',
+      texto: 'select 1',
+      timeoutMs: 20_000,
+      ...campos
+    })
+  )
+  renameSync(`${arq}.tmp`, arq)
+  return id
+}
+/** Espera a resposta do pedido de ambiente e a lê como a ponte: depois a apaga. O pedido já tem de ter sumido. */
+async function respostaDeAmb(ctx, slug, id) {
+  const arq = acaoArq(ctx, slug, 'acao-amb-resultado.json')
+  const e = () => {
+    try {
+      return JSON.parse(readFileSync(arq, 'utf8')).id === id
+    } catch {
+      return false
+    }
+  }
+  await ate(ctx, e, `a resposta de ambiente de ${id}`)
+  const r = JSON.parse(readFileSync(arq, 'utf8'))
+  rmSync(arq)
+  assert.ok(!existsSync(acaoArq(ctx, slug, 'acao-amb.json')), 'o pedido some depois da resposta')
+  return r
+}
+const semAmbienteNoRegistro = (ctx, proibidos) => {
+  const todo = [ctx.logs.join('\n'), readFileSync(join(ctx.m.estado, 'estado.json'), 'utf8')].join(
+    '\n'
+  )
+  for (const p of proibidos)
+    assert.ok(!todo.includes(p), `"${p}" no registro ou no estado do executor`)
+}
+
+await caso(
+  'ambiente: sql e comando chegam ao ambiente.mjs com os argumentos exatos (sem shell) e o resultado volta inteiro; saída 1 com JSON é resultado; lixo, forma errada e código 2 viram ok:false; o filho não herda MIKOSHI_ACAO_BASE; o registro não leva o texto',
+  async () => {
+    const ctx = iniciarMulti()
+    const antes = [process.env.MIKOSHI_ACAO_BASE, process.env.MIKOSHI_EXECUTOR]
+    try {
+      await lancarMulti(ctx)
+      plantarAmbiente(ctx)
+      // as duas variáveis estão no ambiente de quem chama; o filho de `ambiente-ler` não pode vê-las
+      process.env.MIKOSHI_ACAO_BASE = '/nao-deve-passar'
+      process.env.MIKOSHI_EXECUTOR = 'notebook'
+      const texto = `select 'a"b' from t where x = "$HOME" and y = \`id\`; -- $(rm -rf /)\nunion select 2 ; echo oi && exit`
+      let id = pedirAmb(ctx, SLUG_A, { funcao: 'sql', ambiente: 'homolog', texto })
+      let r = await respostaDeAmb(ctx, SLUG_A, id)
+      igual(r.ok, true, JSON.stringify(r))
+      igual(r.id, id)
+      igual(r.resultado, {
+        ok: true,
+        saida: `linhas: homolog:${texto.length}`,
+        truncado: false,
+        duracaoMs: 12
+      })
+      assert.ok(!Number.isNaN(Date.parse(r.em)))
+      let c = chamadasDoAmbiente(ctx)
+      igual(c.length, 1)
+      igual(c[0].argv, [join(ctx.m.vpsReal, 'projetos/laboratorio/A'), 'sql', 'homolog', texto])
+      igual(
+        [c[0].acaoBase, c[0].executor],
+        [null, null],
+        'o filho não herda as variáveis da instância'
+      )
+      // `comando` numa subpasta do projeto e na raiz dele
+      id = pedirAmb(ctx, SLUG_A, {
+        funcao: 'comando',
+        pasta: 'projetos/laboratorio',
+        ambiente: 'Homologação_2',
+        texto: 'ls -la; cat /etc/passwd | head'
+      })
+      r = await respostaDeAmb(ctx, SLUG_A, id)
+      igual(r.ok, true)
+      c = chamadasDoAmbiente(ctx)
+      igual(c[1].argv, [
+        join(ctx.m.vpsReal, 'projetos/laboratorio'),
+        'comando',
+        'Homologação_2',
+        'ls -la; cat /etc/passwd | head'
+      ])
+      // código de saída 1 com JSON válido: a guarda recusou, e isso É um resultado
+      modoDoAmbiente(ctx, 'guarda')
+      id = pedirAmb(ctx, SLUG_A, { texto: 'delete from t' })
+      r = await respostaDeAmb(ctx, SLUG_A, id)
+      igual(r.ok, true)
+      igual(r.resultado, {
+        ok: false,
+        saida: 'a guarda recusou: só leitura',
+        truncado: false,
+        duracaoMs: 3
+      })
+      // falha de transporte: lixo no stdout, JSON fora da forma, saída 2
+      for (const modo of ['lixo', 'forma', 'cai']) {
+        modoDoAmbiente(ctx, modo)
+        id = pedirAmb(ctx, SLUG_A)
+        r = await respostaDeAmb(ctx, SLUG_A, id)
+        igual(r.ok, false, modo)
+        assert.match(r.saida, /não devolveu um resultado legível/, modo)
+        assert.ok(r.resultado === undefined, modo)
+      }
+      // credencial numa URL da saída não passa; saída enorme é aparada em 256 KB
+      modoDoAmbiente(ctx, 'cred')
+      id = pedirAmb(ctx, SLUG_A)
+      r = await respostaDeAmb(ctx, SLUG_A, id)
+      igual(r.ok, true)
+      assert.ok(
+        !r.resultado.saida.includes('SENHA-NA-URL') && r.resultado.saida.includes('https://host/x')
+      )
+      modoDoAmbiente(ctx, 'longo')
+      id = pedirAmb(ctx, SLUG_A)
+      r = await respostaDeAmb(ctx, SLUG_A, id)
+      igual(r.ok, true)
+      igual(r.resultado.saida.length, 256 * 1024)
+      igual(r.resultado.truncado, true)
+      // o registro: função, ambiente, pasta, TAMANHO do texto e o desfecho; nunca o texto nem a saída
+      const linhas = ctx.logs.filter((l) => /ambiente a pedido/.test(l))
+      assert.ok(
+        linhas.some((l) =>
+          new RegExp(
+            `ambiente a pedido sql homolog projetos/laboratorio/A \\(texto de ${texto.length} caracteres\\): ok em \\d+ ms$`
+          ).test(l)
+        ),
+        linhas.join('\n')
+      )
+      assert.ok(
+        linhas.some((l) =>
+          /ambiente a pedido sql homolog .*: recusado pela guarda em \d+ ms$/.test(l)
+        )
+      )
+      assert.ok(linhas.some((l) => /: falhou \(.*legível/.test(l)))
+      semAmbienteNoRegistro(ctx, [
+        'select',
+        'union',
+        'rm -rf',
+        'passwd',
+        'linhas:',
+        'SENHA-NA-URL',
+        'a guarda recusou'
+      ])
+      await ate(
+        ctx,
+        () => sessaoAt(ctx, SLUG_A).ambiente.entregue === true,
+        'a entrega anotada no estado'
+      )
+    } finally {
+      for (const [k, v] of [
+        ['MIKOSHI_ACAO_BASE', antes[0]],
+        ['MIKOSHI_EXECUTOR', antes[1]]
+      ]) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'ambiente: função de escrita, pasta de outro apelido ou com .., ambiente com barra, texto vazio ou acima do teto são recusados SEM chamar a VPS; tipo git no canal de ambiente também',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarAmbiente(ctx)
+      const recusas = [
+        [{ funcao: 'escrever' }, /só leitura/],
+        [{ funcao: 'plano' }, /só leitura/],
+        [{ funcao: 'enviar' }, /só leitura/],
+        [{ pasta: 'projetos/outro/A' }, /pasta/],
+        [{ pasta: 'projetos/laboratorio/../outro' }, /pasta/],
+        [{ pasta: 'projetos/laboratorio/.git' }, /pasta/],
+        [{ ambiente: 'a/b' }, /ambiente/],
+        [{ ambiente: '' }, /ambiente/],
+        [{ texto: '' }, /texto/],
+        [{ texto: 'x'.repeat(AMBIENTE.TEXTO_MAXIMO + 1) }, /texto/],
+        [{ tipo: 'git' }, /tipo/]
+      ]
+      for (const [campos, motivo] of recusas) {
+        const id = pedirAmb(ctx, SLUG_A, campos)
+        const r = await respostaDeAmb(ctx, SLUG_A, id)
+        igual(r.ok, false, JSON.stringify(campos).slice(0, 60))
+        assert.match(r.saida, motivo, JSON.stringify(campos).slice(0, 60))
+      }
+      igual(opsDeAmbiente(ctx), 0, 'a VPS não foi chamada')
+      igual(chamadasDoAmbiente(ctx).length, 0)
+      // pedido ilegível ou sem id: não há a quem responder, e nada roda
+      writeFileSync(acaoArq(ctx, SLUG_A, 'acao-amb.json'), '{isto não é json')
+      await ate(ctx, () => true, 'um ciclo')
+      await ate(ctx, () => true, 'outro ciclo')
+      igual(opsDeAmbiente(ctx), 0)
+      assert.ok(!existsSync(acaoArq(ctx, SLUG_A, 'acao-amb-resultado.json')))
+      rmSync(acaoArq(ctx, SLUG_A, 'acao-amb.json'))
+      // pedido acima de 64 KB: o executor responde a recusa pelo id (o que a ponte espera)
+      const grande = pedirAmb(ctx, SLUG_A, { texto: 'x'.repeat(70_000) })
+      const rg = await respostaDeAmb(ctx, SLUG_A, grande)
+      igual(rg.ok, false)
+      assert.match(rg.saida, /64 KB/)
+      igual(opsDeAmbiente(ctx), 0)
+      // o mesmo com o `id` no FIM do arquivo (a ordem das chaves não é contrato)
+      const arqG = acaoArq(ctx, SLUG_A, 'acao-amb.json')
+      writeFileSync(
+        arqG,
+        JSON.stringify({ tipo: 'ambiente', texto: 'y'.repeat(70_000), id: 'amb-fim-do-arquivo' })
+      )
+      const rg2 = await respostaDeAmb(ctx, SLUG_A, 'amb-fim-do-arquivo')
+      igual(rg2.ok, false)
+      igual(opsDeAmbiente(ctx), 0)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'ambiente: sem ambiente.mjs na ponte da VPS, pasta que não existe e pasta que é link para fora do projeto são recusadas pela VPS (a última barreira) sem rodar nada',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      // sem o script
+      let id = pedirAmb(ctx, SLUG_A)
+      let r = await respostaDeAmb(ctx, SLUG_A, id)
+      igual(r.ok, false)
+      assert.match(r.saida, /ambiente\.mjs/)
+      plantarAmbiente(ctx)
+      // pasta inexistente
+      id = pedirAmb(ctx, SLUG_A, { pasta: 'projetos/laboratorio/nao-existe' })
+      r = await respostaDeAmb(ctx, SLUG_A, id)
+      igual(r.ok, false)
+      assert.match(r.saida, /pasta/)
+      // link para uma pasta de fora do projeto
+      const fora = join(ctx.m.raiz, 'fora-do-projeto')
+      mkdirSync(fora)
+      symlinkSync(fora, join(ctx.m.vpsHome, 'projetos', 'laboratorio', 'escapa'))
+      id = pedirAmb(ctx, SLUG_A, { pasta: 'projetos/laboratorio/escapa' })
+      r = await respostaDeAmb(ctx, SLUG_A, id)
+      igual(r.ok, false)
+      assert.match(r.saida, /pasta/)
+      // o auxiliar da VPS valida de novo a forma (chamado direto, como um executor adulterado faria)
+      for (const args of [
+        { funcao: 'escrever' },
+        { pasta: 'projetos/outro/A' },
+        { ambiente: 'a/b' }
+      ]) {
+        const x = await ctx.exe.vpsOp(
+          'ambiente-ler',
+          {
+            apelido: 'laboratorio',
+            pasta: 'projetos/laboratorio/A',
+            funcao: 'sql',
+            ambiente: 'homolog',
+            timeoutMs: 20_000,
+            ...args
+          },
+          { entrada: Buffer.from('select 1') }
+        )
+        igual(x.ok, false, JSON.stringify(args))
+      }
+      const vazio = await ctx.exe.vpsOp(
+        'ambiente-ler',
+        {
+          apelido: 'laboratorio',
+          pasta: 'projetos/laboratorio/A',
+          funcao: 'sql',
+          ambiente: 'homolog'
+        },
+        { entrada: Buffer.alloc(0) }
+      )
+      igual(vazio.ok, false, 'texto vazio')
+      igual(chamadasDoAmbiente(ctx).length, 0, 'nada rodou')
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'ambiente: o mesmo id não roda duas vezes (regrava o mesmo resultado); um pedido de git e um de ambiente ao mesmo tempo são atendidos, cada um no seu arquivo, e o de ambiente (lento) não segura o ciclo da sessão',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarAmbiente(ctx)
+      const id = pedirAmb(ctx, SLUG_A, { texto: 'select 1' })
+      const r1 = await respostaDeAmb(ctx, SLUG_A, id)
+      igual(chamadasDoAmbiente(ctx).length, 1)
+      pedirAmb(ctx, SLUG_A, { id, texto: 'select 1' })
+      const r2 = await respostaDeAmb(ctx, SLUG_A, id)
+      igual(r2, r1, 'o mesmo resultado, sem executar')
+      igual(chamadasDoAmbiente(ctx).length, 1, 'o ambiente não rodou de novo')
+      // um executor novo sobre o mesmo estado sabe o último id (e que foi entregue)
+      const exe2 = novoExecutor(ctx.m, ctx.d, () => ctx.t, { logs: ctx.logs, cfg: cfgMulti(ctx.m) })
+      igual(exe2.estado.sessoes[chaveAt(SLUG_A)].ambiente.id, id)
+      // git + ambiente ao mesmo tempo; o ambiente leva 1,5 s
+      modoDoAmbiente(ctx, 'lento')
+      const idAmb = pedirAmb(ctx, SLUG_A, { texto: 'select 2' })
+      const idGit = pedirAcao(ctx, SLUG_A, {
+        repositorio: 'projetos/laboratorio/A',
+        args: ['ls-remote', '--heads', 'origin']
+      })
+      const rGit = await resultadoDeAcao(ctx, SLUG_A, idGit)
+      igual(rGit.ok, true, rGit.saida)
+      igual(rGit.id, idGit)
+      // o git já foi respondido e o ambiente ainda está em curso, em segundo plano: o ciclo da sessão não ficou preso nele
+      assert.ok(ctx.exe.ambEmCurso.has(chaveAt(SLUG_A)), 'o ambiente ainda em curso')
+      assert.ok(!existsSync(acaoArq(ctx, SLUG_A, 'acao-amb-resultado.json')))
+      assert.ok(
+        !ctx.exe.ocupadas.has(chaveAt(SLUG_A)),
+        'o ciclo da sessão não está preso no ambiente'
+      )
+      const rAmb = await respostaDeAmb(ctx, SLUG_A, idAmb)
+      igual(rAmb.ok, true)
+      igual(rAmb.id, idAmb)
+      igual(rAmb.resultado.saida, 'linhas: homolog:8')
+      assert.ok(!existsSync(acaoArq(ctx, SLUG_A, 'acao-resultado.json')), 'o do git já fora lido')
+      // enquanto um pedido de ambiente corre, o git de outro pedido também passa (canais independentes, nos dois sentidos)
+      const idAmb2 = pedirAmb(ctx, SLUG_A, { texto: 'select 3' })
+      const idGit2 = pedirAcao(ctx, SLUG_A, {
+        repositorio: 'projetos/laboratorio/B',
+        args: ['ls-remote', '--heads', 'origin']
+      })
+      igual((await resultadoDeAcao(ctx, SLUG_A, idGit2)).ok, true)
+      igual((await respostaDeAmb(ctx, SLUG_A, idAmb2)).ok, true)
+      igual(chamadasDoAmbiente(ctx).length, 3)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+// --- os nomes do ambiente junto da ficha ------------------------------------------------------------------------------
+const nomesDaInstancia = (ctx) =>
+  join(acessosDaInstancia(ctx), 'laboratorio', 'nomes-do-ambiente.json')
+
+await caso(
+  'nomes do ambiente: válido é gravado em 600 reserializado (com e sem VPN, e mesmo sem ficha); só contagens no registro, nunca os nomes',
+  async () => {
+    const ctx = iniciarComFicha('nomes-ok')
+    try {
+      await lancarMulti(ctx)
+      const arq = nomesDaInstancia(ctx)
+      igual(
+        readFileSync(arq, 'utf8'),
+        JSON.stringify({
+          prefixosDoBanco: ['HML_', 'DEV_1'],
+          vpn: { tipo: 'openvpn', ligarNaAtividade: true }
+        })
+      )
+      igual(statSync(arq).mode & 0o777, 0o600)
+      igual(statSync(join(acessosDaInstancia(ctx), 'laboratorio')).mode & 0o777, 0o700)
+      igual(arquivosDe(acessosDaInstancia(ctx)), [
+        'laboratorio/',
+        'laboratorio/ACESSOS.md',
+        'laboratorio/nomes-do-ambiente.json'
+      ])
+      assert.ok(
+        ctx.logs.some((l) =>
+          /nomes do ambiente: 2 prefixo\(s\) do banco, com VPN desceram/.test(l)
+        ),
+        ctx.logs.join('\n')
+      )
+      semAmbienteNoRegistro(ctx, ['HML_', 'DEV_1', 'openvpn'])
+    } finally {
+      await limpar(ctx)
+    }
+    const ctx2 = iniciarComFicha('nomes-sem-vpn')
+    try {
+      await lancarMulti(ctx2)
+      igual(readFileSync(nomesDaInstancia(ctx2), 'utf8'), '{"prefixosDoBanco":["HML_"]}')
+      assert.ok(
+        ctx2.logs.some((l) =>
+          /nomes do ambiente: 1 prefixo\(s\) do banco, sem VPN desceram/.test(l)
+        )
+      )
+    } finally {
+      await limpar(ctx2)
+    }
+    // independente da ficha: markdown fora do padrão, nomes válidos
+    const ctx3 = iniciarComFicha('nomes-sem-ficha')
+    try {
+      await lancarMulti(ctx3)
+      igual(arquivosDe(acessosDaInstancia(ctx3)), [
+        'laboratorio/',
+        'laboratorio/nomes-do-ambiente.json'
+      ])
+      igual(JSON.parse(readFileSync(nomesDaInstancia(ctx3), 'utf8')).vpn, {
+        tipo: 'wireguard',
+        ligarNaAtividade: false
+      })
+      igual(sessaoAt(ctx3, SLUG_A).fase, 'ativa')
+    } finally {
+      await limpar(ctx3)
+    }
+  }
+)
+
+await caso(
+  'nomes do ambiente: chave a mais, prefixo fora do padrão, lista grande demais, vpn torta e campo que não é objeto não gravam nada e vão ao registro sem os nomes; campo ausente não grava e não registra erro; a instância também recusa a forma torta',
+  async () => {
+    for (const modo of [
+      'nomes-chave-a-mais',
+      'nomes-prefixo-ruim',
+      'nomes-lista-grande',
+      'nomes-vpn-ruim',
+      'nomes-lixo'
+    ]) {
+      const ctx = iniciarComFicha(modo)
+      try {
+        await lancarMulti(ctx)
+        assert.ok(!existsSync(nomesDaInstancia(ctx)), modo)
+        // a ficha em si desceu normalmente
+        igual(arquivosDe(acessosDaInstancia(ctx)), ['laboratorio/', 'laboratorio/ACESSOS.md'], modo)
+        assert.ok(
+          ctx.logs.some((l) => /nomes do ambiente: fora da forma/.test(l)),
+          `${modo}: ${ctx.logs.join('\n')}`
+        )
+        semAmbienteNoRegistro(ctx, ['NOME-MARCADO', 'HML_', 'hml_'])
+        igual(sessaoAt(ctx, SLUG_A).fase, 'ativa', modo)
+      } finally {
+        await limpar(ctx)
+      }
+    }
+    const ctx = iniciarComFicha('ok')
+    try {
+      await lancarMulti(ctx)
+      assert.ok(!existsSync(nomesDaInstancia(ctx)))
+      assert.ok(
+        !ctx.logs.some((l) => /nomes do ambiente/.test(l)),
+        'ausência não é erro nem registro'
+      )
+      // a barreira da instância: forma torta chamada direto não grava
+      for (const nomes of [
+        { prefixosDoBanco: ['x'] },
+        { prefixosDoBanco: ['A_'], extra: 1 },
+        { prefixosDoBanco: ['A_'], vpn: { tipo: 'x y', ligarNaAtividade: true } },
+        [],
+        'x'
+      ]) {
+        const r = await ctx.exe.instOp(nomeAt(SLUG_A), 'ficha-gravar', {
+          apelido: 'laboratorio',
+          markdown: null,
+          nomes
+        })
+        igual(r.nomes, false, JSON.stringify(nomes))
+        assert.ok(!existsSync(nomesDaInstancia(ctx)))
+      }
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+// --- a branch que já existia: só publica se o pedido a cita -----------------------------------------------------------
+const PEDIDO_CITANDO =
+  'Continue na branch `legado` e em ja-no-remoto. Use depois-do-lancamento (já existe lá), mas NÃO feat/x-2. A base 6.6.1 e HEAD também aparecem aqui. Avise o dono.'
+
+await caso(
+  'branch preexistente: citada no pedido libera (local antiga, só no remoto ao nascer, e criada no remoto depois do lançamento); não citada, citada pela metade (feat/x-2) e a base/HEAD citadas continuam recusadas; o registro diz que foi por citação',
+  async () => {
+    const ctx = iniciarMulti({ textoDoPedido: PEDIDO_CITANDO })
+    try {
+      await lancarMulti(ctx)
+      igual(
+        sessaoAt(ctx, SLUG_A).textoDoPedido,
+        PEDIDO_CITANDO,
+        'o texto vem do pedido.json da VPS'
+      )
+      const bareA = ctx.m.repos.A.bare
+      // 1. `legado` estava em refs/heads do clone ao nascer e o pedido a cita
+      let r = await pedir(ctx, 'A', ['push', '-u', 'origin', 'legado'])
+      igual(r.ok, true, r.saida)
+      assert.ok(refsDoOrigin(ctx, 'A').includes('refs/heads/legado'))
+      assert.ok(
+        ctx.logs.some((l) =>
+          /git a pedido push-u projetos\/laboratorio\/A legado \(branch que já existia, liberada porque o pedido a cita\): ok$/.test(
+            l
+          )
+        ),
+        ctx.logs.filter((l) => /git a pedido/.test(l)).join('\n')
+      )
+      igual(sessaoAt(ctx, SLUG_A).preexistentes['projetos/laboratorio/A'].legado, true)
+      // ... e apagar essa branch NUNCA vai por procuração, mesmo ela estando em `publicadas`
+      assert.ok('legado' in sessaoAt(ctx, SLUG_A).publicadas['projetos/laboratorio/A'])
+      r = await pedir(ctx, 'A', ['push', 'origin', '--delete', 'legado'])
+      igual(r.ok, false)
+      assert.match(r.saida, /já existia antes desta atividade: apagar é com o Jean/)
+      assert.ok(refsDoOrigin(ctx, 'A').includes('refs/heads/legado'), 'continua no remoto')
+      // 2. `ja-no-remoto` estava só no remoto (remotasIniciais) e o pedido a cita: um commit novo da instância sobe
+      commitNaInstancia(ctx, 'A', 'ja-no-remoto')
+      r = await pedir(ctx, 'A', ['push', '-u', 'origin', 'ja-no-remoto'])
+      igual(r.ok, true, r.saida)
+      // 3. criada no remoto DEPOIS do lançamento (fora de remotasIniciais): só o ls-remote sabe; o pedido a cita
+      ctx.m.repos.A.git('push', '-q', 'origin', 'HEAD:refs/heads/depois-do-lancamento')
+      commitNaInstancia(ctx, 'A', 'depois-do-lancamento')
+      assert.ok(
+        !(
+          'depois-do-lancamento' in
+          sessaoAt(ctx, SLUG_A).refs['projetos/laboratorio/A'].remotasIniciais
+        )
+      )
+      r = await pedir(ctx, 'A', ['push', '-u', 'origin', 'depois-do-lancamento'])
+      igual(r.ok, true, r.saida)
+      igual(
+        sessaoAt(ctx, SLUG_A).preexistentes['projetos/laboratorio/A']['depois-do-lancamento'],
+        true
+      )
+      // 4. `feat/x-2` existe no remoto, o pedido só tem "NÃO feat/x-2"... que é a citação do nome exato: cita, então libera.
+      //    O que NÃO cita é `feat/x` quando só `feat/x-2` aparece, e `feat/xy`:
+      for (const b of ['feat/x', 'feat/xy']) {
+        ctx.m.repos.A.git('push', '-q', 'origin', `HEAD:refs/heads/${b}`)
+        commitNaInstancia(ctx, 'A', b)
+        const antes = refsDoOrigin(ctx, 'A')
+        r = await pedir(ctx, 'A', ['push', '-u', 'origin', b])
+        igual(r.ok, false, b)
+        assert.match(r.saida, /já existia/, b)
+        assert.match(r.saida, /o pedido não a cita/, b)
+        assert.match(r.saida, /nascida na atividade ou citada no pedido/, b)
+        igual(refsDoOrigin(ctx, 'A'), antes, `${b}: o origin não mudou`)
+      }
+      // 5. a base e HEAD, citadas ou não, seguem recusadas
+      for (const [b, m] of [
+        ['6.6.1', /base do repositório/],
+        ['HEAD', /HEAD/]
+      ]) {
+        r = await pedir(ctx, 'A', ['push', '-u', 'origin', b])
+        igual(r.ok, false, b)
+        assert.match(r.saida, m, b)
+      }
+      void bareA
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'branch preexistente: sem citar no pedido (texto vazio ou outro texto), a local antiga, a só-do-remoto e a criada no remoto depois do lançamento são recusadas; a nascida na atividade publica e apaga como antes; ls-remote que falha recusa dizendo que não deu para conferir',
+  async () => {
+    const ctx = iniciarMulti({ textoDoPedido: 'Faça a tela de login nova; não mexa em mais nada.' })
+    try {
+      await lancarMulti(ctx)
+      const recusas = [
+        ['legado', /já existia.*não a cita/],
+        ['ja-no-remoto', /já existia.*não a cita/]
+      ]
+      commitNaInstancia(ctx, 'A', 'ja-no-remoto')
+      for (const [b, m] of recusas) {
+        const r = await pedir(ctx, 'A', ['push', '-u', 'origin', b])
+        igual(r.ok, false, b)
+        assert.match(r.saida, m, b)
+      }
+      // criada no remoto depois do lançamento: o furo antigo (a VPS ainda não a conhecia)
+      ctx.m.repos.A.git('push', '-q', 'origin', 'HEAD:refs/heads/surgiu-depois')
+      commitNaInstancia(ctx, 'A', 'surgiu-depois')
+      const antes = refsDoOrigin(ctx, 'A')
+      let r = await pedir(ctx, 'A', ['push', '-u', 'origin', 'surgiu-depois'])
+      igual(r.ok, false)
+      assert.match(r.saida, /já existia.*não a cita/)
+      igual(refsDoOrigin(ctx, 'A'), antes)
+      igual(sessaoAt(ctx, SLUG_A).preexistentes?.['projetos/laboratorio/A'] ?? {}, {})
+      // nascida na atividade: publica (com um ls-remote antes) e apaga, como sempre
+      commitNaInstancia(ctx, 'A', 'mikoshi/nascida')
+      const lsAntes = ctx.d.ops.filter(
+        (o) => o.op === 'git-remoto' && o.args.args[0] === 'ls-remote'
+      ).length
+      r = await pedir(ctx, 'A', ['push', '-u', 'origin', 'mikoshi/nascida'])
+      igual(r.ok, true, r.saida)
+      assert.ok(
+        ctx.d.ops.filter((o) => o.op === 'git-remoto' && o.args.args[0] === 'ls-remote').length >
+          lsAntes,
+        'conferiu o remoto antes do primeiro push'
+      )
+      assert.ok(!ctx.logs.some((l) => /mikoshi\/nascida \(branch que já existia/.test(l)))
+      r = await pedir(ctx, 'A', ['push', 'origin', '--delete', 'mikoshi/nascida'])
+      igual(r.ok, true, r.saida)
+      assert.ok(!refsDoOrigin(ctx, 'A').includes('refs/heads/mikoshi/nascida'))
+      // o ls-remote falha (o remoto do clone de B some): recusa, e nada foi publicado
+      commitNaInstancia(ctx, 'B', 'mikoshi/b-nova')
+      ctx.m.repos.B.git('remote', 'set-url', 'origin', join(ctx.m.raiz, 'nao-existe.git'))
+      r = await pedir(ctx, 'B', ['push', '-u', 'origin', 'mikoshi/b-nova'], { timeoutMs: 8000 })
+      igual(r.ok, false)
+      assert.match(r.saida, /não deu para conferir/)
+      igual(refsDoOrigin(ctx, 'B').includes('mikoshi/b-nova'), false)
     } finally {
       await limpar(ctx)
     }

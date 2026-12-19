@@ -52,7 +52,11 @@ import {
   aparar,
   aprovacaoVale,
   interpretarGit,
-  motivoDeNaoPublicar,
+  decidirPush,
+  citaBranch,
+  validarPedidoDeAmbiente,
+  resultadoDeAmbienteValido,
+  validarNomesDoAmbiente,
   semCredencial
 } from './nucleo.mjs'
 
@@ -173,6 +177,11 @@ export class Executor {
     this.pendentes = new Set()
     // O git remoto de cada repositório da VPS corre um por vez (a fila é por caminho do repositório, entre todas as sessões).
     this.travasDeRepo = new Map()
+    // A leitura do ambiente do cliente (segundo canal da procuração) corre em SEGUNDO PLANO, um pedido por sessão: a VPN pode levar
+    // minutos e não pode segurar o espelho da sessão. `ambResultados` guarda só na memória o ÚLTIMO resultado de cada sessão (até
+    // 256 KB) para regravar se o primeiro envio falhou ou se a ponte repetir o `id`; o estado em disco leva só o `id` e se foi entregue.
+    this.ambEmCurso = new Set()
+    this.ambResultados = new Map()
     this.estado = this.lerEstado()
     const t = config.teto ?? {}
     this.teto = {
@@ -681,6 +690,13 @@ export class Executor {
           // cartões de merge vistos e o ok do Jean neles. A prova do ok fica aqui, no estado do executor, nunca em arquivo da instância.
           acao: null,
           publicadas: {},
+          // Branches que JÁ EXISTIAM antes da atividade e foram publicadas porque o pedido as cita: nunca se apagam por procuração.
+          preexistentes: {},
+          // O pedido de leitura de ambiente: o último `id` atendido e se o resultado já chegou à instância.
+          ambiente: null,
+          // O texto do pedido da atividade (lido na VPS na criação, até 64 KB): só serve para conferir se um `push -u` de branch
+          // preexistente foi pedido pelo dono. Nunca vem da instância.
+          textoDoPedido: resolvido.textoDoPedido ?? '',
           gatesMerge: {},
           aprovMerge: null,
           ia: null,
@@ -940,6 +956,7 @@ export class Executor {
     let estado = 'falhou'
     let motivo = ''
     let markdown = null
+    let nomes = null
     try {
       const r = await this.vpsOp('ficha-sintetica', { apelido: s.apelido }, { timeoutMs: 45_000 })
       estado = String(r.estado ?? 'ilegivel').slice(0, 40)
@@ -955,6 +972,17 @@ export class Executor {
         else if (Buffer.byteLength(m, 'utf8') > 8 * 1024)
           [estado, motivo] = ['markdown-fora-do-padrao', 'passa de 8 KB']
         else markdown = m
+        // Os nomes do ambiente (só nomes, sem segredo): campo que a ponte nova devolve. Ausente (ponte antiga) não é erro; fora da
+        // forma não grava e vai ao registro SEM os nomes.
+        if (r.nomes !== undefined) {
+          const n = validarNomesDoAmbiente(r.nomes)
+          if (n.ok) nomes = { ...JSON.parse(n.texto), _prefixos: n.prefixos }
+          else
+            this.logErro(
+              s.chave,
+              `${s.chave}: nomes do ambiente: fora da forma (${n.motivo}); a atividade roda sem eles`
+            )
+        }
       }
     } catch (e) {
       estado = 'falhou'
@@ -967,7 +995,12 @@ export class Executor {
       const r = await this.instS(
         s,
         'ficha-gravar',
-        { apelido: s.apelido, markdown, ...(decisoes ? { comDecisoes: true } : {}) },
+        {
+          apelido: s.apelido,
+          markdown,
+          ...(decisoes ? { comDecisoes: true } : {}),
+          ...(nomes ? { nomes: { prefixosDoBanco: nomes.prefixosDoBanco, vpn: nomes.vpn } } : {})
+        },
         decisoes ? { entrada: Buffer.from(decisoes, 'utf8') } : {}
       )
       if (decisoes) {
@@ -980,6 +1013,18 @@ export class Executor {
           this.logErro(
             s.chave,
             `${s.chave}: decisões registradas do projeto: a instância recusou o arquivo; a atividade roda sem elas`
+          )
+      }
+      if (nomes) {
+        // Só contagens no registro: os nomes (prefixos, tipo da VPN) nunca.
+        if (r.nomes === true)
+          this.log(
+            `${s.chave}: nomes do ambiente: ${nomes._prefixos} prefixo(s) do banco${nomes.vpn ? ', com VPN' : ', sem VPN'} desceram para a instância`
+          )
+        else
+          this.logErro(
+            s.chave,
+            `${s.chave}: nomes do ambiente: a instância recusou o arquivo; a atividade roda sem eles`
           )
       }
     } catch (e) {
@@ -1350,6 +1395,7 @@ export class Executor {
     const lidos = await this.vpsOp('ler', { ids: ['c:pedido.json'], chave: v.chaveVps })
     let lista = null
     let casas = []
+    let textoDoPedido = ''
     if (lidos['c:pedido.json']?.existe) {
       let pedido
       try {
@@ -1358,6 +1404,12 @@ export class Executor {
         throw new Error('o pedido.json da atividade na VPS não é um JSON legível')
       }
       lista = pedido?.projeto?.repositorios ?? null
+      // O texto que o dono escreveu (a web grava em `pedidoBase64`). Base64 ilegível ou ausente: sem texto, nenhuma branch preexistente
+      // é liberada.
+      if (typeof pedido?.pedidoBase64 === 'string')
+        textoDoPedido = Buffer.from(pedido.pedidoBase64, 'base64')
+          .toString('utf8')
+          .slice(0, 64 * 1024)
       if (Array.isArray(lista) && lista.length) {
         const c = await this.vpsOp('casa')
         // A `pasta` do pedido pode ser o caminho da VPS ou o da INSTÂNCIA (a ponte, lá dentro, vê `<casa da instância>/projetos/...` e
@@ -1368,7 +1420,7 @@ export class Executor {
     }
     const r = resolverRepositorios({ apelido, cfgP, lista, casas })
     if (r.erro) throw new Error(`repositórios da atividade: ${r.erro}`)
-    return r
+    return { ...r, textoDoPedido }
   }
   /**
    * Para cada repositório de base CONHECIDA (do pedido ou da configuração; base nula = "a branch em uso", como no Laboratório, não
@@ -1431,6 +1483,8 @@ export class Executor {
     if (!cfgP) return
     const repos = this.reposDe(s, cfgP)
     let ir
+    // A hora (relógio de verdade) do retrato: um pedido de ambiente visto nele que já foi entregue DEPOIS disto é retrato velho.
+    const retratoEm = Date.now()
     try {
       ir = await this.instS(s, 'retrato', { vivaCmd: this.comandoDeVida(s), repos })
     } catch (e) {
@@ -1456,6 +1510,15 @@ export class Executor {
       await this.servirAcao(s, ir)
     } catch (e) {
       this.logErro(s.chave, `${s.chave}: git a pedido: ${motivoCurto(semCredencial(e.message))}`)
+    }
+    // A leitura do ambiente NÃO é esperada aqui: sai em segundo plano (um pedido por sessão) e o ciclo segue.
+    try {
+      this.servirAmbiente(s, ir, retratoEm)
+    } catch (e) {
+      this.logErro(
+        s.chave,
+        `${s.chave}: ambiente a pedido: ${motivoCurto(semCredencial(e.message))}`
+      )
     }
     await this.acrescentarSessao(s, ir)
     await this.sincronizarPastas(s, vr, ir, espelho.cartaoNovo)
@@ -1897,13 +1960,148 @@ export class Executor {
     const f = interpretarGit(v.args)
     const alvo = f.ok ? (f.branch ?? f.base ?? f.ref ?? '-') : '-'
     this.log(
-      `${s.chave}: git a pedido ${f.ok ? f.verbo : '?'} ${v.repositorio} ${f.ok && f.sha ? `${f.sha.slice(0, 8)}->` : ''}${alvo}: ${r.ok ? 'ok' : motivoCurto(semCredencial(r.saida))}`
+      `${s.chave}: git a pedido ${f.ok ? f.verbo : '?'} ${v.repositorio} ${f.ok && f.sha ? `${f.sha.slice(0, 8)}->` : ''}${alvo}${v.nota ? ` (${v.nota})` : ''}: ${r.ok ? 'ok' : motivoCurto(semCredencial(r.saida))}`
     )
     await this.gravarResultadoDeAcao(s, resultado)
   }
   resultadoDeAcao(id, ok, saida) {
     return { id, ok: !!ok, saida: aparar(saida), em: new Date(this.agora()).toISOString() }
   }
+  // --- a leitura do ambiente do cliente a pedido da instância (segundo canal) ---------------------------------------------
+  /**
+   * O pedido de leitura que a ponte deixou (`<chave>.acao-amb.json`, vindo no retrato). É um canal À PARTE do git: arquivo de pedido e
+   * de resultado próprios, o seu próprio último `id` atendido, e roda em SEGUNDO PLANO (a VPN pode levar minutos) com um só pedido em
+   * curso por sessão: o espelho da sessão (cartões, diário) e o git a pedido não esperam por ele nem ele por eles.
+   */
+  servirAmbiente(s, ir, retratoEm = Date.now()) {
+    if (!ir.acaoAmb) return
+    const chave = chaveVpsDe(s)
+    if (this.ambEmCurso.has(chave)) return
+    this.ambEmCurso.add(chave)
+    const p = this.atenderAmbiente(s, ir.acaoAmb, retratoEm)
+      .catch((e) =>
+        this.logErro(
+          s.chave,
+          `${s.chave}: ambiente a pedido: ${motivoCurto(semCredencial(e.message))}`
+        )
+      )
+      .finally(() => {
+        this.ambEmCurso.delete(chave)
+        this.pendentes.delete(p)
+      })
+    this.pendentes.add(p)
+  }
+  /** A resposta do canal de ambiente: `{ id, ok: true, resultado, em }` quando a função rodou, `{ id, ok: false, saida: motivo, em }` senão. */
+  respostaDeAmbiente(id, r) {
+    const em = new Date(this.agora()).toISOString()
+    return r.ok
+      ? { id, ok: true, resultado: r.resultado, em }
+      : { id, ok: false, saida: aparar(r.saida, 300), em }
+  }
+  /** Grava a resposta na instância (atômica; o resultado vai no stdin) e só então o pedido some de lá. */
+  async entregarAmbiente(s, resposta) {
+    await this.instS(
+      s,
+      'acao-gravar',
+      { canal: 'amb' },
+      { entrada: Buffer.from(JSON.stringify(resposta), 'utf8') }
+    )
+    if (s.ambiente?.id === resposta.id) {
+      s.ambiente.entregue = true
+      this.salvar()
+    }
+    const g = this.ambResultados.get(chaveVpsDe(s))
+    if (g?.id === resposta.id) g.entregueEm = Date.now()
+  }
+  async atenderAmbiente(s, pa, retratoEm) {
+    const chave = chaveVpsDe(s)
+    let pedido = null
+    if (!pa.grande) {
+      try {
+        pedido = JSON.parse(pa.texto ?? '')
+      } catch {
+        // ilegível: sem `id` válido não há a quem responder
+      }
+    }
+    const id = pa.grande ? pa.id : pedido?.id
+    // Idempotência por canal, como no git: o mesmo `id` não roda duas vezes, regrava o mesmo resultado. Exceção: um retrato tirado
+    // ANTES de a entrega terminar ainda mostra o pedido (que a gravação apaga); regravar aí ressuscitaria um resultado que a ponte
+    // talvez já tenha consumido. Sem o resultado guardado (o executor reiniciou), a resposta manda pedir de novo com outro `id`.
+    if (typeof id === 'string' && s.ambiente?.id === id) {
+      const guardado = this.ambResultados.get(chave)
+      if (guardado?.id === id && guardado.entregueEm && retratoEm < guardado.entregueEm) return
+      const resposta =
+        guardado?.id === id
+          ? guardado.resposta
+          : this.respostaDeAmbiente(id, {
+              ok: false,
+              saida:
+                'o executor reiniciou e não guarda mais o resultado deste id: peça de novo, com outro id'
+            })
+      await this.entregarAmbiente(s, resposta)
+      return
+    }
+    const entrega = async (r, linha) => {
+      const resposta = this.respostaDeAmbiente(id, r)
+      s.ambiente = { id, ok: !!r.ok, entregue: false }
+      this.ambResultados.set(chave, { id, resposta })
+      this.salvar()
+      this.log(`${s.chave}: ${linha}`)
+      await this.entregarAmbiente(s, resposta)
+    }
+    const idOk = typeof id === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(id)
+    if (pa.grande) {
+      if (!idOk)
+        return this.logErro(
+          s.chave,
+          `${s.chave}: pedido de ambiente grande demais e sem id legível`
+        )
+      return entrega(
+        { ok: false, saida: 'o pedido de ambiente passa de 64 KB' },
+        'ambiente a pedido recusado: o pedido passa de 64 KB'
+      )
+    }
+    const v = validarPedidoDeAmbiente(pedido, s.apelido)
+    if (!v.ok) {
+      if (!idOk)
+        return this.logErro(s.chave, `${s.chave}: pedido de ambiente recusado: ${v.motivo}`)
+      return entrega({ ok: false, saida: v.motivo }, `ambiente a pedido recusado: ${v.motivo}`)
+    }
+    const ini = Date.now()
+    let r
+    try {
+      const x = await this.vpsOp(
+        'ambiente-ler',
+        {
+          apelido: s.apelido,
+          pasta: v.pasta,
+          funcao: v.funcao,
+          ambiente: v.ambiente,
+          timeoutMs: v.timeoutMs
+        },
+        { entrada: Buffer.from(v.texto, 'utf8'), timeoutMs: v.timeoutMs + 30_000 }
+      )
+      const resultado = x.ok === true ? resultadoDeAmbienteValido(x.resultado) : null
+      if (resultado) r = { ok: true, resultado }
+      else
+        r = {
+          ok: false,
+          saida:
+            x.ok === true
+              ? 'a VPS devolveu um resultado fora da forma'
+              : motivoCurto(semCredencial(x.saida))
+        }
+    } catch (e) {
+      r = { ok: false, saida: `o executor não conseguiu: ${motivoCurto(semCredencial(e.message))}` }
+    }
+    // O registro leva a função, o ambiente, a pasta, o TAMANHO do texto e o desfecho: nunca a consulta nem a saída (que podem trazer dado do cliente).
+    const estado = !r.ok ? `falhou (${r.saida})` : r.resultado.ok ? 'ok' : 'recusado pela guarda'
+    await entrega(
+      r,
+      `ambiente a pedido ${v.funcao} ${v.ambiente} ${v.pasta} (texto de ${v.texto.length} caracteres): ${estado} em ${Date.now() - ini} ms`
+    )
+  }
+
   /** Valida o pedido contra a sessão e o executa. Nunca lança: qualquer falha vira `{ ok: false, saida }`. */
   async executarAcao(s, p, ir) {
     const recusa = (saida) => ({ ok: false, saida })
@@ -1978,14 +2176,36 @@ export class Executor {
     }
     if (f.verbo === 'push-u') {
       const branch = f.branch
-      const motivo = motivoDeNaoPublicar({
+      const dados = {
         branch,
         base: r.base,
         inicial: r.inicial,
         remotasIniciais: r.remotasIniciais ?? {},
-        publicadas: s.publicadas?.[rel] ?? {}
-      })
-      if (motivo) return recusa(motivo)
+        publicadas: s.publicadas?.[rel] ?? {},
+        pedidoCita: citaBranch(s.textoDoPedido, branch)
+      }
+      let dec = decidirPush(dados)
+      // A VPS pode não ter conhecido a branch quando a instância nasceu e ela já existir no remoto: confere ANTES do primeiro push
+      // (só se ainda era "nascida na atividade" pelas listas). Sem conseguir conferir, não publica.
+      if (
+        !dec.motivo &&
+        !(branch in dados.publicadas) &&
+        !(branch in dados.inicial) &&
+        !(branch in dados.remotasIniciais)
+      ) {
+        const l = await this.remoto(s, rel, ['ls-remote', '--heads', 'origin', branch], p.timeoutMs)
+        if (!l.ok)
+          return recusa(
+            `não deu para conferir no remoto se ${branch} já existia: nada foi publicado`
+          )
+        const noRemoto = String(l.saida)
+          .split('\n')
+          .some((x) => x.trim().split(/\s+/)[1] === `refs/heads/${branch}`)
+        dec = decidirPush({ ...dados, noRemoto })
+      }
+      if (dec.motivo) return recusa(dec.motivo)
+      // Preexistente liberada pelo pedido: o registro do push diz isso, e depois de publicada ela é marcada à parte (nunca se apaga).
+      if (dec.porCitacao) p.nota = 'branch que já existia, liberada porque o pedido a cita'
       const sha = ir.repos[rel]?.heads?.[branch]
       if (!sha) return recusa(`a branch ${branch} não existe na instância`)
       // A branch da VPS tem de estar no mesmo sha da instância antes do push: é a devolução de código de sempre.
@@ -1999,6 +2219,7 @@ export class Executor {
       if (!res.ok) return res
       // Publicada: daqui em diante é desta sessão (push de novo e `--delete` valem), mesmo que a instância ainda falhe em anotar.
       ;((s.publicadas ??= {})[rel] ??= {})[branch] = sha
+      if (p.nota) ((s.preexistentes ??= {})[rel] ??= {})[branch] = true
       this.salvar()
       const d = await this.instS(s, 'definir-refs', {
         repo: rel,
@@ -2014,6 +2235,8 @@ export class Executor {
           }
     }
     if (f.verbo === 'push-delete') {
+      if (s.preexistentes?.[rel]?.[f.branch])
+        return recusa(`${f.branch} já existia antes desta atividade: apagar é com o Jean`)
       if (!(f.branch in (s.publicadas?.[rel] ?? {})))
         return recusa(
           `${f.branch} não foi publicada por esta atividade: só se apaga o que ela publicou`
