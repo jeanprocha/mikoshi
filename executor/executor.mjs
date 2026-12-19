@@ -324,6 +324,18 @@ export class Executor {
     if ('chave' in args) throw new Error(`instS ${op}: a chave vem da sessão`)
     return this.instOp(s.instancia, op, { ...args, chave: chaveLocalDe(s) }, opcoes)
   }
+  /**
+   * Grava (ou apaga) os itens do espelho num dos lados. Os itens vão no STDIN, nunca na linha de comando: o conteúdo vem em base64 dentro de um JSON
+   * que ainda vai em base64 no argumento, junto do código inteiro do auxiliar (uns 90 KB), e um argumento do Linux tem teto de 131 072 bytes.
+   * Pelo argumento, um `.pergunta.json` de uns 20 KB já não passava para a VPS (o cartão de escrita com o comando de 10 mil caracteres, que traz o
+   * comando duas vezes, nunca chegava ao dono, e a Arquiteta esperava um ok que ninguém via).
+   */
+  aplicarItens(s, para, itens) {
+    const opcoes = { entrada: Buffer.from(JSON.stringify({ itens }), 'utf8') }
+    return para === 'vps'
+      ? this.vpsS(s, 'aplicar', {}, opcoes)
+      : this.instS(s, 'aplicar', {}, opcoes)
+  }
   /** O retrato da VPS de uma sessão (arquivos, tamanhos, pastas) sem passar pelo ciclo geral. */
   async retratoVps(s) {
     const r = await this.vpsOp('ciclo', { chaves: [{ chave: chaveVpsDe(s), slugs: [] }] })
@@ -882,7 +894,7 @@ export class Executor {
       .map((i) => i.id)
     const lidos = await this.vpsS(s, 'ler', { ids })
     const itens = ids.map((id) => ({ id, b64: lidos[id]?.existe ? lidos[id].b64 : null }))
-    const gravados = await this.instS(s, 'aplicar', { itens })
+    const gravados = await this.aplicarItens(s, 'inst', itens)
     for (const id of ids) {
       s.guardado[id] = {
         vps: { existe: !!lidos[id]?.existe, hash: lidos[id]?.hash ?? '' },
@@ -1571,11 +1583,7 @@ export class Executor {
           id: a.id,
           b64: a.tipo === 'copiar' ? lidos[a.id].b64 : null
         }))
-        const gravados = itens.length
-          ? await (para === 'vps'
-              ? this.vpsS(s, 'aplicar', { itens })
-              : this.instS(s, 'aplicar', { itens }))
-          : {}
+        const gravados = itens.length ? await this.aplicarItens(s, para, itens) : {}
         for (const a of diretos) {
           const r = gravados[a.id]
           guardado[a.id] = {

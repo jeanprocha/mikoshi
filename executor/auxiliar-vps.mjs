@@ -724,7 +724,9 @@ async function main() {
     saida(r)
   } else if (operacao === 'aplicar') {
     const r = {}
-    for (const { id, b64 } of a.itens) {
+    // Os itens vêm no stdin (`{ itens }`): pela linha de comando um arquivo de uns 20 KB já passava do teto de um argumento. `a.itens` fica para quem ainda manda assim.
+    const itens = a.itens ?? JSON.parse(lerTudoDoStdin().toString('utf8')).itens
+    for (const { id, b64 } of itens) {
       const cam = caminhoDoId(id, a.chave)
       if (b64 == null) {
         rmSync(cam, { force: true })

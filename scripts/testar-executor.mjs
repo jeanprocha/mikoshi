@@ -76,7 +76,11 @@ import {
   esteCaminhoDeIAFicaNaVps
 } from '../executor/nucleo.mjs'
 import { comandoDoAuxiliar, executar } from '../executor/transportes.mjs'
-import { pedirAoAmbientePelaVps } from '../ponte/ambiente-por-procuracao.mjs'
+import {
+  FOLGA_DO_EXECUTOR_MS,
+  TIMEOUT_DA_ESCRITA_MS,
+  pedirAoAmbientePelaVps
+} from '../ponte/ambiente-por-procuracao.mjs'
 import { caminhoDaTrava, inicioDoProcesso, tomarTrava, travaExiste } from '../executor/trava.mjs'
 
 let total = 0
@@ -8333,6 +8337,576 @@ await caso(
           const n = comandoDoAuxiliar(arquivo, op, args).length
           assert.ok(n < 100_000, `${arquivo} ${op}: ${n} bytes de linha de comando`)
         }
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A ESCRITA COM OS DOIS LADOS JUNTOS (B3a, junção): o cartão que a `perguntar()` REAL da ponte grava, a cerca e o `acao` das funções reais
+// do bundle, o cliente real do canal, o executor real, a CLI real de `ambiente.mjs` na VPS de mentira. Os dois lados foram escritos por
+// agentes diferentes em cima de um contrato em texto: estes casos são o que os prova encaixados.
+// ---------------------------------------------------------------------------------------------------------------------
+/**
+ * Roda a `perguntar()` de verdade (`ponte/ponte-arquiteta.mjs`) num processo à parte, com um HOME descartável, uma vez por comando, e devolve o TEXTO de
+ * cada `.pergunta.json` que ela gravou, byte a byte. Processo à parte porque o módulo lê HOME e `argv` ao carregar e narra tudo no stdout. O que o
+ * `executar_no_ambiente` (src/main/arquiteta.ts) monta em volta (texto, opções, `acao`) é montado aqui pelas MESMAS funções do bundle
+ * (`trechoDoComandoNoCartao`, `acaoDeEscritaDoCartao`); só a moldura do texto é repetida (a suíte da ponte confere a fonte).
+ */
+const CARTOES_DA_PONTE = `
+import { pathToFileURL } from 'node:url'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+const [, , , , , ponte, bundle, casa, pastaDoProjeto, ambiente, entrada, saida] = process.argv
+const comandos = JSON.parse(readFileSync(entrada, 'utf8'))
+const pa = await import(pathToFileURL(ponte).href)
+const b = await import(pathToFileURL(bundle).href)
+const arquivo = join(process.env.HOME, 'mikoshi-ponte', 'sessoes', 'cartao-teste.pergunta.json')
+const escrever = process.stdout.write.bind(process.stdout)
+const gravados = []
+for (const cmd of comandos) {
+  process.stdout.write = () => true
+  try {
+    pa.perguntar({
+      tipo: 'pergunta',
+      natureza: 'permissao',
+      rotulo: 'Permissão · comando no servidor',
+      texto: 'Posso rodar este comando de ESCRITA em "' + ambiente + '" (pasta ' + pastaDoProjeto + ')?\\n\\n' + b.trechoDoComandoNoCartao(cmd) + '\\n\\nPor quê: teste\\n\\nSó o botão "Executar" roda o comando.',
+      frase: 'Tenho um comando de escrita para rodar em ' + ambiente + '.',
+      opcoes: [
+        { rotulo: b.ROTULO_EXECUTAR_NO_AMBIENTE, porque: 'Roda exatamente este comando, uma vez, no servidor.' },
+        { rotulo: 'Não executar', porque: 'Nada roda; a Arquiteta segue sem este passo ou propõe outro.' }
+      ],
+      acao: b.acaoDeEscritaDoCartao(pastaDoProjeto, ambiente, cmd, casa)
+    })
+  } finally {
+    process.stdout.write = escrever
+  }
+  gravados.push(readFileSync(arquivo, 'utf8'))
+  await new Promise((r) => setTimeout(r, 5)) // o id é Date.now(): dois cartões no mesmo milissegundo teriam o mesmo id
+}
+writeFileSync(saida, JSON.stringify(gravados))
+process.exit(0)
+`
+function cartoesDaPonte(
+  comandos,
+  { casa, projeto = 'projetos/laboratorio/A', ambiente = 'homolog' }
+) {
+  const lar = mkdtempSync(join(tmpdir(), 'cartao-da-ponte-'))
+  try {
+    mkdirSync(join(lar, 'mikoshi-ponte', 'sessoes'), { recursive: true })
+    const script = join(lar, 'cartoes.mjs')
+    writeFileSync(script, CARTOES_DA_PONTE)
+    writeFileSync(join(lar, 'entrada.json'), JSON.stringify(comandos))
+    execFileSync(
+      process.execPath,
+      [
+        script,
+        'modelo',
+        'sessao',
+        'cartao-teste',
+        join(PONTE_DO_REPO, 'ponte-arquiteta.mjs'),
+        join(PONTE_DO_REPO, 'arquiteta.bundle.mjs'),
+        casa,
+        join(casa, projeto),
+        ambiente,
+        join(lar, 'entrada.json'),
+        join(lar, 'saida.json')
+      ],
+      { env: { ...process.env, HOME: lar }, timeout: 60_000, stdio: 'ignore' }
+    )
+    return JSON.parse(readFileSync(join(lar, 'saida.json'), 'utf8'))
+  } finally {
+    rmSync(lar, { recursive: true, force: true })
+  }
+}
+const arquitetaDaPonte = () =>
+  import(pathToFileURL(join(PONTE_DO_REPO, 'arquiteta.bundle.mjs')).href)
+const casaDoA = (ctx) => ctx.d.casa(nomeAt(SLUG_A))
+/** O que a web grava (`textoDaPergunta`, mikoshi-web/servidor/respostas.ts) ao clicar "Executar" sem comentário e com o comentário "pode rodar, olhe a saída". */
+const OK_DA_WEB = 'Executar — Roda exatamente este comando, uma vez, no servidor.'
+const OK_DA_WEB_COM_COMENTARIO = `${OK_DA_WEB} pode rodar, olhe a saída`
+const COMANDOS_DIFICEIS = [
+  // crase, aspas simples e duplas, $VAR, ${VAR}, $(…) e `;` (a guarda da ponte recusa `&&` e `|`, não `;` dentro de aspas)
+  "printf '%s\\n' \"a b; c\" > /tmp/x; echo `date` $HOME ${PATH} $(id) '$X'",
+  'echo "ação — é 😀 ç ñ"; echo \'não é "$VAR"\'',
+  'ls -la\r\npwd   ', // \r\n no meio e espaços no fim
+  '\n  chmod g+s storage/logs\n\n', // quebra de linha e espaços antes e depois
+  'echo "```" ```', // as próprias cercas dentro do comando
+  `echo ${'a'.repeat(59_995)}` // 60 000 caracteres: o teto do cartão
+]
+/** A ponte grava o cartão na pasta da instância (como `perguntar()`); o espelho o leva à VPS. Devolve o id do cartão. */
+async function levarCartaoDaPonte(ctx, textoDoArquivo) {
+  const o = JSON.parse(textoDoArquivo)
+  const perg = acaoArq(ctx, SLUG_A, 'pergunta.json')
+  writeFileSync(`${perg}.tmp`, textoDoArquivo)
+  renameSync(`${perg}.tmp`, perg)
+  await ate(
+    ctx,
+    () => {
+      try {
+        return JSON.parse(readFileSync(vpsAt(ctx.m, SLUG_A, 'pergunta.json'), 'utf8')).id === o.id
+      } catch {
+        return false
+      }
+    },
+    'o cartão da ponte na VPS'
+  )
+  return o.id
+}
+/** O fim do cartão como a ponte o faz: apaga o `.pergunta.json` da instância (o espelho apaga o da VPS). */
+async function fecharCartaoDaPonte(ctx) {
+  rmSync(acaoArq(ctx, SLUG_A, 'pergunta.json'), { force: true })
+  await ate(
+    ctx,
+    () => !existsSync(vpsAt(ctx.m, SLUG_A, 'pergunta.json')),
+    'o cartão fechado na VPS'
+  )
+}
+const maiorLinhaDeComando = (ctx, op) =>
+  Math.max(0, ...ctx.d.ops.filter((o) => o.op === op && o.tam).map((o) => o.tam))
+
+await caso(
+  'cruzado escrita: a cerca da ponte (trechoDoComandoNoCartao) é a MESMA do executor (cercaDoComando) e o `.pergunta.json` que a perguntar() real grava a traz intacta, com a `acao` igual, para comandos difíceis',
+  async () => {
+    const b = await arquitetaDaPonte()
+    const casa = join(tmpdir(), 'casa-do-cartao')
+    for (const c of [...COMANDOS_DIFICEIS, 'x', ' ', 'a\rb', 'a b', '\t$\\`\\\\"']) {
+      igual(b.trechoDoComandoNoCartao(c), cercaDoComando(c), JSON.stringify(c).slice(0, 80))
+    }
+    const arquivos = cartoesDaPonte(COMANDOS_DIFICEIS, { casa })
+    igual(arquivos.length, COMANDOS_DIFICEIS.length)
+    const ids = new Set()
+    for (const [i, cmd] of COMANDOS_DIFICEIS.entries()) {
+      const o = JSON.parse(arquivos[i])
+      // o que o executor exige do cartão, campo a campo
+      assert.match(o.id, /^[0-9]{1,20}$/, 'id é o Date.now() em texto')
+      igual(typeof o.id, 'string')
+      igual(o.tipo, 'pergunta')
+      igual(o.acao, {
+        funcao: 'escrita',
+        ambiente: 'homolog',
+        pasta: 'projetos/laboratorio/A',
+        comando: cmd
+      })
+      // o texto lido do ARQUIVO (depois de gravar e reler) ainda traz o trecho exato: nenhum tratamento o aparou nem normalizou
+      assert.ok(o.texto.includes(cercaDoComando(cmd)), `cerca no texto do cartão ${i}`)
+      assert.ok(o.texto.includes(b.trechoDoComandoNoCartao(cmd)))
+      ids.add(o.id)
+    }
+    igual(ids.size, COMANDOS_DIFICEIS.length, 'um id por cartão')
+    // os dois lados falam do mesmo botão: o prefixo que o executor exige é o rótulo da ponte + " — "
+    igual(ESCRITA.PREFIXO_DO_OK, `${b.ROTULO_EXECUTAR_NO_AMBIENTE} — `)
+    assert.ok(OK_DA_WEB.startsWith(ESCRITA.PREFIXO_DO_OK))
+    assert.ok(OK_DA_WEB_COM_COMENTARIO.startsWith(ESCRITA.PREFIXO_DO_OK))
+  }
+)
+
+await caso(
+  'cruzado escrita: caminho feliz com as peças de verdade: cartão da perguntar() real, resposta no formato da web, pedido do cliente real, executor e VPS de mentira recebe "escrita" com o comando EXATO (crase, aspas, $, ;, acento, \\r\\n, 60 000 caracteres); o resultado volta inteiro',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarAmbiente(ctx)
+      const arquivos = cartoesDaPonte(COMANDOS_DIFICEIS, { casa: casaDoA(ctx) })
+      for (const [i, cmd] of COMANDOS_DIFICEIS.entries()) {
+        const id = await levarCartaoDaPonte(ctx, arquivos[i])
+        // a primeira vai sem comentário e as demais alternam: os dois formatos que a web grava valem
+        await responderComoDono(ctx, SLUG_A, id, i % 2 ? OK_DA_WEB_COM_COMENTARIO : OK_DA_WEB)
+        const r = await pelaPonte(ctx, {
+          funcao: 'escrita',
+          nomeAmbiente: 'homolog',
+          texto: cmd,
+          cartao: id
+        })
+        igual(r.ok, true, `${i}: ${JSON.stringify(r).slice(0, 300)}`)
+        igual(r.saida, `linhas: homolog:${cmd.length}`)
+        igual(r.duracaoMs, 12)
+        const c = chamadasDoAmbiente(ctx)
+        igual(c.length, i + 1, 'uma execução por cartão')
+        igual(
+          c[i].argv,
+          [join(ctx.m.vpsReal, 'projetos/laboratorio/A'), 'escrita', 'homolog', cmd],
+          `${i}: o comando exato, sem shell`
+        )
+        igual(c[i].branches, null, 'com cartão não vai variável de branches')
+        igual(registroDeCartoes(ctx)[id].consumido, true)
+        igual(restosDoCanal(ctx), [])
+        await fecharCartaoDaPonte(ctx)
+      }
+      igual(opsDeEscrita(ctx), COMANDOS_DIFICEIS.length)
+      igual(opsDeAmbiente(ctx), 0)
+      semAmbienteNoRegistro(ctx, ['printf', 'chmod g+s', 'ação — é'])
+      // a pior linha de comando da escrita (o texto vai no stdin): longe do teto de um argumento do Linux (131 072 bytes)
+      const pior = maiorLinhaDeComando(ctx, 'ambiente-escrever')
+      console.log(
+        `     pior linha de comando de ambiente-escrever (comando de 60 000 caracteres): ${pior} bytes`
+      )
+      assert.ok(
+        pior > 0 && pior < 100_000,
+        `ambiente-escrever levou ${pior} bytes de linha de comando`
+      )
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'cruzado escrita: o MESMO cartão usado duas vezes pelo cliente real: a segunda volta com o prefixo "sem acesso ao ambiente pela VPS" e o motivo do uso único, e a VPS rodou uma vez só (também com cartão de outro comando e sem cartão nenhum)',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarAmbiente(ctx)
+      const cmd = COMANDOS_DIFICEIS[0]
+      const [arquivo, outro] = cartoesDaPonte([cmd, COMANDOS_DIFICEIS[1]], { casa: casaDoA(ctx) })
+      const id = await levarCartaoDaPonte(ctx, arquivo)
+      await responderComoDono(ctx, SLUG_A, id, OK_DA_WEB)
+      const pedido = { funcao: 'escrita', nomeAmbiente: 'homolog', texto: cmd, cartao: id }
+      let r = await pelaPonte(ctx, pedido)
+      igual(r.ok, true)
+      r = await pelaPonte(ctx, pedido)
+      igual(r.ok, false)
+      assert.match(r.saida, new RegExp(`^${PREFIXO_VPS}: o ok desse cartão já foi usado`))
+      assert.ok(r.saida.includes('cada ok vale para uma execução só'))
+      assert.ok(!r.saida.includes('printf'), 'o motivo não repete o comando')
+      igual(chamadasDoAmbiente(ctx).length, 1, 'a VPS rodou uma vez só')
+      igual(opsDeEscrita(ctx), 1)
+      // o ok de um cartão não serve a outro comando (o pedido cita o cartão do primeiro e o texto do segundo)
+      r = await pelaPonte(ctx, { ...pedido, texto: COMANDOS_DIFICEIS[1] })
+      igual(r.ok, false)
+      assert.match(r.saida, new RegExp(`^${PREFIXO_VPS}: `))
+      // cartão do SEGUNDO comando que o dono nunca respondeu: não roda
+      const id2 = await levarCartaoDaPonte(ctx, outro)
+      r = await pelaPonte(ctx, { ...pedido, texto: COMANDOS_DIFICEIS[1], cartao: id2 })
+      igual(r.ok, false)
+      assert.match(r.saida, /ainda não disse Executar/)
+      igual(chamadasDoAmbiente(ctx).length, 1, 'continua uma execução só')
+      igual(restosDoCanal(ctx), [])
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'cruzado escrita: a resposta do dono com comentário junto do botão (formato real da web) continua valendo como ok; "Não executar — …", o texto livre que recusa as opções ("Outro: …") e a resposta do prazo/chat não valem',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarAmbiente(ctx)
+      const comandos = COMANDOS_DIFICEIS.slice(0, 5)
+      const arquivos = cartoesDaPonte(comandos, { casa: casaDoA(ctx) })
+      const roda = async (i, resposta, extra = {}) => {
+        const id = await levarCartaoDaPonte(ctx, arquivos[i])
+        await responderComoDono(ctx, SLUG_A, id, resposta, extra)
+        const r = await pelaPonte(ctx, {
+          funcao: 'escrita',
+          nomeAmbiente: 'homolog',
+          texto: comandos[i],
+          cartao: id
+        })
+        await fecharCartaoDaPonte(ctx)
+        return r
+      }
+      let r = await roda(0, `${OK_DA_WEB} Rode, mas sem o \`x\`: "só o select".\nObrigado`)
+      igual(r.ok, true, JSON.stringify(r))
+      igual(chamadasDoAmbiente(ctx).length, 1)
+      const NAO =
+        'Não executar — Nada roda; a Arquiteta segue sem este passo ou propõe outro. muda o where'
+      for (const [i, resposta, extra] of [
+        [1, NAO, {}],
+        [2, 'Outro: troque o comando por outro', {}], // o texto livre que recusa as opções vale sozinho, sem o botão
+        [3, OK_DA_WEB, { respondidoPor: 'prazo' }],
+        [4, OK_DA_WEB, { respondidoPor: 'chat' }]
+      ]) {
+        r = await roda(i, resposta, extra)
+        igual(r.ok, false, resposta)
+        assert.match(r.saida, new RegExp(`^${PREFIXO_VPS}: o dono ainda não disse Executar`))
+      }
+      igual(chamadasDoAmbiente(ctx).length, 1, 'só o Executar do dono rodou')
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'cruzado escrita: sem `cartao` pelo cliente real a VPS recebe "escrita-de-prova" com a variável MIKOSHI_BRANCHES_DA_ATIVIDADE (lista JSON das branches que ESTA sessão publicou) e o ok:false da guarda volta como resultado',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarAmbiente(ctx)
+      const s = sessaoAt(ctx, SLUG_A)
+      s.publicadas = {
+        'projetos/laboratorio/A': { 'mikoshi/da-atividade': 'a'.repeat(40) },
+        'projetos/laboratorio/B': { 'mikoshi/outra-da-atividade': 'b'.repeat(40) }
+      }
+      ctx.exe.salvar()
+      const cmd = 'git fetch origin mikoshi/da-atividade'
+      let r = await pelaPonte(ctx, { funcao: 'escrita', nomeAmbiente: 'homolog', texto: cmd })
+      igual(r.ok, true, JSON.stringify(r))
+      const c = chamadasDoAmbiente(ctx)
+      igual(c.length, 1)
+      igual(c[0].argv, [
+        join(ctx.m.vpsReal, 'projetos/laboratorio/A'),
+        'escrita-de-prova',
+        'homolog',
+        cmd
+      ])
+      // o formato que a CLI lê (`branchesDaVariavel`): lista JSON de textos, em ordem
+      igual(JSON.parse(c[0].branches), ['mikoshi/da-atividade', 'mikoshi/outra-da-atividade'])
+      assert.match(
+        ctx.logs.filter((l) => /ambiente a pedido escrita/.test(l)).at(-1),
+        /sem cartão\): ok em/
+      )
+      // a guarda recusou: resultado, sem o prefixo de "não chegou"
+      modoDoAmbiente(ctx, 'guarda')
+      r = await pelaPonte(ctx, { funcao: 'escrita', nomeAmbiente: 'homolog', texto: cmd })
+      igual(r.ok, false)
+      assert.ok(!r.saida.includes(PREFIXO_VPS))
+      igual(restosDoCanal(ctx), [])
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'cruzado escrita: a CLI de verdade na VPS: "escrita" e "escrita-de-prova" de ambiente que não existe voltam como RESULTADO (ok:true no envelope, ok:false no resultado); prova sem prova na ficha recusa com a frase que a ponte procura, sem ssh; a variável das branches decide a prova',
+  async () => {
+    const ctx = iniciarMulti()
+    const antes = process.env.AMBIENTE_SSH_CMD
+    try {
+      await lancarMulti(ctx)
+      const b = await arquitetaDaPonte()
+      const ponte = join(ctx.m.vpsHome, 'mikoshi-ponte')
+      for (const arq of ['ambiente.mjs', 'ambientes.bundle.mjs', 'ambiente-por-procuracao.mjs'])
+        writeFileSync(join(ponte, arq), readFileSync(join(PONTE_DO_REPO, arq)))
+      const dirAmb = join(ctx.m.vpsReal, 'projetos/laboratorio/A/docs/.IA/environment')
+      mkdirSync(dirAmb, { recursive: true })
+      writeFileSync(
+        join(dirAmb, 'ambientes.json'),
+        JSON.stringify({
+          // sem prova sem cartão na ficha
+          homolog: { host: 'h.invalido', pasta: '/srv/x', branchBase: 'main', escrita: true },
+          // com prova sem cartão: `git fetch` de branch DA atividade
+          comprova: {
+            host: 'h.invalido',
+            pasta: '/var/www/t',
+            branchBase: 'homolog',
+            escrita: true,
+            escritaExtra: ['/var/www/prova'],
+            provaSemCartao: { pasta: '/var/www/prova' }
+          }
+        })
+      )
+      // nada sai daqui: o ssh é `/bin/false` (o filho da VPS herda o ambiente deste processo)
+      process.env.AMBIENTE_SSH_CMD = '/bin/false'
+      const estadoDoUltimo = () =>
+        ctx.logs.filter((l) => /ambiente a pedido escrita/.test(l)).at(-1)
+      const pedido = (nomeAmbiente, texto, extra = {}) =>
+        pelaPonte(ctx, { funcao: 'escrita', nomeAmbiente, texto, ...extra })
+
+      // 1) sem cartão (a CLI roda `escrita-de-prova`), ambiente que não existe
+      let r = await pedido('nao-existe', 'chmod g+s storage/logs')
+      igual(r.ok, false)
+      assert.match(r.saida, /^recusado: ambiente "nao-existe" não existe/)
+      assert.ok(!r.saida.includes(PREFIXO_VPS), 'é resultado da função, não falha de transporte')
+      assert.match(estadoDoUltimo(), /sem cartão\): recusado pela guarda em/, 'envelope ok:true')
+      igual(b.chegouAoServidor(r), false)
+      igual(b.leituraSemAcessoPelaVps(r), false)
+      // 2) com cartão aprovado (a CLI roda `escrita`), o mesmo ambiente que não existe
+      const [arquivo] = cartoesDaPonte(['chmod g+s storage/logs'], {
+        casa: casaDoA(ctx),
+        ambiente: 'nao-existe'
+      })
+      const id = await levarCartaoDaPonte(ctx, arquivo)
+      await responderComoDono(ctx, SLUG_A, id, OK_DA_WEB)
+      r = await pedido('nao-existe', 'chmod g+s storage/logs', { cartao: id })
+      igual(r.ok, false)
+      assert.match(r.saida, /^recusado: ambiente "nao-existe" não existe/)
+      assert.match(estadoDoUltimo(), /com cartão\): recusado pela guarda em/, 'envelope ok:true')
+      igual(b.chegouAoServidor(r), false)
+      // 3) prova sem cartão que a ficha da VPS não reconhece: a frase de recusa que a ponte procura, sem ssh, sem o prefixo
+      r = await pedido('homolog', 'chmod g+s storage/logs')
+      igual(r.ok, false)
+      igual(
+        r.saida,
+        'recusado: este comando só roda com o ok do Jean no cartão (a ficha da VPS não o reconhece como prova sem cartão)'
+      )
+      assert.ok(r.saida.startsWith(b.RECUSA_SEM_CARTAO_DA_VPS))
+      assert.match(estadoDoUltimo(), /sem cartão\): recusado pela guarda em/)
+      // 4) a ficha com prova: a variável das branches (do estado do executor) decide
+      sessaoAt(ctx, SLUG_A).publicadas = {
+        'projetos/laboratorio/A': { 'mikoshi/da-atividade': 'a'.repeat(40) }
+      }
+      ctx.exe.salvar()
+      r = await pedido('comprova', 'git fetch origin mikoshi/da-atividade')
+      assert.ok(
+        !String(r.saida).startsWith(b.RECUSA_SEM_CARTAO_DA_VPS),
+        `a prova deveria passar da recusa: ${r.saida}`
+      )
+      assert.ok(!r.saida.includes(PREFIXO_VPS), r.saida)
+      r = await pedido('comprova', 'git fetch origin mikoshi/de-outra-atividade')
+      igual(r.ok, false)
+      assert.ok(r.saida.startsWith(b.RECUSA_SEM_CARTAO_DA_VPS), r.saida)
+      // 5) o texto de "subcomando desconhecido" que o auxiliar procura (ponte da VPS antiga) é o da CLI de verdade
+      let saidaDaCli = ''
+      try {
+        saidaDaCli = execFileSync(
+          process.execPath,
+          [
+            join(ponte, 'ambiente.mjs'),
+            join(ctx.m.vpsReal, 'projetos/laboratorio/A'),
+            'subcomando-que-nao-existe',
+            'x',
+            'y'
+          ],
+          {
+            encoding: 'utf8',
+            env: { ...process.env, HOME: ctx.m.vpsHome },
+            stdio: ['ignore', 'pipe', 'ignore']
+          }
+        )
+      } catch (e) {
+        saidaDaCli = String(e.stdout ?? '')
+      }
+      assert.match(
+        JSON.parse(saidaDaCli.trim().split('\n').at(-1)).saida,
+        /subcomando desconhecido/i
+      )
+      igual(restosDoCanal(ctx), [])
+    } finally {
+      if (antes === undefined) delete process.env.AMBIENTE_SSH_CMD
+      else process.env.AMBIENTE_SSH_CMD = antes
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'cruzado escrita: o pedido do cliente real (campos e ordem, `cartao` só dígitos, timeout de 420 s) passa no validador do executor e a espera da ponte (timeout + 60 s) cobre os 20 s de espera do ok mais a escrita na VPS',
+  async () => {
+    const lar = mkdtempSync(join(tmpdir(), 'pedido-de-escrita-'))
+    try {
+      const base = join(lar, 'sessoes', 'arq-laboratorio')
+      mkdirSync(join(lar, 'sessoes'), { recursive: true })
+      const casa = join(lar, 'casa')
+      const espera = pedirAoAmbientePelaVps(
+        {
+          funcao: 'escrita',
+          pastaProjeto: join(casa, 'projetos/laboratorio/A'),
+          nomeAmbiente: 'homolog',
+          texto: COMANDOS_DIFICEIS[0],
+          cartao: String(Date.now())
+        },
+        { ambiente: { MIKOSHI_ACAO_BASE: base }, casa, esperaMs: 700, passoMs: 20 }
+      )
+      const arq = `${base}.acao-amb.json`
+      for (let i = 0; i < 100 && !existsSync(arq); i++) await dormir(10)
+      const pedido = JSON.parse(readFileSync(arq, 'utf8'))
+      igual(Object.keys(pedido), [
+        'id',
+        'em',
+        'tipo',
+        'funcao',
+        'pasta',
+        'ambiente',
+        'texto',
+        'timeoutMs',
+        'cartao'
+      ])
+      igual(pedido.timeoutMs, 420_000, 'sem opções do teste, a escrita pede 420 s')
+      const v = validarPedidoDeAmbiente(pedido, 'laboratorio')
+      igual(v.ok, true, JSON.stringify(v))
+      igual(
+        [v.funcao, v.pasta, v.cartao, v.timeoutMs],
+        ['escrita', 'projetos/laboratorio/A', pedido.cartao, 420_000]
+      )
+      igual(v.texto, COMANDOS_DIFICEIS[0])
+      // a conta dos tempos: ciclo e ok do dono (até 20 s) + a escrita na VPS (teto do pedido) têm de caber na espera da ponte
+      igual(
+        limitarTimeout(TIMEOUT_DA_ESCRITA_MS),
+        TIMEOUT_DA_ESCRITA_MS,
+        'o executor não encurta os 420 s'
+      )
+      assert.ok(
+        TIMEOUT_DA_ESCRITA_MS + FOLGA_DO_EXECUTOR_MS >= v.timeoutMs + ESCRITA.ESPERA_DO_OK_MS,
+        'a espera da ponte cobre o ok mais a escrita'
+      )
+      const r = await espera
+      assert.match(r.saida, new RegExp(`^${PREFIXO_VPS}: sem resposta`))
+      assert.ok(!existsSync(arq), 'o pedido de que a ponte desistiu não fica')
+    } finally {
+      rmSync(lar, { recursive: true, force: true })
+    }
+  }
+)
+
+await caso(
+  'cruzado escrita: a ponte regravar o `.pergunta.json` com o MESMO id mudando só o que não é segurança (em, venceEm, recomendação, opções, formatação) não contesta o cartão: o ok do dono continua valendo; mudar a `acao` contesta',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarAmbiente(ctx)
+      const cmd = COMANDOS_DIFICEIS[1]
+      const [arquivo] = cartoesDaPonte([cmd], { casa: casaDoA(ctx) })
+      const id = await levarCartaoDaPonte(ctx, arquivo)
+      const o = JSON.parse(arquivo)
+      const perg = acaoArq(ctx, SLUG_A, 'pergunta.json')
+      // o mesmo cartão regravado com outro `em`, um prazo, recomendação, opções em outra ordem e sem a formatação
+      writeFileSync(
+        `${perg}.tmp`,
+        JSON.stringify({
+          ...o,
+          em: new Date(ctx.t + 5000).toISOString(),
+          venceEm: new Date(ctx.t + 900_000).toISOString(),
+          recomendacao: 'Executar',
+          opcoes: [...o.opcoes].reverse()
+        })
+      )
+      renameSync(`${perg}.tmp`, perg)
+      await ate(
+        ctx,
+        () => {
+          try {
+            return (
+              'venceEm' in JSON.parse(readFileSync(vpsAt(ctx.m, SLUG_A, 'pergunta.json'), 'utf8'))
+            )
+          } catch {
+            return false
+          }
+        },
+        'a regravação na VPS'
+      )
+      igual(registroDeCartoes(ctx)[id].contestado, undefined, 'não foi contestado')
+      await responderComoDono(ctx, SLUG_A, id, OK_DA_WEB)
+      const r = await pelaPonte(ctx, {
+        funcao: 'escrita',
+        nomeAmbiente: 'homolog',
+        texto: cmd,
+        cartao: id
+      })
+      igual(r.ok, true, JSON.stringify(r))
+      igual(chamadasDoAmbiente(ctx).length, 1)
+      // contra-prova: outro cartão regravado com OUTRA `acao` (o dono pode ter lido outro comando) fica contestado
+      await fecharCartaoDaPonte(ctx)
+      const [segundo] = cartoesDaPonte([COMANDOS_DIFICEIS[3]], { casa: casaDoA(ctx) })
+      const id2 = await levarCartaoDaPonte(ctx, segundo)
+      const o2 = JSON.parse(segundo)
+      writeFileSync(
+        `${perg}.tmp`,
+        JSON.stringify({ ...o2, acao: { ...o2.acao, comando: 'delete from tudo' } })
+      )
+      renameSync(`${perg}.tmp`, perg)
+      await ate(ctx, () => registroDeCartoes(ctx)[id2]?.contestado === true, 'o cartão contestado')
     } finally {
       await limpar(ctx)
     }
