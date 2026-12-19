@@ -26,6 +26,7 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { realpathSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createInterface } from 'node:readline'
 
@@ -182,6 +183,9 @@ export async function impressaoDoServidor(servidor) {
     .digest('hex')
 }
 
+// CONTRATO ENTRE VERSÕES: o envelope `{ resposta, impressao }` (escrito aqui por `atenderUmaChamada`, lido por
+// `ultimoEnvelope`) liga uma casca que pode estar aberta há dias, com o código antigo da casca, ao filho da
+// versão nova que está no disco. Por isso ele só pode ganhar campo OPCIONAL; nunca mudar nem tirar o que existe.
 /**
  * O modo do filho: lê UMA mensagem da entrada, atende e escreve uma só linha, o envelope
  * `{ resposta, impressao }`. Devolve false se a entrada acabou sem mensagem.
@@ -330,6 +334,17 @@ export function servirPorCasca({
   return new Promise((resolver) => linhas.on('close', () => fila.then(resolver)))
 }
 
+/**
+ * Como a casca sobe o filho: o caminho do próprio arquivo, ABSOLUTO mas SEM seguir link. O cliente chama com
+ * caminho relativo (`node mikoshi-ponte/mcp-da-mikoshi.mjs`, cwd na casa), então fixamos o absoluto na partida.
+ * Não usa `realpathSync` de propósito: se um dia `~/mikoshi-ponte` (ou o arquivo) virar link trocado a cada
+ * implantação, o caminho real fixaria a versão antiga para sempre, que é o defeito que a casca existe para
+ * consertar; o caminho nominal sempre aponta para o que está implantado.
+ */
+export function filhoDaCasca(argv1, execPath, execArgv) {
+  return { comando: execPath, argumentos: [...execArgv, resolve(argv1), ARGUMENTO_UMA_CHAMADA] }
+}
+
 /** Monta o servidor de verdade: importa as ferramentas AGORA (por isso só o filho, a cada chamada, chama isto). */
 export async function montarServidorDaCasa() {
   const { ferramentasDeLeitura, INSTRUCOES_DO_SERVIDOR } = await import('./mcp-leitura.mjs')
@@ -392,13 +407,5 @@ if (rodandoDireto) {
     const atendeu = await atenderUmaChamada(await montarServidorDaCasa())
     process.exit(atendeu ? 0 : 2)
   }
-  // Casca. O caminho do próprio arquivo é resolvido AGORA, absoluto e real: o cliente chama com caminho relativo
-  // (`node mikoshi-ponte/mcp-da-mikoshi.mjs`, com o cwd na casa), e o filho tem de achar o mesmo arquivo.
-  const arquivo = realpathSync(process.argv[1])
-  await servirPorCasca({
-    filho: {
-      comando: process.execPath,
-      argumentos: [...process.execArgv, arquivo, ARGUMENTO_UMA_CHAMADA]
-    }
-  })
+  await servirPorCasca({ filho: filhoDaCasca(process.argv[1], process.execPath, process.execArgv) })
 }

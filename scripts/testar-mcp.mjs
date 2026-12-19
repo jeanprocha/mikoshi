@@ -6192,9 +6192,9 @@ function conversar(arquivo, linhas, ambiente = {}) {
     }
   }
   /** `versao` entra na resposta e na impressão; o `modo` do pedido (params.modo) escolhe como o operário se comporta. */
-  const escreverOperario = (versao) =>
+  const escreverOperario = (versao, destino = arquivoOperario) =>
     writeFileSync(
-      arquivoOperario,
+      destino,
       `import { createInterface } from 'node:readline'
 import { appendFileSync } from 'node:fs'
 const l = await new Promise((r) => createInterface({ input: process.stdin }).on('line', r))
@@ -6309,6 +6309,28 @@ else {
     const [semFilho] = await s.receber(1, 10_000)
     await s.fechar()
     ok('casca: comando que não sobe também vira erro claro, sem derrubar a casca', semFilho.result?.isError === true && /não subiu/.test(semFilho.result.content[0].text), j(semFilho))
+  }
+
+  // b2. a casca iniciada por um caminho que passa por um LINK de diretório: reapontar o link (nova implantação)
+  //     tem de valer na chamada seguinte, pela MESMA casca (caminho nominal, não o real)
+  {
+    const base = join(dirOperario, 'link')
+    for (const v of ['v1', 'v2']) {
+      mkdirSync(join(base, v), { recursive: true })
+      escreverOperario(v, join(base, v, 'operario.mjs'))
+    }
+    const atual = join(base, 'atual')
+    symlinkSync('v1', atual)
+    const c = abrirCasca(M.filhoDaCasca(join(atual, 'operario.mjs'), process.execPath, []))
+    c.enviar(pedidoDe(1, 'tools/list'))
+    const [r1] = await c.receber(1)
+    rmSync(atual)
+    symlinkSync('v2', atual)
+    c.enviar(pedidoDe(2, 'tools/list'))
+    const [r2, aviso] = await c.receber(2)
+    await c.fechar()
+    ok('casca: filhoDaCasca dá caminho absoluto, sem seguir link, e põe o argumento do modo no fim', M.filhoDaCasca('x/y.mjs', '/n', ['--a']).argumentos.join(' ') === `--a ${resolve('x/y.mjs')} --uma-chamada`, j(M.filhoDaCasca('x/y.mjs', '/n', ['--a'])))
+    ok('casca: caminho por link de diretório reapontado de v1 para v2: a MESMA casca passa a responder v2 (e avisa)', r1.result?.versao === 'v1' && r2.result?.versao === 'v2' && aviso?.method === 'notifications/tools/list_changed', j([r1, r2, aviso]))
   }
 
   // d. a primeira lenta, a segunda rápida: as respostas saem na ordem dos pedidos
