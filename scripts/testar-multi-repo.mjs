@@ -785,7 +785,10 @@ try {
       ok('.IA: Edit no CLAUDE.md estaciona', recusa(d('Edit', { file_path: `${API}/CLAUDE.md`, old_string: 'a', new_string: 'b' })))
       ok('.IA: redirecionar para docs/.IA pelo Bash, caminho relativo, estaciona', recusa(d('Bash', { command: 'echo nota >> docs/.IA/ARMADILHAS.md' })))
       ok('.IA: ler a .IA continua livre', d('Bash', { command: 'cat docs/.IA/README.md' }).acao !== 'estacionar' && d('Read', { file_path: `${API}/docs/.IA/README.md` }).acao !== 'estacionar')
-      ok('.IA: a parte local (environment/) segue gravável', d('Write', { file_path: `${API}/docs/.IA/environment/ambientes.json`, content: '{}' }).acao !== 'estacionar')
+      // 19/12 (3a5920e): a FICHA (`environment/{ambientes,preview,navegador}.json`) é piso permanente — só o dono muda, pela web. O resto da pasta segue gravável.
+      ok('.IA: a parte local (environment/) segue gravável', d('Write', { file_path: `${API}/docs/.IA/environment/ambiente.md`, content: 'x' }).acao !== 'estacionar')
+      const fichaBloqueada = d('Write', { file_path: `${API}/docs/.IA/environment/ambientes.json`, content: '{}' })
+      ok('.IA: Write em environment/ambientes.json numa fase comum estaciona com o motivo da ficha de ambientes', fichaBloqueada.acao === 'estacionar' && fichaBloqueada.motivo.includes('ficha de ambientes do projeto'), fichaBloqueada.motivo)
       ok('.IA: código do repositório segue gravável', d('Write', { file_path: `${API}/app/Foo.php`, content: 'x' }).acao !== 'estacionar')
       ok('.IA: sem protegerIA (fase de documentação), escreve', d('Write', { file_path: `${API}/docs/.IA/ARMADILHAS.md`, content: 'x' }, {}).acao !== 'estacionar')
       // ADR aceita não se edita, só se supera (2026-10-19).

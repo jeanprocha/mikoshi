@@ -302,6 +302,17 @@ export function ehPontePistaVps(home, apelido) {
 }
 
 /**
+ * Duas pistas: o que só quem monta o contexto sabe — a pista (`ehPontePistaVps`) e a atividade em curso (`atividadeViva`, que já ignora o
+ * espelho de outra pista e a `registrada`). O contexto não lê variável de ambiente nem escolhe "a primeira pasta que achar".
+ * Exportada para a suíte provar a fiação com o `blocoContextoDoProjeto` real (a `montarBlocoContexto` é um fecho do `main`).
+ */
+export function extrasDaPistaDoContexto(home, apelido) {
+  if (!apelido) return {}
+  const slugEmCurso = atividadeViva(home, apelido)?.slug
+  return { ...(ehPontePistaVps(home, apelido) ? { soPistaVps: true } : {}), ...(slugEmCurso ? { slugEmCurso } : {}) }
+}
+
+/**
  * A atividade viva do projeto, lida direto do disco — a mesma regra de
  * `AtividadeService.obterAtiva` (src/main/atividades.ts): a pasta em
  * `~/atividades` com `atividade.json` deste apelido, fora de `concluida`,
@@ -5244,7 +5255,12 @@ export async function main({
       // `base`: onde moram o mudancas-da-plataforma.md e o índice das chamadas ao ambiente (bloco 4, 2026-10-26).
       // 02/11: rodada de teste com ponto de partida fixo — o mundo termina na data da referência (`teste.corte`, do inicio.json).
       const corte = typeof teste?.corte === 'string' && Number.isFinite(Date.parse(teste.corte)) ? teste.corte : undefined
-      return ferramentas.blocoContextoDoProjeto(projeto, home, { existsSync, readFileSync, readdirSync }, { base: BASE, agora: Date.now(), ...(corte ? { corte } : {}) })
+      return ferramentas.blocoContextoDoProjeto(projeto, home, { existsSync, readFileSync, readdirSync }, {
+        base: BASE,
+        agora: Date.now(),
+        ...(corte ? { corte } : {}),
+        ...extrasDaPistaDoContexto(home, projeto?.apelido)
+      })
     } catch (err) {
       enviar({ event: 'aviso', tipo: 'contexto-do-projeto', texto: `não consegui montar o contexto do projeto: ${String(err?.message || err)}` })
       return ''

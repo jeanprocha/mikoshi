@@ -4800,7 +4800,7 @@ function branchesDaAtividadeParaProva(atividades: AtividadeService): string[] {
  */
 function rodadasEscondidasDaSessao(opts: OpcoesArquiteta): ReturnType<typeof rodadasEscondidas> {
   try {
-    return rodadasEscondidas(opts.home, opts.projeto.apelido, { existsSync, readFileSync, readdirSync }, opts.teste)
+    return rodadasEscondidas(opts.home, opts.projeto.apelido, { existsSync, readFileSync, readdirSync }, opts.teste, { soPistaVps: opts.soPistaVps })
   } catch {
     return null
   }
@@ -4808,7 +4808,7 @@ function rodadasEscondidasDaSessao(opts: OpcoesArquiteta): ReturnType<typeof rod
 
 function pastasEscondidasNoTeste(opts: OpcoesArquiteta): string[] {
   try {
-    return rodadasEscondidas(opts.home, opts.projeto.apelido, { existsSync, readFileSync, readdirSync }, opts.teste)?.pastas ?? []
+    return rodadasEscondidas(opts.home, opts.projeto.apelido, { existsSync, readFileSync, readdirSync }, opts.teste, { soPistaVps: opts.soPistaVps })?.pastas ?? []
   } catch {
     return []
   }

@@ -402,6 +402,36 @@ try {
       const bloco = blocoContextoDoProjeto({ apelido: 'rein', pasta: join(home4, 'p') }, home4, fs, { agora: Date.parse('2026-12-19T10:00:00Z'), slugEmCurso: 'rein-d-vps', ...so })
       conferir('pistas: o bloco leva a seção da mãe da atividade em curso da VPS e só ela', bloco.includes('Discovery da mae da VPS') && !bloco.includes('mae da instancia') && !bloco.includes('mae da registrada'), bloco.slice(0, 500))
 
+      // A FIAÇÃO: os extras vêm da função real da ponte (`extrasDaPistaDoContexto`, a que `montarBlocoContexto` usa) e o bloco é o real.
+      // Projeto COM executor, lido do disco como na VPS (`~/mikoshi-web/projetos.json`), e a espelhada de instância viva ao lado.
+      delete process.env.MIKOSHI_EXECUTOR
+      mkdirSync(join(home4, 'mikoshi-web'), { recursive: true })
+      writeFileSync(join(home4, 'mikoshi-web', 'projetos.json'), JSON.stringify([{ apelido: 'rein', executor: 'notebook' }]))
+      const pa = await import(pathToFileURL(join(process.cwd(), 'ponte', 'ponte-arquiteta.mjs')).href)
+      const extras = pa.extrasDaPistaDoContexto(home4, 'rein')
+      conferir('fiação: a ponte da VPS num projeto com executor passa soPistaVps e o slug da em curso da pista vps (não o da espelhada)', extras.soPistaVps === true && extras.slugEmCurso === 'rein-d-vps', JSON.stringify(extras))
+      const blocoPonte = blocoContextoDoProjeto({ apelido: 'rein', pasta: join(home4, 'p') }, home4, fs, { agora: Date.parse('2026-12-19T10:00:00Z'), ...extras })
+      conferir('fiação: o bloco montado com esses extras traz o discovery da mãe da em curso e nenhum de outra', blocoPonte.includes('Discovery da mae da VPS') && !blocoPonte.includes('mae da instancia') && !blocoPonte.includes('mae da registrada'), blocoPonte.slice(0, 500))
+      {
+        const home6 = mkdtempSync(join(tmpdir(), 'contexto-pistas-sessao-'))
+        try {
+          mkdirSync(join(home6, 'mikoshi-web'), { recursive: true })
+          writeFileSync(join(home6, 'mikoshi-web', 'projetos.json'), JSON.stringify([{ apelido: 'rein', executor: 'notebook' }]))
+          const g6 = (raiz, slug, a) => {
+            mkdirSync(join(home6, raiz, slug), { recursive: true })
+            writeFileSync(join(home6, raiz, slug, 'atividade.json'), JSON.stringify({ apelido: 'rein', titulo: slug, ...a }))
+          }
+          g6('atividades', 'rein-espelho', { estado: 'executando', pista: 'instancia' })
+          g6('backlog', 'rein-rodada-0', { estado: 'concluida', concluidaEm: '2026-10-28T12:00:00Z', teste: { referencia: 'ref-p', rodada: 0 } })
+          const ex6 = pa.extrasDaPistaDoContexto(home6, 'rein')
+          // a rodada de teste da VPS: a marca da sessão (que `arquiteta.ts` passa a `rodadasEscondidas`) com `soPistaVps` vindo da ponte
+          const esc = rodadasEscondidas(home6, 'rein', fs, { referencia: 'ref-p' }, { soPistaVps: ex6.soPistaVps })
+          conferir('fiação: com a espelhada viva ao lado, a marca de teste da sessão não é desligada e a rodada 0 segue escondida', ex6.soPistaVps === true && !!esc && esc.slugs.join() === 'rein-rodada-0', JSON.stringify({ ex6, esc }))
+        } finally {
+          rmSync(home6, { recursive: true, force: true })
+        }
+      }
+
       // rodada de teste da VPS com uma atividade de instância espelhada, viva e sem marca ao lado
       const home5 = mkdtempSync(join(tmpdir(), 'contexto-pistas-teste-'))
       try {
