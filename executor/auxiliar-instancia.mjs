@@ -621,12 +621,12 @@ try {
   } else if (operacao === 'acao-gravar') {
     // O resultado do pedido (atômico), e só DEPOIS o `.acao.json` some: a ponte espera o resultado, não o sumiço do pedido. O pedido
     // só é apagado se ainda for o MESMO id (um novo pedido que a ponte já tenha escrito não pode ser perdido).
-    // `canal: 'amb'` é o pedido de ambiente (`.acao-amb.json` / `.acao-amb-resultado.json`): o resultado vem no STDIN, porque pode
-    // chegar a 256 KB e a linha de comando já leva o código deste arquivo.
+    // `canal: 'amb'` é o pedido de ambiente (`.acao-amb.json` / `.acao-amb-resultado.json`); o outro é o do git. Nos DOIS o resultado vem no
+    // STDIN: a linha de comando já leva o código deste arquivo (uns 40 KB em base64) e um argumento do Linux (incus exec / ssh) passa de
+    // 131 072 bytes com facilidade (a saída de git de 64 KB, com escapes de JSON e base64, quase o enchia sozinha: E2BIG e a ponte esperava até o tempo).
     const base = join(SESSOES, seguro(a.chave, 'chave'))
     const canal = a.canal === 'amb' ? '.acao-amb' : '.acao'
-    const resultado =
-      a.canal === 'amb' ? JSON.parse(lerTudoDoStdin().toString('utf8')) : a.resultado
+    const resultado = JSON.parse(lerTudoDoStdin().toString('utf8'))
     escreverAtomico(`${base}${canal}-resultado.json`, JSON.stringify(resultado))
     try {
       if (JSON.parse(readFileSync(`${base}${canal}.json`, 'utf8')).id === resultado.id)

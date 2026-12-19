@@ -1928,7 +1928,13 @@ export class Executor {
   }
   /** Grava o resultado dentro da instância (atômico) e só então o pedido some de lá. */
   async gravarResultadoDeAcao(s, resultado) {
-    await this.instS(s, 'acao-gravar', { resultado })
+    // No stdin, como o canal de ambiente: a saída de git de até 64 KB não pode viajar na linha de comando (teto de 131 072 bytes por argumento).
+    await this.instS(
+      s,
+      'acao-gravar',
+      { canal: 'git' },
+      { entrada: Buffer.from(JSON.stringify(resultado), 'utf8') }
+    )
   }
   /**
    * O pedido de git que a ponte deixou na instância (`<chave>.acao.json`, vindo no retrato). Um pedido por vez. O mesmo `id` do último

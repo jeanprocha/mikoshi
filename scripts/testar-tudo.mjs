@@ -72,7 +72,8 @@ const TETO_MS = 5 * 60 * 1000
 // 10/11: o multi-repo saiu daqui — ~9.900 processos git levavam 6 a 9 min no Windows e estouravam os 10 min; agora roda na VPS (~2 min).
 // 16/11: as três maiores suítes secas levam cerca de 2 min sozinhas (agentes-ferramentas 115 s, documentador 121 s) e, com 8 em paralelo, 2,4 a 2,6 vezes
 // isso: fecharam em 272 s, 285 s e mais de 300 s numa bateria de 130 suítes com a máquina parada. Estouravam o teto comum sem asserção vermelha.
-const TETO_POR_SUITE = { navegador: 9 * 60 * 1000, juiz: 9 * 60 * 1000, 'agentes-ferramentas': 9 * 60 * 1000, 'agentes-pernas': 9 * 60 * 1000, documentador: 9 * 60 * 1000 }
+// 18/12: o executor tem ~145 casos com git e processos de verdade: 265 s sozinho na produção (ea107a7) e 344 s com os casos do segundo canal; sem asserção vermelha, estourava os 5 min.
+const TETO_POR_SUITE = { executor: 9 * 60 * 1000, navegador: 9 * 60 * 1000, juiz: 9 * 60 * 1000, 'agentes-ferramentas': 9 * 60 * 1000, 'agentes-pernas': 9 * 60 * 1000, documentador: 9 * 60 * 1000 }
 
 function analisarArgv(argv) {
   const opcoes = { so: null, pular: [], rapido: false, mudou: false, desde: null, listar: false, serie: false, paralelo: null }

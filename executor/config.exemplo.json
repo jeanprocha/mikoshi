@@ -23,14 +23,21 @@
       "repositorios": ["projetos/laboratorio"],
       "branchBase": null,
       "protegidos": {},
-      "excluirDaPonte": ["sessoes", "executores"]
+      "excluirDaPonte": ["sessoes", "executores"],
+      "historico": { "inteiras": 3, "tetoMb": 800 },
+      "extras": [],
+      "extrasTetoMb": 200
     },
     "_exemplo_varios_repositorios": {
       "_nota": "Nome com _ nunca é atendido. Se o pedido da atividade traz projeto.repositorios, ele manda; esta configuração vale sem a lista. branchBase: texto (todos) ou mapa caminho -> base. protegidos: mapa caminho do repositório -> arquivos (relativos a ele) que nunca vão para a instância; soma-se ao que o pedido traz.",
       "snapshot": "mk-exemplo/pronta",
       "repositorios": ["projetos/exemplo/Core", "projetos/exemplo/Web"],
       "branchBase": { "projetos/exemplo/Core": "6.6.1", "projetos/exemplo/Web": "master" },
-      "protegidos": { "projetos/exemplo/Core": ["app/config/config.php"] }
+      "protegidos": { "projetos/exemplo/Core": ["app/config/config.php"] },
+      "historico": { "inteiras": 3, "tetoMb": 800 },
+      "extras": ["projetos/exemplo/Referencia"],
+      "extrasTetoMb": 200,
+      "_nota_historico": "historico.inteiras: quantas atividades da mesma task (as mais recentes, além da de origem) descem com a pasta inteira (provas/ incluída, sem node_modules nem arquivo protegido); historico.tetoMb: teto do conjunto. extras: pastas de referência sob projetos/ que descem para o mesmo caminho; extrasTetoMb: teto delas. Os padrões são 3, 800 e 200 MB."
     }
   }
 }

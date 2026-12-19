@@ -71,6 +71,7 @@ import {
   validarPedido
 } from '../executor/nucleo.mjs'
 import { comandoDoAuxiliar, executar } from '../executor/transportes.mjs'
+import { pedirAoAmbientePelaVps } from '../ponte/ambiente-por-procuracao.mjs'
 import { caminhoDaTrava, inicioDoProcesso, tomarTrava, travaExiste } from '../executor/trava.mjs'
 
 let total = 0
@@ -883,7 +884,15 @@ function criarDubles(m) {
   const vps = {
     spawnar(cmd) {
       const { op, args } = opDe(cmd)
-      const registro = { lado: 'vps', op, args, ini: Date.now(), ...(op === 'sh' ? { cmd } : {}) }
+      const registro = {
+        lado: 'vps',
+        op,
+        args,
+        // o tamanho da linha de comando (um argumento do Linux tem teto de 131 072 bytes): um caso confere que nada encosta nele
+        tam: cmd.length,
+        ini: Date.now(),
+        ...(op === 'sh' ? { cmd } : {})
+      }
       ops.push(registro)
       // `lento.remotoA`: o git remoto do repositório A demora (uma ação lenta de uma sessão)
       const atraso = op === 'git-remoto' && args?.repo?.endsWith('/A') ? (lento.remotoA ?? 0) : 0
@@ -896,7 +905,7 @@ function criarDubles(m) {
   const instancia = {
     spawnarNa(nome, cmd) {
       const { op, args } = opDe(cmd)
-      ops.push({ lado: 'inst', op, args, nome })
+      ops.push({ lado: 'inst', op, args, nome, tam: cmd.length })
       if (!instancias.get(nome)?.rodando)
         return sh('echo "instância parada" >&2; exit 1', m.instBase)
       if (op === 'retrato' && falhar.has(nome))
@@ -6120,7 +6129,18 @@ await caso(
     try {
       await lancarMulti(ctx)
       const casa = ctx.d.casa(nomeAt(SLUG_A))
-      igual(arquivosDe(join(casa, 'acessos')), ['laboratorio/', 'laboratorio/ACESSOS.md'])
+      // o script real também devolve os NOMES do ambiente (aqui, sem banco e sem VPN: `[]` e `nenhuma`), e o executor os grava ao lado da ficha
+      igual(arquivosDe(join(casa, 'acessos')), [
+        'laboratorio/',
+        'laboratorio/ACESSOS.md',
+        'laboratorio/nomes-do-ambiente.json'
+      ])
+      igual(
+        JSON.parse(
+          readFileSync(join(casa, 'acessos', 'laboratorio', 'nomes-do-ambiente.json'), 'utf8')
+        ),
+        { prefixosDoBanco: [], vpn: { tipo: 'nenhuma', ligarNaAtividade: false } }
+      )
       const arq = join(casa, 'acessos', 'laboratorio', 'ACESSOS.md')
       igual(statSync(arq).mode & 0o777, 0o600)
       const bundle = await import(pathToFileURL(join(PONTE_DO_REPO, 'arquiteta.bundle.mjs')).href)
@@ -7231,6 +7251,264 @@ await caso(
       igual(r.ok, false)
       assert.match(r.saida, /não deu para conferir/)
       igual(refsDoOrigin(ctx, 'B').includes('mikoshi/b-nova'), false)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// OS DOIS LADOS JUNTOS (18/12): o cliente de verdade da ponte (`ponte/ambiente-por-procuracao.mjs`) contra o executor de verdade, a CLI
+// de verdade (`ponte/ambiente.mjs`) na VPS de mentira, e a ficha de verdade (`ponte/ficha-para-instancia.mjs`) até `lerNomesDoAmbiente`.
+// Os dois lados foram escritos por agentes diferentes em cima de um contrato em texto: estes casos são o que os prova encaixados.
+// ---------------------------------------------------------------------------------------------------------------------
+/** Chama o cliente de verdade (com o `MIKOSHI_ACAO_BASE` que a ponte de dentro da instância recebe) e roda os ciclos do executor até ele voltar. */
+async function pelaPonte(ctx, pedido, opcoes = {}) {
+  let fim = false
+  const casa = ctx.d.casa(nomeAt(SLUG_A))
+  const p = pedirAoAmbientePelaVps(
+    { pastaProjeto: join(casa, 'projetos/laboratorio/A'), ...pedido },
+    {
+      ambiente: { MIKOSHI_ACAO_BASE: join(sessoesDa(ctx, SLUG_A), CHAVE) },
+      casa,
+      timeoutMs: 20_000,
+      esperaMs: 30_000,
+      passoMs: 20,
+      ...opcoes
+    }
+  ).finally(() => (fim = true))
+  await ate(ctx, () => fim, 'o cliente da ponte receber a resposta')
+  return p
+}
+const restosDoCanal = (ctx) =>
+  ['acao-amb.json', 'acao-amb-resultado.json']
+    .map((suf) => acaoArq(ctx, SLUG_A, suf))
+    .filter((a) => existsSync(a))
+const PREFIXO_VPS = 'sem acesso ao ambiente pela VPS'
+
+await caso(
+  'cruzado: o cliente da ponte e o executor: resultado inteiro, canal limpo depois, duas chamadas seguidas, ok:false da função sem o prefixo, recusa de forma do executor com o prefixo',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarAmbiente(ctx)
+      const texto = `select 'a"b', "ç" from t\n-- $(x)`
+      let r = await pelaPonte(ctx, { funcao: 'sql', nomeAmbiente: 'homolog', texto })
+      igual(r, {
+        ok: true,
+        saida: `linhas: homolog:${texto.length}`,
+        truncado: false,
+        duracaoMs: 12
+      })
+      igual(restosDoCanal(ctx), [], 'nem pedido nem resposta sobram na instância')
+      // o canal não fica preso: a segunda chamada (outra função, outra pasta do projeto) volta igual
+      r = await pelaPonte(ctx, {
+        funcao: 'comando',
+        pastaProjeto: join(ctx.d.casa(nomeAt(SLUG_A)), 'projetos/laboratorio'),
+        nomeAmbiente: 'homolog',
+        texto: 'ls'
+      })
+      igual(r.ok, true, JSON.stringify(r))
+      igual(r.saida, 'linhas: homolog:2')
+      igual(restosDoCanal(ctx), [])
+      igual(chamadasDoAmbiente(ctx).length, 2)
+      // a guarda da VPS recusou: é RESULTADO da função, volta tal qual e SEM o prefixo de "não chegou à VPS"
+      modoDoAmbiente(ctx, 'guarda')
+      r = await pelaPonte(ctx, { funcao: 'sql', nomeAmbiente: 'homolog', texto: 'delete from t' })
+      igual(r, { ok: false, saida: 'a guarda recusou: só leitura', truncado: false, duracaoMs: 3 })
+      assert.ok(!r.saida.includes(PREFIXO_VPS))
+      // o que o ambiente.mjs não devolveu legível NÃO é resultado: o executor responde ok:false e o cliente põe o prefixo
+      modoDoAmbiente(ctx, 'lixo')
+      r = await pelaPonte(ctx, { funcao: 'sql', nomeAmbiente: 'homolog', texto: 'select 1' })
+      igual(r.ok, false)
+      assert.match(r.saida, new RegExp(`^${PREFIXO_VPS}: .*não devolveu um resultado legível`))
+      // recusa de FORMA do executor: pasta de outro apelido (o cliente a manda relativa à casa, como é) volta com o prefixo
+      const antes = opsDeAmbiente(ctx)
+      r = await pelaPonte(ctx, {
+        funcao: 'sql',
+        pastaProjeto: join(ctx.d.casa(nomeAt(SLUG_A)), 'projetos/outro/A'),
+        nomeAmbiente: 'homolog',
+        texto: 'select 1'
+      })
+      igual(r.ok, false)
+      assert.match(r.saida, new RegExp(`^${PREFIXO_VPS}: a pasta tem de ser projetos/<apelido`))
+      igual(opsDeAmbiente(ctx), antes, 'a VPS nem foi chamada')
+      igual(restosDoCanal(ctx), [])
+      // resposta de um pedido ANTIGO largada no canal: o cliente a ignora (id diferente) e o executor a sobrescreve com a certa
+      writeFileSync(
+        acaoArq(ctx, SLUG_A, 'acao-amb-resultado.json'),
+        JSON.stringify({ id: 'amb-antigo-1234', ok: true, resultado: { ok: true, saida: 'VELHA' } })
+      )
+      modoDoAmbiente(ctx, 'ok')
+      r = await pelaPonte(ctx, { funcao: 'sql', nomeAmbiente: 'homolog', texto: 'select 1' })
+      igual(r.saida, 'linhas: homolog:8')
+      igual(restosDoCanal(ctx), [])
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'cruzado: a CLI de verdade na VPS: ambiente que não existe volta como RESULTADO (linha de JSON lida, saída 1), mesmo com MIKOSHI_ACAO_BASE no processo (a VPS não pede a si mesma)',
+  async () => {
+    const ctx = iniciarMulti()
+    const antes = process.env.MIKOSHI_ACAO_BASE
+    try {
+      await lancarMulti(ctx)
+      const ponte = join(ctx.m.vpsHome, 'mikoshi-ponte')
+      // o que `ambiente.mjs` importa (conferido pelos `import`): o bundle de ambientes e o cliente da procuração; o resto é Node
+      for (const arq of ['ambiente.mjs', 'ambientes.bundle.mjs', 'ambiente-por-procuracao.mjs'])
+        writeFileSync(join(ponte, arq), readFileSync(join(PONTE_DO_REPO, arq)))
+      // um projeto com OUTRO ambiente: o pedido é por um que ele não tem (para antes de VPN e de ssh)
+      const dirAmb = join(ctx.m.vpsReal, 'projetos/laboratorio/A/docs/.IA/environment')
+      mkdirSync(dirAmb, { recursive: true })
+      writeFileSync(
+        join(dirAmb, 'ambientes.json'),
+        JSON.stringify({ homolog: { host: 'h.invalido', pasta: '/srv/x', branchBase: 'main' } })
+      )
+      // quem chama (este processo) tem a variável: o filho de `ambiente-ler` não a herda e a CLI ainda a apaga
+      process.env.MIKOSHI_ACAO_BASE = '/nao-deve-passar'
+      for (const funcao of ['comando', 'sql']) {
+        const id = pedirAmb(ctx, SLUG_A, { funcao, ambiente: 'nao-existe', texto: 'ls -la' })
+        const r = await respostaDeAmb(ctx, SLUG_A, id)
+        igual(r.ok, true, JSON.stringify(r))
+        igual(r.resultado.ok, false, funcao)
+        assert.ok(
+          r.resultado.saida.startsWith('ambiente "nao-existe" não existe'),
+          r.resultado.saida
+        )
+        igual(typeof r.resultado.duracaoMs, 'number')
+      }
+      // e pelo cliente de verdade, a resposta chega ao agente sem o prefixo de falha de transporte
+      const r = await pelaPonte(ctx, { funcao: 'comando', nomeAmbiente: 'nao-existe', texto: 'ls' })
+      igual(r.ok, false)
+      assert.ok(r.saida.startsWith('ambiente "nao-existe" não existe'), r.saida)
+      igual(restosDoCanal(ctx), [])
+    } finally {
+      if (antes === undefined) delete process.env.MIKOSHI_ACAO_BASE
+      else process.env.MIKOSHI_ACAO_BASE = antes
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'cruzado: a ficha de verdade da VPS vira nomes-do-ambiente.json na instância (600, só nomes, nenhum valor em arquivo nem no registro) e lerNomesDoAmbiente da ponte aceita o que o executor gravou',
+  async () => {
+    const V1 = 'valor-reconhecivel-1'
+    const V2 = 'valor-reconhecivel-2'
+    const V3 = 'perfil-reconhecivel-3'
+    const ctx = iniciarMulti()
+    comScriptReal(ctx, FICHA_DE_VERDADE)
+    try {
+      const dir = join(ctx.m.vpsReal, 'acessos', 'laboratorio')
+      writeFileSync(join(dir, 'segredos.env'), `HML_DB_HOST=${V1}\nHML_DB_PASS=${V2}\n`)
+      mkdirSync(join(dir, 'vpn'), { recursive: true })
+      // o leitor da ponte só aceita `openvpn3` com um perfil de nome válido (senão a VPN vira "invalida")
+      writeFileSync(
+        join(dir, 'vpn', 'config.json'),
+        JSON.stringify({ tipo: 'openvpn3', perfil: V3, ligarNaAtividade: true })
+      )
+      await lancarMulti(ctx)
+      const casa = ctx.d.casa(nomeAt(SLUG_A))
+      const arq = join(casa, 'acessos', 'laboratorio', 'nomes-do-ambiente.json')
+      igual(
+        JSON.parse(readFileSync(arq, 'utf8')),
+        { prefixosDoBanco: ['HML_'], vpn: { tipo: 'openvpn3', ligarNaAtividade: true } },
+        readFileSync(arq, 'utf8')
+      )
+      igual(statSync(arq).mode & 0o777, 0o600)
+      igual(arquivosDe(join(casa, 'acessos')), [
+        'laboratorio/',
+        'laboratorio/ACESSOS.md',
+        'laboratorio/nomes-do-ambiente.json'
+      ])
+      igual(citamAlgum(casa, [V1, V2, V3, 'HML_DB_PASS']), [], 'nenhum valor na instância')
+      igual(
+        [V1, V2, V3].filter((t) => registroDoExecutor(ctx).includes(t)),
+        [],
+        'nenhum valor no registro'
+      )
+      // ida e volta: o leitor da ponte (pelo bundle que o exporta) aceita o arquivo do executor, só sob a instância
+      const b = await import(pathToFileURL(join(PONTE_DO_REPO, 'ambientes.bundle.mjs')).href)
+      const fs = { existsSync, readFileSync }
+      igual(b.lerNomesDoAmbiente(arq, fs, { MIKOSHI_ACAO_BASE: '/x' }), {
+        prefixosDoBanco: ['HML_'],
+        vpn: { tipo: 'openvpn3', ligarNaAtividade: true }
+      })
+      igual(b.lerNomesDoAmbiente(arq, fs, {}), null, 'fora da instância nada muda')
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'linha de comando: o resultado do git (64 KB, cheio de escapes) vai pelo stdin e é gravado inteiro; nenhuma op da instância ou da VPS encosta no teto de um argumento (131 072 bytes)',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      const s = sessaoAt(ctx, SLUG_A)
+      // o pior texto para o JSON: aspas, barra, quebra de linha, tab e acento, até o teto do `aparar`
+      const saida = 'a"b\\c\n\té ç\u0001'.repeat(10_000)
+      const resultado = ctx.exe.resultadoDeAcao('acao-0099-teste', true, saida)
+      assert.ok(resultado.saida.length >= 60_000, 'saída no teto')
+      await ctx.exe.gravarResultadoDeAcao(s, resultado)
+      const gravado = JSON.parse(readFileSync(acaoArq(ctx, SLUG_A, 'acao-resultado.json'), 'utf8'))
+      igual(gravado, resultado, 'gravado inteiro')
+      // e o canal de ambiente com o resultado no teto de 256 KB (o modo `longo` do dublê)
+      plantarAmbiente(ctx, 'longo')
+      const id = pedirAmb(ctx, SLUG_A)
+      const r = await respostaDeAmb(ctx, SLUG_A, id)
+      igual(r.resultado.saida.length, 256 * 1024)
+      // as linhas de comando de TODAS as ops deste mundo (inclusive as duas `acao-gravar`)
+      const gravar = ctx.d.ops.filter((o) => o.op === 'acao-gravar')
+      assert.ok(gravar.length >= 2, 'os dois canais gravaram')
+      igual(
+        gravar.filter((o) => o.args.resultado !== undefined),
+        [],
+        'o resultado não vai mais no argumento'
+      )
+      const maior = ctx.d.ops.filter((o) => o.tam).sort((a, b) => b.tam - a.tam)[0]
+      assert.ok(maior.tam < 100_000, `${maior.op} levou ${maior.tam} bytes de linha de comando`)
+      // o pior caso de cada op que leva dado variável nos ARGUMENTOS (o resto vai no stdin), montado à mão no teto da validação
+      const k = 'k'.repeat(64)
+      const base = join(ctx.m.raiz, 'x'.repeat(100))
+      const pior = {
+        'auxiliar-instancia.mjs': {
+          'acao-gravar': { canal: 'git', chave: k, base },
+          'fatos-gravar': { apelido: 'a'.repeat(41), chave: k, base },
+          'ficha-gravar': {
+            apelido: 'a'.repeat(41),
+            markdown: 'é'.repeat(4 * 1024),
+            comDecisoes: true,
+            nomes: {
+              prefixosDoBanco: Array(20).fill('A'.repeat(40)),
+              vpn: { tipo: 'a'.repeat(20), ligarNaAtividade: true }
+            },
+            chave: k,
+            base
+          }
+        },
+        'auxiliar-vps.mjs': {
+          'ambiente-ler': {
+            apelido: 'a'.repeat(41),
+            pasta: `projetos/${'a'.repeat(290)}`,
+            funcao: 'comando',
+            ambiente: 'é'.repeat(60),
+            timeoutMs: 600_000,
+            base
+          }
+        }
+      }
+      for (const [arquivo, ops] of Object.entries(pior))
+        for (const [op, args] of Object.entries(ops)) {
+          const n = comandoDoAuxiliar(arquivo, op, args).length
+          assert.ok(n < 100_000, `${arquivo} ${op}: ${n} bytes de linha de comando`)
+        }
     } finally {
       await limpar(ctx)
     }

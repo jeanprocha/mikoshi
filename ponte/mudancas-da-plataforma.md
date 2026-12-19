@@ -15,6 +15,10 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-18 22:01
+Na atividade que roda no notebook, o `~/backlog` traz inteiras (sem `node_modules` nem arquivo protegido, com `provas/`) as pastas da atividade de origem e das 3 mais recentes da mesma task.
+Posso continuar uma branch que já existia se o pedido do Jean cita o nome exato dela; não posso apagá-la.
+
 ## 2026-12-18 21:11
 Em atividade numa instância do executor, `consultar_ambiente` lê o ambiente do cliente (banco e comandos de leitura) como na VPS: a VPS roda a leitura por você. Escrita no servidor, envio, publicação, prova de tela e preview ainda não rodam ali: voltam `recusado` ANTES do cartão. Termine o que dá aqui e registre o resto como pendência para uma atividade na VPS; não é falta de configuração.
 
