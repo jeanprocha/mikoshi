@@ -1103,7 +1103,8 @@ console.log('\n(14) G1-G7 (avaliação de 14/11, focos 5.5, 5.6, 6.3 e 6.4): hor
     ok('G4: sem a ficha o bloco é vazio e não derruba quem chama', (await A.blocoDoKitNaFaseDeAmbiente(join(dir, 'nao-existe'), atividade, MJS)) === '')
   }
   {
-    const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
+    // B3b: a função mora em `escritasNaVps.ts` (a CLI da VPS e a ferramenta a dividem); o texto do comando continua em UM lugar só entre os dois arquivos.
+    const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8') + readFileSync(join(process.cwd(), 'src', 'main', 'escritasNaVps.ts'), 'utf8')
     ok('G4: a montagem do comando mora numa função só (o ler_legado e a fase usam a mesma)', (fonte.match(/php \$\{destino\}\/ler-api\.php/g) ?? []).length === 1)
   }
 
@@ -1426,7 +1427,7 @@ console.log('\n(17) N1: enviarKitDeLeitura — a pasta da versão que já existe
   ok('N1: falha de verdade (rede) continua falha', !rf.ok && /timed out/.test(rf.saida))
   const eco = montar({ lsSaida: 'outra coisa', envioOk: false, envioSaida: 'Permission denied' })
   ok('N1: um eco qualquer do ls não vale como "existe"', !(await rodar(eco)).ok && eco.chamadas.envio === 1)
-  ok('N1: o ler_legado usa o helper (não o teste de texto solto)', /enviarKitDeLeitura\(mod, opts\.projeto\.pasta, nomeAmb, local, destino/.test(readFileSync('src/main/arquiteta.ts', 'utf8')) && !/!\/j\[áa\] existe\/i\.test\(enviado\.saida\)/.test(readFileSync('src/main/arquiteta.ts', 'utf8')))
+  ok('N1: o ler_legado usa o helper (não o teste de texto solto)', /enviarKitDeLeitura\(mod, pastaDoProjeto, nomeAmb, local, destino/.test(readFileSync('src/main/escritasNaVps.ts', 'utf8')) && !/!\/j\[áa\] existe\/i\.test\(enviado\.saida\)/.test(readFileSync('src/main/arquiteta.ts', 'utf8') + readFileSync('src/main/escritasNaVps.ts', 'utf8')))
 }
 
 

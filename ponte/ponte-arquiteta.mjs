@@ -3992,8 +3992,8 @@ let mensagemDoJean = ''
 /** O teto do comando de um cartão de escrita (o pedido ao executor tem teto próprio, menor; este é o do cartão). */
 export const TETO_DO_COMANDO_DA_ACAO = 60_000
 
-/** A origem do envio num cartão (B3b): relativa à casa, em `projetos/<apelido>/…` ou `atividades/<slug>/provas/…`; a mesma régua de `RE_ORIGEM_DO_ENVIO` (src/main/escritasNaVps.ts). */
-const RE_ORIGEM_DA_ACAO = /^(?:projetos\/[^/]+\/.+|atividades\/[^/]+\/provas\/.+)$/
+/** A origem do envio num cartão (B3b): relativa à casa, em `projetos/<apelido>/<pasta>[/…]` ou `atividades/<slug>/provas[/…]`, segmentos simples; a MESMA régua de `RE_ORIGEM_DO_ENVIO` (src/main/escritasNaVps.ts) e do executor. */
+const RE_ORIGEM_DA_ACAO = /^(?:projetos\/[A-Za-z0-9_][A-Za-z0-9._-]*\/[A-Za-z0-9_][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)*|atividades\/[A-Za-z0-9_][A-Za-z0-9._-]*\/provas(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)*)$/
 
 /**
  * B3a/B3b: a forma do campo `acao` de um cartão — o que o Executar deste cartão autoriza, para o executor do notebook conferir. `pasta` é a do projeto
@@ -4020,8 +4020,8 @@ export function acaoDoCartaoValida(acao) {
     return { funcao, ambiente, pasta, operacao }
   }
   const { origem, destino, digest, arquivos, bytes } = acao
-  if (typeof origem !== 'string' || origem.length > 1000 || !RE_ORIGEM_DA_ACAO.test(origem) || origem.split('/').includes('..')) return null
-  if (typeof destino !== 'string' || destino.length > 1000 || !destino.startsWith('/') || !/^[\w./-]+$/.test(destino) || destino.includes('..')) return null
+  if (typeof origem !== 'string' || origem.length > 300 || !RE_ORIGEM_DA_ACAO.test(origem)) return null
+  if (typeof destino !== 'string' || destino.length > 300 || !/^\/[A-Za-z0-9_./-]+$/.test(destino) || destino.split('/').includes('..')) return null
   if (typeof digest !== 'string' || !/^[0-9a-f]{32}$/.test(digest)) return null
   if (!Number.isInteger(arquivos) || arquivos < 1 || !Number.isSafeInteger(bytes) || bytes < 0) return null
   return { funcao, ambiente, pasta, origem, destino, digest, arquivos, bytes }

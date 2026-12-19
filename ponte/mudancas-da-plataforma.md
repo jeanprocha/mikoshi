@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-19 02:00
+Na atividade no notebook, `enviar_ao_ambiente` só aceita origem em `projetos/<apelido>/<pasta>` ou `atividades/<slug>/provas` com nomes só de letras, números, `_`, `.` e `-` (sem espaço nem acento), e destino de até 300 caracteres: o que o executor não leva volta `recusado` ANTES do cartão. O mesmo vale para o nome do ambiente em `dados_de_teste`, `ler_legado` e no envio.
+
 ## 2026-12-19 01:18
 Na atividade que roda no notebook, `enviar_ao_ambiente` (com o Executar do Jean, ou sem cartão em destino de prova da ficha da VPS), `dados_de_teste` e `ler_legado` passam a rodar: a VPS os executa com a ficha dela, que é a que vale. Continuam fora a publicação por plano (`publicar_no_ambiente`) e o preview: voltam `recusado` antes do cartão.
 

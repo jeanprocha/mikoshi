@@ -50,6 +50,7 @@ import { lerAmbientes, mascararSegredosNaSaida } from './ambientes'
 // B3b (19/12): o que o envio, os dados de teste e o legado têm em comum com a CLI da VPS mora em `escritasNaVps.ts` (o bundle `ambientes` o reexporta);
 // os nomes que já saíam daqui continuam saindo, para os testes e quem importa o bundle da Arquiteta.
 import {
+  AMBIENTE_NOME_DO_EXECUTOR_OK,
   RECUSA_DADOS_SEM_CARTAO_DA_VPS,
   RECUSA_ENVIO_SEM_CARTAO_DA_VPS,
   RECUSA_SEM_CARTAO_DA_VPS,
@@ -63,7 +64,9 @@ import {
   leituraSemAcessoPelaVps,
   motivoDasRotasDoLegado,
   escolherAmbienteDoLegado,
+  motivoDoDestinoDoEnvioNaInstancia,
   origemDoEnvioRelativaACasa,
+  textoDoCartaoDeEnvio,
   saidaDoLegado,
   type AcaoDoCartao
 } from './escritasNaVps'
@@ -15237,20 +15240,25 @@ ${resp.resultado}`
               opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: solta, erro: true })
               return erro(solta)
             }
-            contarEscritaSolta()
-            const kb = Math.max(1, Math.round((previa.bytes ?? 0) / 1024))
             // B3b: numa instância o executor só deixa o envio passar se viu o cartão sair daqui com a `acao` igual ao pedido e a resposta do dono chegar da VPS.
             // A impressão digital da origem é calculada ANTES do cartão: vai nele (o dono a lê) e é o que o executor compara com a cópia que chega à VPS.
             let acaoDoCartao: AcaoDoCartao | null = null
             let origemDoCartao = origem
-            let linhaDaImpressao = ''
+            let digestDoCartao: string | undefined
             if (naInstancia()) {
-              const origemRelativa = previa.origem ? origemDoEnvioRelativaACasa(previa.origem, homedir()) : null
-              if (!origemRelativa || !previa.origem) {
-                const mensagem = `recusado antes de perguntar ao Jean: a origem "${origem}" não está em projetos/<apelido>/ nem em atividades/<slug>/provas/ da casa desta instância, e é de lá que o executor a leva à VPS.`
+              const recusar = (mensagem: string): ReturnType<typeof erro> => {
                 opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: mensagem, erro: true })
                 return erro(mensagem)
               }
+              // A régua da origem e do destino é a do executor (a de `validarPedidoDeAmbiente`): o que ele recusaria tem de voltar AQUI, antes do cartão,
+              // senão o Jean aprova um cartão que depois não roda.
+              const origemRelativa = previa.origem ? origemDoEnvioRelativaACasa(previa.origem, homedir()) : null
+              if (!origemRelativa || !previa.origem) {
+                return recusar(`recusado antes de perguntar ao Jean: a origem "${origem}" não está em projetos/<apelido>/<pasta> nem em atividades/<slug>/provas/ da casa desta instância, ou tem um nome que o executor não leva (só letras, números, "_", "." e "-" em cada pasta do caminho, sem espaço nem acento, sem começar por ponto), e é de lá que o executor a leva à VPS.`)
+              }
+              if (!AMBIENTE_NOME_DO_EXECUTOR_OK.test(ambiente)) return recusar(`recusado antes de perguntar ao Jean: o nome do ambiente "${ambiente}" tem caractere que o executor não aceita (de 1 a 60 letras, números, "_", "." e "-").`)
+              const motivoDoDestino = motivoDoDestinoDoEnvioNaInstancia(destino)
+              if (motivoDoDestino) return recusar(`recusado antes de perguntar ao Jean: ${motivoDoDestino}.`)
               let digest: string | null = null
               try {
                 digest = mod.impressaoDigitalLocal?.(previa.origem) ?? null
@@ -15258,20 +15266,22 @@ ${resp.resultado}`
                 digest = null
               }
               if (!digest) {
-                const mensagem = 'recusado antes de perguntar ao Jean: não consegui calcular a impressão digital da origem (ela vai no cartão e é o que prova que a pasta enviada é a que o Jean aprovou).'
-                opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: mensagem, erro: true })
-                return erro(mensagem)
+                return recusar('recusado antes de perguntar ao Jean: não consegui calcular a impressão digital da origem (ela vai no cartão e é o que prova que a pasta enviada é a que o Jean aprovou).')
               }
               acaoDoCartao = acaoDeEnvioDoCartao(opts.projeto.pasta, ambiente, origemRelativa, destino, digest, previa.arquivos ?? 0, previa.bytes ?? 0, homedir())
+              // Sem `acao` o cartão abriria sem o executor poder conferi-lo e o envio nunca rodaria depois do ok (a pasta do projeto fora da casa, por exemplo).
+              if (!acaoDoCartao) return recusar('recusado antes de perguntar ao Jean: a pasta do projeto não está na casa desta instância, então o executor não teria como conferir o cartão.')
               origemDoCartao = origemRelativa
-              linhaDaImpressao = `\n- impressão digital da origem (md5 dos arquivos): \`${digest}\``
+              digestDoCartao = digest
             }
+            // A recusa antes do cartão (acima) não gasta um dos 2 cartões soltos da fase: só o cartão que de fato abre conta.
+            contarEscritaSolta()
             // Mesmo ok de `executar_no_ambiente`: só o botão, e o texto do botão começa pelo rótulo.
             const resposta = await opts.perguntar({
               tipo: 'pergunta',
               natureza: 'permissao',
               rotulo: 'Permissão · envio ao servidor',
-              texto: `Posso ENVIAR esta pasta para "${ambiente}"?\n\n- de (${naInstancia() ? 'esta instância' : 'esta VPS'}): \`${origemDoCartao}\` — ${previa.arquivos} arquivo(s), ~${kb} KB${linhaDaImpressao}\n- para (servidor, pasta nova): \`${destino}\`\n\nPor quê: ${porque}\n\nNada no servidor é sobrescrito: se o destino já existir, o envio falha. Só o botão "Executar" envia, uma vez.`,
+              texto: textoDoCartaoDeEnvio({ ambiente, origem: origemDoCartao, destino, porque, arquivos: previa.arquivos, bytes: previa.bytes, digest: digestDoCartao, naInstancia: naInstancia() }),
               frase: `Tenho uma pasta para enviar ao servidor de ${ambiente}. Origem e destino estão no cartão.`,
               opcoes: [
                 { rotulo: ROTULO_EXECUTAR_NO_AMBIENTE, porque: 'Envia exatamente esta pasta para este destino, uma vez.' },
@@ -15672,6 +15682,7 @@ ${resp.resultado}`
             }
             const escolhido = escolherAmbienteDoLegado(fichas, ambiente)
             if ('erro' in escolhido) return erro(escolhido.erro)
+            if (!AMBIENTE_NOME_DO_EXECUTOR_OK.test(escolhido.nome)) return erro(`o nome do ambiente "${escolhido.nome}" tem caractere que o executor não aceita (de 1 a 60 letras, números, "_", "." e "-"): a leitura não pode ir à VPS.`)
             if (!mod.lerLegadoPelaVps) return erro('a ponte de ambientes desta atividade é antiga demais para pedir o ler_legado à VPS (lerLegadoPelaVps ausente).')
             ultimaMedicaoEm = Date.now()
             opts.emitir({ event: 'ferramenta-inicio', ator: atorDaSessao(), detalhe: true, nome: 'ler_legado', input: { ambiente: escolhido.nome, rotas } })

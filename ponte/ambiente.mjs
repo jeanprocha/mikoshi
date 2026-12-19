@@ -56,11 +56,11 @@
  */
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { lerAmbientes, guardaSql, mascararSegredosNaSaida, comandoRemotoPermitido, comandoRemotoDeEscrita, caminhosRelativosDeEscrita, naInstancia, recusadoNaInstancia, origemDoEnvioRelativaACasa, lerNomesDoAmbiente, ARQUIVO_NOMES_DO_AMBIENTE } from './ambientes.bundle.mjs'
+import { lerAmbientes, guardaSql, mascararSegredosNaSaida, comandoRemotoPermitido, comandoRemotoDeEscrita, caminhosRelativosDeEscrita, naInstancia, recusadoNaInstancia, origemDoEnvioRelativaACasa, motivoDoDestinoDoEnvioNaInstancia, lerNomesDoAmbiente, ARQUIVO_NOMES_DO_AMBIENTE } from './ambientes.bundle.mjs'
 import { pedirAoAmbientePelaVps } from './ambiente-por-procuracao.mjs'
 
 const AQUI = dirname(fileURLToPath(import.meta.url))
@@ -1001,8 +1001,10 @@ export async function enviarParaAmbiente(pastaProjeto, nomeAmbiente, origem, des
   if (naInstancia()) {
     const origemRelativa = origemDoEnvioRelativaACasa(previa.origem, homedir())
     if (origemRelativa === null) {
-      return { ok: false, saida: `recusado: a origem "${origem}" não está em projetos/<apelido>/ nem em atividades/<slug>/provas/ da casa desta instância, e é de lá que o executor a leva à VPS`, truncado: false, duracaoMs: agora() - inicio }
+      return { ok: false, saida: `recusado: a origem "${origem}" não está em projetos/<apelido>/<pasta> nem em atividades/<slug>/provas/ da casa desta instância, ou tem nome que o executor não leva (só letras, números, "_", "." e "-" em cada pasta do caminho), e é de lá que o executor a leva à VPS`, truncado: false, duracaoMs: agora() - inicio }
     }
+    const motivoDoDestino = motivoDoDestinoDoEnvioNaInstancia(previa.destino)
+    if (motivoDoDestino) return { ok: false, saida: `recusado: ${motivoDoDestino}`, truncado: false, duracaoMs: agora() - inicio }
     return pedirAoAmbientePelaVps({ funcao: 'envio', pastaProjeto, nomeAmbiente, texto: JSON.stringify({ origem: origemRelativa, destino: previa.destino }), ...(cartao ? { cartao } : {}) })
   }
   const resultado = await comVpn(pastaProjeto, () => envioSemVpn(previa))
@@ -1041,11 +1043,17 @@ async function envioSemVpn(previa) {
  */
 export function impressaoDigitalLocal(pasta) {
   const linhas = []
-  for (const nome of readdirSync(pasta, { recursive: true })) {
-    const rel = String(nome).split('\\').join('/')
-    if (!lstatSync(join(pasta, rel)).isFile()) continue
-    linhas.push({ chave: Buffer.from(`./${rel}`), linha: `${createHash('md5').update(readFileSync(join(pasta, rel))).digest('hex')}  ./${rel}\n` })
+  // Anda à mão, sem seguir link: o `readdirSync(..., { recursive: true })` ENTRA em link para pasta e lista o que há do outro lado, e o `find -type f` do
+  // servidor (e a cópia do executor, que só leva arquivo comum) não. Com um link de pasta dentro da origem a impressão local divergia da remota e da do
+  // executor, e todo envio daquela pasta era recusado como "conteúdo mudou". Pasta vazia e link (de arquivo ou de pasta) não entram.
+  const andar = (dir, prefixo) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const rel = prefixo ? `${prefixo}/${e.name}` : e.name
+      if (e.isDirectory()) andar(join(dir, e.name), rel)
+      else if (e.isFile()) linhas.push({ chave: Buffer.from(`./${rel}`), linha: `${createHash('md5').update(readFileSync(join(dir, e.name))).digest('hex')}  ./${rel}\n` })
+    }
   }
+  andar(pasta, '')
   linhas.sort((a, b) => Buffer.compare(a.chave, b.chave))
   return createHash('md5').update(linhas.map((l) => l.linha).join('')).digest('hex')
 }

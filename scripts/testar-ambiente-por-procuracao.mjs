@@ -18,7 +18,7 @@
  */
 import { buildSync } from 'esbuild'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -700,7 +700,7 @@ console.log('\n(11) B3b: envio de arquivos, dados de teste e legado por procura�
   const foraDaRegua = await amb.enviarParaAmbiente(PASTA, 'homologacao', join(fora, 'x'), DESTINO, [fora])
   delete process.env.MIKOSHI_ACAO_BASE
   ok('origem fora do projeto e da provas/: recusada pela guarda local, nenhum pedido', foraDoProjeto.ok === false && foraDoProjeto.saida.startsWith('recusado: ') && !existsSync(PEDIDO), foraDoProjeto.saida)
-  ok('origem que a guarda aceita (origem extra) mas que não está em projetos/ nem em atividades/<slug>/provas/ da casa: recusada, nenhum pedido', foraDaRegua.ok === false && /não está em projetos\/<apelido>\/ nem em atividades\/<slug>\/provas\//.test(foraDaRegua.saida) && !existsSync(PEDIDO), foraDaRegua.saida)
+  ok('origem que a guarda aceita (origem extra) mas que não está em projetos/ nem em atividades/<slug>/provas/ da casa: recusada, nenhum pedido', foraDaRegua.ok === false && /não está em projetos\/<apelido>\/<pasta> nem em atividades\/<slug>\/provas\//.test(foraDaRegua.saida) && !existsSync(PEDIDO), foraDaRegua.saida)
 
   // o texto de cada pedido é conferido antes de ir à VPS
   limpar()
@@ -749,6 +749,23 @@ console.log('\n(11) B3b: envio de arquivos, dados de teste e legado por procura�
   const acaoDados = ambientes.acaoDeDadosDoCartao(PASTA, 'teste', 'criar', casa)
   ok('acaoDeDadosDoCartao: { funcao, ambiente, pasta, operacao } (sem comandos: quem decide é a ficha da VPS)', JSON.stringify(acaoDados) === JSON.stringify({ funcao: 'dados-de-teste', ambiente: 'teste', pasta: 'projetos/reforma', operacao: 'criar' }), JSON.stringify(acaoDados))
   ok('origemDoEnvioRelativaACasa: só projetos/<apelido>/… e atividades/<slug>/provas/…', ambientes.origemDoEnvioRelativaACasa(PASTA_REPO, casa) === 'projetos/reforma/Ctrle' && ambientes.origemDoEnvioRelativaACasa(join(provas, 'kit'), casa) === 'atividades/lab-1/provas/kit' && ambientes.origemDoEnvioRelativaACasa(PASTA, casa) === null && ambientes.origemDoEnvioRelativaACasa(fora, casa) === null && ambientes.origemDoEnvioRelativaACasa(join(casa, 'atividades', 'lab-1', 'x'), casa) === null)
+  // A junção B3b: a régua da origem e do destino é a do executor (executor/nucleo.mjs), e a impressão digital não segue link de pasta
+  ok('origemDoEnvioRelativaACasa: pasta com espaço, acento, nome oculto ou segmento vazio é recusada (o executor a recusaria depois do ok); `provas` exata vale; a raiz do projeto não',
+    ambientes.origemDoEnvioRelativaACasa(join(PASTA_REPO, 'dist com espaço'), casa) === null && ambientes.origemDoEnvioRelativaACasa(join(PASTA_REPO, 'distribuição'), casa) === null && ambientes.origemDoEnvioRelativaACasa(join(PASTA_REPO, '.oculta', 'x'), casa) === null &&
+      ambientes.origemDoEnvioRelativaACasa(provas, casa) === 'atividades/lab-1/provas' && ambientes.origemDoEnvioRelativaACasa(PASTA, casa) === null)
+  ok('motivoDoDestinoDoEnvioNaInstancia: 300 caracteres vale, 301 não; espaço, acento e ".." não',
+    ambientes.motivoDoDestinoDoEnvioNaInstancia(`/${'d'.repeat(299)}`) === null && ambientes.motivoDoDestinoDoEnvioNaInstancia(`/${'d'.repeat(300)}`) !== null && ['/a b', '/ação', '/a/../b', 'relativo'].every((d) => ambientes.motivoDoDestinoDoEnvioNaInstancia(d) !== null))
+  {
+    const dig = join(casa, 'digest-sem-link')
+    mkdirSync(join(dig, 'sub'), { recursive: true })
+    writeFileSync(join(dig, 'a.txt'), 'a')
+    writeFileSync(join(dig, 'sub', 'b.txt'), 'b')
+    const semLink = amb.impressaoDigitalLocal(dig)
+    symlinkSync(join(dig, 'sub'), join(dig, 'ldir'))
+    symlinkSync(join(dig, 'a.txt'), join(dig, 'lfile'))
+    mkdirSync(join(dig, 'vazia'))
+    ok('impressaoDigitalLocal não segue link de pasta nem conta link de arquivo e pasta vazia (o `find -type f` do servidor e a cópia do executor também não)', amb.impressaoDigitalLocal(dig) === semLink, `${amb.impressaoDigitalLocal(dig)} != ${semLink}`)
+  }
   ok('acaoDoCartaoValida aceita as três formas, só com os campos delas', JSON.stringify(pa.acaoDoCartaoValida(acaoEnvio)) === JSON.stringify(acaoEnvio) && JSON.stringify(pa.acaoDoCartaoValida(acaoDados)) === JSON.stringify(acaoDados) && pa.acaoDoCartaoValida({ ...acaoEnvio, extra: 1 }).extra === undefined)
   const malformadas = [
     { ...acaoEnvio, origem: '/etc/passwd' }, { ...acaoEnvio, origem: 'projetos/x/../../y' }, { ...acaoEnvio, origem: 'outra/pasta/a' }, { ...acaoEnvio, origem: 7 },
@@ -787,9 +804,9 @@ console.log('\n(11) B3b: envio de arquivos, dados de teste e legado por procura�
   // o fonte: o que o handler de enviar_ao_ambiente e o de ler_legado fazem (como na seção 8)
   const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
   const iEnvio = fonte.indexOf("rotulo: 'Permissão · envio ao servidor'")
-  const antesDoCartao = fonte.slice(Math.max(0, iEnvio - 3200), iEnvio)
+  const antesDoCartao = fonte.slice(Math.max(0, iEnvio - 5200), iEnvio)
   const blocoEnvio = fonte.slice(iEnvio - 200, iEnvio + 1400)
-  ok('enviar_ao_ambiente: a impressão digital é calculada ANTES do cartão (impressaoDigitalLocal da origem resolvida) e o cartão leva `acao` e o texto dela', antesDoCartao.includes('mod.impressaoDigitalLocal?.(previa.origem)') && antesDoCartao.includes('acaoDeEnvioDoCartao(opts.projeto.pasta, ambiente, origemRelativa, destino, digest, previa.arquivos ?? 0, previa.bytes ?? 0, homedir())') && blocoEnvio.includes('${linhaDaImpressao}') && fonte.includes('impressão digital da origem (md5 dos arquivos)') && blocoEnvio.includes('...(acaoDoCartao ? { acao: acaoDoCartao } : {})'))
+  ok('enviar_ao_ambiente: a impressão digital é calculada ANTES do cartão (impressaoDigitalLocal da origem resolvida) e o cartão leva `acao` e o texto dela', antesDoCartao.includes('mod.impressaoDigitalLocal?.(previa.origem)') && antesDoCartao.includes('acaoDeEnvioDoCartao(opts.projeto.pasta, ambiente, origemRelativa, destino, digest, previa.arquivos ?? 0, previa.bytes ?? 0, homedir())') && blocoEnvio.includes('textoDoCartaoDeEnvio({') && readFileSync(join(process.cwd(), 'src', 'main', 'escritasNaVps.ts'), 'utf8').includes('impressão digital da origem (md5 dos arquivos)') && blocoEnvio.includes('...(acaoDoCartao ? { acao: acaoDoCartao } : {})'))
   ok('...o rótulo do botão é exatamente `Executar`, e o id do cartão aprovado vai a enviarParaAmbiente (sem cartão, na prova, não vai)', arquiteta.ROTULO_EXECUTAR_NO_AMBIENTE === 'Executar' && blocoEnvio.includes('ROTULO_EXECUTAR_NO_AMBIENTE') && fonte.includes('cartaoDoOk = resposta.perguntaId') && fonte.includes('mod.enviarParaAmbiente(opts.projeto.pasta, ambiente, origem, destino, origensExtras, cartaoDoOk ? { cartao: cartaoDoOk } : undefined)'))
   ok('...a ficha da VPS que não reconhece a prova sem cartão que a local reconheceu e o "sem acesso" não abrem fase, não creditam observação e não entram no índice', fonte.includes("const fichasDiferentes = proSemCartao && !r.ok && r.saida.startsWith(RECUSA_ENVIO_SEM_CARTAO_DA_VPS)") && /if \(!semAcessoPelaVps && !fichasDiferentes\) atividades\.registrarObservacao\(\)/.test(fonte) && fonte.includes('chegouAoServidor(r) && !fichasDiferentes ? abrirFaseDeAmbienteDaChamada()'))
   const fonteQa = readFileSync(join(process.cwd(), 'src', 'main', 'agentes', 'ferramentas-qa.ts'), 'utf8')

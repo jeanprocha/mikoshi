@@ -1816,7 +1816,9 @@ async function main() {
     }
     rodarAmbiente(a, {
       subcomando: a.modo === 'cartao' ? 'dados-de-teste' : 'dados-de-teste-sem-cartao',
-      args: [a.operacao, ...(a.ambienteDoTexto !== undefined ? [a.ambienteDoTexto] : [])],
+      // O ambiente do ENVELOPE (o que o cartão cobre) sempre vai à CLI: sem ele a CLI usaria o `ambienteDeTeste` da ficha, que pode não ser o que o dono viu.
+      // `ambienteDoTexto`, se veio, é igual a ele (o executor confere); aqui só se valida a forma.
+      args: [a.operacao, a.ambiente],
       antiga: 'a ponte da VPS ainda não sabe criar dados de teste a pedido'
     })
   } else if (operacao === 'ambiente-legado') {

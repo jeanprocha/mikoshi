@@ -54,8 +54,11 @@ export const TIMEOUT_DO_ENVIO_MS = 600_000
 export const TIMEOUT_DOS_DADOS_DE_TESTE_MS = 600_000
 /** O legado envia o kit (até 300 s) e roda a leitura; a VPN pode subir antes. */
 export const TIMEOUT_DO_LEGADO_MS = 420_000
-/** A origem de um envio: `projetos/<apelido>/…` ou `atividades/<slug>/provas/…`, relativa à casa (a mesma régua de `RE_ORIGEM_DO_ENVIO`, src/main/escritasNaVps.ts). */
-const RE_ORIGEM_DO_ENVIO = /^(?:projetos\/[^/]+\/.+|atividades\/[^/]+\/provas\/.+)$/
+/**
+ * A origem de um envio: `projetos/<apelido>/<pasta>[/…]` ou `atividades/<slug>/provas[/…]`, relativa à casa, com segmentos simples (a MESMA régua de `RE_ORIGEM_DO_ENVIO`,
+ * src/main/escritasNaVps.ts, e de `motivoDaOrigemDeEnvio`, executor/nucleo.mjs: com `[^/]+` uma pasta com espaço ou acento saía daqui e o executor a recusava).
+ */
+const RE_ORIGEM_DO_ENVIO = /^(?:projetos\/[A-Za-z0-9_][A-Za-z0-9._-]*\/[A-Za-z0-9_][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)*|atividades\/[A-Za-z0-9_][A-Za-z0-9._-]*\/provas(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)*)$/
 /** A prova de tela: 120 s de navegador + 90 s para a VPN subir na VPS + 60 s para a cópia da pasta de volta à instância. */
 export const TIMEOUT_DA_TELA_MS = 300_000
 /** Onde a pasta da prova pode cair na instância: `atividades/<slug>/provas/<pasta>` (a `provas/tela-<hora>` que `criarPastaDeTela` cria). */
@@ -130,10 +133,10 @@ async function umPedido({ funcao, pastaProjeto, nomeAmbiente, texto, cartao, des
     if (!corpoDoTexto || typeof corpoDoTexto !== 'object' || Array.isArray(corpoDoTexto)) return semAcesso(`o texto do pedido precisa ser um objeto JSON (${funcao})`, inicio)
     if (funcao === 'envio') {
       const { origem, destino: destinoDoEnvio } = corpoDoTexto
-      if (typeof origem !== 'string' || !RE_ORIGEM_DO_ENVIO.test(origem) || origem.split('/').includes('..')) {
+      if (typeof origem !== 'string' || origem.length > 300 || !RE_ORIGEM_DO_ENVIO.test(origem)) {
         return semAcesso(`a origem do envio (${String(origem)}) precisa ficar em projetos/<apelido>/ ou atividades/<slug>/provas/ da casa desta instância (envio)`, inicio)
       }
-      if (typeof destinoDoEnvio !== 'string' || !destinoDoEnvio.startsWith('/') || !/^[\w./-]+$/.test(destinoDoEnvio) || destinoDoEnvio.includes('..')) return semAcesso('o destino do envio precisa ser um caminho absoluto do servidor (envio)', inicio)
+      if (typeof destinoDoEnvio !== 'string' || destinoDoEnvio.length > 300 || !/^\/[A-Za-z0-9_./-]+$/.test(destinoDoEnvio) || destinoDoEnvio.split('/').includes('..')) return semAcesso('o destino do envio precisa ser um caminho absoluto do servidor, de até 300 caracteres (envio)', inicio)
     } else if (funcao === 'dados-de-teste') {
       if (corpoDoTexto.operacao !== 'criar' && corpoDoTexto.operacao !== 'limpar') return semAcesso('a operação dos dados de teste é "criar" ou "limpar"', inicio)
     } else {

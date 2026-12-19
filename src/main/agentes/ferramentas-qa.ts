@@ -57,6 +57,7 @@ import { pastaIA } from '../pastaIA'
 import { naInstancia, recusaNaInstancia } from '../instanciaDoExecutor'
 // B3b: a decisão e a execução dos dados de teste moram em `escritasNaVps.ts`: a CLI da VPS roda as MESMAS funções com a ficha de lá.
 import {
+  AMBIENTE_NOME_DO_EXECUTOR_OK,
   RECUSA_DADOS_SEM_CARTAO_DA_VPS,
   acaoDeDadosDoCartao,
   chegouAoServidor,
@@ -2060,6 +2061,8 @@ export async function dadosDeTeste(
     }
     return { aprovado: true, perguntaId: resposta.perguntaId }
   }
+  // O executor só aceita nome de ambiente de 1 a 60 letras, números, "_", "." e "-": recusa aqui, antes de qualquer cartão, o que ele recusaria depois do ok.
+  if (naInst && !AMBIENTE_NOME_DO_EXECUTOR_OK.test(ambiente)) return recusa(`recusado: o nome do ambiente "${ambiente}" tem caractere que o executor não aceita (de 1 a 60 letras, números, "_", "." e "-"). Nada rodou.`)
   const semId = (): Resposta => recusa('o cartão foi aprovado mas não devolveu o id dele; a VPS só roda com o cartão conferido pelo executor. Nada rodou — tente de novo.')
 
   const segredos = segredosDoProjeto(ctx.home, ctx.apelido)

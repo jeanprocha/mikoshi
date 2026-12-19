@@ -37,14 +37,44 @@ export function caminhoRelativoACasa(caminho: string, casa: string): string | nu
 }
 
 /**
- * Onde a origem de um envio pode estar, vista da casa da instância: o projeto (`projetos/<apelido>/…`) ou a `provas/` de uma atividade
- * (`atividades/<slug>/provas/…`). É a mesma régua da ferramenta e do executor: a origem nunca cita a casa inteira nem outro lugar dela.
+ * Onde a origem de um envio pode estar, vista da casa da instância: o projeto (`projetos/<apelido>/<algo>`: o projeto inteiro não é um envio) ou a
+ * `provas/` de uma atividade (`atividades/<slug>/provas`, ela mesma ou o que há dentro). É a MESMA régua do executor (`motivoDaOrigemDeEnvio`, em
+ * executor/nucleo.mjs): cada segmento é simples (`[A-Za-z0-9_][A-Za-z0-9._-]*`: sem espaço, sem acento, sem começar por ponto) e o caminho tem até 300
+ * caracteres. Era frouxa (`[^/]+`, `.+`) e deixava passar uma pasta com espaço ou acento, que o executor recusa: o dono aprovava um cartão que depois
+ * não rodava. Os quatro lugares que repetem esta régua (aqui, `ambiente-por-procuracao.mjs`, `acaoDoCartaoValida` e o executor) são conferidos
+ * juntos por uma tabela em `scripts/testar-executor.mjs` (casos "B3b junção").
  */
-export const RE_ORIGEM_DO_ENVIO = /^(?:projetos\/[^/]+\/.+|atividades\/[^/]+\/provas\/.+)$/
+export const RE_ORIGEM_DO_ENVIO = /^(?:projetos\/[A-Za-z0-9_][A-Za-z0-9._-]*\/[A-Za-z0-9_][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)*|atividades\/[A-Za-z0-9_][A-Za-z0-9._-]*\/provas(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)*)$/
+/** O teto do destino que o executor aceita (`AMBIENTE.DESTINO_MAXIMO`); o da guarda da ponte não tem teto, e um destino maior voltava só depois do cartão. */
+export const DESTINO_DO_ENVIO_MAXIMO = 300
 
 export function origemDoEnvioRelativaACasa(origemAbsoluta: string, casa: string): string | null {
   const rel = caminhoRelativoACasa(origemAbsoluta, casa)
-  return rel !== null && RE_ORIGEM_DO_ENVIO.test(rel) && !rel.split('/').includes('..') ? rel : null
+  return rel !== null && rel.length <= 300 && RE_ORIGEM_DO_ENVIO.test(rel) ? rel : null
+}
+
+/**
+ * O nome de ambiente que o executor aceita no pedido (`AMBIENTE_NOME_OK`, executor/nucleo.mjs): de 1 a 60 letras, números, "_", "." e "-". O nome é a chave
+ * do `ambientes.json`, que não tem essa trava: um nome com espaço abriria o cartão e o executor o recusaria depois do ok. Só vale numa instância.
+ */
+export const AMBIENTE_NOME_DO_EXECUTOR_OK = /^[\p{L}\p{N}_.-]{1,60}$/u
+
+/** O destino que o executor aceita para um envio de uma instância: absoluto, só `[A-Za-z0-9_./-]`, sem segmento `..`, até 300 caracteres. `null` = vale; senão o motivo. */
+export function motivoDoDestinoDoEnvioNaInstancia(destino: string): string | null {
+  if (destino.length > DESTINO_DO_ENVIO_MAXIMO) return `o destino passa de ${DESTINO_DO_ENVIO_MAXIMO} caracteres, o teto do envio de uma atividade em instância`
+  if (!/^\/[A-Za-z0-9_./-]+$/.test(destino) || destino.split('/').includes('..')) return 'o destino precisa ser um caminho absoluto do servidor (letras, números, "_", ".", "/" e "-"), sem ".."'
+  return null
+}
+
+/**
+ * O texto do cartão de envio. O executor exige, no texto que o dono LEU, a origem, o destino e a impressão digital exatos (`cartaoDeEscrita`, envio): por
+ * isso o molde mora numa função, e a suíte do executor monta o cartão por ELA. Fora da instância (`digest` ausente) o texto é o de sempre, sem a linha da
+ * impressão digital e com "esta VPS" como lugar da origem.
+ */
+export function textoDoCartaoDeEnvio(a: { ambiente: string; origem: string; destino: string; porque: string; arquivos?: number; bytes?: number; digest?: string; naInstancia: boolean }): string {
+  const kb = Math.max(1, Math.round((a.bytes ?? 0) / 1024))
+  const linhaDaImpressao = a.digest ? `\n- impressão digital da origem (md5 dos arquivos): \`${a.digest}\`` : ''
+  return `Posso ENVIAR esta pasta para "${a.ambiente}"?\n\n- de (${a.naInstancia ? 'esta instância' : 'esta VPS'}): \`${a.origem}\` — ${a.arquivos} arquivo(s), ~${kb} KB${linhaDaImpressao}\n- para (servidor, pasta nova): \`${a.destino}\`\n\nPor quê: ${a.porque}\n\nNada no servidor é sobrescrito: se o destino já existir, o envio falha. Só o botão "Executar" envia, uma vez.`
 }
 
 /** `acao` do cartão de envio (B3b): a impressão digital é a de `impressaoDigitalLocal` da origem, que o executor compara com a cópia que chega à VPS. */

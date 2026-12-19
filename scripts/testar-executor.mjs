@@ -10910,8 +10910,8 @@ await caso(
       let c = chamadasDoAmbiente(ctx)
       igual(
         c[0].argv,
-        [dir, 'dados-de-teste', 'criar'],
-        'sem ambiente no texto, sem argumento a mais'
+        [dir, 'dados-de-teste', 'criar', 'homolog'],
+        'sem ambiente no texto: o ambiente do PEDIDO (o que o cartão cobre) vai à CLI do mesmo jeito'
       )
       igual([c[0].digest, c[0].branches], [null, null])
       assert.match(
@@ -10922,7 +10922,7 @@ await caso(
       r = await respostaDeAmb(ctx, SLUG_A, pedirDados(ctx, DADOS('criar'), { cartao }))
       igual(r.ok, false)
       assert.match(r.saida, /já foi usado/)
-      // o ambiente do texto, quando vem, vai como argumento (e é o do pedido)
+      // o ambiente do pedido sempre vai como argumento (o do texto, quando vem, é o mesmo: o executor confere)
       cartao = await abrirCartaoDeDados(ctx, { operacao: 'limpar' })
       await responderComoDono(ctx, SLUG_A, cartao, 'Executar — ok')
       r = await respostaDeAmb(
@@ -10936,7 +10936,7 @@ await caso(
       // sem cartão: a VPS decide
       r = await respostaDeAmb(ctx, SLUG_A, pedirDados(ctx, DADOS('criar')))
       igual(r.ok, true, JSON.stringify(r))
-      igual(chamadasDoAmbiente(ctx)[2].argv, [dir, 'dados-de-teste-sem-cartao', 'criar'])
+      igual(chamadasDoAmbiente(ctx)[2].argv, [dir, 'dados-de-teste-sem-cartao', 'criar', 'homolog'])
       assert.match(
         ctx.logs.filter((l) => /ambiente a pedido dados-de-teste/.test(l)).at(-1),
         /\(sem cartão\): ok/
@@ -11152,6 +11152,895 @@ await caso(
         assert.ok(n < 60_000, `${arquivo} ${op}: ${n} bytes de linha de comando`)
       }
     console.log(`   · pior linha de comando das ops novas: ${maior} bytes`)
+  }
+)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// LOTE B3b, A JUNÇÃO (19/12): o envio de arquivos, os dados de teste e o legado com os DOIS LADOS de verdade. Do lado da instância: o cartão que a
+// `perguntar()` REAL grava (a `acao` e o texto vêm das funções do bundle, o texto do molde `textoDoCartaoDeEnvio`, a prévia da guarda real
+// `avaliarEnvio`), o cliente real do canal e a pasta de origem de verdade; do lado da VPS: o executor real e a CLI REAL (`ponte/ambiente.mjs` com
+// `ambiente-b3b.mjs`, os bundles e o cliente copiados para a "VPS" de mentira) com um `ambientes.json` e um `navegador.json` de mentira. O que é de
+// mentira é só o ssh (`AMBIENTE_SSH_CMD`): ele registra o que recebeu e, no envio, EXECUTA o script remoto de verdade (`mkdir && tar -x && find | md5sum`)
+// num sandbox local, de modo que a impressão digital "remota" é a do `md5sum` de verdade. Os dois lados foram escritos por agentes diferentes em cima
+// de um contrato em texto: estes casos são o que os prova encaixados.
+// ---------------------------------------------------------------------------------------------------------------------
+const SSH_DE_MENTIRA_B3B = `
+import { appendFileSync, existsSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+const remoto = process.argv[process.argv.length - 1] || ''
+const raiz = process.env.FAKE_SSH_SANDBOX
+const noSandbox = (t) => t.split('/var/www/prova').join(raiz + '/var/www/prova')
+const reg = { remoto, digestEsperado: process.env.MIKOSHI_DIGEST_ESPERADO ?? null }
+const gravar = () => appendFileSync(process.env.FAKE_SSH_LOG, JSON.stringify(reg) + '\\n')
+if (remoto.includes("tar -C '")) {
+  // o envio: o tar chega pelo stdin e o script remoto roda de verdade no sandbox
+  const partes = []
+  for await (const p of process.stdin) partes.push(p)
+  const r = spawnSync('sh', ['-c', noSandbox(remoto)], { input: Buffer.concat(partes), encoding: 'utf8' })
+  reg.status = r.status
+  reg.saida = r.stdout
+  gravar()
+  process.stdout.write(r.stdout)
+  process.stderr.write(r.stderr ?? '')
+  process.exit(r.status ?? 1)
+}
+const ls = /ls -d '([^']+)'/.exec(remoto)
+if (ls) {
+  gravar()
+  if (existsSync(noSandbox(ls[1]))) { process.stdout.write(ls[1] + '\\n'); process.exit(0) }
+  process.exit(2)
+}
+gravar()
+if (remoto.includes('FALHA')) { process.stderr.write('falha simulada\\n'); process.exit(3) }
+if (remoto.includes('ler-api.php')) { process.stdout.write('LEGADO-RESPONDEU: ' + remoto.slice(remoto.indexOf('php ')) + '\\n'); process.exit(0) }
+process.stdout.write('feito: ' + remoto + '\\n')
+`
+
+/**
+ * Roda a `perguntar()` de verdade num processo à parte (HOME descartável) para cada pedido de cartão de ENVIO ou de DADOS DE TESTE e devolve o texto do
+ * `.pergunta.json` que ela gravou, byte a byte. A `acao`, o texto e a prévia vêm das MESMAS funções que a ferramenta usa (bundle `ambientes`:
+ * `origemDoEnvioRelativaACasa`, `acaoDeEnvioDoCartao`, `textoDoCartaoDeEnvio`, `acaoDeDadosDoCartao`; `ambiente.mjs`: `avaliarEnvio` e
+ * `impressaoDigitalLocal`); só a moldura das opções é repetida (a suíte da ponte confere a fonte).
+ */
+const CARTOES_DE_ENVIO_E_DADOS = `
+import { pathToFileURL } from 'node:url'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+const [, , , , , ponte, ambientes, ambienteMjs, casa, pastaDoProjeto, entrada, saida] = process.argv
+const pedidos = JSON.parse(readFileSync(entrada, 'utf8'))
+const pa = await import(pathToFileURL(ponte).href)
+const b = await import(pathToFileURL(ambientes).href)
+const amb = await import(pathToFileURL(ambienteMjs).href)
+const arquivo = join(process.env.HOME, 'mikoshi-ponte', 'sessoes', 'cartao-teste.pergunta.json')
+const escrever = process.stdout.write.bind(process.stdout)
+const gravados = []
+for (const p of pedidos) {
+  let acao
+  let texto
+  let rotulo
+  if (p.funcao === 'envio') {
+    // a prévia REAL da guarda (a que a ferramenta usa antes do cartão): origem absoluta, contagem de arquivos e de bytes
+    const previa = amb.avaliarEnvio(pastaDoProjeto, p.ambiente, join(casa, p.origem), p.destino, [join(casa, 'atividades')])
+    if (!previa.ok) throw new Error('a guarda local recusou: ' + previa.motivo)
+    const rel = b.origemDoEnvioRelativaACasa(previa.origem, casa)
+    const digest = amb.impressaoDigitalLocal(previa.origem)
+    acao = b.acaoDeEnvioDoCartao(pastaDoProjeto, p.ambiente, rel, p.destino, digest, previa.arquivos, previa.bytes, casa)
+    texto = b.textoDoCartaoDeEnvio({ ambiente: p.ambiente, origem: rel, destino: p.destino, porque: 'teste da junção do envio', arquivos: previa.arquivos, bytes: previa.bytes, digest, naInstancia: true })
+    rotulo = 'Permissão · envio ao servidor'
+  } else {
+    acao = b.acaoDeDadosDoCartao(pastaDoProjeto, p.ambiente, p.operacao, casa)
+    texto = 'Posso ' + (p.operacao === 'criar' ? 'CRIAR' : 'LIMPAR') + ' dados de teste em "' + p.ambiente + '"?'
+    rotulo = 'Permissão · dados de teste'
+  }
+  process.stdout.write = () => true
+  try {
+    pa.perguntar({
+      tipo: 'pergunta',
+      natureza: 'permissao',
+      rotulo,
+      texto,
+      frase: 'Teste da junção.',
+      opcoes: [
+        { rotulo: 'Executar', porque: 'Roda uma vez.' },
+        { rotulo: 'Não executar', porque: 'Nada roda.' }
+      ],
+      ...(acao ? { acao } : {})
+    })
+  } finally {
+    process.stdout.write = escrever
+  }
+  gravados.push(readFileSync(arquivo, 'utf8'))
+  await new Promise((r) => setTimeout(r, 5)) // o id é Date.now()
+}
+writeFileSync(saida, JSON.stringify(gravados))
+process.exit(0)
+`
+function cartoesDeEnvioEDados(pedidos, { casa, projeto = 'projetos/laboratorio/A' }) {
+  const lar = mkdtempSync(join(tmpdir(), 'cartao-b3b-'))
+  try {
+    mkdirSync(join(lar, 'mikoshi-ponte', 'sessoes'), { recursive: true })
+    const script = join(lar, 'cartoes.mjs')
+    writeFileSync(script, CARTOES_DE_ENVIO_E_DADOS)
+    writeFileSync(join(lar, 'entrada.json'), JSON.stringify(pedidos))
+    execFileSync(
+      process.execPath,
+      [
+        script,
+        'modelo',
+        'sessao',
+        'cartao-teste',
+        join(PONTE_DO_REPO, 'ponte-arquiteta.mjs'),
+        join(PONTE_DO_REPO, 'ambientes.bundle.mjs'),
+        join(PONTE_DO_REPO, 'ambiente.mjs'),
+        casa,
+        join(casa, projeto),
+        join(lar, 'entrada.json'),
+        join(lar, 'saida.json')
+      ],
+      { env: { ...process.env, HOME: lar }, timeout: 60_000, stdio: ['ignore', 'ignore', 'pipe'] }
+    )
+    return JSON.parse(readFileSync(join(lar, 'saida.json'), 'utf8'))
+  } finally {
+    rmSync(lar, { recursive: true, force: true })
+  }
+}
+
+const AMBIENTES_DA_JUNCAO = {
+  // com prova sem cartão em /var/www/prova, kit de leitura do legado e escrita liberada
+  homolog: {
+    host: 'h-homolog',
+    pasta: '/srv/app',
+    branchBase: 'homolog',
+    escrita: true,
+    leituraExtra: ['/var/www/prova'],
+    escritaExtra: ['/var/www/prova'],
+    provaSemCartao: { pasta: '/var/www/prova' },
+    kitDeProva: { pasta: 'kit-leitura', base: 'https://api.teste/index.php', raiz: '/srv/app/api' }
+  },
+  producao: { host: 'h-prod', pasta: '/srv/prod', branchBase: 'master', escrita: true }
+}
+const fichaDeQa = (extra = {}) => ({
+  hosts: [],
+  logins: {},
+  ambienteDeTeste: 'homolog',
+  podeCriarDados: false,
+  dadosDeTeste: { criar: ['php artisan vps:semear', 'php artisan vps:depois'], limpar: ['php artisan vps:limpar'] },
+  ...extra
+})
+const pastaIaDe = (raiz) => join(raiz, 'projetos', 'laboratorio', 'A', 'docs', '.IA', 'environment')
+const ARQUIVOS_DA_CLI_REAL = [
+  'ambiente.mjs',
+  'ambiente-b3b.mjs',
+  'ambientes.bundle.mjs',
+  'navegador.bundle.mjs',
+  'ambiente-por-procuracao.mjs'
+]
+const BINARIO_DA_JUNCAO = Buffer.from(Array.from({ length: 4096 }, (_, i) => (i * 31 + 7) % 256))
+
+/**
+ * Põe a CLI real e a ficha de mentira na "VPS"; devolve o que os casos leem. As variáveis do ssh de mentira vão para o ambiente deste processo (o
+ * filho da VPS as herda) e quem chama as devolve no `finally` (`guardarEnv`).
+ */
+function plantarCliRealDoB3b(ctx, { ficha = fichaDeQa() } = {}) {
+  const ponte = join(ctx.m.vpsHome, 'mikoshi-ponte')
+  for (const arq of ARQUIVOS_DA_CLI_REAL)
+    writeFileSync(join(ponte, arq), readFileSync(join(PONTE_DO_REPO, arq)))
+  const dirVps = pastaIaDe(ctx.m.vpsReal)
+  mkdirSync(join(dirVps, 'kit-leitura'), { recursive: true })
+  writeFileSync(join(dirVps, 'ambientes.json'), JSON.stringify(AMBIENTES_DA_JUNCAO))
+  writeFileSync(join(dirVps, 'navegador.json'), JSON.stringify(ficha))
+  writeFileSync(join(dirVps, 'kit-leitura', 'ler-api.php'), '<?php echo "ler da VPS";')
+  writeFileSync(join(dirVps, 'kit-leitura', 'LEIA.md'), 'kit da VPS')
+  // a instância tem a CÓPIA da ficha de ambientes (a guarda local do envio a lê para a prévia) e uma ficha de QA DIFERENTE
+  const dirInst = pastaIaDe(casaDoA(ctx))
+  mkdirSync(dirInst, { recursive: true })
+  writeFileSync(join(dirInst, 'ambientes.json'), JSON.stringify(AMBIENTES_DA_JUNCAO))
+  const b3b = join(ctx.m.raiz, 'b3b')
+  const sandbox = join(b3b, 'servidor')
+  mkdirSync(join(sandbox, 'var/www/prova'), { recursive: true })
+  const ssh = join(b3b, 'ssh-de-mentira.mjs')
+  const log = join(b3b, 'ssh.jsonl')
+  writeFileSync(ssh, SSH_DE_MENTIRA_B3B)
+  writeFileSync(log, '')
+  process.env.AMBIENTE_SSH_CMD = ssh
+  process.env.FAKE_SSH_LOG = log
+  process.env.FAKE_SSH_SANDBOX = sandbox
+  return {
+    sandbox,
+    ssh: () =>
+      readFileSync(log, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => JSON.parse(l)),
+    fichaDaVps: (extra) => writeFileSync(join(dirVps, 'navegador.json'), JSON.stringify(fichaDeQa(extra))),
+    fichaDaInstancia: (extra) => writeFileSync(join(dirInst, 'navegador.json'), JSON.stringify(fichaDeQa(extra)))
+  }
+}
+const guardarEnv = (nomes) => {
+  const antes = Object.fromEntries(nomes.map((n) => [n, process.env[n]]))
+  return () => {
+    for (const [n, v] of Object.entries(antes))
+      if (v === undefined) delete process.env[n]
+      else process.env[n] = v
+  }
+}
+const ENV_DO_B3B = ['AMBIENTE_SSH_CMD', 'FAKE_SSH_LOG', 'FAKE_SSH_SANDBOX', 'MIKOSHI_DIGEST_ESPERADO']
+const ambienteDaPonte = () => import(pathToFileURL(join(PONTE_DO_REPO, 'ambiente.mjs')).href)
+const ambientesDaPonte = () =>
+  import(pathToFileURL(join(PONTE_DO_REPO, 'ambientes.bundle.mjs')).href)
+const ORIGEM_DA_JUNCAO = 'projetos/laboratorio/A/dist'
+/** Uma pasta de envio difícil: subpastas, binário, arquivo oculto, nome com espaço e acento, pasta vazia, link de arquivo e link de pasta. */
+function plantarOrigemDaJuncao(ctx, rel = ORIGEM_DA_JUNCAO) {
+  const dir = join(casaDoA(ctx), rel)
+  mkdirSync(join(dir, 'sub/fundo'), { recursive: true })
+  mkdirSync(join(dir, 'vazia'), { recursive: true })
+  writeFileSync(join(dir, 'index.html'), '<h1>oi</h1>\n')
+  writeFileSync(join(dir, 'sub/app.bin'), BINARIO_DA_JUNCAO)
+  writeFileSync(join(dir, 'sub/fundo/.oculto'), 'oculto não é filtrado\n')
+  writeFileSync(join(dir, 'relatório final é ok.txt'), 'acento e espaço no NOME DO ARQUIVO\n')
+  symlinkSync('index.html', join(dir, 'lfile'))
+  symlinkSync('sub', join(dir, 'ldir'))
+  return dir
+}
+/** Os arquivos comuns de uma pasta, sem seguir link: `{ 'rel/caminho': Buffer }` (o que o envio leva e o `find -type f` do servidor conta). */
+function arquivosComuns(raiz) {
+  const r = {}
+  const anda = (dir, pre) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (e.isDirectory()) anda(join(dir, e.name), `${pre}${e.name}/`)
+      else if (e.isFile()) r[`${pre}${e.name}`] = readFileSync(join(dir, e.name))
+    }
+  }
+  anda(raiz, '')
+  return r
+}
+const pelaPonteLonga = (ctx, pedido) =>
+  pelaPonte(ctx, pedido, { timeoutMs: 120_000, esperaMs: 140_000 })
+const textoDoEnvio = (origem, destino) => JSON.stringify({ origem, destino })
+const aprovarCartaoDaPonte = async (ctx, arquivo) => {
+  const id = await levarCartaoDaPonte(ctx, arquivo)
+  await responderComoDono(ctx, SLUG_A, id, OK_DA_WEB_COM_COMENTARIO)
+  return id
+}
+
+await caso(
+  'B3b junção envio: caminho feliz com as peças de verdade (guarda real, cartão da perguntar() real com o molde do texto, resposta no formato da web, cliente do canal, executor, CLI real na VPS): a pasta difícil (subpastas, binário, oculto, nome com acento e espaço, pasta vazia, link de arquivo e de pasta) chega ao servidor, a impressão digital do cartão = a da espera = a do md5sum remoto, e o ok é de uso único',
+  async () => {
+    const ctx = iniciarMulti()
+    const volta = guardarEnv(ENV_DO_B3B)
+    try {
+      await lancarMulti(ctx)
+      const vps = plantarCliRealDoB3b(ctx)
+      const origem = plantarOrigemDaJuncao(ctx)
+      const casa = casaDoA(ctx)
+      const amb = await ambienteDaPonte()
+      const DESTINO = '/var/www/prova/novo-a'
+      const [arquivo] = cartoesDeEnvioEDados(
+        [{ funcao: 'envio', ambiente: 'homolog', origem: ORIGEM_DA_JUNCAO, destino: DESTINO }],
+        { casa }
+      )
+      const cartaoDaPonte = JSON.parse(arquivo)
+      // o que o executor exige do cartão, campo a campo, com o que a ponte gravou
+      const digest = amb.impressaoDigitalLocal(origem)
+      igual(cartaoDaPonte.acao.funcao, 'envio')
+      igual(
+        [cartaoDaPonte.acao.ambiente, cartaoDaPonte.acao.pasta, cartaoDaPonte.acao.origem, cartaoDaPonte.acao.destino],
+        ['homolog', 'projetos/laboratorio/A', ORIGEM_DA_JUNCAO, DESTINO]
+      )
+      igual(cartaoDaPonte.acao.digest, digest)
+      for (const trecho of [ORIGEM_DA_JUNCAO, DESTINO, digest])
+        assert.ok(cartaoDaPonte.texto.includes(trecho), `o texto do cartão não traz ${trecho}`)
+      const id = await aprovarCartaoDaPonte(ctx, arquivo)
+      const r = await pelaPonteLonga(ctx, {
+        funcao: 'envio',
+        nomeAmbiente: 'homolog',
+        texto: textoDoEnvio(cartaoDaPonte.acao.origem, cartaoDaPonte.acao.destino),
+        cartao: id
+      })
+      igual(r.ok, true, JSON.stringify(r).slice(0, 600))
+      // 4 arquivos comuns chegaram (index.html, sub/app.bin, sub/fundo/.oculto, relatório…), e a impressão digital do remoto (md5sum de verdade) é a do cartão
+      assert.match(
+        r.saida,
+        new RegExp(`^enviados \\d+ arquivo\\(s\\) para ${DESTINO.replace(/\//g, '\\/')}; lá chegaram: 4; impressão digital ${digest}, igual nos dois lados`),
+        r.saida
+      )
+      const chamadas = vps.ssh()
+      igual(chamadas.length, 1, 'uma chamada ao servidor')
+      assert.ok(chamadas[0].remoto.includes(`mkdir -- '${DESTINO}'`))
+      igual(chamadas[0].digestEsperado, digest, 'a CLI recebeu a impressão digital do CARTÃO')
+      igual(chamadas[0].status, 0)
+      // o servidor de mentira recebeu exatamente os arquivos comuns da origem, byte a byte, e nada de link nem de pasta vazia
+      const chegou = join(vps.sandbox, DESTINO)
+      igual(arquivosComuns(chegou), arquivosComuns(origem))
+      igual(Object.keys(arquivosComuns(chegou)).sort(), [
+        'index.html',
+        'relatório final é ok.txt',
+        'sub/app.bin',
+        'sub/fundo/.oculto'
+      ])
+      assert.ok(!existsSync(join(chegou, 'lfile')) && !existsSync(join(chegou, 'ldir')) && !existsSync(join(chegou, 'vazia')))
+      assert.ok(!existsSync(esperasDoEnvio(ctx, id)), 'a área de espera foi apagada')
+      igual(registroDeCartoes(ctx)[id].consumido, true)
+      igual(restosDoCanal(ctx), [])
+      // uso único: o MESMO cartão outra vez volta antes de tocar o servidor
+      const r2 = await pelaPonteLonga(ctx, {
+        funcao: 'envio',
+        nomeAmbiente: 'homolog',
+        texto: textoDoEnvio(ORIGEM_DA_JUNCAO, DESTINO),
+        cartao: id
+      })
+      igual(r2.ok, false)
+      assert.match(r2.saida, new RegExp(`^${PREFIXO_VPS}: o ok desse cartão já foi usado`))
+      igual(vps.ssh().length, 1)
+      // a impressão digital FICA no estado de propósito (é o que o executor compara: o cartão guarda só hashes e ela); origem, destino e nomes não
+      semAmbienteNoRegistro(ctx, [ORIGEM_DA_JUNCAO, DESTINO, 'relatório', 'app.bin'])
+    } finally {
+      volta()
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'B3b junção envio: um arquivo da origem mudado ENTRE o cartão e o pedido: a VPS recusa com "o conteúdo mudou depois do ok do Jean" e o servidor (ssh) não é chamado; o que o dono aprovou e o que foi mudado são impressões digitais diferentes',
+  async () => {
+    const ctx = iniciarMulti()
+    const volta = guardarEnv(ENV_DO_B3B)
+    try {
+      await lancarMulti(ctx)
+      const vps = plantarCliRealDoB3b(ctx)
+      const origem = plantarOrigemDaJuncao(ctx)
+      const casa = casaDoA(ctx)
+      const amb = await ambienteDaPonte()
+      const DESTINO = '/var/www/prova/novo-b'
+      const [arquivo] = cartoesDeEnvioEDados(
+        [{ funcao: 'envio', ambiente: 'homolog', origem: ORIGEM_DA_JUNCAO, destino: DESTINO }],
+        { casa }
+      )
+      const id = await aprovarCartaoDaPonte(ctx, arquivo)
+      const antes = amb.impressaoDigitalLocal(origem)
+      appendFileSync(join(origem, 'index.html'), '<!-- mexido depois do ok -->\n')
+      assert.notEqual(amb.impressaoDigitalLocal(origem), antes)
+      const r = await pelaPonteLonga(ctx, {
+        funcao: 'envio',
+        nomeAmbiente: 'homolog',
+        texto: textoDoEnvio(ORIGEM_DA_JUNCAO, DESTINO),
+        cartao: id
+      })
+      igual(r.ok, false)
+      igual(r.saida, 'recusado: o conteúdo mudou depois do ok do Jean')
+      igual(vps.ssh().length, 0, 'o servidor nunca foi tocado')
+      assert.ok(!existsSync(join(vps.sandbox, DESTINO)))
+      assert.ok(!existsSync(esperasDoEnvio(ctx, id)), 'a área de espera some mesmo na recusa')
+      // a recusa da VPS é RESULTADO (ok:true no envelope), nunca "sem acesso": a ferramenta não a confunde com o executor fora do ar
+      assert.ok(!r.saida.includes(PREFIXO_VPS))
+      const b = await ambientesDaPonte()
+      igual([b.chegouAoServidor(r), b.leituraSemAcessoPelaVps(r)], [false, false])
+      igual(restosDoCanal(ctx), [])
+    } finally {
+      volta()
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'B3b junção envio sem cartão: fora da pasta de prova da ficha da VPS recusa com "só roda com o ok do Jean no cartão" (sem tocar o servidor); dentro dela, de uma pasta de provas/ da atividade, roda sem a variável da impressão digital',
+  async () => {
+    const ctx = iniciarMulti()
+    const volta = guardarEnv(ENV_DO_B3B)
+    try {
+      await lancarMulti(ctx)
+      const vps = plantarCliRealDoB3b(ctx)
+      plantarOrigemDaJuncao(ctx)
+      const b = await ambientesDaPonte()
+      // fora da pasta de prova: destino dentro da pasta do ambiente, mas não direto na de prova
+      let r = await pelaPonteLonga(ctx, {
+        funcao: 'envio',
+        nomeAmbiente: 'homolog',
+        texto: textoDoEnvio(ORIGEM_DA_JUNCAO, '/srv/app/novo-c')
+      })
+      igual(r.ok, false)
+      assert.ok(r.saida.startsWith(b.RECUSA_ENVIO_SEM_CARTAO_DA_VPS), r.saida)
+      assert.ok(!r.saida.includes(PREFIXO_VPS))
+      igual(b.chegouAoServidor(r), false)
+      igual(vps.ssh().length, 0)
+      // dentro dela, de provas/ da atividade (o caminho do kit da ferramenta)
+      const kit = join(casaDoA(ctx), 'atividades', SLUG_A, 'provas', 'kit-1')
+      mkdirSync(kit, { recursive: true })
+      writeFileSync(join(kit, 'script.php'), '<?php echo 1;')
+      writeFileSync(join(kit, 'LEIA.md'), 'prova')
+      process.env.MIKOSHI_DIGEST_ESPERADO = 'f'.repeat(32) // solta no ambiente de quem chama: o filho nunca a herda
+      r = await pelaPonteLonga(ctx, {
+        funcao: 'envio',
+        nomeAmbiente: 'homolog',
+        texto: textoDoEnvio(`atividades/${SLUG_A}/provas/kit-1`, '/var/www/prova/rota-x')
+      })
+      igual(r.ok, true, r.saida)
+      assert.match(r.saida, /lá chegaram: 2; impressão digital [0-9a-f]{32}, igual nos dois lados/)
+      const chamadas = vps.ssh()
+      igual(chamadas.length, 1)
+      igual(chamadas[0].digestEsperado, null, 'sem cartão não há impressão do cartão a conferir')
+      igual(arquivosComuns(join(vps.sandbox, '/var/www/prova/rota-x')), arquivosComuns(kit))
+      // prova em produção: nunca (a ficha da VPS não tem prova ali)
+      r = await pelaPonteLonga(ctx, {
+        funcao: 'envio',
+        nomeAmbiente: 'producao',
+        texto: textoDoEnvio(`atividades/${SLUG_A}/provas/kit-1`, '/var/www/prova/rota-y')
+      })
+      igual(r.ok, false)
+      assert.match(r.saida, /^recusado: /)
+      igual(vps.ssh().length, 1)
+      igual(restosDoCanal(ctx), [])
+    } finally {
+      volta()
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'B3b junção dados de teste: a CLI real roda os comandos da ficha DA VPS em ordem (e não os da ficha da instância); sem cartão com a ficha da VPS exigindo cartão recusa com a frase que a ferramenta procura e a retentativa com o cartão certo roda; produção recusa sempre; o ambiente do pedido é o que vale mesmo sem ambiente no texto',
+  async () => {
+    const ctx = iniciarMulti()
+    const volta = guardarEnv(ENV_DO_B3B)
+    try {
+      await lancarMulti(ctx)
+      const vps = plantarCliRealDoB3b(ctx)
+      // a ficha DA INSTÂNCIA manda comandos diferentes (e dispensa o cartão): nada disso pode valer
+      vps.fichaDaInstancia({ podeCriarDados: true, dadosDeTeste: { criar: ['php artisan INSTANCIA:semear'], limpar: ['php artisan INSTANCIA:limpar'] } })
+      const b = await ambientesDaPonte()
+      const casa = casaDoA(ctx)
+      const dados = (operacao, extra = {}) => ({
+        funcao: 'dados-de-teste',
+        nomeAmbiente: 'homolog',
+        texto: JSON.stringify({ operacao, ambiente: 'homolog' }),
+        ...extra
+      })
+      // 1) sem cartão, a ficha da VPS EXIGE o cartão: a frase de recusa é a que a ferramenta procura, e nada vai ao servidor
+      let r = await pelaPonteLonga(ctx, dados('criar'))
+      igual(r.ok, false)
+      assert.ok(r.saida.startsWith(b.RECUSA_DADOS_SEM_CARTAO_DA_VPS), r.saida)
+      igual(b.chegouAoServidor(r), false)
+      igual(vps.ssh().length, 0)
+      // 2) a retentativa com o cartão da ponte: o id do cartão aprovado vai no segundo pedido
+      const [arquivo, outro] = cartoesDeEnvioEDados(
+        [
+          { funcao: 'dados-de-teste', ambiente: 'homolog', operacao: 'criar' },
+          { funcao: 'dados-de-teste', ambiente: 'homolog', operacao: 'limpar' }
+        ],
+        { casa }
+      )
+      const cartaoCriar = JSON.parse(arquivo)
+      igual(cartaoCriar.acao, { funcao: 'dados-de-teste', ambiente: 'homolog', pasta: 'projetos/laboratorio/A', operacao: 'criar' })
+      const id = await aprovarCartaoDaPonte(ctx, arquivo)
+      r = await pelaPonteLonga(ctx, dados('criar', { cartao: id }))
+      igual(r.ok, true, r.saida)
+      const rodados = vps.ssh().map((c) => c.remoto)
+      igual(rodados.length, 2)
+      assert.ok(rodados[0].includes('php artisan vps:semear') && rodados[1].includes('php artisan vps:depois'), 'em ordem, os da VPS')
+      assert.ok(!rodados.join('\n').includes('INSTANCIA'), 'os comandos da ficha da instância nunca rodam')
+      assert.match(r.saida, /\$ php artisan vps:semear[\s\S]*\[ok — comando 1 de 2\][\s\S]*\$ php artisan vps:depois[\s\S]*\[ok — comando 2 de 2\]/)
+      igual(b.comandosRodadosDoTexto(r.saida).map((c) => [c.comando, c.ok, c.n, c.de]), [
+        ['php artisan vps:semear', true, 1, 2],
+        ['php artisan vps:depois', true, 2, 2]
+      ])
+      igual(registroDeCartoes(ctx)[id].consumido, true)
+      await fecharCartaoDaPonte(ctx)
+      // 3) o mesmo cartão de "criar" não vale para "limpar" (a operação é a do cartão)
+      const idLimpar = await aprovarCartaoDaPonte(ctx, outro)
+      r = await pelaPonteLonga(ctx, dados('criar', { cartao: idLimpar }))
+      igual(r.ok, false)
+      assert.match(r.saida, new RegExp(`^${PREFIXO_VPS}: o pedido não é o que o cartão mostrou ao dono`))
+      igual(vps.ssh().length, 2)
+      r = await pelaPonteLonga(ctx, dados('limpar', { cartao: idLimpar }))
+      igual(r.ok, true, r.saida)
+      assert.ok(vps.ssh().at(-1).remoto.includes('php artisan vps:limpar'))
+      // 4) a ficha da VPS que dispensa o cartão: roda sem cartão
+      vps.fichaDaVps({ podeCriarDados: true })
+      const antes = vps.ssh().length
+      r = await pelaPonteLonga(ctx, dados('criar'))
+      igual(r.ok, true, r.saida)
+      igual(vps.ssh().length, antes + 2)
+      // 5) o ambiente do ENVELOPE manda: produção sem `ambiente` no texto recusa (antes a CLI caía no ambienteDeTeste da ficha e rodava lá)
+      const marca = vps.ssh().length
+      r = await pelaPonteLonga(ctx, {
+        funcao: 'dados-de-teste',
+        nomeAmbiente: 'producao',
+        texto: JSON.stringify({ operacao: 'criar' })
+      })
+      igual(r.ok, false)
+      assert.match(r.saida, /^recusado: .*é produção/)
+      igual(vps.ssh().length, marca, 'produção nunca toca o servidor')
+      // ...com o ambiente no texto igual ao do pedido, idem; e o texto com outro ambiente nem sai do executor
+      r = await pelaPonteLonga(ctx, {
+        funcao: 'dados-de-teste',
+        nomeAmbiente: 'producao',
+        texto: JSON.stringify({ operacao: 'criar', ambiente: 'producao' })
+      })
+      igual(r.ok, false)
+      assert.match(r.saida, /^recusado: .*é produção/)
+      r = await pelaPonteLonga(ctx, {
+        funcao: 'dados-de-teste',
+        nomeAmbiente: 'homolog',
+        texto: JSON.stringify({ operacao: 'criar', ambiente: 'producao' })
+      })
+      igual(r.ok, false)
+      assert.match(r.saida, new RegExp(`^${PREFIXO_VPS}: .*mesmo do pedido`))
+      igual(vps.ssh().length, marca)
+      // 6) ficha da VPS que declara produção como ambienteDeTeste: nem assim
+      vps.fichaDaVps({ podeCriarDados: true, ambienteDeTeste: 'producao' })
+      r = await pelaPonteLonga(ctx, {
+        funcao: 'dados-de-teste',
+        nomeAmbiente: 'producao',
+        texto: JSON.stringify({ operacao: 'criar', ambiente: 'producao' })
+      })
+      igual(r.ok, false)
+      assert.match(r.saida, /^recusado: .*é produção/)
+      igual(vps.ssh().length, marca)
+      igual(restosDoCanal(ctx), [])
+    } finally {
+      volta()
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'B3b junção legado: a CLI real lê o kit da ficha DA VPS (não o da instância), manda o kit à pasta de prova e roda a leitura; as rotas chegam pelo stdin e o texto volta; 6 rotas e rota fora da regra são recusadas antes da VPS',
+  async () => {
+    const ctx = iniciarMulti()
+    const volta = guardarEnv(ENV_DO_B3B)
+    try {
+      await lancarMulti(ctx)
+      const vps = plantarCliRealDoB3b(ctx)
+      // o kit que a atividade tem na instância é outro: não pode ir ao servidor
+      const kitInst = join(pastaIaDe(casaDoA(ctx)), 'kit-leitura')
+      mkdirSync(kitInst, { recursive: true })
+      writeFileSync(join(kitInst, 'ler-api.php'), '<?php echo "ler da INSTANCIA";')
+      const legado = (rotas, extra = {}) => ({
+        funcao: 'ler-legado',
+        nomeAmbiente: 'homolog',
+        texto: JSON.stringify({ rotas }),
+        ...extra
+      })
+      const r = await pelaPonteLonga(ctx, legado(['clientes/1', 'listas/ie']))
+      igual(r.ok, true, r.saida)
+      assert.match(r.saida, /LEGADO-RESPONDEU: php \/var\/www\/prova\/kit-leitura-[0-9a-f]{8}\/ler-api\.php --base=https:\/\/api\.teste\/index\.php --raiz=\/srv\/app\/api --rota=clientes\/1 --rota=listas\/ie/)
+      const chamadas = vps.ssh()
+      igual(chamadas.length, 3, 'ls -d de leitura, envio do kit e a leitura')
+      assert.ok(chamadas[0].remoto.includes("ls -d '/var/www/prova/kit-leitura-"))
+      assert.ok(chamadas[1].remoto.includes("tar -C '/var/www/prova/kit-leitura-"))
+      igual(chamadas[1].status, 0)
+      // o kit que chegou ao sandbox é o da VPS (o texto do script dele), nunca o da instância
+      const pastasDoKit = readdirSync(join(vps.sandbox, 'var/www/prova')).filter((n) => n.startsWith('kit-leitura-'))
+      igual(pastasDoKit.length, 1)
+      igual(readFileSync(join(vps.sandbox, 'var/www/prova', pastasDoKit[0], 'ler-api.php'), 'utf8'), '<?php echo "ler da VPS";')
+      // segunda leitura: o kit desta versão já está lá (o `ls -d` acha), só a leitura roda
+      const r2 = await pelaPonteLonga(ctx, legado(['clientes/2']))
+      igual(r2.ok, true, r2.saida)
+      igual(vps.ssh().length, 3 + 2, 'ls -d e leitura')
+      // as recusas antes da VPS: 6 rotas, rota com ".." e rota com "?" (o executor aceita mais que a ponte: a ponte é a mais estrita)
+      const aVps = opsDe(ctx, 'ambiente-legado')
+      for (const rotas of [['a', 'b', 'c', 'd', 'e', 'f'], [], ['x'.repeat(301)]]) {
+        const x = await pelaPonteLonga(ctx, legado(rotas))
+        igual(x.ok, false)
+        assert.match(x.saida, new RegExp(`^${PREFIXO_VPS}: `))
+      }
+      igual(opsDe(ctx, 'ambiente-legado'), aVps, 'nenhuma foi à VPS')
+      // o que o executor deixa passar e a VPS recusa vem como RESULTADO "recusado: " (a ferramenta não o conta como leitura feita)
+      for (const rota of ['../x', 'a?b=1', 'clientes 1']) {
+        const x = await pelaPonteLonga(ctx, legado([rota]))
+        igual(x.ok, false, rota)
+        assert.match(x.saida, /^recusado: rota inválida/, `${rota}: ${x.saida}`)
+      }
+      igual(vps.ssh().length, 5, 'o servidor não foi tocado por rota inválida')
+      // legado com cartão: o cliente nem sai
+      const comCartao = await pelaPonteLonga(ctx, legado(['a'], { cartao: '123' }))
+      assert.match(comCartao.saida, new RegExp(`^${PREFIXO_VPS}: `))
+      igual(restosDoCanal(ctx), [])
+    } finally {
+      volta()
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'B3b junção cartões: o ok de um cartão de envio não autoriza escrita nem dados de teste, o de dados não autoriza envio nem escrita, o de escrita não autoriza envio nem dados (cliente real); nenhum é gasto pela tentativa errada e o certo ainda roda',
+  async () => {
+    const ctx = iniciarMulti()
+    const volta = guardarEnv(ENV_DO_B3B)
+    try {
+      await lancarMulti(ctx)
+      const vps = plantarCliRealDoB3b(ctx)
+      plantarOrigemDaJuncao(ctx)
+      const casa = casaDoA(ctx)
+      const DESTINO = '/var/www/prova/novo-e'
+      const [cartaoEnvio, cartaoDados] = cartoesDeEnvioEDados(
+        [
+          { funcao: 'envio', ambiente: 'homolog', origem: ORIGEM_DA_JUNCAO, destino: DESTINO },
+          { funcao: 'dados-de-teste', ambiente: 'homolog', operacao: 'criar' }
+        ],
+        { casa }
+      )
+      const [cartaoEscrita] = cartoesDaPonte(['chmod g+s /srv/app/storage/logs'], { casa })
+      const pedidos = {
+        envio: { funcao: 'envio', nomeAmbiente: 'homolog', texto: textoDoEnvio(ORIGEM_DA_JUNCAO, DESTINO) },
+        'dados-de-teste': { funcao: 'dados-de-teste', nomeAmbiente: 'homolog', texto: JSON.stringify({ operacao: 'criar', ambiente: 'homolog' }) },
+        escrita: { funcao: 'escrita', nomeAmbiente: 'homolog', texto: 'chmod g+s /srv/app/storage/logs' }
+      }
+      const cartoes = { envio: cartaoEnvio, 'dados-de-teste': cartaoDados, escrita: cartaoEscrita }
+      const ids = {}
+      for (const [funcao, arquivo] of Object.entries(cartoes)) {
+        ids[funcao] = await aprovarCartaoDaPonte(ctx, arquivo)
+        for (const outra of Object.keys(pedidos).filter((f) => f !== funcao)) {
+          const r = await pelaPonteLonga(ctx, { ...pedidos[outra], cartao: ids[funcao] })
+          igual(r.ok, false, `${funcao} → ${outra}`)
+          assert.match(r.saida, new RegExp(`^${PREFIXO_VPS}: esse cartão é de outra função`), `${funcao} → ${outra}: ${r.saida}`)
+          igual(registroDeCartoes(ctx)[ids[funcao]].consumido, false, 'a tentativa errada não gasta o ok')
+        }
+        await fecharCartaoDaPonte(ctx)
+      }
+      igual(vps.ssh().length, 0, 'nenhuma tentativa errada tocou o servidor')
+      igual(opsDe(ctx, 'envio-espera'), 0, 'nem copiou a pasta')
+      // e cada cartão ainda vale para a função dele
+      let r = await pelaPonteLonga(ctx, { ...pedidos.envio, cartao: ids.envio })
+      igual(r.ok, true, r.saida)
+      r = await pelaPonteLonga(ctx, { ...pedidos['dados-de-teste'], cartao: ids['dados-de-teste'] })
+      igual(r.ok, true, r.saida)
+      igual(restosDoCanal(ctx), [])
+    } finally {
+      volta()
+      await limpar(ctx)
+    }
+  }
+)
+
+/** Roda `ponte-arquiteta.mjs` (`acaoDoCartaoValida`) num processo à parte: o módulo lê HOME e argv ao carregar. */
+function acaoValidaPelaPonte(acoes) {
+  const lar = mkdtempSync(join(tmpdir(), 'acao-valida-'))
+  try {
+    mkdirSync(join(lar, 'mikoshi-ponte', 'sessoes'), { recursive: true })
+    const script = join(lar, 'valida.mjs')
+    writeFileSync(
+      script,
+      `import { pathToFileURL } from 'node:url'
+import { readFileSync, writeFileSync } from 'node:fs'
+const [, , , , , ponte, entrada, saida] = process.argv
+const pa = await import(pathToFileURL(ponte).href)
+const acoes = JSON.parse(readFileSync(entrada, 'utf8'))
+writeFileSync(saida, JSON.stringify(acoes.map((a) => pa.acaoDoCartaoValida(a) !== null)))
+process.exit(0)
+`
+    )
+    writeFileSync(join(lar, 'entrada.json'), JSON.stringify(acoes))
+    execFileSync(
+      process.execPath,
+      [script, 'modelo', 'sessao', 'valida', join(PONTE_DO_REPO, 'ponte-arquiteta.mjs'), join(lar, 'entrada.json'), join(lar, 'saida.json')],
+      { env: { ...process.env, HOME: lar }, timeout: 60_000, stdio: 'ignore' }
+    )
+    return JSON.parse(readFileSync(join(lar, 'saida.json'), 'utf8'))
+  } finally {
+    rmSync(lar, { recursive: true, force: true })
+  }
+}
+
+await caso(
+  'B3b junção contrato: a origem, o destino e o nome do ambiente de um envio valem IGUAL nos quatro lugares que os conferem (bundle da ponte, cliente do canal, acaoDoCartaoValida, validador do executor): o que a ponte aceita o executor aceita; as únicas diferenças são as que dependem do apelido e da atividade, que só o executor conhece',
+  async () => {
+    const b = await ambientesDaPonte()
+    const nucleo = await import('../executor/nucleo.mjs')
+    const lar = mkdtempSync(join(tmpdir(), 'contrato-b3b-'))
+    try {
+      const casa = join(lar, 'casa')
+      mkdirSync(join(casa, 'projetos/laboratorio/A'), { recursive: true })
+      const base = join(lar, 'sessoes', 'arq-laboratorio')
+      mkdirSync(join(lar, 'sessoes'), { recursive: true })
+      const DEST_OK = '/var/www/prova/novo'
+      // [origem relativa à casa, vale?, vale no executor? (se for diferente: depende do apelido ou da atividade)]
+      const tabela = [
+        ['projetos/laboratorio/A/dist', true],
+        ['projetos/laboratorio/A', true],
+        ['projetos/laboratorio/A/dist_v2.0-rc/app', true],
+        [`atividades/${SLUG_A}/provas`, true],
+        [`atividades/${SLUG_A}/provas/kit-1`, true],
+        ['projetos/laboratorio', false],
+        ['projetos/laboratorio/', false],
+        ['projetos/laboratorio/A/dist com espaço', false],
+        ['projetos/laboratorio/A/distribuição', false],
+        ['projetos/laboratorio/A/.git', false],
+        ['projetos/laboratorio/A/.oculta/x', false],
+        ['projetos/laboratorio/A/../B', false],
+        ['projetos/laboratorio/A/./dist', false],
+        ['projetos/laboratorio/A//dist', false],
+        ['projetos/laboratorio/A/dist/', false],
+        ['projetos/laboratorio/A/-dist', false],
+        ['/etc/passwd', false],
+        ['/projetos/laboratorio/A/dist', false],
+        [`atividades/${SLUG_A}`, false],
+        [`atividades/${SLUG_A}/provas-x`, false],
+        [`atividades/${SLUG_A}/outra/x`, false],
+        [`atividades/${SLUG_A}/provas/kit com espaço`, false],
+        ['atividades//provas/x', false],
+        [`projetos/laboratorio/A/${'d'.repeat(300)}`, false],
+        ['mikoshi-ponte/sessoes/x', false],
+        // só o executor sabe QUAL é o apelido e QUAL é a atividade: a ponte garante isto antes (a origem está dentro da pasta do projeto ou da provas/ da ativa)
+        ['projetos/outro/A/dist', true, false],
+        ['atividades/lab-de-outra-atividade/provas/x', true, false]
+      ]
+      const ehPonte = (rel) => b.RE_ORIGEM_DO_ENVIO.test(rel) && rel.length <= 300
+      const noCliente = async (rel) => {
+        const r = await pedirAoAmbientePelaVps(
+          {
+            funcao: 'envio',
+            pastaProjeto: join(casa, 'projetos/laboratorio/A'),
+            nomeAmbiente: 'homolog',
+            texto: textoDoEnvio(rel, DEST_OK)
+          },
+          { ambiente: { MIKOSHI_ACAO_BASE: base }, casa, esperaMs: 60, passoMs: 10 }
+        )
+        return !/a origem do envio/.test(r.saida)
+      }
+      const noExecutor = (rel, destino = DEST_OK, ambiente = 'homolog') =>
+        nucleo.validarPedidoDeAmbiente(
+          { id: 'amb-12345678', tipo: 'ambiente', funcao: 'envio', pasta: 'projetos/laboratorio/A', ambiente, texto: textoDoEnvio(rel, destino), timeoutMs: 60_000 },
+          'laboratorio',
+          SLUG_A
+        ).ok
+      const acoes = tabela.map(([rel]) => ({ funcao: 'envio', ambiente: 'homolog', pasta: 'projetos/laboratorio/A', origem: rel, destino: DEST_OK, digest: 'a'.repeat(32), arquivos: 1, bytes: 1 }))
+      const naAcao = acaoValidaPelaPonte(acoes)
+      for (const [i, [rel, valePonte, valeExecutor = valePonte]] of tabela.entries()) {
+        const rotulo = JSON.stringify(rel.slice(0, 90))
+        igual(ehPonte(rel), valePonte, `bundle da ponte: ${rotulo}`)
+        igual(await noCliente(rel), valePonte, `cliente do canal: ${rotulo}`)
+        igual(naAcao[i], valePonte, `acaoDoCartaoValida: ${rotulo}`)
+        igual(noExecutor(rel), valeExecutor, `executor: ${rotulo}`)
+        // o que a ponte aceita e o executor recusa só pode ser o que depende do apelido e da atividade
+        if (valePonte && !valeExecutor) assert.ok(/^projetos\/outro\/|^atividades\/lab-de-outra/.test(rel), rel)
+      }
+      // a origem pelo caminho ABSOLUTO (como a ferramenta a resolve): a pasta com espaço ou acento não passa
+      igual(b.origemDoEnvioRelativaACasa(join(casa, 'projetos/laboratorio/A/dist'), casa), 'projetos/laboratorio/A/dist')
+      igual(b.origemDoEnvioRelativaACasa(join(casa, 'projetos/laboratorio/A/dist com espaço'), casa), null)
+      igual(b.origemDoEnvioRelativaACasa(join(casa, `atividades/${SLUG_A}/provas`), casa), `atividades/${SLUG_A}/provas`)
+      // o destino: o mesmo em cada lugar (teto de 300, sem espaço nem acento, sem segmento "..")
+      const destinos = [
+        ['/var/www/prova/x', true],
+        ['/a', true],
+        ['/var/www/a..b', true],
+        [`/${'d'.repeat(299)}`, true],
+        [`/${'d'.repeat(300)}`, false],
+        ['relativo/x', false],
+        ['/a/../b', false],
+        ['/a/..', false],
+        ['/a b', false],
+        ['/ação', false],
+        ['/a;b', false],
+        ['/', false]
+      ]
+      const acoesD = destinos.map(([d]) => ({ funcao: 'envio', ambiente: 'homolog', pasta: 'projetos/laboratorio/A', origem: 'projetos/laboratorio/A/dist', destino: d, digest: 'a'.repeat(32), arquivos: 1, bytes: 1 }))
+      const naAcaoD = acaoValidaPelaPonte(acoesD)
+      for (const [i, [d, vale]] of destinos.entries()) {
+        const rotulo = JSON.stringify(d.slice(0, 60))
+        igual(b.motivoDoDestinoDoEnvioNaInstancia(d) === null, vale, `bundle da ponte: ${rotulo}`)
+        igual(noExecutor('projetos/laboratorio/A/dist', d), vale, `executor: ${rotulo}`)
+        igual(naAcaoD[i], vale, `acaoDoCartaoValida: ${rotulo}`)
+        const r = await pedirAoAmbientePelaVps(
+          { funcao: 'envio', pastaProjeto: join(casa, 'projetos/laboratorio/A'), nomeAmbiente: 'homolog', texto: textoDoEnvio('projetos/laboratorio/A/dist', d) },
+          { ambiente: { MIKOSHI_ACAO_BASE: base }, casa, esperaMs: 60, passoMs: 10 }
+        )
+        igual(!/o destino do envio/.test(r.saida), vale, `cliente do canal: ${rotulo}`)
+      }
+      // o nome do ambiente: a ponte tem a MESMA expressão do executor
+      igual(b.AMBIENTE_NOME_DO_EXECUTOR_OK.source, nucleo.AMBIENTE_NOME_OK.source)
+      igual(b.AMBIENTE_NOME_DO_EXECUTOR_OK.flags, nucleo.AMBIENTE_NOME_OK.flags)
+      for (const nome of ['homolog', 'teste05', 'Homologação_2', 'a.b-c', 'homolog 2', 'h/x', 'a'.repeat(61), '']) {
+        igual(noExecutor('projetos/laboratorio/A/dist', DEST_OK, nome), b.AMBIENTE_NOME_DO_EXECUTOR_OK.test(nome), JSON.stringify(nome))
+      }
+    } finally {
+      rmSync(lar, { recursive: true, force: true })
+    }
+  }
+)
+
+await caso(
+  'B3b junção impressão digital: a de impressaoDigitalLocal é a do `find -type f | sort | md5sum` de verdade para a pasta difícil (link de pasta, link de arquivo, pasta vazia, binário, nomes com espaço e acento) e igual à da cópia que o executor leva; o molde do texto do cartão fora da instância é o de sempre',
+  async () => {
+    const amb = await ambienteDaPonte()
+    const b = await ambientesDaPonte()
+    const lar = mkdtempSync(join(tmpdir(), 'digest-b3b-'))
+    try {
+      const origem = join(lar, 'origem')
+      mkdirSync(join(origem, 'sub/fundo'), { recursive: true })
+      mkdirSync(join(origem, 'vazia'))
+      mkdirSync(join(lar, 'fora'))
+      writeFileSync(join(lar, 'fora', 'estranho.txt'), 'de fora')
+      writeFileSync(join(origem, 'index.html'), 'oi\n')
+      writeFileSync(join(origem, 'sub/app.bin'), BINARIO_DA_JUNCAO)
+      writeFileSync(join(origem, 'sub/fundo/.oculto'), 'x')
+      writeFileSync(join(origem, 'a b ç.txt'), 'acento')
+      writeFileSync(join(origem, 'a.b'), 'ponto antes da barra: a.b < a/…')
+      mkdirSync(join(origem, 'a'))
+      writeFileSync(join(origem, 'a', 'z'), 'z')
+      writeFileSync(join(origem, 'vazio.txt'), '')
+      symlinkSync('index.html', join(origem, 'lfile'))
+      symlinkSync('sub', join(origem, 'ldir'))
+      symlinkSync(join(lar, 'fora'), join(origem, 'lfora'))
+      symlinkSync('naoexiste', join(origem, 'quebrado'))
+      // o oráculo: o MESMO pipeline que o servidor roda (`ambiente.mjs`, enviarPorTar)
+      const remoto = (pasta) =>
+        execFileSync('sh', ['-c', `cd -- '${pasta}' && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r md5sum | md5sum`], { encoding: 'utf8' }).slice(0, 32)
+      igual(amb.impressaoDigitalLocal(origem), remoto(origem))
+      // a pasta com SÓ os arquivos comuns, como o executor a copia (tar de arquivos listados), dá a mesma
+      const copia = join(lar, 'copia')
+      mkdirSync(copia)
+      const lista = Object.keys(arquivosComuns(origem))
+      execFileSync('sh', ['-c', `tar -c -C '${origem}' --null -T - | tar -x --no-same-owner -C '${copia}'`], { input: Buffer.from(lista.join('\0')) })
+      igual(amb.impressaoDigitalLocal(copia), amb.impressaoDigitalLocal(origem))
+      igual(remoto(copia), amb.impressaoDigitalLocal(origem))
+      assert.ok(!existsSync(join(copia, 'vazia')) && !existsSync(join(copia, 'ldir')) && !existsSync(join(copia, 'lfile')))
+      // pasta vazia e link não entram: tirar um deles não muda nada; tirar um arquivo comum muda
+      const antes = amb.impressaoDigitalLocal(origem)
+      rmSync(join(origem, 'ldir'))
+      rmSync(join(origem, 'vazia'), { recursive: true })
+      igual(amb.impressaoDigitalLocal(origem), antes)
+      rmSync(join(origem, 'a.b'))
+      assert.notEqual(amb.impressaoDigitalLocal(origem), antes)
+      // o cartão FORA da instância não muda: sem linha da impressão digital e com "esta VPS" (o texto de antes do B3b, escrito por extenso)
+      const dantes = (ambiente, origemT, arquivos, kb, destino, porque) =>
+        `Posso ENVIAR esta pasta para "${ambiente}"?\n\n- de (esta VPS): \`${origemT}\` — ${arquivos} arquivo(s), ~${kb} KB\n- para (servidor, pasta nova): \`${destino}\`\n\nPor quê: ${porque}\n\nNada no servidor é sobrescrito: se o destino já existir, o envio falha. Só o botão "Executar" envia, uma vez.`
+      igual(
+        b.textoDoCartaoDeEnvio({ ambiente: 'homologacao', origem: 'Ctrle7Web/dist', destino: '/var/www/x/novo', porque: 'o build do site', arquivos: 12, bytes: 3 * 1024, naInstancia: false }),
+        dantes('homologacao', 'Ctrle7Web/dist', 12, 3, '/var/www/x/novo', 'o build do site')
+      )
+      igual(
+        b.textoDoCartaoDeEnvio({ ambiente: 'h', origem: 'o', destino: '/d', porque: 'p', arquivos: 1, bytes: 1, naInstancia: false }).includes('impressão digital'),
+        false
+      )
+      // dentro da instância o texto traz as três strings que o executor exige
+      const t = b.textoDoCartaoDeEnvio({ ambiente: 'h', origem: 'projetos/lab/A/dist', destino: '/d/n', porque: 'p', arquivos: 1, bytes: 1, digest: 'ab'.repeat(16), naInstancia: true })
+      for (const s of ['projetos/lab/A/dist', '/d/n', 'ab'.repeat(16), 'esta instância'])
+        assert.ok(t.includes(s), s)
+    } finally {
+      rmSync(lar, { recursive: true, force: true })
+    }
+  }
+)
+
+await caso(
+  'B3b junção tempos: o pedido do cliente real de cada função nova passa no validador do executor com o timeout inteiro (600 s o envio e os dados, 420 s o legado), e a espera da ponte (timeout + 60 s) cobre os 20 s do ok do dono; só envio e dados de teste levam `cartao`',
+  async () => {
+    const lar = mkdtempSync(join(tmpdir(), 'tempos-b3b-'))
+    try {
+      const casa = join(lar, 'casa')
+      mkdirSync(join(casa, 'projetos/laboratorio/A'), { recursive: true })
+      const base = join(lar, 'sessoes', 'arq-laboratorio')
+      mkdirSync(join(lar, 'sessoes'), { recursive: true })
+      const arq = `${base}.acao-amb.json`
+      const casosDeTempo = [
+        ['envio', textoDoEnvio('projetos/laboratorio/A/dist', '/var/www/prova/x'), 600_000, String(Date.now())],
+        ['dados-de-teste', JSON.stringify({ operacao: 'criar', ambiente: 'homolog' }), 600_000, String(Date.now())],
+        ['ler-legado', JSON.stringify({ rotas: ['clientes/1'] }), 420_000, undefined]
+      ]
+      for (const [funcao, texto, esperado, cartao] of casosDeTempo) {
+        const espera = pedirAoAmbientePelaVps(
+          { funcao, pastaProjeto: join(casa, 'projetos/laboratorio/A'), nomeAmbiente: 'homolog', texto, ...(cartao ? { cartao } : {}) },
+          { ambiente: { MIKOSHI_ACAO_BASE: base }, casa, esperaMs: 500, passoMs: 20 }
+        )
+        for (let i = 0; i < 100 && !existsSync(arq); i++) await dormir(10)
+        const pedido = JSON.parse(readFileSync(arq, 'utf8'))
+        igual(pedido.timeoutMs, esperado, `${funcao}: o timeout padrão da função`)
+        const v = validarPedidoDeAmbiente(pedido, 'laboratorio', SLUG_A)
+        igual(v.ok, true, `${funcao}: ${JSON.stringify(v)}`)
+        igual(v.timeoutMs, esperado, `${funcao}: o executor não encurta o timeout`)
+        igual(v.cartao, cartao ?? null)
+        assert.ok(esperado + FOLGA_DO_EXECUTOR_MS >= v.timeoutMs + ESCRITA.ESPERA_DO_OK_MS, `${funcao}: a espera da ponte cobre o ok mais a função`)
+        await espera
+        assert.ok(!existsSync(arq))
+      }
+    } finally {
+      rmSync(lar, { recursive: true, force: true })
+    }
   }
 )
 
