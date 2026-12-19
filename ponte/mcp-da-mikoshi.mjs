@@ -12,13 +12,31 @@
 //
 // É stdio puro escrito à mão (JSON-RPC por linha), sem o pacote do MCP: os .mjs soltos da ponte só importam
 // vizinhos, o Node e o SDK, e o pacote só existe aqui como dependência indireta do SDK (some num upgrade).
+//
+// O processo de vida longa é só uma CASCA (`servirPorCasca`): ela fala o protocolo com o cliente e entrega cada
+// pedido a um processo filho novo (`--uma-chamada`), que importa o código que está no disco naquele instante.
+// Por quê: o Claude Code sobe este servidor uma vez por sessão e há sessão que fica dias aberta. Em 19/12/2026
+// uma, com o servidor de pé desde 10/12, não via o cartão `at-<slug>.pergunta.json` (regra de 17/12) e o
+// `responder_cartao` dizia "não tem cartão aberto agora"; havia 26 processos assim na VPS, cada um com o código
+// do dia em que abriu, por mais que a ponte fosse implantada. Reimportar no mesmo processo não resolve: módulo
+// ESM importado não se recarrega, e os vizinhos estáticos (mcp-leitura, chave-da-sessao...) ficariam velhos
+// mesmo assim. Processo por chamada resolve de uma vez: carregar as ferramentas leva ~16 ms (o processo todo,
+// ~45 ms) e nenhuma ferramenta guarda estado em memória entre chamadas.
 
+import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { createInterface } from 'node:readline'
 
 export const NOME_DO_SERVIDOR = 'mikoshi'
 export const VERSAO_DO_SERVIDOR = '0.1.0'
+
+/** O argumento que faz o arquivo atender UMA mensagem e sair: é como a casca chama o filho. */
+export const ARGUMENTO_UMA_CHAMADA = '--uma-chamada'
+// Teto de uma chamada na casca: acima da mais lenta que as ferramentas esperam hoje (180 s: ligar VPN, sincronizar
+// o Azure, testar banco). Passou disso o filho é morto e a casca segue servindo.
+export const TETO_DA_CHAMADA_MS = 15 * 60_000
 
 // As revisões do protocolo cujo formato de ferramentas é o que este arquivo fala. O cliente pede uma; se
 // for desconhecida, respondemos a mais nova daqui e ele decide se segue (é o que a especificação manda).
@@ -96,7 +114,8 @@ export function criarServidor(ferramentas, { instrucoes } = {}) {
       const pedida = params?.protocolVersion
       return resposta(id, {
         protocolVersion: PROTOCOLOS.includes(pedida) ? pedida : PROTOCOLOS[0],
-        capabilities: { tools: {} },
+        // listChanged: a casca avisa o cliente quando o código novo mudou a lista de ferramentas.
+        capabilities: { tools: { listChanged: true } },
         serverInfo: { name: NOME_DO_SERVIDOR, version: VERSAO_DO_SERVIDOR },
         ...(instrucoes ? { instructions: instrucoes } : {})
       })
@@ -147,7 +166,188 @@ export function criarServidor(ferramentas, { instrucoes } = {}) {
     return falha(id, ERRO.metodo, `método desconhecido: ${method}`)
   }
 
-  return { atender, ferramentas }
+  return { atender, ferramentas, instrucoes }
+}
+
+/**
+ * A "impressão" da lista de ferramentas: o hash do que o cliente enxerga (tools/list + instruções). A casca a
+ * compara entre chamadas para perceber que o código mudou no disco e avisar o cliente.
+ */
+export async function impressaoDoServidor(servidor) {
+  const lista = await servidor.atender({ jsonrpc: '2.0', id: 0, method: 'tools/list' })
+  return createHash('sha1')
+    .update(
+      JSON.stringify({ lista: lista?.result ?? null, instrucoes: servidor.instrucoes ?? null })
+    )
+    .digest('hex')
+}
+
+/**
+ * O modo do filho: lê UMA mensagem da entrada, atende e escreve uma só linha, o envelope
+ * `{ resposta, impressao }`. Devolve false se a entrada acabou sem mensagem.
+ */
+export async function atenderUmaChamada(
+  servidor,
+  { entrada = process.stdin, saida = process.stdout } = {}
+) {
+  const linha = await new Promise((resolver) => {
+    const linhas = createInterface({ input: entrada, crlfDelay: Infinity })
+    linhas.on('line', (l) => {
+      if (!l.trim()) return
+      // Resolve ANTES de fechar: o close é síncrono e resolveria com null na frente.
+      resolver(l)
+      linhas.close()
+    })
+    linhas.on('close', () => resolver(null))
+  })
+  if (linha === null) return false
+  let devolver
+  try {
+    const mensagem = JSON.parse(linha)
+    devolver = await servidor
+      .atender(mensagem)
+      .catch((e) => falha(mensagem?.id, ERRO.interno, e?.message ?? String(e)))
+  } catch {
+    devolver = falha(null, ERRO.analise, 'JSON inválido')
+  }
+  const envelope = JSON.stringify({
+    resposta: devolver ?? null,
+    impressao: await impressaoDoServidor(servidor)
+  })
+  await new Promise((resolver) => saida.write(envelope + '\n', resolver))
+  return true
+}
+
+/** A última linha não vazia do stdout do filho que seja um envelope válido (lixo antes dele não atrapalha). */
+function ultimoEnvelope(texto) {
+  const linhas = texto.split('\n').filter((l) => l.trim())
+  for (let i = linhas.length - 1; i >= 0; i--) {
+    try {
+      const o = JSON.parse(linhas[i])
+      if (o && typeof o === 'object' && 'resposta' in o && typeof o.impressao === 'string') return o
+    } catch {
+      // não é JSON: pode ser lixo impresso antes do envelope
+    }
+  }
+  return null
+}
+
+/** Sobe um filho, lhe dá uma linha e junta o que ele devolve: `{ envelope }` ou `{ motivo }` (curto, para o erro). */
+function rodarFilho(filho, linha, tetoMs) {
+  return new Promise((resolver) => {
+    let processo
+    try {
+      processo = spawn(filho.comando, filho.argumentos, { stdio: ['pipe', 'pipe', 'inherit'] })
+    } catch (e) {
+      resolver({ motivo: `não subiu: ${e?.code ?? e?.message}` })
+      return
+    }
+    let fim = false
+    let saida = ''
+    const terminar = (r) => {
+      if (fim) return
+      fim = true
+      clearTimeout(prazo)
+      resolver(r)
+    }
+    const prazo = setTimeout(() => {
+      processo.kill('SIGKILL')
+      terminar({ motivo: `passou de ${Math.round(tetoMs / 1000)} s e foi encerrada` })
+    }, tetoMs)
+    processo.stdout.setEncoding('utf8')
+    processo.stdout.on('data', (d) => (saida += d))
+    processo.stdin.on('error', () => {})
+    processo.on('error', (e) => terminar({ motivo: `não subiu: ${e?.code ?? e?.message}` }))
+    // 'close' (e não 'exit'): só vem depois de o stdout ser lido até o fim.
+    processo.on('close', (codigo, sinal) => {
+      if (codigo !== 0) {
+        terminar({
+          motivo: sinal ? `encerrada por ${sinal}` : `o processo saiu com código ${codigo}`
+        })
+        return
+      }
+      const envelope = ultimoEnvelope(saida)
+      terminar(envelope ? { envelope } : { motivo: 'o processo não devolveu uma resposta válida' })
+    })
+    processo.stdin.end(linha + '\n')
+  })
+}
+
+/**
+ * A casca: liga a entrada e a saída ao cliente sem guardar lógica de ferramenta. `filho` diz como subir o
+ * processo de uma chamada ({ comando, argumentos }); vem por parâmetro para a suíte usar um operário de mentira.
+ * Só o `ping` (protocolo puro) e a notificação (sem resposta) não sobem filho.
+ */
+export function servirPorCasca({
+  filho,
+  tetoMs = TETO_DA_CHAMADA_MS,
+  entrada = process.stdin,
+  saida = process.stdout
+}) {
+  const linhas = createInterface({ input: entrada, crlfDelay: Infinity })
+  // Mesma fila do servirPorStdio: as respostas saem na ordem dos pedidos, mesmo que uma chamada seja lenta.
+  let fila = Promise.resolve()
+  let ultimaImpressao = null
+  const escrever = (o) => saida.write(JSON.stringify(o) + '\n')
+  linhas.on('line', (linha) => {
+    if (!linha.trim()) return
+    fila = fila.then(async () => {
+      let mensagem
+      try {
+        mensagem = JSON.parse(linha)
+      } catch {
+        escrever(falha(null, ERRO.analise, 'JSON inválido'))
+        return
+      }
+      const objeto = mensagem && typeof mensagem === 'object' && !Array.isArray(mensagem)
+      const id = objeto ? mensagem.id : undefined
+      // Notificação bem formada: nada a responder, então nada a subir. Pedido malformado vai ao filho, que
+      // responde o erro de sempre.
+      if (objeto && typeof mensagem.method === 'string' && (id === undefined || id === null)) return
+      if (objeto && mensagem.jsonrpc === '2.0' && mensagem.method === 'ping') {
+        escrever(resposta(id, {}))
+        return
+      }
+      const r = await rodarFilho(filho, linha, tetoMs)
+      if (!r.envelope) {
+        const texto = `o conector da Mikoshi não conseguiu rodar esta chamada (${r.motivo}). Tente de novo; se repetir, a ponte pode estar no meio de uma implantação.`
+        escrever(
+          objeto && mensagem.method === 'tools/call'
+            ? resposta(id, { ...conteudo(texto), isError: true })
+            : falha(id, ERRO.interno, texto)
+        )
+        return
+      }
+      if (r.envelope.resposta) escrever(r.envelope.resposta)
+      // O código no disco mudou desde a última chamada: o cliente relê a lista (é o que impede a sessão de dias
+      // de ficar com ferramenta velha na cabeça do modelo). A primeira impressão só fica de referência.
+      if (ultimaImpressao !== null && r.envelope.impressao !== ultimaImpressao) {
+        escrever({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' })
+      }
+      ultimaImpressao = r.envelope.impressao
+    })
+  })
+  return new Promise((resolver) => linhas.on('close', () => fila.then(resolver)))
+}
+
+/** Monta o servidor de verdade: importa as ferramentas AGORA (por isso só o filho, a cada chamada, chama isto). */
+export async function montarServidorDaCasa() {
+  const { ferramentasDeLeitura, INSTRUCOES_DO_SERVIDOR } = await import('./mcp-leitura.mjs')
+  const { ferramentasDeEscrita, INSTRUCOES_DA_ESCRITA } = await import('./mcp-escrita.mjs')
+  const { ferramentasDoAmbiente } = await import('./mcp-ambiente.mjs')
+  const { ferramentasDaConfiguracao } = await import('./mcp-configuracao.mjs')
+  // A casa é onde moram `tasks/`, `atividades/`, `backlog/` e `mikoshi-ponte/`; MIKOSHI_HOME existe para a suíte e
+  // para provar contra uma cópia. Nada além do protocolo pode sair no stdout; aviso e erro vão para o stderr.
+  const casa = process.env.MIKOSHI_HOME || process.env.HOME
+  return criarServidor(
+    [
+      ...ferramentasDeLeitura({ casa }),
+      ...ferramentasDeEscrita({ casa }),
+      ...ferramentasDoAmbiente({ casa }),
+      ...ferramentasDaConfiguracao({ casa })
+    ],
+    { instrucoes: `${INSTRUCOES_DO_SERVIDOR}\n${INSTRUCOES_DA_ESCRITA}` }
+  )
 }
 
 /** Liga o servidor à entrada e saída padrão: uma mensagem JSON por linha, nos dois sentidos. */
@@ -187,24 +387,18 @@ try {
   // sem argv[1] ou caminho inexistente: é importação
 }
 if (rodandoDireto) {
-  const { ferramentasDeLeitura, INSTRUCOES_DO_SERVIDOR } = await import('./mcp-leitura.mjs')
-  const { ferramentasDeEscrita, INSTRUCOES_DA_ESCRITA } = await import('./mcp-escrita.mjs')
-  const { ferramentasDoAmbiente } = await import('./mcp-ambiente.mjs')
-  const { ferramentasDaConfiguracao } = await import('./mcp-configuracao.mjs')
-  // A casa é onde moram `tasks/`, `atividades/`, `backlog/` e `mikoshi-ponte/`; MIKOSHI_HOME existe para a suíte e
-  // para provar contra uma cópia. Nada além do protocolo pode sair no stdout; aviso e erro vão para o stderr.
-  const casa = process.env.MIKOSHI_HOME || process.env.HOME
-  await servirPorStdio(
-    criarServidor(
-      [
-        ...ferramentasDeLeitura({ casa }),
-        ...ferramentasDeEscrita({ casa }),
-        ...ferramentasDoAmbiente({ casa }),
-        ...ferramentasDaConfiguracao({ casa })
-      ],
-      {
-        instrucoes: `${INSTRUCOES_DO_SERVIDOR}\n${INSTRUCOES_DA_ESCRITA}`
-      }
-    )
-  )
+  if (process.argv.includes(ARGUMENTO_UMA_CHAMADA)) {
+    // Filho de uma chamada: atende, escreve o envelope e sai (uma ferramenta pode deixar handle aberto).
+    const atendeu = await atenderUmaChamada(await montarServidorDaCasa())
+    process.exit(atendeu ? 0 : 2)
+  }
+  // Casca. O caminho do próprio arquivo é resolvido AGORA, absoluto e real: o cliente chama com caminho relativo
+  // (`node mikoshi-ponte/mcp-da-mikoshi.mjs`, com o cwd na casa), e o filho tem de achar o mesmo arquivo.
+  const arquivo = realpathSync(process.argv[1])
+  await servirPorCasca({
+    filho: {
+      comando: process.execPath,
+      argumentos: [...process.execArgv, arquivo, ARGUMENTO_UMA_CHAMADA]
+    }
+  })
 }

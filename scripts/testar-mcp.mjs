@@ -10,6 +10,7 @@
  */
 import { createHash } from 'node:crypto'
 import { spawn, spawnSync } from 'node:child_process'
+import { PassThrough } from 'node:stream'
 import {
   mkdirSync,
   mkdtempSync,
@@ -20,7 +21,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const ARQUIVO_DO_SERVIDOR = resolve('ponte/mcp-da-mikoshi.mjs')
@@ -6128,6 +6129,285 @@ function conversar(arquivo, linhas, ambiente = {}) {
     [di, da].every((t) => /onde/.test(t.description) && /instancia/.test(t.description) && /vps/.test(t.description) && /fora do ar/.test(t.description) && /ao Jean/.test(t.description) && t.description.length <= 2048 && t.inputSchema.properties.onde?.enum?.join() === 'vps,instancia'),
     j([di?.description.length, da?.description.length])
   )
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A casca: o processo de vida longa não guarda código, cada pedido sobe um filho que lê o disco agora
+// (caso de 19/12: sessão com o servidor de pé desde 10/12 não via o cartão de uma atividade)
+// ---------------------------------------------------------------------------------------------------------------------
+
+{
+  const pedidoDe = (id, method, params) => ({ jsonrpc: '2.0', id, method, ...(params ? { params } : {}) })
+
+  /** Casca em processo, com entrada e saída em memória: `enviar` escreve um pedido, `receber(n)` espera n linhas novas. */
+  function abrirCasca(filho, opcoes = {}) {
+    const entrada = new PassThrough()
+    const saida = new PassThrough()
+    const linhas = []
+    let lidas = 0
+    let acordar = null
+    let resto = ''
+    saida.on('data', (d) => {
+      resto += d
+      const partes = resto.split('\n')
+      resto = partes.pop()
+      linhas.push(...partes.filter(Boolean))
+      acordar?.()
+    })
+    const fim = M.servirPorCasca({ filho, entrada, saida, ...opcoes })
+    return {
+      linhas,
+      enviar: (m) => entrada.write((typeof m === 'string' ? m : JSON.stringify(m)) + '\n'),
+      async receber(n = 1, ms = 15_000) {
+        const limite = Date.now() + ms
+        while (linhas.length < lidas + n && Date.now() < limite) {
+          await new Promise((r) => {
+            acordar = r
+            setTimeout(r, 50)
+          })
+        }
+        const novas = linhas.slice(lidas, lidas + n)
+        lidas += novas.length
+        return novas.map((l) => JSON.parse(l))
+      },
+      async fechar() {
+        entrada.end()
+        await fim
+        return linhas
+      }
+    }
+  }
+
+  // O operário de mentira: um filho de uma chamada que o teste reescreve à vontade. Cada subida deixa uma marca.
+  const dirOperario = join(raiz, 'operario')
+  mkdirSync(dirOperario, { recursive: true })
+  const marcas = join(dirOperario, 'marcas.log')
+  const arquivoOperario = join(dirOperario, 'operario.mjs')
+  const filhoFalso = { comando: process.execPath, argumentos: [arquivoOperario] }
+  const marcasFeitas = () => {
+    try {
+      return readFileSync(marcas, 'utf8').split('\n').filter(Boolean).length
+    } catch {
+      return 0
+    }
+  }
+  /** `versao` entra na resposta e na impressão; o `modo` do pedido (params.modo) escolhe como o operário se comporta. */
+  const escreverOperario = (versao) =>
+    writeFileSync(
+      arquivoOperario,
+      `import { createInterface } from 'node:readline'
+import { appendFileSync } from 'node:fs'
+const l = await new Promise((r) => createInterface({ input: process.stdin }).on('line', r))
+const m = JSON.parse(l)
+appendFileSync(${JSON.stringify(marcas)}, m.method + '\\n')
+const modo = m.params?.modo
+if (modo === 'sai1') process.exit(1)
+if (modo === 'mudo') process.exit(0)
+if (modo === 'trava') setInterval(() => {}, 1000)
+else {
+  if (modo === 'lento') await new Promise((r) => setTimeout(r, 700))
+  if (modo === 'lixo') console.log('lixo antes do envelope { não é json')
+  if (modo === 'lixo-sujo') console.log('{"jsonrpc":"2.0","result":"isto parece resposta mas não é envelope"}')
+  console.log(JSON.stringify({ resposta: { jsonrpc: '2.0', id: m.id, result: { versao: ${JSON.stringify(versao)}, modo: modo ?? null } }, impressao: ${JSON.stringify('i-' + versao)} }))
+  if (modo === 'lixo') console.log('lixo depois do envelope')
+}
+`
+    )
+
+  // a. a casca de verdade, com o operário de verdade, contra a casa de fixture, chamada com caminho RELATIVO e cwd na casa
+  //    (como o conector da VPS e o do notebook são chamados)
+  {
+    const entrada = [
+      pedidoDe(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 's', version: '0' } }),
+      { jsonrpc: '2.0', method: 'notifications/initialized' },
+      pedidoDe(2, 'tools/list'),
+      pedidoDe(3, 'tools/call', { name: 'esperando_voce', arguments: {} }),
+      pedidoDe(4, 'ping'),
+      pedidoDe(5, 'metodo/que/nao/existe')
+    ]
+      .map((m) => JSON.stringify(m))
+      .join('\n')
+    const r = spawnSync(process.execPath, ['--no-warnings', relative(casa, ARQUIVO_DO_SERVIDOR)], {
+      cwd: casa,
+      input: entrada + '\n',
+      env: { ...process.env, MIKOSHI_HOME: casa },
+      encoding: 'utf8',
+      timeout: 30_000
+    })
+    let msgs = []
+    try {
+      msgs = r.stdout.split('\n').filter(Boolean).map((l) => JSON.parse(l))
+    } catch {
+      msgs = []
+    }
+    ok('casca: processo real, caminho relativo e cwd na casa, fecha com código 0 e nada no stderr', r.status === 0 && r.stderr === '', `${r.status} ${r.stderr}`)
+    ok('casca: cinco respostas na ordem dos pedidos (a notificação não responde)', j(msgs.map((m) => m.id)) === j([1, 2, 3, 4, 5]), j(msgs.map((m) => m.id)))
+    ok('casca: initialize anuncia listChanged e as instruções', msgs[0]?.result?.capabilities?.tools?.listChanged === true && msgs[0]?.result?.instructions.includes('ÍNDICE') && msgs[0]?.result?.protocolVersion === '2025-06-18', j(msgs[0]).slice(0, 300))
+    ok('casca: tools/list traz as mesmas 38 ferramentas do servidor direto', msgs[1]?.result?.tools?.length === 38, msgs[1]?.result?.tools?.length)
+    ok('casca: tools/call de leitura lê a casa de MIKOSHI_HOME', JSON.parse(msgs[2]?.result?.content?.[0]?.text ?? '{}').cartoes?.[0]?.atividade === VIVA, j(msgs[2]).slice(0, 300))
+    ok('casca: ping responde vazio e método desconhecido volta como -32601 do filho', j(msgs[3]?.result) === '{}' && msgs[4]?.error?.code === -32601, j([msgs[3], msgs[4]]))
+  }
+
+  // b. código trocado no meio: a resposta nova chega pela MESMA casca e UMA list_changed vem depois dela
+  {
+    escreverOperario('v1')
+    rmSync(marcas, { force: true })
+    const c = abrirCasca(filhoFalso)
+    c.enviar(pedidoDe(1, 'tools/list'))
+    const [r1] = await c.receber(1)
+    escreverOperario('v2')
+    c.enviar(pedidoDe(2, 'tools/list'))
+    const [r2, aviso] = await c.receber(2)
+    c.enviar(pedidoDe(3, 'tools/list'))
+    await c.receber(1)
+    const todas = (await c.fechar()).map((l) => JSON.parse(l))
+    ok('casca: a primeira chamada responde v1 e não avisa (a primeira impressão é só referência)', r1.result?.versao === 'v1' && todas[1]?.id === 2, j(todas))
+    ok('casca: código reescrito no disco: a MESMA casca responde v2 na chamada seguinte', r2.result?.versao === 'v2', j(r2))
+    ok('casca: e emite uma notifications/tools/list_changed logo depois da resposta nova', aviso?.method === 'notifications/tools/list_changed' && aviso?.id === undefined && aviso?.jsonrpc === '2.0', j(aviso))
+    ok('casca: a terceira chamada, com a mesma impressão, não emite outro aviso', todas.length === 4 && todas[3]?.result?.versao === 'v2' && todas.filter((m) => m.method).length === 1, j(todas))
+  }
+
+  // c. operário que quebra de três jeitos: erro claro e a chamada seguinte funciona
+  {
+    escreverOperario('v1')
+    const c = abrirCasca(filhoFalso)
+    let id = 0
+    const chamar = async (modo, metodo = 'tools/call') => {
+      c.enviar(pedidoDe(++id, metodo, { name: 'qualquer', arguments: {}, modo }))
+      return (await c.receber(1))[0]
+    }
+    for (const [modo, parte] of [
+      ['sai1', 'código 1'],
+      ['mudo', 'não devolveu uma resposta válida']
+    ]) {
+      const e = await chamar(modo)
+      const texto = e.result?.content?.[0]?.text ?? ''
+      ok(
+        `casca: operário "${modo}" em tools/call volta como resultado isError, em português, com o motivo`,
+        e.result?.isError === true && e.id === id && texto.includes('o conector da Mikoshi não conseguiu rodar esta chamada') && texto.includes(parte) && texto.includes('Tente de novo'),
+        j(e)
+      )
+      const bom = await chamar('ok')
+      ok(`casca: depois do operário "${modo}" a chamada seguinte funciona`, bom.result?.versao === 'v1' && bom.id === id, j(bom))
+    }
+    const fora = await chamar('sai1', 'tools/list')
+    ok('casca: o mesmo erro fora de tools/call vira JSON-RPC -32603', fora.error?.code === -32603 && fora.id === id && /não conseguiu rodar/.test(fora.error.message), j(fora))
+    await c.fechar()
+
+    // estourou o teto: o filho é morto e a casca segue
+    const t = abrirCasca(filhoFalso, { tetoMs: 400 })
+    t.enviar(pedidoDe(1, 'tools/call', { name: 'x', arguments: {}, modo: 'trava' }))
+    const [e] = await t.receber(1, 10_000)
+    t.enviar(pedidoDe(2, 'tools/list'))
+    const [bom] = await t.receber(1, 10_000)
+    await t.fechar()
+    ok('casca: filho que estoura o teto é morto, a resposta é erro claro e a seguinte funciona', e.result?.isError === true && /passou de/.test(e.result.content[0].text) && bom.result?.versao === 'v1', j([e, bom]))
+
+    // o filho nem sobe (comando inexistente)
+    const s = abrirCasca({ comando: join(dirOperario, 'nao-existe'), argumentos: [] })
+    s.enviar(pedidoDe(1, 'tools/call', { name: 'x', arguments: {} }))
+    const [semFilho] = await s.receber(1, 10_000)
+    await s.fechar()
+    ok('casca: comando que não sobe também vira erro claro, sem derrubar a casca', semFilho.result?.isError === true && /não subiu/.test(semFilho.result.content[0].text), j(semFilho))
+  }
+
+  // d. a primeira lenta, a segunda rápida: as respostas saem na ordem dos pedidos
+  {
+    escreverOperario('v1')
+    const c = abrirCasca(filhoFalso)
+    c.enviar(pedidoDe(10, 'tools/call', { name: 'x', arguments: {}, modo: 'lento' }))
+    c.enviar(pedidoDe(11, 'tools/call', { name: 'x', arguments: {}, modo: 'ok' }))
+    const [a, b] = await c.receber(2)
+    await c.fechar()
+    ok('casca: duas chamadas seguidas (lenta e rápida) respondem na ordem dos pedidos', a.id === 10 && b.id === 11 && a.result?.modo === 'lento', j([a, b]))
+  }
+
+  // e. notificação e ping não sobem filho; pedido malformado e JSON inválido são respondidos
+  {
+    escreverOperario('v1')
+    rmSync(marcas, { force: true })
+    const c = abrirCasca(filhoFalso)
+    c.enviar({ jsonrpc: '2.0', method: 'notifications/initialized' })
+    c.enviar({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 9 } })
+    c.enviar(pedidoDe(1, 'ping'))
+    c.enviar('isto não é JSON')
+    const [ping, ruim] = await c.receber(2)
+    const antes = marcasFeitas()
+    c.enviar(5)
+    const [invalido] = await c.receber(1)
+    await c.fechar()
+    ok('casca: notificação sem id e ping não sobem filho (nenhuma marca do operário)', antes === 0 && ping.id === 1 && j(ping.result) === '{}', `${antes} ${j(ping)}`)
+    ok('casca: linha que não é JSON recebe -32700 e a conversa segue', ruim.error?.code === -32700 && ruim.id === null, j(ruim))
+    ok('casca: pedido que não é objeto vai ao filho (que o recusa como sempre), sem sumir', marcasFeitas() === 1 && invalido !== undefined, j(invalido))
+  }
+
+  // f. lixo no stdout do operário, antes e depois do envelope: a resposta certa sai e o stdout da casca só tem JSON-RPC
+  {
+    escreverOperario('v1')
+    const c = abrirCasca(filhoFalso)
+    c.enviar(pedidoDe(1, 'tools/call', { name: 'x', arguments: {}, modo: 'lixo' }))
+    const [r] = await c.receber(1)
+    const todas = await c.fechar()
+    let soJsonRpc = true
+    try {
+      soJsonRpc = todas.map((l) => JSON.parse(l)).every((m) => m.jsonrpc === '2.0')
+    } catch {
+      soJsonRpc = false
+    }
+    ok('casca: lixo do operário no stdout não vaza: a resposta é a do envelope e o stdout só tem JSON-RPC', r.result?.versao === 'v1' && r.result?.modo === 'lixo' && soJsonRpc && todas.length === 1, j(todas))
+    // Uma linha que parece resposta JSON-RPC mas não é envelope não conta como resposta.
+    const s = abrirCasca(filhoFalso)
+    s.enviar(pedidoDe(1, 'tools/call', { name: 'x', arguments: {}, modo: 'lixo-sujo' }))
+    const [r2] = await s.receber(1)
+    const todas2 = await s.fechar()
+    ok('casca: linha com cara de JSON-RPC que não é o envelope é ignorada', r2.result?.modo === 'lixo-sujo' && todas2.length === 1, j(todas2))
+  }
+
+  // g. o arquivo importado (sem ser executado) não lê stdin nem sobe nada
+  {
+    const importador = spawn(
+      process.execPath,
+      ['--input-type=module', '-e', `await import(${JSON.stringify(pathToFileURL(ARQUIVO_DO_SERVIDOR).href)}); console.log('importou')`],
+      { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, MIKOSHI_HOME: casa } }
+    )
+    let saida = ''
+    let erro = ''
+    importador.stdout.on('data', (d) => (saida += d))
+    importador.stderr.on('data', (d) => (erro += d))
+    // A entrada fica aberta e nunca recebe nada: se o arquivo a lesse, o processo não terminaria sozinho.
+    const codigo = await new Promise((resolver) => {
+      const prazo = setTimeout(() => {
+        importador.kill('SIGKILL')
+        resolver('pendurou')
+      }, 15_000)
+      importador.on('close', (c) => {
+        clearTimeout(prazo)
+        resolver(c)
+      })
+    })
+    ok('casca: importar o arquivo (como o implantador faz) termina sozinho, sem ler stdin, sem subir nada e sem escrever', codigo === 0 && saida.trim() === 'importou' && erro === '', `${codigo} ${saida} ${erro}`)
+  }
+
+  // Latência de uma tools/call pela casca de verdade (informativa; mediana de 5)
+  {
+    const antigaCasa = process.env.MIKOSHI_HOME
+    process.env.MIKOSHI_HOME = casa
+    const c = abrirCasca({ comando: process.execPath, argumentos: [ARQUIVO_DO_SERVIDOR, '--uma-chamada'] })
+    const tempos = []
+    for (let n = 1; n <= 5; n++) {
+      const t0 = process.hrtime.bigint()
+      c.enviar(pedidoDe(n, 'tools/call', { name: 'esperando_voce', arguments: {} }))
+      const [r] = await c.receber(1)
+      tempos.push(Number(process.hrtime.bigint() - t0) / 1e6)
+      if (!r.result?.content) tempos.push(Infinity)
+    }
+    await c.fechar()
+    if (antigaCasa === undefined) delete process.env.MIKOSHI_HOME
+    else process.env.MIKOSHI_HOME = antigaCasa
+    tempos.sort((x, y) => x - y)
+    console.log(`INFO - latência de uma tools/call pela casca: mediana ${tempos[2].toFixed(0)} ms (de 5: ${tempos.map((t) => t.toFixed(0)).join(', ')})`)
+    ok('casca: a mediana de cinco tools/call fica abaixo de 2 s', tempos[2] < 2000, tempos.join(' '))
+  }
 }
 
 rmSync(raiz, { recursive: true, force: true })
