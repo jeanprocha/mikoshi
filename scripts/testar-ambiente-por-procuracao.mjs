@@ -14,6 +14,9 @@
  * (11) lote B3b: o ENVIO de arquivos, os DADOS DE TESTE e o LEGADO por procuração: os três pedidos, os cartões (`acao`, impressão digital), a ferramenta
  *      `dados_de_teste` sob e fora da instância e a lógica do `ler_legado` extraída. (12) a CLI da VPS dos três, com um ssh de mentira.
  *
+ * (13) lote B4: o PLANO de publicação por procuração (builds na instância, pedido `plano`, cartão com `acao`, a CLI `plano` e `plano-sem-cartao` da VPS);
+ *      o fluxo inteiro da ferramenta (cartão, builds, VPS de mentira) está em `scripts/testar-publicacao-instancia.mjs`.
+ *
  * Usa os bundles de `ponte/` (`npm test` os refaz antes; rodando só esta suíte, gere-os antes com `npm run build:ponte`).
  */
 import { buildSync } from 'esbuild'
@@ -332,7 +335,7 @@ const FRASE = 'esta atividade roda numa instância do notebook do dono'
     const vFora = amb.avaliarEnvio(PASTA, 'homologacao', join(casa, 'fora-do-projeto'), '/var/www/hml/web/novo')
     ok('...e a guarda local ainda recusa o que recusaria (origem fora do projeto, sem a frase da instância)', vFora.ok === false && !vFora.motivo.includes(FRASE), JSON.stringify(vFora))
     const pl = await amb.executarPlano(PASTA, 'homologacao', [{ tipo: 'comando', comando: 'chmod g+s storage/logs' }], [])
-    ok('executarPlano recusa antes de rodar qualquer passo', pl.ok === false && pl.recusado === true && pl.saida.startsWith(`recusado: ${FRASE}`) && pl.passos.length === 0, JSON.stringify(pl).slice(0, 300))
+    ok('B4: executarPlano chamado direto numa instância recusa antes de rodar qualquer passo (o plano vai pela VPS: executarPlanoPelaVps)', pl.ok === false && pl.recusado === true && /executarPlano não roda direto numa atividade em instância do notebook/.test(pl.saida) && pl.passos.length === 0, JSON.stringify(pl).slice(0, 300))
     const av = amb.avaliarPlano(PASTA, 'homologacao', [{ tipo: 'comando', comando: 'chmod g+s storage/logs' }], [], [], {})
     ok('avaliarPlano NÃO recusa: o plano continua podendo ser avaliado e aprovado na instância', av.ok === true && !JSON.stringify(av).includes(FRASE), JSON.stringify(av).slice(0, 300))
     const ls = amb.avaliarLeitura(PASTA, 'homologacao', 'ls -la')
@@ -418,8 +421,8 @@ console.log('\n(8) o que as ferramentas fazem antes do cartão (o fonte, para ni
 {
   const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
   const tem = (re) => re.test(fonte)
-  ok('publicar_no_ambiente recusa antes do cartão e depois da conferência do `porque`', tem(/recusadoNaInstancia\('a publicação no servidor do cliente \(publicar_no_ambiente\)'\)[\s\S]{0,200}return recusa\(naoRodaNaInstancia\)/))
-  ok('a recusa vem ANTES do cartão "Permissão · plano de publicação"', fonte.indexOf("recusadoNaInstancia('a publicação no servidor do cliente") < fonte.indexOf("rotulo: 'Permissão · plano de publicação'"))
+  ok('B4: publicar_no_ambiente já não recusa por ser instância: os builds rodam aqui (rodarBuildsDoPlano) e o resto vai à VPS (executarPlanoPelaVps)', !tem(/recusadoNaInstancia\('a publicação no servidor do cliente/) && tem(/mod\.rodarBuildsDoPlano\(avaliado\)/) && tem(/mod\.executarPlanoPelaVps!\(opts\.projeto\.pasta, ambiente, avaliado, planoDaVps, buildsDaInstancia/))
+  ok('B4: os builds rodam e a `acao` é montada ANTES do cartão "Permissão · plano de publicação", que leva a `acao`; a VPS só é chamada depois do ok', fonte.indexOf('mod.rodarBuildsDoPlano(avaliado)') < fonte.indexOf('acaoDePlanoDoCartao(opts.projeto.pasta') && fonte.indexOf('acaoDePlanoDoCartao(opts.projeto.pasta') < fonte.indexOf("rotulo: 'Permissão · plano de publicação'") && fonte.indexOf("rotulo: 'Permissão · plano de publicação'") < fonte.indexOf('mod.executarPlanoPelaVps!(') && /\.\.\.\(acaoDoCartao \? \{ acao: acaoDoCartao \} : \{\}\)\s*\}\)\s*const aprovado = resposta\.texto\.startsWith/.test(fonte))
   ok('B3b: ler_legado já não recusa por ser instância: pede à VPS (lerLegadoPelaVps) e não copia kit local', !tem(/recusadoNaInstancia\('o ler_legado/) && tem(/mod\.lerLegadoPelaVps\(opts\.projeto\.pasta, escolhido\.nome/))
   ok('testar_na_tela e ver_tela já não recusam por ser instância: a prova vai à VPS (a recusa do preview mora em executarNaTela)', !/recusaNaInstancia\('a prova de tela'\)/.test(fonte) && (fonte.match(/pastaDoProjeto: opts\.projeto\.pasta/g) ?? []).length >= 1)
   ok('subir_preview recusa pela mesma frase (e a subida automática nem dispara)', tem(/recusaNaInstancia\('o preview da atividade'\)/) && (fonte.match(/if \(naInstancia\(\)\) return\n/g) ?? []).length >= 3)
@@ -1082,6 +1085,315 @@ console.log('\n(12) B3b: a CLI da VPS (envio, envio-de-prova, dados-de-teste, da
   ok('a CLI ignora MIKOSHI_ACAO_BASE/MIKOSHI_EXECUTOR nos cinco subcomandos (nenhum pedido gravado) e uma linha só por chamada', !existsSync(PEDIDO) && [v1, v2, p1, s1, lg].every((c) => c.linhas.length === 1))
   const desc = cli(['envio-misterioso', 'x'])
   ok('subcomando desconhecido continua recusado', desc.json?.ok === false && /subcomando desconhecido/.test(desc.json.saida))
+}
+
+// ---------------------------------------------------------------------------------------------------- o plano de publicação (B4)
+console.log('\n(13) B4: o plano de publicação por procuração (pedido, cartão com `acao`, builds na instância, CLI da VPS)')
+{
+  const pa = await import(pathToFileURL(join(process.cwd(), 'ponte', 'ponte-arquiteta.mjs')).href)
+  const proj = join(casa, 'projetos', 'b4')
+  const repoWeb = join(proj, 'Web')
+  mkdirSync(join(proj, '.IA', 'environment'), { recursive: true })
+  mkdirSync(repoWeb, { recursive: true })
+  const BUILD_OK = 'mkdir -p dist && echo ok > dist/index.html && echo construiu-o-web'
+  writeFileSync(
+    join(proj, '.IA', 'environment', 'ambientes.json'),
+    JSON.stringify({
+      homologacao: {
+        host: 'h-hml',
+        pasta: '/var/www/hml',
+        branchBase: 'homolog',
+        escrita: true,
+        publicaNoOkDoPlano: true,
+        publicacao: { receita: ['envie para .novo', 'troque no ar'], build: { Web: BUILD_OK }, aposMerge: { passos: [{ tipo: 'comando', comando: 'chmod g+s storage/logs' }], conferir: [] } }
+      },
+      'homologacao-sem-merge': { host: 'h-hml2', pasta: '/var/www/hml2', branchBase: 'homolog', escrita: true, publicaNoOkDoPlano: true },
+      teste: { host: 'h-teste', pasta: '/var/www/t', branchBase: 'homolog', escrita: true },
+      producao: { host: 'h-prod', pasta: '/var/www/prod', branchBase: 'master', escrita: true, publicaNoOkDoPlano: true }
+    })
+  )
+  const REPOS = { Web: repoWeb }
+  const DEST = '/var/www/hml/web.novo'
+  const comInstancia = async (fn) => {
+    process.env.MIKOSHI_ACAO_BASE = BASE
+    try {
+      return await fn()
+    } finally {
+      delete process.env.MIKOSHI_ACAO_BASE
+    }
+  }
+  const PLANO = [
+    { tipo: 'build', repositorio: 'Web', comando: BUILD_OK },
+    { tipo: 'enviar', origem: 'Web/dist', destino: DEST },
+    { tipo: 'comando', comando: 'chmod g+s storage/logs' }
+  ]
+  const CONFERIR = [
+    { comando: 'cat versao.txt', esperadoTexto: '6.6' },
+    { url: 'https://homolog.exemplo.com.br/versao', esperadoStatus: 200 }
+  ]
+
+  // ---- a ordem dos builds: só numa instância
+  const fora = amb.avaliarPlano(proj, 'homologacao', [{ tipo: 'comando', comando: 'chmod g+s storage/logs' }, PLANO[0]], [], [], { repositorios: REPOS })
+  const dentro = await comInstancia(() => amb.avaliarPlano(proj, 'homologacao', [{ tipo: 'comando', comando: 'chmod g+s storage/logs' }, PLANO[0]], [], [], { repositorios: REPOS }))
+  ok('fora da instância o build depois de um comando continua valendo (a VPS de sempre não muda)', fora.ok === true, fora.problemas?.join('; '))
+  ok('numa instância o build depois de um passo que toca o servidor é recusado cedo, com a frase que manda pôr os builds no começo', dentro.ok === false && /builds rodam NA INSTÂNCIA[^]*ANTES do primeiro passo que toca o servidor \(o passo 1\)[^]*ponha os builds no começo/.test(dentro.problemas.join(' ')), dentro.problemas?.join('; '))
+  const depoisDeEnviar = await comInstancia(() => amb.avaliarPlano(proj, 'homologacao', [PLANO[0], { tipo: 'enviar', origem: 'Web/dist', destino: DEST }, { ...PLANO[0] }], [], [], { repositorios: REPOS, depoisDosBuilds: true }))
+  ok('...e o build depois de um `enviar` também (as duas regras, a antiga e a nova, dizem o mesmo)', depoisDeEnviar.ok === false, depoisDeEnviar.problemas?.join('; '))
+
+  // ---- a origem que o build ainda vai gerar
+  rmSync(join(repoWeb, 'dist'), { recursive: true, force: true })
+  const semDist = await comInstancia(() => amb.avaliarPlano(proj, 'homologacao', PLANO, [], [], { repositorios: REPOS }))
+  const comFolga = await comInstancia(() => amb.avaliarPlano(proj, 'homologacao', PLANO, [], [], { repositorios: REPOS, depoisDosBuilds: true }))
+  const foraComFolga = amb.avaliarPlano(proj, 'homologacao', PLANO, [], [], { repositorios: REPOS, depoisDosBuilds: true })
+  ok('sem o dist, a avaliação de sempre recusa ("não existe"); com a folga dos builds, numa instância, aceita', semDist.ok === false && /não existe/.test(semDist.problemas.join(' ')) && comFolga.ok === true, JSON.stringify([semDist.problemas, comFolga.problemas]))
+  ok('...e a folga NÃO vale fora da instância (a VPS de sempre mantém a guarda como está)', foraComFolga.ok === false && /não existe/.test(foraComFolga.problemas.join(' ')))
+
+  // ---- os builds rodam na instância, em ordem, e o resultado vem no formato de executarPlano
+  const construido = await comInstancia(async () => {
+    const av = amb.avaliarPlano(proj, 'homologacao', PLANO, [], [], { repositorios: REPOS, depoisDosBuilds: true })
+    return { av, feitos: await amb.rodarBuildsDoPlano(av) }
+  })
+  const b0 = construido.feitos.builds[0]
+  ok('rodarBuildsDoPlano: o build rodou na pasta do repositório (dist criado), n/tipo/rótulo/estado/saída no formato dos passos', construido.feitos.ok === true && construido.feitos.builds.length === 1 && b0.n === 1 && b0.tipo === 'build' && b0.estado === 'rodou' && b0.ok === true && /construiu-o-web/.test(b0.saida) && existsSync(join(repoWeb, 'dist', 'index.html')), JSON.stringify(construido.feitos))
+  const depois = await comInstancia(() => amb.avaliarPlano(proj, 'homologacao', PLANO, CONFERIR, [], { repositorios: REPOS }))
+  ok('depois do build a avaliação de verdade (sem a folga) passa, com a contagem da pasta', depois.ok === true && depois.itens[1].previa.arquivos === 1, JSON.stringify(depois.problemas))
+
+  // build que falha: o resultado já vem inteiro, e nenhum pedido sai
+  limpar()
+  const REPOS_FALHA = { Web: repoWeb }
+  const falhaBuild = await comInstancia(async () => {
+    const ficha = join(proj, '.IA', 'environment', 'ambientes.json')
+    const original = readFileSync(ficha, 'utf8')
+    writeFileSync(ficha, original.replace(BUILD_OK, 'echo quebrou && exit 3'))
+    try {
+      const plano = [{ tipo: 'build', repositorio: 'Web', comando: 'echo quebrou && exit 3' }, PLANO[1], PLANO[2]]
+      const av = amb.avaliarPlano(proj, 'homologacao', plano, CONFERIR, [], { repositorios: REPOS_FALHA })
+      return { av, feitos: await amb.rodarBuildsDoPlano(av) }
+    } finally {
+      writeFileSync(ficha, original)
+    }
+  })
+  const rf = falhaBuild.feitos.resultado
+  ok('build que falha: ok false, o build "falhou" com a saída, os demais passos e todas as conferências "não rodou", e a guarda já tinha avaliado o plano', falhaBuild.av.ok === true && falhaBuild.feitos.ok === false && rf.ok === false && rf.passos.map((p) => p.estado).join() === 'falhou,nao-rodou,nao-rodou' && /quebrou/.test(rf.passos[0].saida) && rf.conferencias.length === 2 && rf.conferencias.every((c) => c.estado === 'nao-rodou'), JSON.stringify(rf))
+  ok('...e nada foi pedido à VPS (o canal ficou sem pedido)', !existsSync(PEDIDO))
+
+  // ---- planoParaAVps: o que vai ao pedido e ao cartão
+  const montado = await comInstancia(() => amb.planoParaAVps(proj, 'homologacao', depois))
+  const digestDoDist = amb.impressaoDigitalLocal(join(repoWeb, 'dist'))
+  ok('planoParaAVps: sem os builds, a origem do `enviar` RELATIVA à casa, a impressão digital certa (na ordem dos envios) e as conferências em snake_case', montado.ok === true && JSON.stringify(montado.passos) === JSON.stringify([{ tipo: 'enviar', origem: 'projetos/b4/Web/dist', destino: DEST }, { tipo: 'comando', comando: 'chmod g+s storage/logs' }]) && JSON.stringify(montado.digests) === JSON.stringify([digestDoDist]) && JSON.stringify(montado.conferir) === JSON.stringify([{ comando: 'cat versao.txt', esperado_texto: '6.6' }, { url: 'https://homolog.exemplo.com.br/versao', esperado_status: 200 }]), JSON.stringify(montado))
+  const soBuild = await comInstancia(() => amb.planoParaAVps(proj, 'homologacao', { ok: true, itens: [{ n: 1, tipo: 'build' }], conferencias: [] }))
+  ok('plano só de build não vai à VPS (não há o que mandar ao servidor)', soBuild.ok === false && /nenhum passo que toque o servidor/.test(soBuild.motivo), JSON.stringify(soBuild))
+  const nomeRuim = await comInstancia(() => amb.planoParaAVps(proj, 'homologacao com espaço', depois))
+  const grande = await comInstancia(() => amb.planoParaAVps(proj, 'homologacao', { ...depois, conferencias: [{ n: 1, tipo: 'comando', comando: 'cat versao.txt', esperadoTexto: 'x'.repeat(70_000) }] }))
+  ok('nome de ambiente que o executor recusa e plano maior que 60 KB: recusados ANTES do cartão, com a frase', nomeRuim.ok === false && /caractere que o executor não aceita/.test(nomeRuim.motivo) && grande.ok === false && /canal leva no máximo 60 KB/.test(grande.motivo), JSON.stringify([nomeRuim, grande.motivo]))
+  ok('o plano de 60 KB que passou na conta não é recusado de novo pelo canal (a conta usa o pior caso do envelope)', cliente.tamanhoDoPedidoEmBytes({ funcao: 'plano', pastaProjeto: proj, nomeAmbiente: 'homologacao', texto: JSON.stringify({ x: 'y'.repeat(100) }), cartao: '0'.repeat(20) }, casa) < cliente.TETO_DO_PEDIDO_BYTES && cliente.tamanhoDoPedidoEmBytes({ funcao: 'plano', pastaProjeto: join(tmpdir(), 'fora'), nomeAmbiente: 'h', texto: '{}' }, casa) === null)
+
+  // ---- executarPlanoPelaVps: o pedido e o resultado juntado (executor de mentira)
+  limpar()
+  const respostaDaVps = (p) => {
+    const c = JSON.parse(p.texto)
+    return {
+      ok: true,
+      resultado: {
+        ok: false,
+        saida: '',
+        truncado: false,
+        duracaoMs: 5,
+        passos: [
+          { n: 1, tipo: 'enviar', rotulo: 'enviar `/espera/1` → `x`', estado: 'rodou', ok: true, saida: 'enviados 1', truncado: false, duracaoMs: 2 },
+          { n: 2, tipo: 'comando', rotulo: '`chmod`', estado: 'falhou', ok: false, saida: `falhou: ${c.passos.length} passos`, truncado: false, duracaoMs: 1 }
+        ],
+        conferencias: [
+          { n: 1, tipo: 'comando', rotulo: 'x', estado: 'nao-rodou', ok: false, saida: '', truncado: false, duracaoMs: 0 },
+          { n: 2, tipo: 'url', rotulo: 'y', estado: 'nao-rodou', ok: false, saida: '', truncado: false, duracaoMs: 0 }
+        ]
+      }
+    }
+  }
+  const ex = executorDeMentira(respostaDaVps)
+  const rCartao = await comInstancia(() => amb.executarPlanoPelaVps(proj, 'homologacao', depois, montado, construido.feitos.builds, { autorizacao: 'cartao', cartao: '1766111111111', reloadDepoisDosPassos: true }))
+  const rPlano = await comInstancia(() => amb.executarPlanoPelaVps(proj, 'homologacao', depois, montado, construido.feitos.builds, { autorizacao: 'plano' }))
+  const rMerge = await comInstancia(() => amb.executarPlanoPelaVps(proj, 'homologacao', depois, montado, construido.feitos.builds, { autorizacao: 'merge', reloadDepoisDosPassos: false }))
+  await ex.parar()
+  const [q1, q2, q3] = ex.vistos
+  const textoDe = (q) => JSON.parse(q.texto)
+  ok('o pedido `plano` tem funcao "plano", os campos do contrato (com `cartao` por último, só no caso do cartão) e 1 800 000 ms', q1.funcao === 'plano' && JSON.stringify(Object.keys(q1)) === JSON.stringify(['id', 'em', 'tipo', 'funcao', 'pasta', 'ambiente', 'texto', 'timeoutMs', 'cartao']) && q1.timeoutMs === 1_800_000 && q1.cartao === '1766111111111' && q1.pasta === 'projetos/b4' && q1.ambiente === 'homologacao' && cliente.TIMEOUT_DO_PLANO_MS === 1_800_000 && cliente.FOLGA_DO_EXECUTOR_MS === 60_000, JSON.stringify(Object.keys(q1)))
+  ok('o texto é { passos, conferir, digests, opcoes, autorizacao }: os builds NÃO vão, os digests seguem a ordem dos envios', JSON.stringify(Object.keys(textoDe(q1))) === JSON.stringify(['passos', 'conferir', 'digests', 'opcoes', 'autorizacao']) && !JSON.stringify(textoDe(q1).passos).includes('build') && JSON.stringify(textoDe(q1).digests) === JSON.stringify([digestDoDist]) && JSON.stringify(textoDe(q1).passos) === JSON.stringify(montado.passos), q1.texto.slice(0, 300))
+  ok('autorizacao certa nos três casos: "cartao" (com o id do cartão e o reload pedido), "plano" e "merge" (sem `cartao`)', textoDe(q1).autorizacao === 'cartao' && textoDe(q1).opcoes.reloadDepoisDosPassos === true && textoDe(q2).autorizacao === 'plano' && !('cartao' in q2) && textoDe(q2).opcoes.reloadDepoisDosPassos === false && textoDe(q3).autorizacao === 'merge' && !('cartao' in q3), JSON.stringify([q1.cartao, textoDe(q2).autorizacao, textoDe(q3).autorizacao]))
+  ok('o resultado junta o build daqui e os passos da VPS na ordem do plano, com o n e o rótulo que o Jean leu (não os da VPS)', rCartao.passos.length === 3 && rCartao.passos.map((p) => `${p.n}:${p.tipo}:${p.estado}`).join() === '1:build:rodou,2:enviar:rodou,3:comando:falhou' && rCartao.passos[1].rotulo === depois.itens[1].rotulo && rCartao.passos[0].saida.includes('construiu-o-web') && rCartao.ok === false && rCartao.conferencias.length === 2 && rCartao.conferencias[0].rotulo === depois.conferencias[0].rotulo, JSON.stringify(rCartao.passos.map((p) => [p.n, p.tipo, p.estado, p.rotulo])))
+  ok('...e um resultado `recusado` não aparece num plano que rodou (só passos que falharam)', !('recusado' in rCartao) && !('recusado' in rPlano) && !('recusado' in rMerge))
+
+  // ---- o que NÃO vira publicado: sem acesso, recusa de quem autoriza, id do cartão inconsistente
+  limpar()
+  const exSemAcesso = executorDeMentira(() => ({ ok: false, saida: 'o cartão não foi visto sair da instância' }))
+  const semAcesso = await comInstancia(() => amb.executarPlanoPelaVps(proj, 'homologacao', depois, montado, construido.feitos.builds, { autorizacao: 'cartao', cartao: '1766111111112' }))
+  await exSemAcesso.parar()
+  ok('"sem acesso ao ambiente pela VPS": ok false, `recusado`, o prefixo, o build que rodou aqui preservado e o resto "não rodou"', semAcesso.ok === false && semAcesso.recusado === true && semAcesso.saida.startsWith(`${PREFIXO_SEM_ACESSO_PELA_VPS}: `) && arquiteta.leituraSemAcessoPelaVps(semAcesso) && semAcesso.passos.map((p) => p.estado).join() === 'rodou,nao-rodou,nao-rodou', JSON.stringify(semAcesso))
+  limpar()
+  const exRecusa = executorDeMentira(() => ({ ok: true, resultado: { ok: false, saida: `${arquiteta.RECUSA_PLANO_SEM_CARTAO_DA_VPS} (a ficha da VPS não dispensa o cartão)`, truncado: false, duracaoMs: 0 } }))
+  const recusadoPelaVps = await comInstancia(() => amb.executarPlanoPelaVps(proj, 'homologacao', depois, montado, construido.feitos.builds, { autorizacao: 'plano' }))
+  await exRecusa.parar()
+  ok('a VPS que recusa (a ficha dela não dispensa o cartão: a CLI devolve só `ok: false` e a frase, sem passos nem a marca) volta `recusado`, sem o prefixo de acesso e com todos os passos do servidor "não rodou"', recusadoPelaVps.ok === false && recusadoPelaVps.recusado === true && recusadoPelaVps.saida.startsWith(arquiteta.RECUSA_PLANO_SEM_CARTAO_DA_VPS) && !arquiteta.leituraSemAcessoPelaVps(recusadoPelaVps) && recusadoPelaVps.passos.map((p) => p.estado).join() === 'rodou,nao-rodou,nao-rodou', JSON.stringify(recusadoPelaVps))
+  limpar()
+  const semPedido = await comInstancia(async () => [
+    await amb.executarPlanoPelaVps(proj, 'homologacao', depois, montado, [], { autorizacao: 'cartao' }),
+    await amb.executarPlanoPelaVps(proj, 'homologacao', depois, montado, [], { autorizacao: 'plano', cartao: '123' }),
+    await amb.executarPlanoPelaVps(proj, 'homologacao', depois, montado, [], { autorizacao: 'qualquer' })
+  ])
+  ok('cartão sem id, id sem cartão e autorização inventada: recusados aqui, nenhum pedido gravado', semPedido.every((r) => r.ok === false && r.recusado === true && r.saida.startsWith('recusado: ')) && !existsSync(PEDIDO), JSON.stringify(semPedido.map((r) => r.saida)))
+
+  // ---- o cliente confere a FORMA do texto antes de ir
+  limpar()
+  const base = { passos: [{ tipo: 'comando', comando: 'chmod g+s x' }], conferir: [], digests: [], opcoes: {}, autorizacao: 'plano' }
+  const feio = []
+  for (const [texto, cartao] of [
+    ['não é json'], [{ ...base, autorizacao: 'outra' }], [{ ...base, autorizacao: 'cartao' }], [base, '123'], [{ ...base, passos: [] }],
+    [{ ...base, passos: [{ tipo: 'build', repositorio: 'Web', comando: 'x' }] }],
+    [{ ...base, passos: [{ tipo: 'enviar', origem: 'projetos/b4/Web/dist', destino: DEST }] }],
+    [{ ...base, passos: [{ tipo: 'enviar', origem: '/etc', destino: DEST }], digests: ['a'.repeat(32)] }],
+    [{ ...base, passos: [{ tipo: 'enviar', origem: 'projetos/b4/Web/dist', destino: 'relativo' }], digests: ['a'.repeat(32)] }],
+    [{ ...base, passos: [{ tipo: 'enviar', origem: 'projetos/b4/Web/dist', destino: DEST }], digests: ['XYZ'] }],
+    [{ ...base, conferir: [1, 2, 3, 4, 5, 6].map(() => ({ comando: 'x' })) }]
+  ]) {
+    const r = await pedir({ funcao: 'plano', pastaProjeto: proj, nomeAmbiente: 'homologacao', texto: typeof texto === 'string' ? texto : JSON.stringify(texto), ...(cartao ? { cartao } : {}) }, { esperaMs: 200 })
+    feio.push(r.ok === false && r.saida.startsWith(PREFIXO_SEM_ACESSO_PELA_VPS) && !existsSync(PEDIDO))
+  }
+  ok('texto torto, autorização inventada, cartão fora de lugar, 0 passos, build no pedido, envio sem digest, origem/destino fora da régua, digest que não é md5 e 6 conferências: nenhum vai à VPS', feio.every(Boolean), JSON.stringify(feio))
+  limpar()
+  const gigante = await pedir({ funcao: 'plano', pastaProjeto: proj, nomeAmbiente: 'homologacao', texto: JSON.stringify({ ...base, conferir: [{ comando: 'cat x', esperado_texto: 'x'.repeat(70_000) }] }) }, { esperaMs: 200 })
+  ok('o canal recusa o plano de mais de 60 KB com a frase do plano (não a da consulta), sem gravar nada', gigante.ok === false && /plano vai à VPS num pedido de \d+ KB[^]*60 KB[^]*divida em dois planos/.test(gigante.saida) && !existsSync(PEDIDO), gigante.saida)
+
+  // ---- acaoDoCartaoValida e a `acao` do cartão
+  const acao = ambientes.acaoDePlanoDoCartao(proj, 'homologacao', montado.passos, montado.conferir, montado.digests, casa)
+  ok('acaoDePlanoDoCartao: { funcao "plano", ambiente, pasta, passos, conferir, digests } com os MESMOS passos, conferências e digests do pedido', JSON.stringify(acao) === JSON.stringify({ funcao: 'plano', ambiente: 'homologacao', pasta: 'projetos/b4', passos: montado.passos, conferir: montado.conferir, digests: montado.digests }) && JSON.stringify(acao.passos) === JSON.stringify(textoDe(q1).passos) && JSON.stringify(acao.conferir) === JSON.stringify(textoDe(q1).conferir) && JSON.stringify(acao.digests) === JSON.stringify(textoDe(q1).digests), JSON.stringify(acao))
+  ok('...e a pasta do projeto fora da casa não gera `acao`', ambientes.acaoDePlanoDoCartao(join(tmpdir(), 'fora'), 'h', montado.passos, [], montado.digests, casa) === null)
+  ok('acaoDoCartaoValida aceita a forma do plano tal qual e descarta o campo que não é dela', JSON.stringify(pa.acaoDoCartaoValida(acao)) === JSON.stringify(acao) && pa.acaoDoCartaoValida({ ...acao, extra: 1 }).extra === undefined && pa.acaoDoCartaoValida({ ...acao, passos: [{ tipo: 'comando', comando: 'x', lixo: 1 }], digests: [] }).passos[0].lixo === undefined)
+  const AC = { ...acao }
+  const malformadasDoPlano = [
+    { ...AC, passos: [] }, { ...AC, passos: 'x' }, { ...AC, passos: new Array(26).fill({ tipo: 'comando', comando: 'x' }), digests: [] },
+    { ...AC, passos: [{ tipo: 'build', repositorio: 'Web', comando: 'x' }], digests: [] }, { ...AC, passos: [{ tipo: 'comando', comando: '' }], digests: [] },
+    { ...AC, passos: [{ tipo: 'enviar', origem: 'outra/pasta', destino: DEST }] }, { ...AC, passos: [{ tipo: 'enviar', origem: 'projetos/b4/Web/dist', destino: '/a/../b' }] },
+    { ...AC, digests: [] }, { ...AC, digests: ['a'.repeat(32), 'b'.repeat(32)] }, { ...AC, digests: ['ABC'] }, { ...AC, digests: undefined },
+    { ...AC, conferir: 'x' }, { ...AC, conferir: [{}] }, { ...AC, conferir: [{ comando: 'a', url: 'http://x' }] }, { ...AC, conferir: [{ comando: 'a', esperado_status: 'ok' }] },
+    { ...AC, conferir: [{ url: 'http://x', esperado_vazio: false }] }, { ...AC, conferir: [1] }, { ...AC, conferir: new Array(6).fill({ comando: 'a' }) },
+    { ...AC, pasta: '/abs' }, { ...AC, ambiente: '' }
+  ]
+  ok('acaoDoCartaoValida recusa o plano malformado (sem passo, passo build, envio fora da régua, digests que não fecham, conferência torta, pasta torta)', malformadasDoPlano.every((m) => pa.acaoDoCartaoValida(m) === null), JSON.stringify(malformadasDoPlano.filter((m) => pa.acaoDoCartaoValida(m) !== null).map((m) => Object.keys(m))))
+
+  // ---- a CLI da VPS: plano e plano-sem-cartao, com um ssh de mentira
+  const raiz = mkdtempSync(join(casa, 'cli-b4-'))
+  const logDoSsh = join(raiz, 'ssh.log')
+  writeFileSync(logDoSsh, '')
+  const dubleSsh = join(raiz, 'ssh-duble.mjs')
+  writeFileSync(
+    dubleSsh,
+    [
+      "import { appendFileSync } from 'node:fs'",
+      "const script = process.argv[process.argv.length - 1] || ''",
+      "appendFileSync(process.env.FAKE_SSH_LOG, script + '\\n')",
+      "if (script.includes(\"tar -C '\")) {",
+      "  process.stdin.on('data', () => {})",
+      "  process.stdin.on('end', () => { process.stdout.write('1\\n'); process.exit(0) })",
+      "} else if (script.includes('FALHA')) { process.stderr.write('falha simulada\\n'); process.exit(3)",
+      "} else if (script.includes('saida-grande')) { process.stdout.write('INICIO ' + 'x'.repeat(6000) + ' ' + 'a1'.repeat(40) + ' FIM\\n'); process.exit(0)",
+      "} else if (script.includes('cat versao.txt')) { process.stdout.write('6.6.0.1\\n'); process.exit(0)",
+      "} else { process.stdout.write('feito: ' + script + '\\n'); process.exit(0) }"
+    ].join('\n')
+  )
+  const sshLog = () => readFileSync(logDoSsh, 'utf8').split('\n').filter(Boolean)
+  const limparLog = () => writeFileSync(logDoSsh, '')
+  const espera = join(raiz, 'espera-1')
+  mkdirSync(join(espera, 'assets'), { recursive: true })
+  writeFileSync(join(espera, 'index.html'), '<html/>')
+  writeFileSync(join(espera, 'assets', 'a.js'), 'a')
+  const digestDaEspera = amb.impressaoDigitalLocal(espera)
+  const cli = (args, entrada, env = {}) => {
+    const r = spawnSync(process.execPath, [join(process.cwd(), 'ponte', 'ambiente.mjs'), proj, ...args], {
+      encoding: 'utf8',
+      timeout: 30_000,
+      input: typeof entrada === 'string' ? entrada : JSON.stringify(entrada),
+      env: { ...process.env, HOME: casa, MIKOSHI_ACAO_BASE: BASE, MIKOSHI_EXECUTOR: '1', AMBIENTE_SSH_CMD: dubleSsh, FAKE_SSH_LOG: logDoSsh, ...env }
+    })
+    const linhas = (r.stdout ?? '').split('\n').filter(Boolean)
+    let json = null
+    try {
+      json = JSON.parse(linhas[0])
+    } catch {
+      // sem JSON
+    }
+    return { r, linhas, json }
+  }
+  const stdin = (extra = {}) => ({
+    passos: [{ tipo: 'enviar', origem: 'projetos/b4/Web/dist', destino: DEST }, { tipo: 'comando', comando: 'chmod g+s storage/logs' }],
+    conferir: [{ comando: 'cat versao.txt', esperado_texto: '6.6' }],
+    opcoes: {},
+    digests: [digestDaEspera],
+    esperas: [espera],
+    ...extra
+  })
+  const forma = (j) => j && JSON.stringify(Object.keys(j).slice(0, 4)) === JSON.stringify(['ok', 'saida', 'truncado', 'duracaoMs'])
+
+  limparLog()
+  const c1 = cli(['plano', 'homologacao'], stdin({ digests: ['a'.repeat(32)] }))
+  ok('plano com a impressão digital da espera DIFERENTE da do cartão: "o conteúdo mudou depois do ok do Jean", saída 1, UMA linha e o servidor não é tocado', c1.json?.ok === false && c1.json.saida === 'recusado: o conteúdo mudou depois do ok do Jean' && c1.r.status === 1 && c1.linhas.length === 1 && forma(c1.json) && sshLog().length === 0, `${c1.r.stdout} ${c1.r.stderr}`)
+  limparLog()
+  const c2 = cli(['plano', 'homologacao'], stdin())
+  ok('plano bom: roda os passos em ordem pelo ssh de mentira (o envio da PASTA DE ESPERA, depois o comando), depois a conferência; saída 0, tudo "rodou"', c2.json?.ok === true && c2.r.status === 0 && sshLog().length === 3 && sshLog()[0].includes(`mkdir -- '${DEST}'`) && sshLog()[1].includes('chmod g+s storage/logs') && sshLog()[2].includes('cat versao.txt') && c2.json.passos.map((p) => p.estado).join() === 'rodou,rodou' && c2.json.conferencias[0].ok === true && c2.json.conferencias[0].saida.includes('6.6.0.1'), `${c2.r.stdout}\n${sshLog().join('\n')}`)
+  ok('...com o formato de executarPlano (ok, saida, truncado, duracaoMs, passos, conferencias) e os passos com n/tipo/rótulo/estado/duração', forma(c2.json) && c2.json.passos.every((p) => typeof p.n === 'number' && typeof p.tipo === 'string' && typeof p.rotulo === 'string' && typeof p.duracaoMs === 'number') && c2.json.passos[0].tipo === 'enviar' && c2.json.passos[1].tipo === 'comando', JSON.stringify(c2.json).slice(0, 400))
+  limparLog()
+  const c3 = cli(['plano', 'homologacao'], stdin({ passos: [{ tipo: 'enviar', origem: 'x', destino: DEST }, { tipo: 'comando', comando: 'touch FALHA' }, { tipo: 'comando', comando: 'chmod g+s depois' }] }))
+  ok('plano PARA no primeiro passo que falha: o seguinte "não rodou" (nunca chega ao ssh), as conferências "não rodou", saída 1', c3.json?.ok === false && c3.r.status === 1 && c3.json.passos.map((p) => p.estado).join() === 'rodou,falhou,nao-rodou' && c3.json.conferencias.map((c) => c.estado).join() === 'nao-rodou' && !sshLog().some((l) => l.includes('depois')) && sshLog().some((l) => l.includes('FALHA')), `${c3.r.stdout}\n${sshLog().join('\n')}`)
+  limparLog()
+  const c4 = cli(['plano', 'homologacao'], stdin({ passos: [{ tipo: 'enviar', origem: 'x', destino: DEST }, { tipo: 'comando', comando: 'touch saida-grande.txt' }], conferir: [] }))
+  const saidaGrande = c4.json?.passos?.[1]?.saida ?? ''
+  ok('a saída de cada passo vem aparada nos 3000 finais e mascarada (hex longo vira [mascarado])', c4.json?.ok === true && saidaGrande.length <= 3000 && saidaGrande.includes('FIM') && !saidaGrande.includes('INICIO') && saidaGrande.includes('[mascarado]') && !/(?:a1){20}/.test(saidaGrande), saidaGrande.slice(-120))
+  limparLog()
+  const c5 = cli(['plano', 'homologacao'], stdin({ passos: [{ tipo: 'build', repositorio: 'Web', comando: BUILD_OK }, { tipo: 'enviar', origem: 'x', destino: DEST }] }))
+  const c6 = cli(['plano', 'homologacao'], 'não é json')
+  const c7 = cli(['plano', 'homologacao'], stdin({ esperas: [] }))
+  const c8 = cli(['plano', 'homologacao'], stdin({ digests: [] }))
+  const c9 = cli(['plano', 'homologacao'], stdin({ esperas: ['relativa/espera'] }))
+  const c10 = cli(['plano', 'inexistente'], stdin())
+  const c11 = cli(['plano', 'homologacao'], stdin({ passos: [{ tipo: 'enviar', origem: 'x', destino: '/etc/nginx/novo' }, { tipo: 'comando', comando: 'chmod g+s a' }] }))
+  const c12 = cli(['plano', 'homologacao'], stdin({ conferir: [{ url: 'http://127.0.0.1:9/fora', esperado_status: 200 }] }), { AMBIENTE_CONFERIR_LOCAL: '1', AMBIENTE_TIMEOUT_ENDERECO_ANTES_MS: '3000' })
+  ok('stdin torto, passo build, esperas ou digests que não fecham, espera relativa, ambiente que não existe, destino fora da pasta e endereço de conferência que não responde: recusados SEM tocar o servidor', [c5, c6, c7, c8, c9, c10, c11, c12].every((c) => c.json?.ok === false && c.json.saida.startsWith('recusado: ') && c.r.status === 1) && sshLog().length === 0 && /build/.test(c5.json.saida) && /fora de/.test(c11.json.saida) && /não responde/.test(c12.json.saida), JSON.stringify([c5, c6, c7, c8, c9, c10, c11, c12].map((c) => c.json?.saida)))
+
+  // plano-sem-cartao: a ficha DA VPS decide
+  limparLog()
+  const FRASE_FICHA = 'recusado: este plano só roda com o ok do Jean no cartão (a ficha da VPS não dispensa o cartão)'
+  const s1 = cli(['plano-sem-cartao', 'homologacao', 'plano'], stdin())
+  ok('plano-sem-cartao "plano": a ficha tem publicaNoOkDoPlano e o ambiente não é de produção: roda os passos, saída 0', s1.json?.ok === true && s1.r.status === 0 && sshLog().length === 3, `${s1.r.stdout}`)
+  limparLog()
+  const s2 = cli(['plano-sem-cartao', 'teste', 'plano'], stdin())
+  const s3 = cli(['plano-sem-cartao', 'producao', 'plano'], stdin())
+  const s3b = cli(['plano-sem-cartao', 'producao', 'merge'], stdin())
+  ok('...sem `publicaNoOkDoPlano` na ficha da VPS, ou em produção (mesmo com a marca na ficha): a frase da ficha, saída 1, sem tocar o servidor', [s2, s3, s3b].every((s) => s.json?.ok === false && s.json.saida === FRASE_FICHA && s.json.saida === arquiteta.RECUSA_PLANO_SEM_CARTAO_DA_VPS + ' (a ficha da VPS não dispensa o cartão)' && s.r.status === 1 && s.linhas.length === 1) && sshLog().length === 0, JSON.stringify([s2.json, s3.json, s3b.json]))
+  limparLog()
+  const m1 = cli(['plano-sem-cartao', 'homologacao', 'merge'], stdin())
+  ok('plano-sem-cartao "merge": a ficha declara a publicação depois do merge (aposMerge) e dispensa o cartão: roda', m1.json?.ok === true && m1.r.status === 0 && sshLog().length === 3, `${m1.r.stdout}`)
+  limparLog()
+  const m2 = cli(['plano-sem-cartao', 'homologacao-sem-merge', 'merge'], stdin())
+  const m3 = cli(['plano-sem-cartao', 'homologacao-sem-merge', 'plano'], stdin({ passos: [{ tipo: 'enviar', origem: 'x', destino: '/var/www/hml2/web.novo' }, { tipo: 'comando', comando: 'chmod g+s storage/logs' }] }))
+  ok('...sem `aposMerge` na ficha o motivo "merge" não vale (o "plano" desse mesmo ambiente vale), e ambiente inexistente ou motivo inventado recusam', m2.json?.saida === FRASE_FICHA && m3.json?.ok === true && cli(['plano-sem-cartao', 'nao-existe', 'plano'], stdin()).json?.saida.includes('não existe') && /uso: plano-sem-cartao/.test(cli(['plano-sem-cartao', 'homologacao', 'qualquer'], stdin()).json?.saida), JSON.stringify([m2.json, m3.json]))
+  limparLog()
+  const s4 = cli(['plano-sem-cartao', 'teste', 'plano'], stdin({ digests: ['a'.repeat(32)] }))
+  ok('a ficha vem ANTES da impressão digital: a recusa de dispensa não depende do conteúdo', s4.json?.saida === FRASE_FICHA && sshLog().length === 0)
+  const opcoesDoPedido = cli(['plano', 'homologacao'], stdin({ opcoes: { reloadDepoisDosPassos: true, repositorios: { Web: '/etc' } }, passos: [{ tipo: 'enviar', origem: 'x', destino: '/var/www/hml/web.dois' }] }))
+  ok('as opções do stdin só valem as que são seguras (`repositorios` nunca vem de fora) e a CLI ignora MIKOSHI_ACAO_BASE (nenhum pedido gravado)', opcoesDoPedido.json?.ok === true && !existsSync(PEDIDO))
+
+  // ---- o roteador da CLI lista os dois subcomandos
+  const semArgs = spawnSync(process.execPath, [join(process.cwd(), 'ponte', 'ambiente.mjs')], { encoding: 'utf8' })
+  ok('o uso da CLI lista plano e plano-sem-cartao', /plano\|plano-sem-cartao/.test(semArgs.stdout), semArgs.stdout)
+  const semAmbiente = cli(['plano'], stdin())
+  ok('plano sem ambiente: uso, sem tocar o servidor', semAmbiente.json?.ok === false && /uso: plano/.test(semAmbiente.json.saida))
+
+  // ---- executarPlano sob a instância: nenhum caminho o chama direto
+  const direto = await comInstancia(() => amb.executarPlano(proj, 'homologacao', [{ tipo: 'comando', comando: 'chmod g+s storage/logs' }], []))
+  ok('executarPlano chamado direto sob a instância recusa antes do primeiro passo, com a frase verdadeira (o plano vai pela VPS)', direto.ok === false && direto.recusado === true && /executarPlano não roda direto numa atividade em instância do notebook/.test(direto.saida) && direto.passos.length === 0, direto.saida)
+  ok('...e a frase da instância diz que a publicação por plano roda (os builds aqui, o resto na VPS) e que só o preview fica fora', (() => {
+    const f = ambientes.recusaNaInstancia('x', { MIKOSHI_ACAO_BASE: BASE })
+    return f.includes('publicação por plano (publicar_no_ambiente') && f.includes('os builds rodam aqui') && f.includes('Continua fora só o preview') && !/Continuam fora: a publicação por plano/.test(f)
+  })())
 }
 
 rmSync(casa, { recursive: true, force: true })

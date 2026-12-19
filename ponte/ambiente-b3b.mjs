@@ -14,13 +14,22 @@
 //   dados-de-teste <criar|limpar> [ambiente]                        — com o ok do dono, os comandos são os de `dadosDeTeste` da ficha de QA da VPS;
 //   dados-de-teste-sem-cartao <criar|limpar> [ambiente]             — só se a ficha de QA da VPS dispensa o cartão (`podeCriarDados`, nunca produção);
 //   ler-legado <ambiente>  com `{ "rotas": [...] }` no stdin        — o kit da ficha DA VPS, enviado à pasta de prova, e a leitura de cada rota.
+// Lote B4 (o plano de publicação inteiro, sem os passos `build`, que rodaram na instância). STDIN, nos dois:
+//   `{ "passos": [ {tipo:'comando',comando} | {tipo:'enviar',origem,destino} ], "conferir": [...snake_case...], "opcoes": { reloadDepoisDosPassos }, "digests": [...], "esperas": [...] }`
+//   plano <ambiente>                                                — com o ok do dono (o executor já conferiu o cartão): confere cada pasta de espera contra `digests` ANTES de
+//                                                                      tocar o servidor e roda `executarPlano` de verdade, com as esperas no lugar das origens;
+//   plano-sem-cartao <ambiente> <plano|merge>                       — o mesmo, só se a ficha DA VPS dispensa o cartão para aquele motivo; o ESTADO da atividade (passou do ok do
+//                                                                      plano, o merge foi aprovado) o executor confere, não esta linha.
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import {
   RECUSA_ENVIO_SEM_CARTAO_DA_VPS,
+  RECUSA_PLANO_SEM_CARTAO_DA_VPS,
+  dispensaDaFichaDoPlano,
   executarLeituraDoLegado,
   kitsDeProvaDoProjeto,
+  lerAmbientes,
   mascararSegredosNaSaida,
   rodarDadosDeTesteNaVps,
   saidaDoLegado
@@ -132,6 +141,109 @@ async function lerLegado(pastaProjeto, [nomeAmbiente]) {
   }
 }
 
+// ------------------------------------------------------------------------------------------------ o plano de publicação (B4)
+
+/** O fim da saída de cada passo que volta à instância: a instância só guarda os 3000 finais, e o que sai da VPS passa pela máscara de credencial. */
+const TETO_DA_SAIDA_DO_PASSO = 3000
+const aparada = (saida) => mascararSegredosNaSaida(String(saida ?? '')).slice(-TETO_DA_SAIDA_DO_PASSO)
+const itemAparado = (i) => ({ ...i, saida: aparada(i?.saida) })
+
+/** A conferência como a ferramenta a recebe (snake_case) ou já como a ponte a fala (camelCase), na forma que `avaliarPlano` lê. */
+const conferenciaDaPonte = (c) => ({
+  comando: c?.comando,
+  url: c?.url,
+  esperadoTexto: c?.esperado_texto ?? c?.esperadoTexto,
+  esperadoStatus: c?.esperado_status ?? c?.esperadoStatus,
+  esperadoVazio: c?.esperado_vazio ?? c?.esperadoVazio
+})
+
+/**
+ * A ficha DA VPS dispensa o cartão deste plano, pelo `motivo` ('plano' | 'merge')? `null` = dispensa; senão o resultado de recusa, sem tocar o servidor. A regra de ficha
+ * é a de `origemDaAutorizacaoDaPublicacao` (`dispensaDaFichaDoPlano`, a mesma função): ambiente de teste com `publicaNoOkDoPlano`, nunca "prod". Para o `merge`, a
+ * ficha ainda tem de DECLARAR a publicação depois do merge (`publicacao.aposMerge`): sem ela a plataforma nem monta esse plano, e um pedido com esse motivo é suspeito.
+ * Se a instância e a VPS discordam, vale a da VPS: a instância não é confiável para dizer o que a ficha permite.
+ */
+function recusaDeDispensaDoPlano(pastaProjeto, nomeAmbiente, motivo) {
+  if (motivo !== 'plano' && motivo !== 'merge') return recusa('uso: plano-sem-cartao <ambiente> <plano|merge>')
+  let ambientes
+  try {
+    ambientes = lerAmbientes(pastaProjeto)
+  } catch (e) {
+    return recusa(`não consegui ler os ambientes: ${String(e?.message ?? e)}`)
+  }
+  const ficha = ambientes[nomeAmbiente]
+  if (!ficha) return recusa(`ambiente "${nomeAmbiente}" não existe em ambientes.json`)
+  const dispensa = dispensaDaFichaDoPlano({ publicaNoOkDoPlano: ficha.publicaNoOkDoPlano === true, ambiente: nomeAmbiente, aposOMerge: motivo === 'merge' })
+  const declaraOMerge = motivo !== 'merge' || !!ficha.publicacao?.aposMerge
+  if (dispensa === motivo && declaraOMerge) return null
+  return recusa(`${RECUSA_PLANO_SEM_CARTAO_DA_VPS.replace(/^recusado: /, '')} (a ficha da VPS não dispensa o cartão)`)
+}
+
+/** O stdin do plano, conferido na FORMA (a instância e o executor já conferiram o que podiam; aqui nada é suposto). `{ erro }` ou o plano limpo. */
+function lerPlanoDoStdin() {
+  let c
+  try {
+    c = JSON.parse(readFileSync(0, 'utf8'))
+  } catch {
+    return { erro: 'o stdin do plano precisa ser { "passos", "conferir", "opcoes", "digests", "esperas" }' }
+  }
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return { erro: 'o stdin do plano precisa ser um objeto JSON' }
+  const { passos, conferir, digests, esperas } = c
+  if (!Array.isArray(passos) || !passos.length) return { erro: 'o plano não tem passo nenhum' }
+  let envios = 0
+  for (const [i, p] of passos.entries()) {
+    if (p?.tipo === 'build') return { erro: `o passo ${i + 1} é "build": o build roda na instância, nunca nesta VPS a pedido dela` }
+    if (p?.tipo === 'enviar') {
+      if (typeof p.destino !== 'string') return { erro: `o passo ${i + 1} (enviar) não tem destino` }
+      envios++
+    } else if (p?.tipo !== 'comando' || typeof p.comando !== 'string') return { erro: `o passo ${i + 1} precisa ser "comando" ou "enviar"` }
+  }
+  if (!Array.isArray(digests) || digests.length !== envios || digests.some((d) => typeof d !== 'string' || !/^[0-9a-f]{32}$/i.test(d))) return { erro: 'cada passo "enviar" leva a impressão digital do cartão (`digests`, na ordem dos envios)' }
+  if (!Array.isArray(esperas) || esperas.length !== envios || esperas.some((e) => typeof e !== 'string' || !isAbsolute(e))) return { erro: 'cada passo "enviar" leva a sua pasta de espera absoluta (`esperas`, na ordem dos envios)' }
+  if (conferir !== undefined && !Array.isArray(conferir)) return { erro: '`conferir` precisa ser uma lista' }
+  return { passos, conferir: (conferir ?? []).map(conferenciaDaPonte), digests: digests.map((d) => d.toLowerCase()), esperas: esperas.map((e) => resolve(e)), opcoes: c.opcoes && typeof c.opcoes === 'object' ? c.opcoes : {} }
+}
+
+async function plano(pastaProjeto, semCartao, [nomeAmbiente, motivo]) {
+  if (!nomeAmbiente) return recusa(`uso: plano${semCartao ? '-sem-cartao' : ''} <ambiente>${semCartao ? ' <plano|merge>' : ''}`)
+  // Sem cartão a ficha DA VPS decide, antes de qualquer outra coisa.
+  if (semCartao) {
+    const recusaDaFicha = recusaDeDispensaDoPlano(pastaProjeto, nomeAmbiente, motivo)
+    if (recusaDaFicha) return recusaDaFicha
+  }
+  const lido = lerPlanoDoStdin()
+  if (lido.erro) return recusa(lido.erro)
+  // Cada pasta de espera é a que o dono aprovou? Antes de tocar o servidor (e de subir a VPN): a conferência é daqui, nunca o que o pedido diz.
+  for (const [k, espera] of lido.esperas.entries()) {
+    let local = null
+    try {
+      local = amb.impressaoDigitalLocal(espera)
+    } catch {
+      local = null
+    }
+    if (!local) return recusa('não consegui calcular a impressão digital da pasta de espera, então não dá para provar que ela é a que o Jean aprovou')
+    if (local !== lido.digests[k]) return recusa('o conteúdo mudou depois do ok do Jean')
+  }
+  let k = 0
+  const passos = lido.passos.map((p) => (p.tipo === 'enviar' ? { tipo: 'enviar', origem: lido.esperas[k++], destino: p.destino } : { tipo: 'comando', comando: p.comando }))
+  // O GET dos endereços de conferência sai DESTA VPS (a da VPN do projeto), não do notebook da instância, cujo alcance não diz nada do servidor.
+  // A guarda de sempre primeiro (`executarPlano` a roda de novo): a conferência por endereço só sai avaliada dela.
+  const avaliado = amb.avaliarPlano(pastaProjeto, nomeAmbiente, passos, lido.conferir, lido.esperas, {})
+  if (!avaliado.ok) return recusa(avaliado.problemas.join('; '))
+  const semResposta = await amb.verificarEnderecosAntes(avaliado.conferencias)
+  if (semResposta.length) return recusa(semResposta.join('; '))
+  // `reloadDepoisDosPassos` é a única opção que a instância escolhe; o reload em si (o comando, o serviço) é o da ficha DA VPS. `repositorios` nunca vem de fora (não há build).
+  const r = await amb.executarPlano(pastaProjeto, nomeAmbiente, passos, lido.conferir, lido.esperas, { reloadDepoisDosPassos: lido.opcoes.reloadDepoisDosPassos === true })
+  return {
+    ...r,
+    saida: aparada(r.saida),
+    passos: (r.passos ?? []).map(itemAparado),
+    conferencias: (r.conferencias ?? []).map(itemAparado),
+    ...(r.reload ? { reload: { ...r.reload, saida: aparada(r.reload.saida) } } : {}),
+    ...(r.limpeza ? { limpeza: { ...r.limpeza, saida: aparada(r.limpeza.saida) } } : {})
+  }
+}
+
 /** Despacha um dos subcomandos de B3b. Nunca lança: o roteador de `ambiente.mjs` ainda protege, mas aqui o erro já sai no formato. */
 export async function rodarSubcomandoB3b(pastaProjeto, subcomando, resto) {
   const inicio = Date.now()
@@ -140,6 +252,7 @@ export async function rodarSubcomandoB3b(pastaProjeto, subcomando, resto) {
     if (subcomando === 'envio' || subcomando === 'envio-de-prova') r = await envio(pastaProjeto, subcomando === 'envio-de-prova', resto)
     else if (subcomando === 'dados-de-teste' || subcomando === 'dados-de-teste-sem-cartao') r = await dadosDeTeste(pastaProjeto, subcomando === 'dados-de-teste', resto)
     else if (subcomando === 'ler-legado') r = await lerLegado(pastaProjeto, resto)
+    else if (subcomando === 'plano' || subcomando === 'plano-sem-cartao') r = await plano(pastaProjeto, subcomando === 'plano-sem-cartao', resto)
     else r = recusa(`subcomando desconhecido: "${subcomando}"`)
     return resultadoCompleto(r, inicio)
   } catch (e) {

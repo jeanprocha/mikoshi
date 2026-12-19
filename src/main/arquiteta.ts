@@ -53,8 +53,10 @@ import {
   AMBIENTE_NOME_DO_EXECUTOR_OK,
   RECUSA_DADOS_SEM_CARTAO_DA_VPS,
   RECUSA_ENVIO_SEM_CARTAO_DA_VPS,
+  RECUSA_PLANO_SEM_CARTAO_DA_VPS,
   RECUSA_SEM_CARTAO_DA_VPS,
   acaoDeEnvioDoCartao,
+  acaoDePlanoDoCartao,
   chegouAoServidor,
   comandoDoKitDeLeitura,
   enviarKitDeLeitura,
@@ -68,11 +70,13 @@ import {
   origemDoEnvioRelativaACasa,
   textoDoCartaoDeEnvio,
   saidaDoLegado,
-  type AcaoDoCartao
+  type AcaoDoCartao,
+  type ConferenciaDaAcaoDoPlano,
+  type PassoDaAcaoDoPlano
 } from './escritasNaVps'
-export { RECUSA_DADOS_SEM_CARTAO_DA_VPS, RECUSA_ENVIO_SEM_CARTAO_DA_VPS, RECUSA_SEM_CARTAO_DA_VPS, chegouAoServidor, comandoDoKitDeLeitura, enviarKitDeLeitura, kitsDeProvaDoProjeto, leituraSemAcessoPelaVps }
+export { RECUSA_DADOS_SEM_CARTAO_DA_VPS, RECUSA_ENVIO_SEM_CARTAO_DA_VPS, RECUSA_PLANO_SEM_CARTAO_DA_VPS, RECUSA_SEM_CARTAO_DA_VPS, chegouAoServidor, comandoDoKitDeLeitura, enviarKitDeLeitura, kitsDeProvaDoProjeto, leituraSemAcessoPelaVps }
 export type { AcaoDoCartao }
-import { naInstancia, recusaNaInstancia, recusadoNaInstancia } from './instanciaDoExecutor'
+import { naInstancia, recusaNaInstancia } from './instanciaDoExecutor'
 import { rodarMergeDeEnsaio, type EntradaDoEnsaio, type RelatorioDoEnsaio, type RepoParaEnsaio } from './mergeDeEnsaio'
 import { dataBrasilia, horaBrasilia } from './horaBrasilia'
 // Bloco 4 do checklist (2026-10-26): de onde vem cada ambiente, o índice das próprias chamadas ao ambiente e o estado
@@ -4534,12 +4538,22 @@ type ConferenciaDoPlano = { comando?: string; url?: string; esperado_texto?: str
 type ItemAvaliadoDoPlano = { n: number; tipo: string; rotulo: string; comando?: string; origem?: string; destino?: string; repositorio?: string; pasta?: string; url?: string; esperadoTexto?: string; esperadoStatus?: number; esperadoVazio?: boolean; previa?: { origem?: string; arquivos?: number; bytes?: number } }
 type ResultadoDoItem = { n: number; tipo: string; rotulo: string; estado: 'rodou' | 'falhou' | 'nao-rodou'; ok: boolean; saida: string; truncado?: boolean; duracaoMs: number }
 /** O que a Arquiteta passa à ponte e ela não sabe sozinha: os repositórios do projeto (nome → pasta nesta VPS), para o passo `build`. */
-type OpcoesDoPlano = { repositorios: Record<string, string>; reloadDepoisDosPassos?: boolean }
+type OpcoesDoPlano = { repositorios: Record<string, string>; reloadDepoisDosPassos?: boolean; depoisDosBuilds?: boolean }
+/** O que `executarPlano` devolve (e `executarPlanoPelaVps`, no mesmo formato, numa atividade em instância do notebook). */
+type ResultadoDoPlano = { ok: boolean; recusado?: boolean; vpn?: string; saida: string; passos: ResultadoDoItem[]; conferencias: ResultadoDoItem[]; duracaoMs: number; reload?: { ok: boolean; comando: string; saida: string }; limpeza?: { ok: boolean; apagados: string[]; saida: string } }
+/** B4: o plano na forma que vai à VPS e ao cartão (sem os `build`); `ponte/ambiente.mjs#planoParaAVps`. */
+type PlanoParaAVps = { passos: PassoDaAcaoDoPlano[]; conferir: ConferenciaDaAcaoDoPlano[]; digests: string[] }
 type ModuloDoPlano = {
   avaliarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[], origensExtras?: string[], opcoes?: OpcoesDoPlano) => { ok: boolean; problemas: string[]; itens: ItemAvaliadoDoPlano[]; conferencias: ItemAvaliadoDoPlano[]; pasta?: string; reloadAposPublicar?: string; escritaExtra?: string[]; publicaNoOkDoPlano?: boolean; reloadAutomatico?: { servico: string; comando: string } }
   /** Opcional: a ponte antiga não tem. A impressão digital de uma pasta desta VPS (04/11, item 13). */
   impressaoDigitalLocal?: (pasta: string) => string | null
-  executarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[], origensExtras?: string[], opcoes?: OpcoesDoPlano) => Promise<{ ok: boolean; recusado?: boolean; vpn?: string; saida: string; passos: ResultadoDoItem[]; conferencias: ResultadoDoItem[]; duracaoMs: number; reload?: { ok: boolean; comando: string; saida: string }; limpeza?: { ok: boolean; apagados: string[]; saida: string } }>
+  executarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[], origensExtras?: string[], opcoes?: OpcoesDoPlano) => Promise<ResultadoDoPlano>
+  /** B4, só numa instância (a ponte antiga não tem): roda os `build` na própria instância; falhou, devolve também o `resultado` inteiro (o resto "não rodou"). */
+  rodarBuildsDoPlano?: (avaliado: unknown) => Promise<{ ok: boolean; builds: ResultadoDoItem[]; resultado?: ResultadoDoPlano }>
+  /** B4: o plano avaliado na forma do pedido à VPS e do cartão (origens relativas à casa, impressões digitais), ou o motivo de o executor o recusar. */
+  planoParaAVps?: (p: string, a: string, avaliado: unknown) => ({ ok: true } & PlanoParaAVps) | { ok: false; motivo: string }
+  /** B4: pede à VPS o resto do plano (o que toca o servidor) e o junta aos builds que rodaram aqui, no formato de `executarPlano`. */
+  executarPlanoPelaVps?: (p: string, a: string, avaliado: unknown, plano: PlanoParaAVps, builds: ResultadoDoItem[], o: { autorizacao: 'cartao' | 'plano' | 'merge'; cartao?: string; reloadDepoisDosPassos?: boolean }) => Promise<ResultadoDoPlano>
   /** Opcional: a ponte antiga não tem. O GET rápido nos endereços de conferência, antes do cartão (26/10). */
   verificarEnderecosAntes?: (conferencias: unknown[]) => Promise<string[]>
 }
@@ -4558,7 +4572,7 @@ function conferenciasParaAPonte(conferir: ConferenciaDoPlano[]): unknown[] {
 }
 
 /** O que a avaliação SEM execução da guarda da ponte (`avaliarPlano`, em `ambiente.mjs`) precisa do módulo. */
-type ModuloDeAvaliacaoDoPlano = { avaliarPlano: (pasta: string, ambiente: string, passos: unknown[], conferencias: unknown[], origensExtras: string[], opcoes: { repositorios: Record<string, string> }) => { ok: boolean; problemas: string[] } }
+type ModuloDeAvaliacaoDoPlano = { avaliarPlano: (pasta: string, ambiente: string, passos: unknown[], conferencias: unknown[], origensExtras: string[], opcoes: { repositorios: Record<string, string>; depoisDosBuilds?: boolean }) => { ok: boolean; problemas: string[] } }
 
 export type AvaliacaoDaGuarda = { ok: true } | { ok: false; motivo: string; correcao: string; porPasso: Record<number, string>; porConferencia: Record<number, string> }
 
@@ -4585,7 +4599,9 @@ export async function avaliarPlanoDaPublicacaoPosMerge(
   }
   let avaliado: { ok: boolean; problemas: string[] }
   try {
-    avaliado = mod.avaliarPlano(opts.projeto.pasta, p.ambiente, montado.plano.passos, conferenciasParaAPonte(montado.plano.conferir as ConferenciaDoPlano[]), [], { repositorios: repositoriosParaOPlano(opts.projeto) })
+    // B4: numa instância o `dist/` que o build do plano gera pode não existir ainda (clone novo): a avaliação do cartão do merge o aceita faltando, como a de `publicar_no_ambiente`.
+    const comBuild = montado.plano.passos.some((x) => (x as { tipo: string }).tipo === 'build')
+    avaliado = mod.avaliarPlano(opts.projeto.pasta, p.ambiente, montado.plano.passos, conferenciasParaAPonte(montado.plano.conferir as ConferenciaDoPlano[]), [], { repositorios: repositoriosParaOPlano(opts.projeto), ...(naInstancia() && comBuild ? { depoisDosBuilds: true } : {}) })
   } catch {
     return { ok: true }
   }
@@ -4658,14 +4674,24 @@ function fasesDeCodigoOk(projeto: ProjetoDaArquiteta, a: Atividade): { tocados: 
 }
 
 /** O texto do cartão do Jean: a lista numerada exata, a pasta, o porquê e as conferências. */
-function textoDoCartaoDaPublicacao(ambiente: string, pasta: string | undefined, itens: ItemAvaliadoDoPlano[], conferencias: ItemAvaliadoDoPlano[], porque: string): string {
+function textoDoCartaoDaPublicacao(
+  ambiente: string,
+  pasta: string | undefined,
+  itens: ItemAvaliadoDoPlano[],
+  conferencias: ItemAvaliadoDoPlano[],
+  porque: string,
+  /** B4, só numa instância: de cada passo `enviar` (pelo `n`), a origem como o executor a leva (relativa à casa) e a impressão digital dela. O executor confere o texto que o dono leu contra eles. */
+  daInstancia?: Map<number, { origem: string; digest: string }>
+): string {
   const linhaDoPasso = (it: ItemAvaliadoDoPlano): string => {
     if (it.tipo === 'enviar') {
       const kb = Math.max(1, Math.round((it.previa?.bytes ?? 0) / 1024))
+      const dela = daInstancia?.get(it.n)
+      if (dela) return `${it.n}. ENVIAR a pasta \`${dela.origem}\` desta instância (${it.previa?.arquivos ?? '?'} arquivo(s), ~${kb} KB; impressão digital da pasta: \`${dela.digest}\`) para \`${it.destino}\` no servidor (pasta nova: nada é sobrescrito)`
       return `${it.n}. ENVIAR a pasta \`${it.origem}\` desta VPS (${it.previa?.arquivos ?? '?'} arquivo(s), ~${kb} KB) para \`${it.destino}\` no servidor (pasta nova: nada é sobrescrito)`
     }
-    // F2: o build roda AQUI, na pasta do repositório — o Jean vê que nada toca o servidor neste passo.
-    if (it.tipo === 'build') return `${it.n}. BUILD de ${it.repositorio} nesta VPS (pasta \`${it.pasta ?? '?'}\`, nada vai ao servidor): \`${it.comando}\` — o comando da receita da ficha`
+    // F2: o build roda AQUI, na pasta do repositório — o Jean vê que nada toca o servidor neste passo. Numa instância ele JÁ rodou, antes do cartão: a pasta enviada é o que ele deixou.
+    if (it.tipo === 'build') return daInstancia ? `${it.n}. BUILD de ${it.repositorio} nesta instância (pasta \`${it.pasta ?? '?'}\`, nada vai ao servidor; já rodou, antes deste cartão): \`${it.comando}\` — o comando da receita da ficha` : `${it.n}. BUILD de ${it.repositorio} nesta VPS (pasta \`${it.pasta ?? '?'}\`, nada vai ao servidor): \`${it.comando}\` — o comando da receita da ficha`
     return `${it.n}. \`${it.comando}\``
   }
   const linhaDaConferencia = (c: ItemAvaliadoDoPlano): string => {
@@ -4681,6 +4707,8 @@ function textoDoCartaoDaPublicacao(ambiente: string, pasta: string | undefined, 
   )
 }
 
+/** O bloco de um passo ou conferência em `publicacao.md`: o estado, a duração, o rótulo e os 3000 finais da saída. */
+const detalheDoItemDaPublicacao = (c: ResultadoDoItem): string => `### ${c.n}. ${c.estado === 'rodou' ? 'rodou' : c.estado === 'falhou' ? 'FALHOU' : 'NÃO RODOU'} (${segundos(c.duracaoMs)}) — ${c.rotulo}\n\n\`\`\`\n${c.saida.slice(-3000)}\n\`\`\`\n`
 const segundos = (ms: number): string => `${(ms / 1000).toFixed(1).replace('.', ',')} s`
 const fimDaSaida = (s: string, max: number): string => (s.length > max ? `…${s.slice(-max)}` : s)
 /** F2: da saída de um build, a CABEÇA (o que rodou, a versão do vite) e a CAUDA (o erro, o resumo do dist) — o meio fica na prova. */
@@ -4713,7 +4741,7 @@ export function tituloDaRespostaDaPublicacao(aprovadoNoPlano: boolean, aprovadoN
 }
 
 /** O que a Arquiteta lê depois que o plano rodou: por passo, rodou/falhou/não rodou, a saída (o fim dela) e a duração; depois, as conferências. */
-export function textoDoResultadoDaPublicacao(ambiente: string, r: { ok: boolean; vpn?: string; passos: ResultadoDoItem[]; conferencias: ResultadoDoItem[] }, pelOkDoPlano: boolean | 'merge' = false): string {
+export function textoDoResultadoDaPublicacao(ambiente: string, r: { ok: boolean; vpn?: string; passos: ResultadoDoItem[]; conferencias: ResultadoDoItem[] }, pelOkDoPlano: boolean | 'merge' = false, ondeRodouOBuild = 'NESTA VPS'): string {
   const rotuloDoEstado = (it: ResultadoDoItem): string => (it.estado === 'rodou' ? 'rodou' : it.estado === 'falhou' ? 'FALHOU' : 'NÃO RODOU')
   const linha = (it: ResultadoDoItem): string =>
     `${it.n}. ${rotuloDoEstado(it)}${it.estado === 'nao-rodou' ? '' : ` (${segundos(it.duracaoMs)})`} — ${it.rotulo}` +
@@ -4724,7 +4752,7 @@ export function textoDoResultadoDaPublicacao(ambiente: string, r: { ok: boolean;
   const cabeca = r.vpn
     ? `A VPN do projeto não subiu e NENHUM passo rodou: ${r.vpn}`
     : falhou
-      ? `O plano PAROU no passo ${falhou.n}. Rodaram ${rodaram.length} de ${r.passos.length}, o passo ${falhou.n} FALHOU e ${naoRodaram.length} não rodaram.${falhou.tipo === 'build' && rodaram.every((p) => p.tipo === 'build') ? ' O build falhou NESTA VPS: nada foi enviado nem rodado no servidor.' : ''}`
+      ? `O plano PAROU no passo ${falhou.n}. Rodaram ${rodaram.length} de ${r.passos.length}, o passo ${falhou.n} FALHOU e ${naoRodaram.length} não rodaram.${falhou.tipo === 'build' && rodaram.every((p) => p.tipo === 'build') ? ` O build falhou ${ondeRodouOBuild}: nada foi enviado nem rodado no servidor.` : ''}`
       : `Os ${r.passos.length} passos rodaram, ${pelOkDoPlano === 'merge' ? 'pelo ok do merge' : pelOkDoPlano ? 'pelo ok do plano' : 'com o ok do Jean'}.`
   const estadoFinal = falhou || r.vpn
     ? `Nada foi desfeito sozinho. Ficou FEITO no servidor: ${rodaram.length ? rodaram.map((p) => `passo ${p.n}`).join(', ') : 'nada'}. Ficou por fazer: ${[falhou, ...naoRodaram].filter(Boolean).map((p) => `passo ${p!.n}`).join(', ') || 'nada'}. Veja o que cada passo deixou (consultar_ambiente) antes de decidir o que fazer — o plano que já rodou NÃO vale de novo: um plano novo pede um ok novo.`
@@ -11627,10 +11655,9 @@ export function criarFerramentasArquiteta(
     }
     const problemaPorque = validarTetos({ porque }, { porque: [10, 600, undefined, 'diga em duas ou três frases o que o plano publica e por quê.'] })
     if (problemaPorque) return recusa(problemaPorque)
-    // Atividade numa instância do executor (18/12): o plano ainda não roda ali (envio, troca no ar e o build de publicação). Recusa ANTES do cartão,
-    // para o dono não gastar o ok num plano que falharia no primeiro passo remoto; o plano continua podendo ser avaliado e aprovado (`avaliarPlano`).
-    const naoRodaNaInstancia = recusadoNaInstancia('a publicação no servidor do cliente (publicar_no_ambiente)')
-    if (naoRodaNaInstancia) return recusa(naoRodaNaInstancia)
+    // B4 (19/12): numa atividade em instância do notebook o plano roda, partido em dois: os `build` aqui (é onde está o código) e o resto, inteiro, na VPS, com a ficha
+    // e a VPN de lá. A VPS só o roda com o cartão que o executor conferiu (ou com o ok do plano / do merge que ele viu passar e que a ficha DELA dispensa).
+    const instancia = naInstancia()
     {
       const ativa = atividades.obterAtiva()
       const antesDoReview = ativa ? recusaDePublicacaoAntesDoReview(ativa, lista) : null
@@ -11647,7 +11674,10 @@ export function criarFerramentasArquiteta(
     // de uma vez, para o plano ser corrigido numa volta só — e o Jean nunca recebe para aprovar o que seria recusado.
     const formato = problemasDoFormatoDoPlano(lista, conferencias)
     if (formato.length) return recusa(`recusado antes de perguntar ao Jean — o plano está mal formado:\n${formato.map((p) => `- ${p}`).join('\n')}`)
-    const avaliado = mod.avaliarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias), origensExtrasDoEnvio(atividades), { repositorios: repositoriosParaOPlano(opts.projeto) })
+    // Numa instância a pasta que o build vai gerar (o `dist/`) pode ainda não existir no clone novo: com build no plano, a primeira avaliação a aceita faltando e a
+    // segunda, depois dos builds, exige a pasta de verdade (existente, sem segredo, não vazia).
+    const temBuild = lista.some((p) => p.tipo === 'build')
+    let avaliado = mod.avaliarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias), origensExtrasDoEnvio(atividades), { repositorios: repositoriosParaOPlano(opts.projeto), ...(instancia && temBuild ? { depoisDosBuilds: true } : {}) })
     if (!avaliado.ok) {
       return recusa(`recusado antes de perguntar ao Jean — nada foi enviado nem rodado, e o Jean não viu este plano:\n${complementoDeAmbienteInexistente(opts, avaliado.problemas.map((p) => `- ${p}`).join('\n'))}\n\nCorrija o que a guarda apontou e chame de novo. O que precisa de sudo, ou fora da pasta do ambiente, vai como comando exato para o Jean rodar.`)
     }
@@ -11667,8 +11697,38 @@ export function criarFerramentasArquiteta(
         if (falta) return recusa(recusaDeBuildQueFaltaNoPlano(falta, ambiente))
       }
     }
+    // B4: os builds rodam aqui, ANTES do cartão (a pasta que eles deixam é a que o dono lê, com a impressão digital, e a que a VPS vai receber). Build que falha: nada é
+    // pedido à VPS nem ao Jean. O resto do plano vai inteiro à VPS, e só a pasta de depois do build vale (`avaliarPlano` de novo, sem a folga).
+    let buildsDaInstancia: ResultadoDoItem[] = []
+    let planoDaVps: PlanoParaAVps | null = null
+    if (instancia) {
+      if (typeof mod.rodarBuildsDoPlano !== 'function' || typeof mod.planoParaAVps !== 'function' || typeof mod.executarPlanoPelaVps !== 'function') {
+        return recusa('a ponte de ambientes (ambiente.mjs) é anterior à publicação por instância — reenvie a ponte para a VPS')
+      }
+      const feitos = await mod.rodarBuildsDoPlano(avaliado)
+      buildsDaInstancia = feitos.builds
+      if (!feitos.ok && feitos.resultado) {
+        const ativaAgora = atividades.obterAtiva()
+        const falha = `${textoDoResultadoDaPublicacao(ambiente, feitos.resultado, false, 'NESTA INSTÂNCIA')}\n\nO build falhou antes do cartão: nada foi pedido à VPS e o Jean não foi consultado.`
+        const pastaDaFalha = ativaAgora ? criarPastaDaPublicacao(ativaAgora.pasta) : null
+        const gravadaFalha = gravarProvaDaPublicacao(pastaDaFalha, `# Publicação em ${ambiente} — ${new Date().toISOString()}\n\n(o build falhou na instância antes do cartão: nada foi pedido à VPS, e o Jean não foi consultado)\n\n## Resultado\n\n${feitos.resultado.passos.map(detalheDoItemDaPublicacao).join('\n')}`)
+        const nota = !ativaAgora ? '' : gravadaFalha ? `\n\nResultado gravado em ${pastaDaFalha} (publicacao.md).` : '\n\n(não consegui gravar a prova na pasta da atividade)'
+        opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: `${falha}${nota}`.slice(0, 4000), erro: true })
+        return erro(`${falha}${nota}`)
+      }
+      if (buildsDaInstancia.length) {
+        avaliado = mod.avaliarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias), origensExtrasDoEnvio(atividades), { repositorios: repositoriosParaOPlano(opts.projeto) })
+        if (!avaliado.ok) {
+          return recusa(`recusado antes de perguntar ao Jean — os builds rodaram nesta instância, mas nada foi enviado nem rodado no servidor, e o Jean não viu este plano:\n${avaliado.problemas.map((p) => `- ${p}`).join('\n')}\n\nCorrija o que a guarda apontou e chame de novo.`)
+        }
+      }
+      const montado = mod.planoParaAVps(opts.projeto.pasta, ambiente, avaliado)
+      if (!montado.ok) return recusa(`recusado antes de perguntar ao Jean${buildsDaInstancia.length ? ' — os builds rodaram nesta instância, mas' : ' —'} nada foi enviado nem rodado no servidor, e o Jean não viu este plano: ${montado.motivo}.`)
+      planoDaVps = { passos: montado.passos, conferir: montado.conferir, digests: montado.digests }
+    }
     // 26/10 (REIN): o endereço de conferência que nem responde só era descoberto DEPOIS do ok e dos passos. Um GET rápido agora.
-    if (typeof mod.verificarEnderecosAntes === 'function') {
+    // B4: numa instância o GET sairia do notebook, cujo alcance não diz nada do servidor; quem o faz é a VPS, antes do primeiro passo (CLI `plano`).
+    if (!instancia && typeof mod.verificarEnderecosAntes === 'function') {
       const naoRespondem = await mod.verificarEnderecosAntes(avaliado.conferencias)
       if (naoRespondem.length) {
         return recusa(`recusado antes de perguntar ao Jean — nada foi enviado nem rodado, e o Jean não viu este plano:\n${naoRespondem.map((p) => `- ${p}`).join('\n')}\n\nCorrija o endereço e chame de novo.`)
@@ -11689,7 +11749,23 @@ export function criarFerramentasArquiteta(
     const avisoSemNovidade = semNovidade.length ? `\n\n⚠ Sem novidade: ${semNovidade.map((d) => `\`${d}\``).join(', ')} ${semNovidade.length > 1 ? 'são idênticos' : 'é idêntico'} ao que esta atividade já publicou (mesma impressão digital).` : ''
     const pastaDaProva = a ? criarPastaDaPublicacao(a.pasta) : null
     const avisoDoReload = avaliado.reloadAutomatico && planoTrocaCodigoDoServidor(lista, avaliado.escritaExtra ?? []) ? `\n\nDepois dos passos e antes das conferências, a plataforma roda \`${avaliado.reloadAutomatico.comando}\`.` : ''
-    const cartao = `${textoDoCartaoDaPublicacao(ambiente, avaliado.pasta, avaliado.itens, avaliado.conferencias, porque)}${avisoDoReload}${avisoSemNovidade}`
+    // B4: o que o dono lê numa instância é o que o executor confere: cada comando, cada destino e cada impressão digital do `acao` aparecem no texto.
+    let daInstancia: Map<number, { origem: string; digest: string }> | undefined
+    let acaoDoCartao: AcaoDoCartao | null = null
+    if (planoDaVps) {
+      daInstancia = new Map()
+      let e = 0
+      avaliado.itens
+        .filter((it) => it.tipo !== 'build')
+        .forEach((it, idx) => {
+          const passo = planoDaVps!.passos[idx]
+          if (it.tipo === 'enviar' && passo?.tipo === 'enviar') daInstancia!.set(it.n, { origem: passo.origem, digest: planoDaVps!.digests[e++] })
+        })
+      acaoDoCartao = acaoDePlanoDoCartao(opts.projeto.pasta, ambiente, planoDaVps.passos, planoDaVps.conferir, planoDaVps.digests, homedir())
+      // Sem `acao` o executor não teria como conferir o cartão e o plano nunca rodaria depois do ok.
+      if (!acaoDoCartao) return recusa('recusado antes de perguntar ao Jean: a pasta do projeto não está na casa desta instância, então o executor não teria como conferir o cartão.')
+    }
+    const cartao = `${textoDoCartaoDaPublicacao(ambiente, avaliado.pasta, avaliado.itens, avaliado.conferencias, porque, daInstancia)}${avisoDoReload}${avisoSemNovidade}`
     // O ok é por PLANO e só pelo botão: o texto da resposta de um botão é "<rótulo> — <porquê>" (mikoshi-web,
     // `textoDaPergunta`), então só um clique em "Executar o plano" começa assim. Texto livre nunca vale como ok, e o
     // "Executar" de um comando avulso não casa (o prefixo inclui " — " logo depois do rótulo).
@@ -11711,7 +11787,8 @@ export function criarFerramentasArquiteta(
           opcoes: [
             { rotulo: ROTULO_EXECUTAR_O_PLANO, porque: `Roda exatamente estes ${avaliado.itens.length} passos, nesta ordem, uma vez, e depois as conferências.` },
             { rotulo: 'Não executar', porque: 'Nada roda; a Arquiteta segue sem este plano ou propõe outro.' }
-          ]
+          ],
+          ...(acaoDoCartao ? { acao: acaoDoCartao } : {})
         })
     const aprovado = resposta.texto.startsWith(`${ROTULO_EXECUTAR_O_PLANO} — `)
     const cabecalho = `# Publicação em ${ambiente} — ${new Date().toISOString()}\n\n${cartao}\n\n## ${tituloDaRespostaDaPublicacao(aprovadoNoPlano, aprovadoNoMerge)}\n\n>${resposta.texto.replace(/\n/g, '\n> ')}\n\n**${aprovado ? 'Aprovado: o plano rodou.' : 'NÃO aprovado: nada rodou.'}**\n`
@@ -11725,7 +11802,19 @@ export function criarFerramentasArquiteta(
     // 14/11 (REIN, task 22462): a ponte apaga os `.pub` da troca. 24/11 (quarta vez): nenhum fica no servidor, nem durante a atividade nem
     // depois do merge, e a limpeza não espera as conferências — o backup é o git (voltar = publicar de novo o commit anterior). Só quando um
     // passo falha a `.pub` fica (pode ser a única cópia servível), e o resultado diz quais são.
-    const r = await mod.executarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias), origensExtrasDoEnvio(atividades), { repositorios: repositoriosParaOPlano(opts.projeto), reloadDepoisDosPassos: trocaCodigo })
+    // B4: numa instância, `autorizacao` diz à VPS por que ela pode rodar: o cartão (cujo id o executor confere) ou, sem cartão, o ok do plano / do merge (o executor viu
+    // passar, e a ficha DELA tem de dispensar o cartão: a da instância pode ser outra).
+    const r: ResultadoDoPlano =
+      instancia && planoDaVps
+        ? await mod.executarPlanoPelaVps!(opts.projeto.pasta, ambiente, avaliado, planoDaVps, buildsDaInstancia, {
+            autorizacao: aprovadoNoMerge ? 'merge' : aprovadoNoPlano ? 'plano' : 'cartao',
+            ...(!aprovadoNoMerge && !aprovadoNoPlano && resposta.perguntaId ? { cartao: resposta.perguntaId } : {}),
+            reloadDepoisDosPassos: trocaCodigo
+          })
+        : await mod.executarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias), origensExtrasDoEnvio(atividades), { repositorios: repositoriosParaOPlano(opts.projeto), reloadDepoisDosPassos: trocaCodigo })
+    // B4: a VPS não devolveu o resultado, ou recusou por quem autoriza. Nenhuma das duas conta como publicado (nem índice, nem fase, nem observação, nem plano aprovado).
+    const semAcessoPelaVps = instancia && r.recusado === true && leituraSemAcessoPelaVps(r)
+    const fichaDaVpsExigeCartao = instancia && r.recusado === true && r.saida.startsWith(RECUSA_PLANO_SEM_CARTAO_DA_VPS)
     let faseAbertaPelaPublicacao = ''
     let avisoDeReload = ''
     let pubQueFicaram: string[] = []
@@ -11773,15 +11862,22 @@ export function criarFerramentasArquiteta(
           : ''
     // 24/11: plano que parou no meio não apaga nada; o resultado diz quais `.pub` ficaram, para ninguém ter de descobrir no servidor.
     const avisoDasPubQueFicaram = pubQueFicaram.length ? `\n\nPastas \`.pub\` que ficaram no servidor porque um passo falhou (podem ser a única cópia servível; saem na próxima publicação que rodar todos os passos): ${pubQueFicaram.map((b) => `\`${b}\``).join(', ')}.` : ''
-    const corpo = r.recusado ? `A guarda da ponte recusou o plano na hora de rodar (a ficha do ambiente mudou depois da pergunta?), e nada rodou: ${r.saida}` : `${textoDoResultadoDaPublicacao(ambiente, r, aprovadoNoMerge ? 'merge' : aprovadoNoPlano)}${faseAbertaPelaPublicacao}${avisoDeReload}${avisoDaLimpeza}${avisoDasPubQueFicaram}`
-    const detalhado = (c: ResultadoDoItem): string => `### ${c.n}. ${c.estado === 'rodou' ? 'rodou' : c.estado === 'falhou' ? 'FALHOU' : 'NÃO RODOU'} (${segundos(c.duracaoMs)}) — ${c.rotulo}\n\n\`\`\`\n${c.saida.slice(-3000)}\n\`\`\`\n`
+    const corpo = semAcessoPelaVps
+      ? `NÃO sei se o plano rodou: a VPS não devolveu o resultado (${r.saida}). Não dê a publicação por feita e NÃO repita o plano às cegas: se foi tempo esgotado, parte dos passos pode ter rodado no servidor — confira com consultar_ambiente o que há lá antes de decidir.${buildsDaInstancia.length ? ' Os builds já rodaram nesta instância.' : ''}`
+      : fichaDaVpsExigeCartao
+        ? `NÃO rodou: a ficha que vale é a da VPS, e ela não dispensa o cartão para este plano (a ficha desta atividade dispensava; as duas diferem). Nada foi ao servidor${buildsDaInstancia.length ? ' (os builds rodaram nesta instância)' : ''}. Para publicar, o Jean precisa aprovar o plano com o cartão, ou alinhar a ficha da VPS (publicaNoOkDoPlano): não conte esta publicação como feita.\n\n${r.saida}`
+        : r.recusado
+          ? `${instancia ? 'A VPS ou o executor recusaram o plano na hora de rodar (o conteúdo mudou depois do ok? a ficha do ambiente mudou?)' : 'A guarda da ponte recusou o plano na hora de rodar (a ficha do ambiente mudou depois da pergunta?)'}, e nada rodou no servidor: ${r.saida}`
+          : `${textoDoResultadoDaPublicacao(ambiente, r, aprovadoNoMerge ? 'merge' : aprovadoNoPlano)}${faseAbertaPelaPublicacao}${avisoDeReload}${avisoDaLimpeza}${avisoDasPubQueFicaram}`
+    const detalhado = detalheDoItemDaPublicacao
     const gravada = gravarProvaDaPublicacao(
       pastaDaProva,
-      `${cabecalho}\n## Resultado\n\n${r.recusado ? corpo : `${r.passos.map(detalhado).join('\n')}${r.conferencias.length ? `\n## Conferências\n\n${r.conferencias.map(detalhado).join('\n')}` : ''}${avisoDaLimpeza}${avisoDasPubQueFicaram}`}\n`
+      `${cabecalho}\n## Resultado\n\n${r.recusado ? `${corpo}${instancia && buildsDaInstancia.length ? `\n\n### Builds que rodaram nesta instância\n\n${r.passos.filter((p) => p.tipo === 'build').map(detalhado).join('\n')}` : ''}` : `${r.passos.map(detalhado).join('\n')}${r.conferencias.length ? `\n## Conferências\n\n${r.conferencias.map(detalhado).join('\n')}` : ''}${avisoDaLimpeza}${avisoDasPubQueFicaram}`}\n`
     )
     const nota = !a ? '\n\n(sem atividade ativa: a prova não foi gravada em pasta nenhuma)' : gravada ? `\n\nPlano, ok e resultado gravados em ${pastaDaProva} (publicacao.md): cite essa pasta na evidência da fase.` : '\n\n(não consegui gravar a prova na pasta da atividade)'
     // 14/11 (ponto 4): a publicação não provada vira alarme na web (o resultado da ferramenta não vira linha do chat).
-    const naoProvada = motivoDaPublicacaoNaoProvada(r)
+    // B4: a VPS que não respondeu também é publicação não provada (o servidor pode ter recebido parte do plano), mesmo que `recusado` a tire da conta de `motivoDaPublicacaoNaoProvada`.
+    const naoProvada = semAcessoPelaVps ? `a VPS não devolveu o resultado do plano (${r.saida.slice(0, 160)}); o servidor pode ter recebido parte dos passos` : motivoDaPublicacaoNaoProvada(r)
     if (naoProvada) opts.emitir({ event: 'publicacao-nao-provada', ator: atorDaSessao(), ambiente, motivo: naoProvada })
     opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: corpo.slice(0, 4000), erro: !r.ok })
     // 24/11: `passosRodaram` é o campo estruturado de quem precisa distinguir "a troca foi feita, a conferência falhou" de "a troca não terminou" (o boletim do merge).

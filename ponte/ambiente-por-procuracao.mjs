@@ -8,7 +8,7 @@
 // Canal PRÓPRIO, separado do do git (`src/main/gitPorProcuracao.ts`): o do git espera de forma síncrona (`Atomics.wait`) e um pedido de ambiente
 // pendente seria atropelado pelo `.acao.json` do git. O contrato (o lado do executor foi escrito em cima deste texto; não mude sem mudar lá):
 //  - pedido, atômico (temporário no mesmo diretório + rename, modo 600), em `${BASE}.acao-amb.json`:
-//    `{ id, em, tipo: 'ambiente', funcao: 'sql' | 'comando' | 'escrita' | 'tela' | 'envio' | 'dados-de-teste' | 'ler-legado', pasta: 'projetos/<apelido>[/<repositório>]'
+//    `{ id, em, tipo: 'ambiente', funcao: 'sql' | 'comando' | 'escrita' | 'tela' | 'envio' | 'dados-de-teste' | 'ler-legado' | 'plano', pasta: 'projetos/<apelido>[/<repositório>]'
 //       (relativa à casa, com '/'), ambiente, texto, timeoutMs, destino? (só a `tela`), cartao? }`; no máximo 60 KB;
 //  - `escrita` (lote B3a): COM `cartao` (o id do cartão de pergunta em que o dono deu o Executar), o executor confere aquele cartão (uso único: viu
 //    sair da instância, viu a resposta chegar da VPS, e o texto lido contém o comando); SEM `cartao`, a VPS só roda se o comando for "prova sem
@@ -23,6 +23,16 @@
 //         sem ele só roda se a ficha da VPS dispensa o cartão (`podeCriarDados`). `timeoutMs` 600 s;
 //      `ler-legado`: `{ rotas: [1 a 5] }`, sem `cartao` (o kit é o da ficha da VPS e a leitura é prova sem cartão). `timeoutMs` 420 s.
 //    Como na `escrita`, a recusa da VPS volta com `ok: true` e `resultado.ok: false` com `saida` começando por `recusado: `.
+//  - `plano` (lote B4, o plano de `publicar_no_ambiente`): `texto` é o JSON em texto de `{ passos, conferir, digests, opcoes, autorizacao }`. `passos` são SÓ os que
+//    tocam o servidor, na ordem do plano: `{ tipo: 'comando', comando }` ou `{ tipo: 'enviar', origem, destino }` (`origem` relativa à casa, a mesma régua do
+//    envio; os passos `build` rodaram na instância e não vão). `conferir`: as conferências como a ferramenta as recebe (snake_case: `comando` | `url`,
+//    `esperado_texto`, `esperado_status`, `esperado_vazio`). `digests`: a impressão digital (md5 de 32 letras) da origem de cada `enviar`, na ordem dos `enviar`.
+//    `opcoes`: só `{ reloadDepoisDosPassos }`. `autorizacao`: `'cartao'` (COM `cartao`: o id do cartão "Executar o plano", cuja `acao` leva os MESMOS passos,
+//    conferir e digests, e o texto lido pelo dono tem cada comando, destino e digest) | `'plano'` | `'merge'` (SEM `cartao`: o executor viu o ok do plano, ou o do
+//    merge, passar; e a VPS só roda se a ficha DELA dispensa o cartão para aquele motivo, `plano-sem-cartao`). `timeoutMs` 1 800 000 (30 min; a espera da
+//    ponte é `timeoutMs` + 60 s). Resultado: o de `executarPlano` (`ok`, `saida`, `truncado`, `duracaoMs`, `passos`, `conferencias`, `reload?`, `limpeza?`, `vpn?`,
+//    `recusado?`), com a saída de cada passo aparada aos 3000 caracteres do fim. Recusa de quem autoriza volta `ok: true` com `resultado.ok: false` e `saida`
+//    começando por `recusado: ` (o conteúdo mudou depois do ok; a ficha da VPS não dispensa o cartão);
 //  - `tela` (lote C, a prova de tela com o navegador da VPS): `texto` é o JSON em texto de `{ url_inicial?, entrar_como?, passos, tetoMs? }` (só o que a
 //    Arquiteta pediu: hosts, login e sessão a VPS monta sozinha) e `destino` é a pasta `atividades/<slug>/provas/tela-<hora>` DESTA instância, relativa à
 //    casa. O executor roda `ponte/tela-pela-vps.mjs rodar` na VPS com a saída numa área de espera, copia o CONTEÚDO dela para `destino` e só então grava a
@@ -48,7 +58,11 @@ export const PREFIXO_SEM_ACESSO_PELA_VPS = 'sem acesso ao ambiente pela VPS'
 export const TIMEOUT_PADRAO_MS = 240_000
 /** A escrita tem 300 s de comando na VPS e a VPN pode subir antes: a espera da ponte tem de passar disso (mais a `FOLGA_DO_EXECUTOR_MS`). */
 export const TIMEOUT_DA_ESCRITA_MS = 420_000
-const FUNCOES = new Set(['sql', 'comando', 'escrita', 'tela', 'envio', 'dados-de-teste', 'ler-legado'])
+const FUNCOES = new Set(['sql', 'comando', 'escrita', 'tela', 'envio', 'dados-de-teste', 'ler-legado', 'plano'])
+/** O plano inteiro numa chamada: passos (cada um com teto de 300 s de ssh), VPN, reload, limpeza e conferências. 30 min; a espera da ponte soma a folga do executor. */
+export const TIMEOUT_DO_PLANO_MS = 1_800_000
+/** As três formas de autorizar um plano: o cartão do dono, o ok do plano da atividade ou o ok do merge (os dois últimos sem cartão). */
+const AUTORIZACOES_DO_PLANO = new Set(['cartao', 'plano', 'merge'])
 /** O envio roda `tar | ssh` (até 300 s) e a VPN pode subir antes; os dados de teste rodam vários comandos de escrita em fila: 10 min. */
 export const TIMEOUT_DO_ENVIO_MS = 600_000
 export const TIMEOUT_DOS_DADOS_DE_TESTE_MS = 600_000
@@ -115,6 +129,47 @@ function lerResposta(caminho, id) {
   return r && typeof r === 'object' && r.id === id ? r : null
 }
 
+/**
+ * O `texto` de um pedido `plano` conferido aqui, para o pedido nunca sair torto e a VPS nunca ter de adivinhar. `null` = confere. Não decide nada de autorização
+ * (isso é do executor e da ficha da VPS): só a FORMA, a mesma que `acaoDoCartaoValida` exige do cartão e que a CLI `plano` espera no stdin.
+ */
+function motivoDoTextoDoPlano(texto, cartao) {
+  let c
+  try {
+    c = JSON.parse(String(texto ?? ''))
+  } catch {
+    return 'o texto do pedido não é um JSON válido (plano)'
+  }
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return 'o texto do pedido precisa ser um objeto JSON (plano)'
+  if (!AUTORIZACOES_DO_PLANO.has(c.autorizacao)) return 'a autorização do plano é "cartao", "plano" ou "merge" (plano)'
+  if ((c.autorizacao === 'cartao') !== (cartao !== undefined)) return 'o id do cartão vai só com a autorização "cartao", e sempre com ela (plano)'
+  if (!Array.isArray(c.passos) || c.passos.length < 1 || c.passos.length > 25) return 'o plano leva de 1 a 25 passos que tocam o servidor (plano)'
+  let envios = 0
+  for (const [i, p] of c.passos.entries()) {
+    if (p?.tipo === 'comando' && typeof p.comando === 'string' && p.comando.trim()) continue
+    if (p?.tipo === 'enviar' && typeof p.origem === 'string' && p.origem.length <= 300 && RE_ORIGEM_DO_ENVIO.test(p.origem) && typeof p.destino === 'string' && p.destino.length <= 300 && /^\/[A-Za-z0-9_./-]+$/.test(p.destino) && !p.destino.split('/').includes('..')) {
+      envios++
+      continue
+    }
+    return `o passo ${i + 1} do plano é "comando" (com o comando) ou "enviar" (origem em projetos/<apelido>/… ou atividades/<slug>/provas, e destino absoluto de até 300 caracteres); passo build não vai à VPS (plano)`
+  }
+  if (!Array.isArray(c.digests) || c.digests.length !== envios || c.digests.some((d) => typeof d !== 'string' || !/^[0-9a-f]{32}$/.test(d))) return 'cada passo "enviar" leva a impressão digital da origem (32 letras), na ordem dos envios (plano)'
+  if (!Array.isArray(c.conferir) || c.conferir.length > 5 || c.conferir.some((x) => !x || typeof x !== 'object' || Array.isArray(x))) return 'as conferências do plano são uma lista de até 5 objetos (plano)'
+  if (c.opcoes !== undefined && (!c.opcoes || typeof c.opcoes !== 'object' || Array.isArray(c.opcoes))) return 'as opções do plano são um objeto (plano)'
+  return null
+}
+
+/**
+ * Quantos bytes o pedido ocupa no canal (o corpo gravado, com um id do tamanho de um uuid), ou `null` quando a pasta do projeto está fora da casa. Quem monta um pedido
+ * grande (o plano) pergunta ANTES de abrir o cartão: o que não cabe no teto de `TETO_DO_PEDIDO_BYTES` volta ali, não depois do ok do dono.
+ */
+export function tamanhoDoPedidoEmBytes({ funcao, pastaProjeto, nomeAmbiente, texto, cartao }, casa = homedir()) {
+  const pasta = pastaRelativaACasa(pastaProjeto, casa)
+  if (pasta === null) return null
+  const corpo = JSON.stringify({ id: '00000000-0000-0000-0000-000000000000', em: new Date().toISOString(), tipo: 'ambiente', funcao, pasta, ambiente: String(nomeAmbiente ?? ''), texto: String(texto ?? ''), timeoutMs: TIMEOUT_DO_PLANO_MS, ...(cartao !== undefined ? { cartao } : {}) })
+  return Buffer.byteLength(corpo, 'utf8')
+}
+
 async function umPedido({ funcao, pastaProjeto, nomeAmbiente, texto, cartao, destino }, { base, casa, timeoutMs, esperaMs, passoMs }) {
   const inicio = Date.now()
   const pasta = pastaRelativaACasa(pastaProjeto, casa)
@@ -145,6 +200,10 @@ async function umPedido({ funcao, pastaProjeto, nomeAmbiente, texto, cartao, des
       if (cartao !== undefined) return semAcesso('o ler-legado não leva cartão (a leitura é prova sem cartão pela ficha da VPS)', inicio)
     }
   }
+  if (funcao === 'plano') {
+    const motivo = motivoDoTextoDoPlano(texto, cartao)
+    if (motivo) return semAcesso(motivo, inicio)
+  }
   // A pasta onde o executor põe as capturas (só a `tela`): dentro de `provas/` de uma atividade desta instância, nunca fora da casa nem em outro lugar dela.
   let destinoRelativo
   if (funcao === 'tela') {
@@ -158,6 +217,7 @@ async function umPedido({ funcao, pastaProjeto, nomeAmbiente, texto, cartao, des
   const id = randomUUID()
   const corpo = JSON.stringify({ id, em: new Date().toISOString(), tipo: 'ambiente', funcao, pasta, ambiente: String(nomeAmbiente ?? ''), texto: String(texto ?? ''), timeoutMs, ...(destinoRelativo !== undefined ? { destino: destinoRelativo } : {}), ...(cartao !== undefined ? { cartao } : {}) })
   if (Buffer.byteLength(corpo, 'utf8') > TETO_DO_PEDIDO_BYTES) {
+    if (funcao === 'plano') return semAcesso(`o plano vai à VPS num pedido de ${Math.round(Buffer.byteLength(corpo, 'utf8') / 1024)} KB, e o canal leva no máximo ${TETO_DO_PEDIDO_BYTES / 1024} KB: divida em dois planos, ou encurte comandos e conferências`, inicio)
     return semAcesso(funcao === 'tela' ? `o pedido passa de ${TETO_DO_PEDIDO_BYTES / 1024} KB (os passos da prova são grandes demais para ir à VPS; use menos passos ou textos menores)` : `o pedido passa de ${TETO_DO_PEDIDO_BYTES / 1024} KB (a consulta ou o comando é grande demais para ir à VPS; encurte-o)`, inicio)
   }
 
@@ -212,7 +272,7 @@ async function umPedido({ funcao, pastaProjeto, nomeAmbiente, texto, cartao, des
 export function pedirAoAmbientePelaVps(pedido, opcoes = {}) {
   const base = (opcoes.ambiente ?? process.env)[VARIAVEL_DA_ACAO]
   if (!base) return Promise.resolve(semAcesso(`o pedido ao ambiente pela VPS precisa da variável ${VARIAVEL_DA_ACAO}`, Date.now()))
-  const porFuncao = { escrita: TIMEOUT_DA_ESCRITA_MS, tela: TIMEOUT_DA_TELA_MS, envio: TIMEOUT_DO_ENVIO_MS, 'dados-de-teste': TIMEOUT_DOS_DADOS_DE_TESTE_MS, 'ler-legado': TIMEOUT_DO_LEGADO_MS }
+  const porFuncao = { plano: TIMEOUT_DO_PLANO_MS, escrita: TIMEOUT_DA_ESCRITA_MS, tela: TIMEOUT_DA_TELA_MS, envio: TIMEOUT_DO_ENVIO_MS, 'dados-de-teste': TIMEOUT_DOS_DADOS_DE_TESTE_MS, 'ler-legado': TIMEOUT_DO_LEGADO_MS }
   const timeoutMs = opcoes.timeoutMs ?? porFuncao[pedido?.funcao] ?? TIMEOUT_PADRAO_MS
   const config = { base, casa: opcoes.casa ?? homedir(), timeoutMs, esperaMs: opcoes.esperaMs ?? timeoutMs + FOLGA_DO_EXECUTOR_MS, passoMs: opcoes.passoMs ?? PASSO_MS }
   const anterior = filas.get(base) ?? Promise.resolve()

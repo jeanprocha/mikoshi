@@ -10,6 +10,7 @@
  */
 import { readFileSync, renameSync, writeFileSync } from 'fs'
 import { join } from 'path'
+import { dispensaDaFichaDoPlano } from './escritasNaVps'
 import { ehFaseDeCodigoOk } from './publicacaoNoAr'
 import { ehDocumentacao } from './agentes/documentacao'
 import { citaOAmbiente, ehFaseDePublicacao } from './receitaDePublicacao'
@@ -450,8 +451,10 @@ const ESTADOS_ANTES_DO_OK_DO_PLANO = ['recebida', 'spec', 'plano', 'aguardando-o
  * teste05 NÃO passa e fica com a regra de hoje (ok do plano, ou cartão próprio quando a ficha não marca).
  */
 export function origemDaAutorizacaoDaPublicacao(args: { publicaNoOkDoPlano: boolean; ambiente: string; temAtividade: boolean; estado?: string; aposOMerge?: boolean }): OrigemDaAutorizacao | null {
-  if (!args.publicaNoOkDoPlano || !args.temAtividade || /prod/i.test(args.ambiente)) return null
-  if (args.aposOMerge) return 'merge'
+  // A parte da FICHA é a regra única de `dispensaDaFichaDoPlano` (a VPS a usa com a ficha dela, B4); o ESTADO da atividade é só daqui.
+  const daFicha = args.temAtividade ? dispensaDaFichaDoPlano({ publicaNoOkDoPlano: args.publicaNoOkDoPlano, ambiente: args.ambiente, aposOMerge: args.aposOMerge }) : null
+  if (!daFicha) return null
+  if (daFicha === 'merge') return 'merge'
   return ESTADOS_ANTES_DO_OK_DO_PLANO.includes(args.estado ?? '') ? null : 'plano'
 }
 

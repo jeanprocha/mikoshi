@@ -60,8 +60,8 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, w
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { lerAmbientes, guardaSql, mascararSegredosNaSaida, comandoRemotoPermitido, comandoRemotoDeEscrita, caminhosRelativosDeEscrita, naInstancia, recusadoNaInstancia, origemDoEnvioRelativaACasa, motivoDoDestinoDoEnvioNaInstancia, lerNomesDoAmbiente, ARQUIVO_NOMES_DO_AMBIENTE } from './ambientes.bundle.mjs'
-import { pedirAoAmbientePelaVps } from './ambiente-por-procuracao.mjs'
+import { lerAmbientes, guardaSql, mascararSegredosNaSaida, comandoRemotoPermitido, comandoRemotoDeEscrita, caminhosRelativosDeEscrita, naInstancia, origemDoEnvioRelativaACasa, motivoDoDestinoDoEnvioNaInstancia, AMBIENTE_NOME_DO_EXECUTOR_OK, lerNomesDoAmbiente, ARQUIVO_NOMES_DO_AMBIENTE } from './ambientes.bundle.mjs'
+import { pedirAoAmbientePelaVps, tamanhoDoPedidoEmBytes, PREFIXO_SEM_ACESSO_PELA_VPS, TETO_DO_PEDIDO_BYTES } from './ambiente-por-procuracao.mjs'
 
 const AQUI = dirname(fileURLToPath(import.meta.url))
 const VPN_SH = process.env.AMBIENTE_VPN_SH || join(AQUI, 'vpn.sh')
@@ -894,7 +894,7 @@ export function avaliarEnvio(pastaProjeto, nomeAmbiente, origem, destino, origen
 }
 
 /** A guarda do envio em si, sem a regra da instância (é a que o plano de publicação usa ao ser avaliado). */
-function avaliarEnvioDaGuarda(pastaProjeto, nomeAmbiente, origem, destino, origensExtras = []) {
+function avaliarEnvioDaGuarda(pastaProjeto, nomeAmbiente, origem, destino, origensExtras = [], { origemPodeFaltar = false } = {}) {
   let ambientes
   try {
     ambientes = lerAmbientes(pastaProjeto)
@@ -927,6 +927,9 @@ function avaliarEnvioDaGuarda(pastaProjeto, nomeAmbiente, origem, destino, orige
   try {
     st = statSync(o)
   } catch {
+    // B4: numa instância o `dist/` que o passo `build` do mesmo plano vai gerar pode não existir ainda (clone novo). A avaliação de ANTES dos builds a deixa faltar; a de DEPOIS
+    // (sem a folga) exige a pasta de verdade, e é a que vale para o cartão e para o envio.
+    if (origemPodeFaltar) return { ok: true, host: amb.host, origem: o, destino, arquivos: 0, bytes: 0 }
     return { ok: false, motivo: `a origem "${origem}" não existe nesta VPS` }
   }
   if (!st.isDirectory()) return { ok: false, motivo: `a origem "${origem}" precisa ser uma pasta` }
@@ -1386,7 +1389,8 @@ export async function verificarEnderecosAntes(conferencias) {
  * Passo: `{ tipo: 'comando', comando }`, `{ tipo: 'enviar', origem, destino }` ou `{ tipo: 'build', repositorio, comando }`.
  * Conferência: `{ comando?, url?, esperadoTexto?, esperadoStatus? }` — exatamente um de `comando`/`url`; por endereço, ao
  * menos um dos esperados. `origensExtras`: as raízes extras de origem dos passos de envio (a `provas/` da atividade — ver
- * `avaliarEnvio`). `opcoes.repositorios`: o mapa `{ nome: pastaAbsoluta }` dos repositórios do projeto, que a Arquiteta
+ * `avaliarEnvio`). `opcoes.depoisDosBuilds` (B4, só numa instância): a origem de um `enviar` pode ainda não existir, porque o passo `build` do mesmo plano a gera.
+ * `opcoes.repositorios`: o mapa `{ nome: pastaAbsoluta }` dos repositórios do projeto, que a Arquiteta
  * passa (a ponte não conhece os repositórios) — sem ele nenhum passo `build` passa.
  *
  * FLUXO-V3 F2 (30/10): o passo `build` roda NESTA VPS (a máquina da ponte), na pasta do repositório, nunca no servidor. O
@@ -1418,6 +1422,8 @@ export function avaliarPlano(pastaProjeto, nomeAmbiente, passos, conferencias = 
   const destinosCriados = new Map()
   /** O número do primeiro `enviar` já visto: um `build` depois dele chega tarde (o dist já foi). */
   let primeiroEnvio = 0
+  /** B4: o número do primeiro passo que toca o servidor (`comando` ou `enviar`). Sob a instância o `build` roda ali, ANTES de o plano ir inteiro à VPS. */
+  let primeiroNoServidor = 0
   const mapaDeRepositorios = opcoes && typeof opcoes.repositorios === 'object' && opcoes.repositorios ? opcoes.repositorios : null
   passos.forEach((p, i) => {
     const n = i + 1
@@ -1443,17 +1449,21 @@ export function avaliarPlano(pastaProjeto, nomeAmbiente, passos, conferencias = 
         problemas.push(`passo ${n} (${rotulo}): a pasta do repositório ${repositorio} (${mapaDeRepositorios[repositorio]}) não existe nesta VPS`)
       }
       if (primeiroEnvio) problemas.push(`passo ${n} (${rotulo}): o build tem de vir ANTES do primeiro "enviar" (passo ${primeiroEnvio}) — o envio do dist pressupõe o build`)
+      // B4: numa instância os builds rodam na própria instância (é lá que está o código) e só então o resto do plano vai à VPS numa chamada só; um build no meio
+      // do plano exigiria ir e voltar. Na VPS de sempre a ordem continua livre (só o `enviar` conta, acima).
+      else if (naInstancia() && primeiroNoServidor) problemas.push(`passo ${n} (${rotulo}): numa atividade que roda numa instância do notebook os builds rodam NA INSTÂNCIA, antes de o plano ir ao servidor, e têm de vir todos ANTES do primeiro passo que toca o servidor (o passo ${primeiroNoServidor}); ponha os builds no começo do plano`)
       itens.push({ n, tipo: 'build', rotulo, repositorio, comando, pasta: mapaDeRepositorios?.[repositorio] })
       return
     }
     if (p?.tipo === 'enviar') {
       const rotulo = `enviar \`${p.origem}\` → \`${p.destino}\``
       if (!primeiroEnvio) primeiroEnvio = n
+      if (!primeiroNoServidor) primeiroNoServidor = n
       if (typeof p.origem !== 'string' || !p.origem.trim() || typeof p.destino !== 'string' || !p.destino.trim()) {
         problemas.push(`passo ${n} (enviar): falta "origem" ou "destino"`)
         return
       }
-      const previa = avaliarEnvioDaGuarda(pastaProjeto, nomeAmbiente, p.origem, p.destino, origensExtras)
+      const previa = avaliarEnvioDaGuarda(pastaProjeto, nomeAmbiente, p.origem, p.destino, origensExtras, { origemPodeFaltar: opcoes?.depoisDosBuilds === true && naInstancia() })
       if (!previa.ok) problemas.push(`passo ${n} (${rotulo}): ${previa.motivo}`)
       else if (destinosCriados.has(p.destino)) problemas.push(`passo ${n} (${rotulo}): o passo ${destinosCriados.get(p.destino)} já cria esse destino, e o envio nunca sobrescreve`)
       else destinosCriados.set(p.destino, n)
@@ -1461,6 +1471,7 @@ export function avaliarPlano(pastaProjeto, nomeAmbiente, passos, conferencias = 
       return
     }
     if (p?.tipo === 'comando') {
+      if (!primeiroNoServidor) primeiroNoServidor = n
       if (typeof p.comando !== 'string' || !p.comando.trim()) {
         problemas.push(`passo ${n} (comando): o comando está vazio`)
         return
@@ -1658,10 +1669,12 @@ async function limparBackupsVelhos(alvo, itens) {
 
 export async function executarPlano(pastaProjeto, nomeAmbiente, passos, conferencias = [], origensExtras = [], opcoes = {}) {
   const inicio = agora()
-  // Sob a instância do executor o plano (envio, troca no ar, build local de publicação) ainda não roda: `avaliarPlano` continua valendo, para o
-  // plano poder ser avaliado e aprovado; só a execução recusa. Antes do build local, que seria o primeiro passo a rodar e falharia no remoto.
-  const naoRoda = recusadoNaInstancia('publicar no servidor do cliente')
-  if (naoRoda) return { ok: false, recusado: true, saida: naoRoda, passos: [], conferencias: [], duracaoMs: agora() - inicio }
+  // B4: sob a instância o plano NÃO passa por aqui. A ferramenta roda os `build` na instância e manda o resto à VPS (`executarPlanoPelaVps`), que roda ESTA função
+  // com a ficha e a VPN de lá (a CLI `plano`, que apaga `MIKOSHI_ACAO_BASE` na entrada). Chamada direta sob a instância seria o plano rodando sem o cartão
+  // conferido pelo executor, e sem VPN nem credencial ele só falharia no meio: recusa antes do primeiro passo, com a frase verdadeira.
+  if (naInstancia()) {
+    return { ok: false, recusado: true, saida: 'recusado: executarPlano não roda direto numa atividade em instância do notebook: o plano vai à VPS pelo canal do ambiente (publicar_no_ambiente), com os builds rodando na instância e o cartão do Jean conferido pelo executor. Nada foi rodado.', passos: [], conferencias: [], duracaoMs: agora() - inicio }
+  }
   const plano = avaliarPlano(pastaProjeto, nomeAmbiente, passos, conferencias, origensExtras, opcoes)
   if (!plano.ok) return { ok: false, recusado: true, saida: `recusado: ${plano.problemas.join('; ')}`, passos: [], conferencias: [], duracaoMs: agora() - inicio }
   const naoRodou = (item) => ({ n: item.n, tipo: item.tipo, rotulo: item.rotulo, estado: 'nao-rodou', ok: false, saida: '', truncado: false, duracaoMs: 0 })
@@ -1740,6 +1753,158 @@ export async function executarPlano(pastaProjeto, nomeAmbiente, passos, conferen
     return { ok: false, vpn: resultado.saida, saida: resultado.saida, passos: plano.itens.map(naoRodou), conferencias: plano.conferencias.map(naoRodou), duracaoMs: agora() - inicio }
   }
   return { ...resultado, duracaoMs: agora() - inicio }
+}
+
+// ------------------------------------------------- plano de publicação, pela VPS (B4)
+//
+// Numa atividade em instância do notebook o plano de `publicar_no_ambiente` se parte em dois: os passos `build` rodam NA INSTÂNCIA (é lá que está o código e o
+// `dist/`), e o que toca o servidor (`comando` e `enviar`) vai INTEIRO, numa chamada só, à VPS: uma sessão de VPN, a mesma regra de parada, o mesmo reload, a
+// mesma limpeza das `.pub` e as mesmas conferências (a CLI `plano` roda `executarPlano` de verdade). Quem autoriza é o executor (o cartão, ou o ok do plano
+// ou do merge que ele viu passar) e a ficha DA VPS; nada disto é decidido pelo pedido, que a instância (o agente tem shell lá) pode ter forjado.
+
+/** O mesmo formato de um passo que não rodou, para o plano que parou antes de chegar nele. */
+const passoNaoRodou = (item) => ({ n: item.n, tipo: item.tipo, rotulo: item.rotulo, estado: 'nao-rodou', ok: false, saida: '', truncado: false, duracaoMs: 0 })
+
+/**
+ * Roda, em ordem, os passos `build` do plano JÁ avaliado (`avaliado.itens`), na própria instância. Para no primeiro que falha: nesse caso devolve também o
+ * `resultado` inteiro no formato de `executarPlano` (o build que falhou, o resto "não rodou", nada pedido à VPS). `avaliarPlano` já exigiu que todo build venha
+ * antes de qualquer passo que toca o servidor (sob a instância). Os builds de uma VPS de sempre não passam por aqui.
+ */
+export async function rodarBuildsDoPlano(avaliado) {
+  const inicio = agora()
+  const itens = Array.isArray(avaliado?.itens) ? avaliado.itens : []
+  const builds = []
+  let falhou = false
+  for (const item of itens) {
+    if (item.tipo !== 'build') continue
+    if (falhou) {
+      builds.push(passoNaoRodou(item))
+      continue
+    }
+    const t0 = agora()
+    let r
+    try {
+      r = await rodarBuildLocal(item)
+    } catch (e) {
+      r = { ok: false, saida: `erro inesperado: ${e?.message ?? String(e)}`, truncado: false }
+    }
+    builds.push({ n: item.n, tipo: 'build', rotulo: item.rotulo, estado: r.ok ? 'rodou' : 'falhou', ok: r.ok, saida: r.saida, truncado: r.truncado === true, duracaoMs: agora() - t0 })
+    if (!r.ok) falhou = true
+  }
+  if (!falhou) return { ok: true, builds }
+  const porN = new Map(builds.map((b) => [b.n, b]))
+  return {
+    ok: false,
+    builds,
+    resultado: { ok: false, saida: '', truncado: false, duracaoMs: agora() - inicio, passos: itens.map((item) => porN.get(item.n) ?? passoNaoRodou(item)), conferencias: (avaliado?.conferencias ?? []).map(passoNaoRodou) }
+  }
+}
+
+/** A conferência avaliada, na forma que a Arquiteta passa à ferramenta (snake_case): a do pedido à VPS e a do cartão são esta, para o executor compará-las sem converter. */
+function conferenciaParaOPedido(c) {
+  if (c.tipo === 'url') return { url: c.url, ...(c.esperadoTexto !== undefined ? { esperado_texto: c.esperadoTexto } : {}), ...(c.esperadoStatus !== undefined ? { esperado_status: c.esperadoStatus } : {}) }
+  return { comando: c.comando, ...(c.esperadoTexto !== undefined ? { esperado_texto: c.esperadoTexto } : {}), ...(c.esperadoVazio === true ? { esperado_vazio: true } : {}) }
+}
+
+/**
+ * O plano avaliado (`avaliarPlano`, DEPOIS dos builds: a pasta de origem de cada `enviar` já é a que o build deixou) na forma que vai à VPS e ao cartão:
+ * `{ passos, conferir, digests }`, sem os `build`, a origem de cada `enviar` relativa à casa (a régua do executor) e a impressão digital de cada uma. Recusa
+ * (`{ ok: false, motivo }`) o que o executor recusaria depois do ok do dono: nome de ambiente, origem ou destino fora da régua, plano sem passo no servidor,
+ * pedido maior que o canal. Roda ANTES do cartão.
+ */
+export function planoParaAVps(pastaProjeto, nomeAmbiente, avaliado, { casa = homedir() } = {}) {
+  if (!avaliado?.ok) return { ok: false, motivo: 'o plano não passou na guarda' }
+  if (!AMBIENTE_NOME_DO_EXECUTOR_OK.test(nomeAmbiente)) return { ok: false, motivo: `o nome do ambiente "${nomeAmbiente}" tem caractere que o executor não aceita (de 1 a 60 letras, números, "_", "." e "-")` }
+  const passos = []
+  const digests = []
+  for (const item of avaliado.itens) {
+    if (item.tipo === 'build') continue
+    if (item.tipo === 'comando') {
+      passos.push({ tipo: 'comando', comando: item.comando })
+      continue
+    }
+    const origemRelativa = item.previa?.origem ? origemDoEnvioRelativaACasa(item.previa.origem, casa) : null
+    if (!origemRelativa) {
+      return { ok: false, motivo: `passo ${item.n}: a origem "${item.origem}" não está em projetos/<apelido>/<pasta> nem em atividades/<slug>/provas/ da casa desta instância, ou tem um nome que o executor não leva (só letras, números, "_", "." e "-" em cada pasta do caminho, sem espaço nem acento, sem começar por ponto), e é de lá que o executor a leva à VPS` }
+    }
+    const motivoDoDestino = motivoDoDestinoDoEnvioNaInstancia(item.destino)
+    if (motivoDoDestino) return { ok: false, motivo: `passo ${item.n}: ${motivoDoDestino}` }
+    let digest = null
+    try {
+      digest = impressaoDigitalLocal(item.previa.origem)
+    } catch {
+      digest = null
+    }
+    if (!digest) return { ok: false, motivo: `passo ${item.n}: não consegui calcular a impressão digital da origem (ela vai no cartão e é o que prova que a pasta enviada é a que o Jean aprovou)` }
+    passos.push({ tipo: 'enviar', origem: origemRelativa, destino: item.destino })
+    digests.push(digest)
+  }
+  if (!passos.length) return { ok: false, motivo: 'o plano não tem nenhum passo que toque o servidor (só build): não há o que mandar à VPS' }
+  const conferir = (avaliado.conferencias ?? []).map(conferenciaParaOPedido)
+  // O pior caso do envelope (autorização "cartao" com o id do cartão de 20 dígitos): o que passa daqui nunca é recusado pelo canal depois do ok do dono.
+  const texto = JSON.stringify({ passos, conferir, digests, opcoes: { reloadDepoisDosPassos: true }, autorizacao: 'cartao' })
+  const bytes = tamanhoDoPedidoEmBytes({ funcao: 'plano', pastaProjeto, nomeAmbiente, texto, cartao: '0'.repeat(20) }, casa)
+  if (bytes === null) return { ok: false, motivo: 'a pasta do projeto não está na casa desta instância, então o executor não teria como conferir o cartão' }
+  if (bytes > TETO_DO_PEDIDO_BYTES) return { ok: false, motivo: `o plano vai à VPS num pedido de ${Math.round(bytes / 1024)} KB, e o canal leva no máximo ${TETO_DO_PEDIDO_BYTES / 1024} KB: divida em dois planos, ou encurte comandos e conferências` }
+  return { ok: true, passos, conferir, digests }
+}
+
+/** O resultado de um passo ou de uma conferência como a VPS o devolveu, no formato que a ferramenta lê (nunca confia no tipo do que veio). */
+function itemDaVps(bruto, item) {
+  const x = bruto && typeof bruto === 'object' ? bruto : {}
+  const estado = x.estado === 'rodou' || x.estado === 'falhou' || x.estado === 'nao-rodou' ? x.estado : x.ok === true ? 'rodou' : 'falhou'
+  return { n: item.n, tipo: item.tipo, rotulo: item.rotulo, estado, ok: estado === 'rodou' && x.ok === true, saida: String(x.saida ?? '').slice(-3000), truncado: x.truncado === true, duracaoMs: Number.isFinite(x.duracaoMs) ? x.duracaoMs : 0 }
+}
+
+/**
+ * Pede à VPS o resto do plano (o que toca o servidor) e junta o que ela devolve aos builds que já rodaram aqui, no MESMO formato de `executarPlano`: os passos na
+ * ordem do plano (com o número e o rótulo que o Jean leu no cartão, não os da VPS), as conferências, e `reload`, `limpeza`, `vpn` como vierem.
+ * `autorizacao`: 'cartao' (com o `cartao`, o id do cartão em que o dono deu o Executar) | 'plano' | 'merge' (a ficha da VPS dispensa o cartão; sem `cartao`).
+ * `recusado: true` quando nada rodou no servidor por decisão de quem autoriza (o conteúdo mudou, a ficha da VPS não dispensa o cartão, a guarda) ou quando a VPS
+ * não respondeu ("sem acesso ao ambiente pela VPS": nada conta como publicado; se foi tempo esgotado o servidor pode ter recebido parte do plano, e quem
+ * chama diz para conferir antes de repetir).
+ */
+export async function executarPlanoPelaVps(pastaProjeto, nomeAmbiente, avaliado, plano, builds, { autorizacao, cartao, reloadDepoisDosPassos = false } = {}) {
+  const inicio = agora()
+  const itens = avaliado.itens
+  const confs = avaliado.conferencias ?? []
+  const doBuild = (item) => (builds ?? []).find((b) => b.n === item.n) ?? passoNaoRodou(item)
+  const semRodar = (saida) => ({
+    ok: false,
+    recusado: true,
+    saida,
+    truncado: false,
+    duracaoMs: agora() - inicio,
+    passos: itens.map((item) => (item.tipo === 'build' ? doBuild(item) : passoNaoRodou(item))),
+    conferencias: confs.map(passoNaoRodou)
+  })
+  if (autorizacao !== 'cartao' && autorizacao !== 'plano' && autorizacao !== 'merge') return semRodar(`recusado: autorização do plano desconhecida (${String(autorizacao)})`)
+  if ((autorizacao === 'cartao') !== (typeof cartao === 'string' && cartao !== '')) return semRodar('recusado: o id do cartão vai só quando o dono deu o Executar no cartão (e sempre nesse caso)')
+  const texto = JSON.stringify({ passos: plano.passos, conferir: plano.conferir, digests: plano.digests, opcoes: { reloadDepoisDosPassos: reloadDepoisDosPassos === true }, autorizacao })
+  const r = await pedirAoAmbientePelaVps({ funcao: 'plano', pastaProjeto, nomeAmbiente, texto, ...(autorizacao === 'cartao' ? { cartao } : {}) })
+  const semAcesso = !r.ok && String(r.saida).startsWith(PREFIXO_SEM_ACESSO_PELA_VPS)
+  // A recusa de quem autoriza (o conteúdo mudou, a ficha da VPS não dispensa o cartão) chega como `ok: false` e `recusado: …`, sem passos e sem a marca `recusado`: é
+  // por ela, e pela guarda de `executarPlano` (que marca), que nada rodou no servidor.
+  const recusadoPelaVps = !r.ok && (r.recusado === true || /^recusado: /.test(String(r.saida)))
+  const passosDaVps = Array.isArray(r.passos) ? r.passos : []
+  const conferenciasDaVps = Array.isArray(r.conferencias) ? r.conferencias : []
+  let j = 0
+  const passos = itens.map((item) => (item.tipo === 'build' ? doBuild(item) : passosDaVps[j] ? itemDaVps(passosDaVps[j++], item) : (j++, passoNaoRodou(item))))
+  const conferencias = confs.map((c, i) => (conferenciasDaVps[i] ? itemDaVps(conferenciasDaVps[i], c) : passoNaoRodou(c)))
+  const reload = r.reload && typeof r.reload === 'object' ? { ok: r.reload.ok === true, comando: String(r.reload.comando ?? ''), saida: String(r.reload.saida ?? '') } : null
+  const limpeza = r.limpeza && typeof r.limpeza === 'object' ? { ok: r.limpeza.ok === true, apagados: Array.isArray(r.limpeza.apagados) ? r.limpeza.apagados.map(String) : [], saida: String(r.limpeza.saida ?? '') } : null
+  return {
+    ok: r.ok === true && !semAcesso,
+    ...(semAcesso || recusadoPelaVps ? { recusado: true } : {}),
+    ...(typeof r.vpn === 'string' ? { vpn: r.vpn } : {}),
+    saida: String(r.saida ?? ''),
+    truncado: r.truncado === true,
+    duracaoMs: agora() - inicio,
+    passos,
+    conferencias,
+    ...(reload ? { reload } : {}),
+    ...(limpeza ? { limpeza } : {})
+  }
 }
 
 /**
@@ -2038,6 +2203,9 @@ export function comLimiteAcrescentado(query, dialeto) {
 // `node ambiente.mjs <pastaProjeto> dados-de-teste <criar|limpar> [ambiente]`                       (o ok do dono já foi conferido)
 // `node ambiente.mjs <pastaProjeto> dados-de-teste-sem-cartao <criar|limpar> [ambiente]`            (só se a ficha de QA da VPS dispensa o cartão)
 // `node ambiente.mjs <pastaProjeto> ler-legado <ambiente>`  com `{ "rotas": [...] }` no stdin       (kit da ficha da VPS, sem cartão)
+// Lote B4 (também em `ambiente-b3b.mjs`): o plano de publicação inteiro, sem os passos `build` (rodaram na instância), com `{ passos, conferir, opcoes, digests, esperas }` no stdin:
+// `node ambiente.mjs <pastaProjeto> plano <ambiente>`                                               (o ok do dono já foi conferido pelo executor)
+// `node ambiente.mjs <pastaProjeto> plano-sem-cartao <ambiente> <plano|merge>`                      (só se a ficha da VPS dispensa o cartão para aquele motivo)
 //   `MIKOSHI_DIGEST_ESPERADO` (só no `envio`): a impressão digital que o cartão levava; diferente da da pasta de espera, recusa antes de tocar o servidor.
 //   `escrita-de-prova` lê as branches da atividade de `MIKOSHI_BRANCHES_DA_ATIVIDADE` (JSON, lista de nomes; ausente ou malformada = lista vazia).
 //
@@ -2064,7 +2232,7 @@ function recusaDeEscritaSemCartao(pastaProjeto, nomeAmbiente, cmd) {
   return { ok: false, saida: 'recusado: este comando só roda com o ok do Jean no cartão (a ficha da VPS não o reconhece como prova sem cartão)', truncado: false, duracaoMs: 0 }
 }
 
-const SUBCOMANDOS_B3B = ['envio', 'envio-de-prova', 'dados-de-teste', 'dados-de-teste-sem-cartao', 'ler-legado']
+const SUBCOMANDOS_B3B = ['envio', 'envio-de-prova', 'dados-de-teste', 'dados-de-teste-sem-cartao', 'ler-legado', 'plano', 'plano-sem-cartao']
 
 async function main() {
   // A CLI é o que o executor roda NA VPS para atender o pedido de uma instância: aqui `sql` e `comando` executam de verdade, sempre. Um
@@ -2076,7 +2244,7 @@ async function main() {
     process.stdout.write(
       `${JSON.stringify({
         ok: false,
-        saida: 'uso: ambiente.mjs <pastaProjeto> estado|vpn|comando|sql|escrita|escrita-de-prova|envio|envio-de-prova|dados-de-teste|dados-de-teste-sem-cartao|ler-legado ...',
+        saida: 'uso: ambiente.mjs <pastaProjeto> estado|vpn|comando|sql|escrita|escrita-de-prova|envio|envio-de-prova|dados-de-teste|dados-de-teste-sem-cartao|ler-legado|plano|plano-sem-cartao ...',
         truncado: false,
         duracaoMs: 0
       })}\n`

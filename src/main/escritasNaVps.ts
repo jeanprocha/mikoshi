@@ -28,6 +28,15 @@ export type AcaoDoCartao =
   | { funcao: 'escrita'; ambiente: string; pasta: string; comando: string }
   | { funcao: 'envio'; ambiente: string; pasta: string; origem: string; destino: string; digest: string; arquivos: number; bytes: number }
   | { funcao: 'dados-de-teste'; ambiente: string; pasta: string; operacao: 'criar' | 'limpar' }
+  | { funcao: 'plano'; ambiente: string; pasta: string; passos: PassoDaAcaoDoPlano[]; conferir: ConferenciaDaAcaoDoPlano[]; digests: string[] }
+
+/**
+ * Lote B4: os passos de um plano de publicação que vão à VPS (os `build` rodaram na instância e NÃO entram). `origem` é relativa à casa (a mesma régua do
+ * envio); a impressão digital de cada `enviar` vai em `digests`, na ordem dos `enviar`. `ConferenciaDaAcaoDoPlano` é a forma que a Arquiteta passa à ferramenta
+ * (snake_case), a mesma do pedido e do cartão: o executor compara os três sem converter nada.
+ */
+export type PassoDaAcaoDoPlano = { tipo: 'comando'; comando: string } | { tipo: 'enviar'; origem: string; destino: string }
+export type ConferenciaDaAcaoDoPlano = { comando?: string; url?: string; esperado_texto?: string; esperado_status?: number; esperado_vazio?: boolean }
 
 /** O caminho relativo à casa, com `/`; `null` quando está fora da casa (ou é a própria casa). */
 export function caminhoRelativoACasa(caminho: string, casa: string): string | null {
@@ -64,6 +73,30 @@ export function motivoDoDestinoDoEnvioNaInstancia(destino: string): string | nul
   if (destino.length > DESTINO_DO_ENVIO_MAXIMO) return `o destino passa de ${DESTINO_DO_ENVIO_MAXIMO} caracteres, o teto do envio de uma atividade em instância`
   if (!/^\/[A-Za-z0-9_./-]+$/.test(destino) || destino.split('/').includes('..')) return 'o destino precisa ser um caminho absoluto do servidor (letras, números, "_", ".", "/" e "-"), sem ".."'
   return null
+}
+
+/** `acao` do cartão "Executar o plano" (B4): os MESMOS passos, conferências e impressões digitais do pedido à VPS; o executor confere o texto que o dono leu contra eles. */
+export function acaoDePlanoDoCartao(
+  pastaDoProjeto: string,
+  ambiente: string,
+  passos: PassoDaAcaoDoPlano[],
+  conferir: ConferenciaDaAcaoDoPlano[],
+  digests: string[],
+  casa: string
+): AcaoDoCartao | null {
+  const pasta = caminhoRelativoACasa(pastaDoProjeto, casa)
+  if (pasta === null) return null
+  return { funcao: 'plano', ambiente, pasta, passos, conferir, digests }
+}
+
+/**
+ * A ficha dispensa o cartão do plano de publicação? É a regra de FICHA de `origemDaAutorizacaoDaPublicacao` (ambienteDaAtividade.ts), que a chama: a atividade
+ * (já passou do ok do plano?) é estado e quem confere é o executor; aqui só o que a ficha diz. Ambiente de teste marcado `publicaNoOkDoPlano`, nunca com "prod"
+ * no nome: `'plano'` pelo ok do plano, `'merge'` (a publicação depois do merge) quando `aposOMerge`. A VPS a chama com a ficha DELA (`plano-sem-cartao`).
+ */
+export function dispensaDaFichaDoPlano(args: { publicaNoOkDoPlano: boolean; ambiente: string; aposOMerge?: boolean }): 'plano' | 'merge' | null {
+  if (!args.publicaNoOkDoPlano || /prod/i.test(args.ambiente)) return null
+  return args.aposOMerge ? 'merge' : 'plano'
 }
 
 /**
@@ -117,6 +150,8 @@ export function chegouAoServidor(r: { ok: boolean; saida: string }): boolean {
 export const RECUSA_SEM_CARTAO_DA_VPS = 'recusado: este comando só roda com o ok do Jean no cartão'
 /** Idem, para o envio (`envio-de-prova`): a ficha da VPS não reconhece o destino como prova sem cartão. */
 export const RECUSA_ENVIO_SEM_CARTAO_DA_VPS = 'recusado: este envio só roda com o ok do Jean no cartão'
+/** Idem, para o plano de publicação (`plano-sem-cartao`): a ficha da VPS não dispensa o cartão para aquele motivo (ok do plano ou ok do merge). */
+export const RECUSA_PLANO_SEM_CARTAO_DA_VPS = 'recusado: este plano só roda com o ok do Jean no cartão'
 /** Idem, para os dados de teste (`dados-de-teste-sem-cartao`): a ficha da VPS não marca `podeCriarDados`. */
 export const RECUSA_DADOS_SEM_CARTAO_DA_VPS = 'recusado: os dados de teste só rodam com o ok do Jean no cartão'
 

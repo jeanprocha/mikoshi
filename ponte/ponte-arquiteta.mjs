@@ -3995,18 +3995,63 @@ export const TETO_DO_COMANDO_DA_ACAO = 60_000
 /** A origem do envio num cartão (B3b): relativa à casa, em `projetos/<apelido>/<pasta>[/…]` ou `atividades/<slug>/provas[/…]`, segmentos simples; a MESMA régua de `RE_ORIGEM_DO_ENVIO` (src/main/escritasNaVps.ts) e do executor. */
 const RE_ORIGEM_DA_ACAO = /^(?:projetos\/[A-Za-z0-9_][A-Za-z0-9._-]*\/[A-Za-z0-9_][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)*|atividades\/[A-Za-z0-9_][A-Za-z0-9._-]*\/provas(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)*)$/
 
+/** B4: o destino de um passo `enviar`, como no envio avulso: absoluto, só `[A-Za-z0-9_./-]`, sem `..`, até 300 caracteres. */
+const destinoDaAcaoValido = (d) => typeof d === 'string' && d.length <= 300 && /^\/[A-Za-z0-9_./-]+$/.test(d) && !d.split('/').includes('..')
+
+/** B4: a parte de `acaoDoCartaoValida` do plano. Devolve o objeto limpo ou `null`. Cada conferência leva só os campos que a ferramenta recebe, com o tipo certo. */
+function acaoDePlanoValida(acao, ambiente, pasta) {
+  const { passos, conferir, digests } = acao
+  if (!Array.isArray(passos) || passos.length < 1 || passos.length > 25) return null
+  const passosLimpos = []
+  let envios = 0
+  for (const p of passos) {
+    if (p?.tipo === 'comando') {
+      if (typeof p.comando !== 'string' || !p.comando.trim() || p.comando.length > TETO_DO_COMANDO_DA_ACAO) return null
+      passosLimpos.push({ tipo: 'comando', comando: p.comando })
+    } else if (p?.tipo === 'enviar') {
+      if (typeof p.origem !== 'string' || p.origem.length > 300 || !RE_ORIGEM_DA_ACAO.test(p.origem) || !destinoDaAcaoValido(p.destino)) return null
+      passosLimpos.push({ tipo: 'enviar', origem: p.origem, destino: p.destino })
+      envios++
+    } else return null
+  }
+  if (!Array.isArray(digests) || digests.length !== envios || digests.some((d) => typeof d !== 'string' || !/^[0-9a-f]{32}$/.test(d))) return null
+  if (!Array.isArray(conferir) || conferir.length > 5) return null
+  const conferirLimpo = []
+  for (const c of conferir) {
+    if (!c || typeof c !== 'object' || Array.isArray(c)) return null
+    const temComando = typeof c.comando === 'string' && c.comando.trim() !== ''
+    const temUrl = typeof c.url === 'string' && c.url.trim() !== ''
+    // Exatamente um entre comando e url, como a guarda da ponte exige: conferência torta não vira cartão que o executor não saberia ler.
+    if (temComando === temUrl || (c.comando !== undefined && !temComando) || (c.url !== undefined && !temUrl)) return null
+    if ((temComando ? c.comando : c.url).length > TETO_DO_COMANDO_DA_ACAO) return null
+    if (c.esperado_texto !== undefined && (typeof c.esperado_texto !== 'string' || c.esperado_texto.length > TETO_DO_COMANDO_DA_ACAO)) return null
+    if (c.esperado_status !== undefined && !(Number.isInteger(c.esperado_status) && c.esperado_status >= 100 && c.esperado_status <= 599)) return null
+    if (c.esperado_vazio !== undefined && c.esperado_vazio !== true) return null
+    conferirLimpo.push({
+      ...(temComando ? { comando: c.comando } : { url: c.url }),
+      ...(c.esperado_texto !== undefined ? { esperado_texto: c.esperado_texto } : {}),
+      ...(c.esperado_status !== undefined ? { esperado_status: c.esperado_status } : {}),
+      ...(c.esperado_vazio === true ? { esperado_vazio: true } : {})
+    })
+  }
+  return { funcao: 'plano', ambiente, pasta, passos: passosLimpos, conferir: conferirLimpo, digests }
+}
+
 /**
  * B3a/B3b: a forma do campo `acao` de um cartão — o que o Executar deste cartão autoriza, para o executor do notebook conferir. `pasta` é a do projeto
  * RELATIVA à casa (com `/`, sem `..`), como a leitura por procuração já manda. Três formas (cada uma com o seu `funcao`):
  *  - `{ funcao: 'escrita', ambiente, pasta, comando }`;
  *  - `{ funcao: 'envio', ambiente, pasta, origem, destino, digest, arquivos, bytes }` (`origem` relativa à casa; `digest` é o md5 de 32 letras de `impressaoDigitalLocal`);
- *  - `{ funcao: 'dados-de-teste', ambiente, pasta, operacao: 'criar' | 'limpar' }` (os comandos NÃO vão: quem decide quais rodam é a ficha da VPS).
+ *  - `{ funcao: 'dados-de-teste', ambiente, pasta, operacao: 'criar' | 'limpar' }` (os comandos NÃO vão: quem decide quais rodam é a ficha da VPS);
+ *  - `{ funcao: 'plano', ambiente, pasta, passos, conferir, digests }` (B4, o cartão "Executar o plano"): `passos` são SÓ os que tocam o servidor, `{ tipo: 'comando', comando }`
+ *    ou `{ tipo: 'enviar', origem, destino }` (origem como a do envio); `conferir`, as conferências como a ferramenta as recebe (snake_case); `digests`, a impressão digital
+ *    de cada `enviar`, na ordem. Os mesmos que vão no pedido à VPS: o executor confere o texto que o dono leu contra eles.
  * Devolve o objeto limpo (só os campos da forma) ou `null` se a forma não fecha.
  */
 export function acaoDoCartaoValida(acao) {
   if (!acao || typeof acao !== 'object' || Array.isArray(acao)) return null
   const { funcao, ambiente, pasta } = acao
-  if (funcao !== 'escrita' && funcao !== 'envio' && funcao !== 'dados-de-teste') return null
+  if (funcao !== 'escrita' && funcao !== 'envio' && funcao !== 'dados-de-teste' && funcao !== 'plano') return null
   if (typeof ambiente !== 'string' || !ambiente.trim() || ambiente.length > 200) return null
   if (typeof pasta !== 'string' || !pasta.trim() || pasta.length > 1000 || pasta.startsWith('/') || pasta.split('/').includes('..')) return null
   if (funcao === 'escrita') {
@@ -4014,6 +4059,7 @@ export function acaoDoCartaoValida(acao) {
     if (typeof comando !== 'string' || !comando.trim() || comando.length > TETO_DO_COMANDO_DA_ACAO) return null
     return { funcao, ambiente, pasta, comando }
   }
+  if (funcao === 'plano') return acaoDePlanoValida(acao, ambiente, pasta)
   if (funcao === 'dados-de-teste') {
     const { operacao } = acao
     if (operacao !== 'criar' && operacao !== 'limpar') return null

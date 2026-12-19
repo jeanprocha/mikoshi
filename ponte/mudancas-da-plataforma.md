@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-19 02:36
+Na atividade que roda no notebook, `publicar_no_ambiente` e a publicação depois do merge passam a rodar: os passos `build` rodam ali, na instância, e o resto do plano vai inteiro à VPS (cartão "Executar o plano", ou o ok do plano/do merge onde a ficha da VPS dispensa). Os builds têm de vir ANTES do primeiro passo do servidor. Só o preview continua fora.
+
 ## 2026-12-19 02:00
 Na atividade no notebook, `enviar_ao_ambiente` só aceita origem em `projetos/<apelido>/<pasta>` ou `atividades/<slug>/provas` com nomes só de letras, números, `_`, `.` e `-` (sem espaço nem acento), e destino de até 300 caracteres: o que o executor não leva volta `recusado` ANTES do cartão. O mesmo vale para o nome do ambiente em `dados_de_teste`, `ler_legado` e no envio.
 

@@ -4,7 +4,7 @@
  * A ponte da atividade roda no notebook do dono e o processo dela tem `MIKOSHI_ACAO_BASE` no ambiente (o mesmo sinal do git por procuração,
  * `gitPorProcuracao.ts`). A instância NÃO tem a VPN do cliente, nem `~/acessos/<apelido>/segredos.env`, nem ssh para os servidores do
  * cliente, nem o navegador com as sessões de tela: isso fica na VPS, por decisão do dono. Este arquivo é o lugar único de duas coisas:
- *  - o texto da recusa do que ainda não roda ali (uma frase só, para o próximo lote trocar a recusa pela procuração num lugar; o B3b tirou dela o envio de arquivos, os dados de teste e o legado);
+ *  - o texto da recusa do que ainda não roda ali (uma frase só, para o próximo lote trocar a recusa pela procuração num lugar; o B3b tirou dela o envio de arquivos, os dados de teste e o legado, o B4 a publicação por plano: sobra o preview);
  *  - o arquivo `nomes-do-ambiente.json` que o executor grava na instância com os NOMES (nunca valores) do ambiente do cliente.
  *
  * Sem `MIKOSHI_ACAO_BASE` nada daqui faz nada: a VPS e o projeto sem executor seguem como sempre.
@@ -34,8 +34,8 @@ export function recusaNaInstancia(oQue: string, ambiente: Ambiente = process.env
   if (!naInstancia(ambiente)) return null
   return (
     `esta atividade roda numa instância do notebook do dono, e ${oQue} ainda só roda numa atividade aberta na VPS. ` +
-    'LER o ambiente do cliente funciona aqui (consultar_ambiente, o banco e os comandos de leitura), e rodar um comando de escrita também (executar_no_ambiente, com o Executar do dono no cartão); o envio de arquivos (enviar_ao_ambiente, com o Executar do dono no cartão), os dados de teste (dados_de_teste) e a leitura do legado (ler_legado) também rodam, na VPS e com a ficha dela; a prova de tela num endereço do cliente também (testar_na_tela e ver_tela: o navegador roda na VPS). ' +
-    'Continuam fora: a publicação por plano (publicar_no_ambiente) e o preview (e, portanto, a prova de tela do preview). ' +
+    'LER o ambiente do cliente funciona aqui (consultar_ambiente, o banco e os comandos de leitura), e rodar um comando de escrita também (executar_no_ambiente, com o Executar do dono no cartão); o envio de arquivos (enviar_ao_ambiente, com o Executar do dono no cartão), os dados de teste (dados_de_teste) e a leitura do legado (ler_legado) também rodam, na VPS e com a ficha dela; a publicação por plano (publicar_no_ambiente, e a publicação depois do merge) também roda: os builds rodam aqui, na instância, e o resto do plano vai inteiro à VPS, com o Executar do dono no cartão (ou o ok do plano ou do merge, onde a ficha da VPS o dispensa); a prova de tela num endereço do cliente também (testar_na_tela e ver_tela: o navegador roda na VPS). ' +
+    'Continua fora só o preview (e, portanto, a prova de tela do preview). ' +
     'Não é falta de configuração e não há o que o dono configurar: termine o que dá para terminar nesta atividade e registre o que faltou ' +
     'como pendência para uma atividade na VPS (no relato, ou em registrar_pendencias se a sua função tem a ferramenta). Nada foi enviado nem rodado.'
   )
