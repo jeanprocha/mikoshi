@@ -14,6 +14,7 @@
  *    (`navegador.ts`), a mesma função, para as duas provas (tela e API) nunca discordarem sobre o que é segredo.
  */
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync, type Stats } from 'fs'
+import { homedir } from 'os'
 import { extname, isAbsolute, join, relative, resolve } from 'path'
 import { z } from 'zod'
 import { rodadaDaQaForaDoTeto } from '../atividades'
@@ -54,6 +55,17 @@ import {
 import { copiaRefeitaDesde, criteriosDoAmbiente, faseEhDeRepositorioCoberto, fotoDaProva, lerRegistroDoAmbiente } from '../ambienteDaAtividade'
 import { pastaIA } from '../pastaIA'
 import { naInstancia, recusaNaInstancia } from '../instanciaDoExecutor'
+// B3b: a decisão e a execução dos dados de teste moram em `escritasNaVps.ts`: a CLI da VPS roda as MESMAS funções com a ficha de lá.
+import {
+  RECUSA_DADOS_SEM_CARTAO_DA_VPS,
+  acaoDeDadosDoCartao,
+  chegouAoServidor,
+  comandosRodadosDoTexto,
+  decidirDadosDeTeste,
+  ehAmbienteDeProducao,
+  recusaDosComandosDeDados,
+  rodarComandosDeDados
+} from '../escritasNaVps'
 import { lerConfigPreview } from '../preview'
 import { horaLocal } from '../publicacaoNoAr'
 import {
@@ -1969,21 +1981,22 @@ export const ESQUEMA_DADOS_DE_TESTE = {
 export type ModuloDeAmbienteDosDados = {
   avaliarEscrita: (pastaDoProjeto: string, ambiente: string, comando: string) => { ok: boolean; motivo?: string; pasta?: string }
   comandoEscrita: (pastaDoProjeto: string, ambiente: string, comando: string) => Promise<{ ok: boolean; saida: string; truncado: boolean; duracaoMs: number }>
+  /** B3b: sob a instância os comandos NÃO rodam daqui: a VPS os roda com a ficha dela (`cartao` = o id do cartão em que o dono deu o Executar). */
+  dadosDeTesteNaVps?: (pastaDoProjeto: string, ambiente: string, operacao: 'criar' | 'limpar', opcoes?: { cartao?: string }) => Promise<{ ok: boolean; saida: string; truncado?: boolean; duracaoMs?: number }>
 }
 
 export type DependenciasDosDados = {
   /** `import(ambiente.mjs)`: a MESMA ponte (guarda, VPN, SSH) de `executar_no_ambiente`; falha ao importar vira texto. */
   carregarAmbiente: () => Promise<ModuloDeAmbienteDosDados>
-  /** O cartão do Jean, quando a ficha não pré-aprova (`podeCriarDados`). */
-  perguntar: (cartao: Record<string, unknown>) => Promise<{ texto: string }>
+  /** O cartão do Jean, quando a ficha não pré-aprova (`podeCriarDados`). `perguntaId` é o do cartão (B3b: a VPS o confere pelo executor). */
+  perguntar: (cartao: Record<string, unknown>) => Promise<{ texto: string; perguntaId?: string }>
   /** O botão que roda (o texto da resposta começa por ele): o mesmo de `executar_no_ambiente`. */
   rotuloDoBotao: string
   /** Cada comando que chegou a rodar entra no índice do projeto (rastro do que mudou no servidor). */
   aoRodar?: (ambiente: string, comando: string, ok: boolean) => void
 }
 
-/** O ambiente é de produção? A mesma régua de `provaSemCartao` (ambiente.mjs): o NOME contém "prod". */
-export const ehAmbienteDeProducao = (nome: string): boolean => nome.toLowerCase().includes('prod')
+export { ehAmbienteDeProducao }
 
 /**
  * Roda os comandos de `dadosDeTeste.criar|limpar` da ficha no ambiente de teste da ficha (`ambienteDeTeste`), pela via de
@@ -1991,6 +2004,9 @@ export const ehAmbienteDeProducao = (nome: string): boolean => nome.toLowerCase(
  * o cartão de sempre caso contrário; produção nunca, de jeito nenhum. A guarda de escrita de sempre roda ANTES, em todos os comandos: um
  * comando que ela recusaria (sudo, fora da pasta do ambiente, ambiente sem `escrita: true`) recusa a lista inteira, sem rodar nada e sem
  * cartão. A saída (mascarada) fica em `provas/qa/dados-<acao>-<n>.txt`.
+ *
+ * B3b (19/12): numa instância do executor os comandos rodam NA VPS (com a ficha e a VPN de lá): a decisão local de pedir ou não o cartão continua,
+ * pela ficha desta atividade, mas quem decide de verdade é a VPS; se ela exige o cartão que a ficha local dispensava, o cartão abre e a VPS é pedida uma vez mais.
  */
 export async function dadosDeTeste(
   ctx: ContextoDeAgentes,
@@ -1998,10 +2014,7 @@ export async function dadosDeTeste(
   deps: DependenciasDosDados
 ): Promise<Resposta> {
   if (ctx.papelAtual().papel === 'po') return recusa('a PO não cria nem apaga dado: ela só olha o produto (ver_tela e chamar_api de leitura). Massa de teste é da QA, depois do plano.')
-  // Instância do executor: os comandos de `dadosDeTeste` são escrita no servidor do cliente, que ainda não vai pela VPS. Antes da guarda, para a frase não
-  // sair repetida por comando nem culpar a ficha ("quem corrige é o Jean"): a ficha está certa.
-  const naoRodaNaInstancia = recusaNaInstancia('criar ou limpar dado de teste (dados_de_teste)')
-  if (naoRodaNaInstancia) return recusa(`recusado: ${naoRodaNaInstancia}`)
+  const naInst = naInstancia()
   const a = ctx.atividades.obterAtiva()
   if (!a) return recusa('sem atividade ativa — a saída dos comandos é gravada na pasta da atividade (provas/qa/dados-<acao>-<n>.txt).')
   let config: ConfigNavegador | null
@@ -2010,18 +2023,9 @@ export async function dadosDeTeste(
   } catch (err) {
     return recusa(`não consegui ler a ficha do navegador: ${String((err as Error).message ?? err)}`)
   }
-  const doTeste = config?.ambienteDeTeste
-  const ambiente = args.ambiente?.trim() || doTeste
-  if (!ambiente) {
-    return recusa('a ficha de QA não declara o ambienteDeTeste (Configuração → QA, na web): sem ele não há onde criar dado, e a QA não escolhe um ambiente por conta própria. Marque o critério como nao-testavel-aqui, com este motivo, ou pergunte à Arquiteta.')
-  }
-  if (ehAmbienteDeProducao(ambiente)) return recusa(`"${ambiente}" é produção (o nome diz "prod"): dado de teste nunca é criado nem apagado em produção, nem com o ok do Jean. Recusado, nada rodou.`)
-  if (!doTeste) return recusa(`a ficha de QA não declara "${ambiente}" como ambienteDeTeste (Configuração → QA, na web) — só o Jean declara onde a QA pode criar dado. Recusado, nada rodou.`)
-  if (ambiente !== doTeste) return recusa(`o ambiente de teste da ficha é "${doTeste}"; "${ambiente}" não é ele — a QA só mexe no que a ficha declara. Recusado, nada rodou.`)
-  const comandos = config?.dadosDeTeste?.[args.acao] ?? []
-  if (!comandos.length) {
-    return recusa(`a ficha de QA não tem comando em dadosDeTeste.${args.acao} (Configuração → QA, na web) — sem eles não há massa para ${args.acao === 'criar' ? 'criar' : 'limpar'}. Se o critério depende de dado, marque-o nao-testavel-aqui com este motivo.`)
-  }
+  const decisao = decidirDadosDeTeste(config, args)
+  if ('motivo' in decisao) return recusa(decisao.motivo)
+  const { ambiente, comandos, semCartao } = decisao
 
   let mod: ModuloDeAmbienteDosDados
   try {
@@ -2030,43 +2034,75 @@ export async function dadosDeTeste(
     return recusa(`não consegui chamar a ponte de ambientes (ambiente.mjs): ${String(err)}`)
   }
   // A guarda ANTES de tudo, em cada comando: um só recusado recusa a lista (nada rodou, ninguém foi acordado).
-  const recusados = comandos
-    .map((c, i) => ({ i, c, previa: mod.avaliarEscrita(ctx.pastaDoProjeto, ambiente, c) }))
-    .filter((x) => !x.previa.ok)
-  if (recusados.length) {
-    return recusa(`Recusado antes de rodar — nada rodou, e o Jean não foi acordado. A guarda de escrita do ambiente "${ambiente}" recusa:\n${recusados.map((x) => `- comando ${x.i + 1} (${x.c.slice(0, 120)}): ${x.previa.motivo}`).join('\n')}\nQuem corrige é o Jean, na ficha (Configuração → QA); registre isto no relato.`)
-  }
+  const daGuarda = recusaDosComandosDeDados(mod, ctx.pastaDoProjeto, ambiente, comandos)
+  if (daGuarda) return recusa(daGuarda)
 
-  const semCartao = config?.podeCriarDados === true
-  if (!semCartao) {
+  /** O cartão do Jean para estes comandos: aprovou (com o id do cartão) ou a resposta pronta para devolver. */
+  const pedirOk = async (motivoDoCartao: string): Promise<{ aprovado: true; perguntaId?: string } | { aprovado: false; resposta: Resposta }> => {
+    const acao = acaoDeDadosDoCartao(ctx.pastaDoProjeto, ambiente, args.acao, homedir())
+    const daVps = naInst
+      ? '\n\nEsta atividade roda numa instância do notebook: os comandos que RODAM são os da ficha de QA do projeto NA VPS (os de cima são os da ficha desta atividade, que a VPS refaz e confere).'
+      : ''
     const resposta = await deps.perguntar({
       tipo: 'pergunta',
-      texto: `Posso ${args.acao === 'criar' ? 'CRIAR' : 'LIMPAR'} dados de teste em "${ambiente}" (a ficha de QA não marca podeCriarDados)?\n\n${comandos.map((c, i) => `${i + 1}. \`${c}\``).join('\n')}\n\nSó o botão "${deps.rotuloDoBotao}" roda os comandos, em ordem, uma vez. Qualquer outra resposta não roda nada.`,
+      natureza: 'permissao',
+      rotulo: 'Permissão · dados de teste',
+      texto: `Posso ${args.acao === 'criar' ? 'CRIAR' : 'LIMPAR'} dados de teste em "${ambiente}" (${motivoDoCartao})?\n\n${comandos.map((c, i) => `${i + 1}. \`${c}\``).join('\n')}${daVps}\n\nSó o botão "${deps.rotuloDoBotao}" roda os comandos, em ordem, uma vez. Qualquer outra resposta não roda nada.`,
       frase: `A QA quer ${args.acao === 'criar' ? 'criar' : 'limpar'} dados de teste em ${ambiente}. Os comandos exatos estão no cartão.`,
       opcoes: [
         { rotulo: deps.rotuloDoBotao, porque: 'Roda exatamente estes comandos, em ordem, uma vez, no ambiente de teste.' },
         { rotulo: 'Não executar', porque: 'Nada roda; a QA segue sem a massa e marca o critério como não testável aqui.' }
-      ]
+      ],
+      ...(acao ? { acao } : {})
     })
     if (!resposta.texto.startsWith(`${deps.rotuloDoBotao} — `)) {
-      return sucesso(`O Jean NÃO aprovou; nada rodou. O que ele disse: ${resposta.texto}\nSem a massa de teste, o critério que depende dela é nao-testavel-aqui (com este motivo) — não contorne.`)
+      return { aprovado: false, resposta: sucesso(`O Jean NÃO aprovou; nada rodou. O que ele disse: ${resposta.texto}\nSem a massa de teste, o critério que depende dela é nao-testavel-aqui (com este motivo) — não contorne.`) }
     }
+    return { aprovado: true, perguntaId: resposta.perguntaId }
   }
+  const semId = (): Resposta => recusa('o cartão foi aprovado mas não devolveu o id dele; a VPS só roda com o cartão conferido pelo executor. Nada rodou — tente de novo.')
 
   const segredos = segredosDoProjeto(ctx.home, ctx.apelido)
-  const blocos: string[] = []
-  let rodaram = 0
-  let falhou = false
-  for (const [i, comando] of comandos.entries()) {
-    if (falhou) {
-      blocos.push(`$ ${comando}\n(não rodou: um comando anterior falhou)`)
-      continue
+  const mascarar = (saida: string): string => mascararSegredosConhecidos(saida, segredos).texto
+  let comCartao = !semCartao
+  let blocos: string[]
+  let rodaram: number
+  let falhou: boolean
+  if (!naInst) {
+    if (!semCartao) {
+      const ok = await pedirOk('a ficha de QA não marca podeCriarDados')
+      if (!ok.aprovado) return ok.resposta
     }
-    const r = await mod.comandoEscrita(ctx.pastaDoProjeto, ambiente, comando)
-    deps.aoRodar?.(ambiente, comando, r.ok)
-    rodaram++
-    if (!r.ok) falhou = true
-    blocos.push(`$ ${comando}\n${mascararSegredosConhecidos(r.saida, segredos).texto}${r.truncado ? '\n(saída truncada)' : ''}\n[${r.ok ? 'ok' : 'FALHOU'} — comando ${i + 1} de ${comandos.length}]`)
+    ;({ blocos, rodaram, falhou } = await rodarComandosDeDados(comandos, (c) => mod.comandoEscrita(ctx.pastaDoProjeto, ambiente, c), mascarar, (c, ok) => deps.aoRodar?.(ambiente, c, ok)))
+  } else {
+    if (!mod.dadosDeTesteNaVps) return recusa('a ponte de ambientes desta atividade é antiga demais para pedir os dados de teste à VPS (dadosDeTesteNaVps ausente).')
+    let cartao: string | undefined
+    if (!semCartao) {
+      const ok = await pedirOk('a ficha de QA não marca podeCriarDados')
+      if (!ok.aprovado) return ok.resposta
+      cartao = ok.perguntaId
+      if (!cartao) return semId()
+    }
+    let r = await mod.dadosDeTesteNaVps(ctx.pastaDoProjeto, ambiente, args.acao, cartao ? { cartao } : undefined)
+    // A ficha que vale é a da VPS: se ela não dispensa o cartão que a local dispensava, o cartão abre agora e a VPS é pedida UMA vez mais.
+    if (!cartao && !r.ok && r.saida.startsWith(RECUSA_DADOS_SEM_CARTAO_DA_VPS)) {
+      const ok = await pedirOk('a ficha de QA da VPS não marca podeCriarDados; a desta atividade marcava')
+      if (!ok.aprovado) return ok.resposta
+      cartao = ok.perguntaId
+      if (!cartao) return semId()
+      r = await mod.dadosDeTesteNaVps(ctx.pastaDoProjeto, ambiente, args.acao, { cartao })
+    }
+    // Não chegou ao servidor (sem acesso pela VPS, ou a VPS recusou antes de tocá-lo): nada rodou, então nada vira arquivo, índice ou evento de "dados criados".
+    if (!r.ok && !chegouAoServidor({ ok: r.ok, saida: r.saida })) {
+      return recusa(`Os dados de teste NÃO rodaram: ${r.saida.slice(0, 2000)}\nNada foi criado nem apagado em "${ambiente}"; não dê a massa por pronta. A ficha que vale é a da VPS.`)
+    }
+    comCartao = Boolean(cartao)
+    const textoDaVps = mascarar(r.saida)
+    const lidos = comandosRodadosDoTexto(textoDaVps)
+    for (const l of lidos) deps.aoRodar?.(ambiente, l.comando || `dados_de_teste ${args.acao} (comando ${l.n})`, l.ok)
+    blocos = [textoDaVps]
+    rodaram = lidos.length
+    falhou = !r.ok
   }
   const pasta = join(a.pasta, 'provas', 'qa')
   mkdirSync(pasta, { recursive: true })
@@ -2076,14 +2112,16 @@ export async function dadosDeTeste(
     return x ? Math.max(m, Number(x[1])) : m
   }, 0)
   const nomeDoArquivo = `${prefixo}${maior + 1}.txt`
-  const cabeca = `# dados_de_teste ${args.acao} em "${ambiente}" — ${new Date().toISOString()} — ${semCartao ? 'sem cartão (podeCriarDados na ficha)' : 'com o ok do Jean'}`
+  // Sob a instância "sem cartão" é o que de fato aconteceu (a VPS rodou sem cartão), não o que a ficha local dizia.
+  const semCartaoNaPratica = naInst ? !comCartao : semCartao
+  const cabeca = `# dados_de_teste ${args.acao} em "${ambiente}" — ${new Date().toISOString()} — ${semCartaoNaPratica ? 'sem cartão (podeCriarDados na ficha)' : 'com o ok do Jean'}`
   const completo = `${cabeca}\n\n${blocos.join('\n\n')}\n`
   writeFileSync(join(pasta, nomeDoArquivo), completo, 'utf8')
   const relativa = `provas/qa/${nomeDoArquivo}`
   const corte = TETOS_DOS_AGENTES.saidaDosDadosDeTeste
   const mostrado = completo.length > corte ? `${completo.slice(0, corte)}\n…(cortado: a saída inteira está em ${relativa})` : completo
-  const resumo = `Dados de teste (${args.acao}) em "${ambiente}": ${falhou ? `FALHOU — ${rodaram} de ${comandos.length} comando(s) rodaram, o último falhou e os seguintes não rodaram` : `${rodaram} de ${comandos.length} comando(s) rodaram`}; ${semCartao ? 'sem cartão (a ficha marca podeCriarDados)' : 'com o ok do Jean'}.`
-  ctx.emitir({ event: 'dados-de-teste', ator: ctx.papelAtual().papel, acao: args.acao, ambiente, comandos: comandos.length, rodaram, ok: !falhou, semCartao })
+  const resumo = `Dados de teste (${args.acao}) em "${ambiente}": ${falhou ? `FALHOU — ${rodaram} de ${comandos.length} comando(s) rodaram, o último falhou e os seguintes não rodaram` : `${rodaram} de ${comandos.length} comando(s) rodaram`}; ${semCartaoNaPratica ? 'sem cartão (a ficha marca podeCriarDados)' : 'com o ok do Jean'}.`
+  ctx.emitir({ event: 'dados-de-teste', ator: ctx.papelAtual().papel, acao: args.acao, ambiente, comandos: comandos.length, rodaram, ok: !falhou, semCartao: semCartaoNaPratica })
   const texto = `${resumo}\n\`\`\`\n${mostrado}\`\`\`\nGravado em: ${relativa}${args.acao === 'criar' && !falhou ? ' — depois da prova, dados_de_teste limpar apaga o que foi criado.' : ''}`
   return falhou ? recusa(texto) : sucesso(texto)
 }

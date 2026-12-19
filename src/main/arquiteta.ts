@@ -47,7 +47,29 @@ import {
   type ProjetoDaArquiteta
 } from './atividades'
 import { lerAmbientes, mascararSegredosNaSaida } from './ambientes'
-import { PREFIXO_SEM_ACESSO_PELA_VPS, naInstancia, recusaNaInstancia, recusadoNaInstancia } from './instanciaDoExecutor'
+// B3b (19/12): o que o envio, os dados de teste e o legado têm em comum com a CLI da VPS mora em `escritasNaVps.ts` (o bundle `ambientes` o reexporta);
+// os nomes que já saíam daqui continuam saindo, para os testes e quem importa o bundle da Arquiteta.
+import {
+  RECUSA_DADOS_SEM_CARTAO_DA_VPS,
+  RECUSA_ENVIO_SEM_CARTAO_DA_VPS,
+  RECUSA_SEM_CARTAO_DA_VPS,
+  acaoDeEnvioDoCartao,
+  chegouAoServidor,
+  comandoDoKitDeLeitura,
+  enviarKitDeLeitura,
+  executarLeituraDoLegado,
+  type AmbienteDoLegado,
+  kitsDeProvaDoProjeto,
+  leituraSemAcessoPelaVps,
+  motivoDasRotasDoLegado,
+  escolherAmbienteDoLegado,
+  origemDoEnvioRelativaACasa,
+  saidaDoLegado,
+  type AcaoDoCartao
+} from './escritasNaVps'
+export { RECUSA_DADOS_SEM_CARTAO_DA_VPS, RECUSA_ENVIO_SEM_CARTAO_DA_VPS, RECUSA_SEM_CARTAO_DA_VPS, chegouAoServidor, comandoDoKitDeLeitura, enviarKitDeLeitura, kitsDeProvaDoProjeto, leituraSemAcessoPelaVps }
+export type { AcaoDoCartao }
+import { naInstancia, recusaNaInstancia, recusadoNaInstancia } from './instanciaDoExecutor'
 import { rodarMergeDeEnsaio, type EntradaDoEnsaio, type RelatorioDoEnsaio, type RepoParaEnsaio } from './mergeDeEnsaio'
 import { dataBrasilia, horaBrasilia } from './horaBrasilia'
 // Bloco 4 do checklist (2026-10-26): de onde vem cada ambiente, o índice das próprias chamadas ao ambiente e o estado
@@ -1263,9 +1285,6 @@ export function textoDaSpecNoGate(spec: SpecDoGate): string {
     `**O que não consegui verificar:**\n${lista(spec.naoVerificado, '- nada')}`
   ].join('\n\n')
 }
-
-/** B3a: o que a aprovação de um cartão autoriza, para o executor do notebook conferir contra o texto que o dono leu. Só a escrita por enquanto. */
-export type AcaoDoCartao = { funcao: 'escrita'; ambiente: string; pasta: string; comando: string }
 
 export type Pergunta = {
   /**
@@ -4277,17 +4296,6 @@ export async function procurarConsumidoresPelaPlataforma(opts: Pick<OpcoesArquit
 }
 
 /**
- * G4 (15/11, avaliação de 14/11): o comando do kit de leitura da api/v1 montado com a base e a raiz da ficha (`kitDeProva`). O `ler_legado`
- * e a fase de ambiente usam a MESMA função: na atividade 1 o techlead gastou observações para descobrir esses dois valores. A pasta no
- * servidor leva o md5 do script (kit novo vai a pasta nova: o envio nunca sobrescreve). Os valores vêm só da ficha, nunca de arquivo versionado.
- */
-export function comandoDoKitDeLeitura(ficha: { kitDeProva?: { base?: string; raiz?: string } }, pastaDeProva: string, scriptDoKit: string | Buffer, rotas: readonly string[]): { destino: string; comando: string } {
-  const versao = createHash('md5').update(scriptDoKit).digest('hex').slice(0, 8)
-  const destino = `${pastaDeProva}/kit-leitura-${versao}`
-  return { destino, comando: `php ${destino}/ler-api.php --base=${ficha.kitDeProva?.base ?? ''} --raiz=${ficha.kitDeProva?.raiz ?? ''} ${rotas.map((r) => `--rota=${r.trim()}`).join(' ')}` }
-}
-
-/**
  * G4: o bloco que a resposta do `executar_fase` de uma fase de AMBIENTE traz quando a ficha tem kit de prova: o comando de leitura já montado
  * (base e raiz da ficha), por ambiente de teste com kit. '' sem kit, sem pasta de prova ou sem o ler-api.php. Nunca derruba quem chama.
  */
@@ -4314,59 +4322,6 @@ export async function blocoDoKitNaFaseDeAmbiente(pastaDoProjeto: string, pastaDa
 }
 
 /**
- * A chamada de ambiente CHEGOU ao servidor? Só a que chegou abre a fase de ambiente, credita a observação e vira evidência citável. A recusa da
- * guarda, o ambiente que não existe, a ficha ilegível, a VPN que não subiu e (18/12, atividade numa instância do executor) a leitura que a VPS
- * não chegou a rodar — `sem acesso ao ambiente pela VPS: …` — NÃO chegaram: o servidor nunca foi tocado.
- */
-export function chegouAoServidor(r: { ok: boolean; saida: string }): boolean {
-  return r.ok || !new RegExp(`^(recusado|ambiente ".*" não existe|não consegui ler os ambientes|VPN não subiu|${PREFIXO_SEM_ACESSO_PELA_VPS})`).test(r.saida)
-}
-
-/** O começo da recusa que a CLI `escrita-de-prova` (ponte/ambiente.mjs) devolve quando a ficha da VPS não reconhece o comando como prova sem cartão. */
-export const RECUSA_SEM_CARTAO_DA_VPS = 'recusado: este comando só roda com o ok do Jean no cartão'
-
-/**
- * A leitura OU A ESCRITA (B3a) pedida à VPS por uma atividade numa instância do executor não chegou a rodar (recusa do executor, transporte, tempo)? Diferente
- * da recusa da guarda, que já contava como tentativa: aqui nada foi medido nem em lugar nenhum, então a chamada não credita observação (que
- * destrava o ok de `marcar_fase`) nem vira linha em `consultas-ao-ambiente.md` e no índice como se fosse evidência.
- */
-export function leituraSemAcessoPelaVps(r: { ok: boolean; saida: string }): boolean {
-  return !r.ok && r.saida.startsWith(PREFIXO_SEM_ACESSO_PELA_VPS)
-}
-
-/**
- * Envia o kit de leitura para a pasta da versão SEM depender do idioma do servidor (avaliação de 14/11, atividade de 15/11: a 2ª e a 3ª
- * leitura da PO falharam porque o `mkdir` do envio responde "File exists" em inglês e o código só reconhecia "já existe"). A pasta leva o
- * md5 do script, então pasta existente = o mesmo kit enviado antes. Primeiro um `ls -d` de leitura (mesmo ambiente, mesmo caminho do envio)
- * confere se ela existe; se a leitura não responde, o envio roda e a saída do `mkdir` ainda é aceita em português ou em inglês.
- */
-export async function enviarKitDeLeitura(
-  mod: {
-    enviarParaAmbiente: (p: string, a: string, o: string, d: string, extras?: string[]) => Promise<{ ok: boolean; saida: string }>
-    comando?: (p: string, a: string, c: string) => Promise<{ ok: boolean; saida: string }>
-  },
-  pastaDoProjeto: string,
-  ambiente: string,
-  origemLocal: string,
-  destino: string,
-  origensExtras: string[]
-): Promise<{ ok: boolean; saida: string; jaExistia?: boolean }> {
-  if (mod.comando) {
-    try {
-      const semBarra = destino.replace(/'/g, '').replace(/\/+$/, '')
-      const existe = await mod.comando(pastaDoProjeto, ambiente, `ls -d '${semBarra}'`)
-      // `ls -d` imprime o próprio caminho quando ele existe: a igualdade distingue de um eco qualquer.
-      if (existe.ok && existe.saida.trim().replace(/\/+$/, '') === semBarra) return { ok: true, saida: 'o kit desta versão já estava no servidor', jaExistia: true }
-    } catch {
-      // a leitura não respondeu: o envio decide
-    }
-  }
-  const enviado = await mod.enviarParaAmbiente(pastaDoProjeto, ambiente, origemLocal, destino, origensExtras)
-  if (!enviado.ok && /j[áa] existe|file exists/i.test(enviado.saida)) return { ok: true, saida: enviado.saida, jaExistia: true }
-  return enviado
-}
-
-/**
  * G5 (15/11, avaliação de 14/11, 5.5): o comando de prova que roda SEM cartão (o kit) deixava a saída só no evento. Grava em
  * `provas/ambiente-<data>-<n>.txt` da atividade, com o comando e a saída, para a evidência da fase e a QA citarem. A `comandoEscrita` da
  * ponte NÃO mascara a saída (só o `sql` mascara), então a máscara de segredos passa aqui antes de gravar. Devolve o caminho relativo, ou null.
@@ -4384,35 +4339,6 @@ export function gravarSaidaDaProvaSemCartao(pastaDaAtividade: string, ambiente: 
   } catch {
     return null
   }
-}
-
-/** 14/11 (ponto 2): o kit de prova de cada ambiente da ficha (`kitDeProva`), com os arquivos e o LEIA.md. Produção fica de fora. */
-export function kitsDeProvaDoProjeto(pastaDoProjeto: string): Array<{ ambiente: string; origem: string; descricao?: string; arquivos: string[]; leia: string }> {
-  let ambientes: ReturnType<typeof lerAmbientes>
-  try {
-    ambientes = lerAmbientes(pastaDoProjeto)
-  } catch {
-    return []
-  }
-  const out: Array<{ ambiente: string; origem: string; descricao?: string; arquivos: string[]; leia: string }> = []
-  for (const [nome, amb] of Object.entries(ambientes)) {
-    if (!amb.kitDeProva || /prod/i.test(nome)) continue
-    const origem = join(pastaIA(pastaDoProjeto), 'environment', amb.kitDeProva.pasta)
-    let arquivos: string[] = []
-    try {
-      arquivos = readdirSync(origem).filter((n) => statSync(join(origem, n)).isFile()).sort().slice(0, 20)
-    } catch {
-      continue
-    }
-    let leia = ''
-    try {
-      if (arquivos.includes('LEIA.md')) leia = readFileSync(join(origem, 'LEIA.md'), 'utf8').trim()
-    } catch {
-      leia = ''
-    }
-    out.push({ ambiente: nome, origem, ...(amb.kitDeProva.descricao ? { descricao: amb.kitDeProva.descricao } : {}), arquivos, leia })
-  }
-  return out
 }
 
 /**
@@ -15264,8 +15190,10 @@ ${resp.resultado}`
           const problemaPorque = validarTetos({ porque }, { porque: [10, 400, undefined, 'diga em uma ou duas frases o que é esta pasta e para que vai lá.'] })
           if (problemaPorque) return erro(problemaPorque)
           let mod: {
-            avaliarEnvio: (p: string, a: string, o: string, d: string, extras?: string[]) => { ok: boolean; motivo?: string; arquivos?: number; bytes?: number }
-            enviarParaAmbiente: (p: string, a: string, o: string, d: string, extras?: string[]) => Promise<{ ok: boolean; saida: string; truncado: boolean; duracaoMs: number }>
+            avaliarEnvio: (p: string, a: string, o: string, d: string, extras?: string[]) => { ok: boolean; motivo?: string; arquivos?: number; bytes?: number; origem?: string }
+            enviarParaAmbiente: (p: string, a: string, o: string, d: string, extras?: string[], o2?: { cartao?: string }) => Promise<{ ok: boolean; saida: string; truncado: boolean; duracaoMs: number }>
+            /** B3b: a impressão digital da pasta de origem (a que o cartão leva e o executor compara com a cópia que chega à VPS). */
+            impressaoDigitalLocal?: (pasta: string) => string | null
             /** Opcional: a ponte antiga não tem — sem ela, o cartão de sempre. */
             envioDeProvaSemCartao?: (p: string, a: string, d: string) => { semCartao: boolean; motivo?: string }
             /** A leitura de consultar_ambiente (opcional): aqui, o `ls -d` que confere se o destino já existe ANTES do cartão. */
@@ -15300,6 +15228,8 @@ ${resp.resultado}`
           }
           // Item 5 (26/10): envio para um subdiretório novo da pasta de prova de um ambiente de teste vai sem cartão.
           const proSemCartao = mod.envioDeProvaSemCartao?.(opts.projeto.pasta, ambiente, destino)?.semCartao === true
+          // B3b: o id do cartão em que o dono deu o Executar (só com cartão): numa instância a VPS o confere pelo executor.
+          let cartaoDoOk: string | undefined
           if (!proSemCartao) {
             // BE (1.30): a partir da terceira escrita solta na mesma fase de ambiente, é plano — não cartão.
             const solta = recusaPorEscritaSolta(ambiente, 'envio')
@@ -15309,34 +15239,74 @@ ${resp.resultado}`
             }
             contarEscritaSolta()
             const kb = Math.max(1, Math.round((previa.bytes ?? 0) / 1024))
+            // B3b: numa instância o executor só deixa o envio passar se viu o cartão sair daqui com a `acao` igual ao pedido e a resposta do dono chegar da VPS.
+            // A impressão digital da origem é calculada ANTES do cartão: vai nele (o dono a lê) e é o que o executor compara com a cópia que chega à VPS.
+            let acaoDoCartao: AcaoDoCartao | null = null
+            let origemDoCartao = origem
+            let linhaDaImpressao = ''
+            if (naInstancia()) {
+              const origemRelativa = previa.origem ? origemDoEnvioRelativaACasa(previa.origem, homedir()) : null
+              if (!origemRelativa || !previa.origem) {
+                const mensagem = `recusado antes de perguntar ao Jean: a origem "${origem}" não está em projetos/<apelido>/ nem em atividades/<slug>/provas/ da casa desta instância, e é de lá que o executor a leva à VPS.`
+                opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: mensagem, erro: true })
+                return erro(mensagem)
+              }
+              let digest: string | null = null
+              try {
+                digest = mod.impressaoDigitalLocal?.(previa.origem) ?? null
+              } catch {
+                digest = null
+              }
+              if (!digest) {
+                const mensagem = 'recusado antes de perguntar ao Jean: não consegui calcular a impressão digital da origem (ela vai no cartão e é o que prova que a pasta enviada é a que o Jean aprovou).'
+                opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: mensagem, erro: true })
+                return erro(mensagem)
+              }
+              acaoDoCartao = acaoDeEnvioDoCartao(opts.projeto.pasta, ambiente, origemRelativa, destino, digest, previa.arquivos ?? 0, previa.bytes ?? 0, homedir())
+              origemDoCartao = origemRelativa
+              linhaDaImpressao = `\n- impressão digital da origem (md5 dos arquivos): \`${digest}\``
+            }
             // Mesmo ok de `executar_no_ambiente`: só o botão, e o texto do botão começa pelo rótulo.
             const resposta = await opts.perguntar({
               tipo: 'pergunta',
               natureza: 'permissao',
               rotulo: 'Permissão · envio ao servidor',
-              texto: `Posso ENVIAR esta pasta para "${ambiente}"?\n\n- de (esta VPS): \`${origem}\` — ${previa.arquivos} arquivo(s), ~${kb} KB\n- para (servidor, pasta nova): \`${destino}\`\n\nPor quê: ${porque}\n\nNada no servidor é sobrescrito: se o destino já existir, o envio falha. Só o botão "Executar" envia, uma vez.`,
+              texto: `Posso ENVIAR esta pasta para "${ambiente}"?\n\n- de (${naInstancia() ? 'esta instância' : 'esta VPS'}): \`${origemDoCartao}\` — ${previa.arquivos} arquivo(s), ~${kb} KB${linhaDaImpressao}\n- para (servidor, pasta nova): \`${destino}\`\n\nPor quê: ${porque}\n\nNada no servidor é sobrescrito: se o destino já existir, o envio falha. Só o botão "Executar" envia, uma vez.`,
               frase: `Tenho uma pasta para enviar ao servidor de ${ambiente}. Origem e destino estão no cartão.`,
               opcoes: [
                 { rotulo: ROTULO_EXECUTAR_NO_AMBIENTE, porque: 'Envia exatamente esta pasta para este destino, uma vez.' },
                 { rotulo: 'Não executar', porque: 'Nada é enviado; a Arquiteta segue sem este passo ou propõe outro.' }
-              ]
+              ],
+              ...(acaoDoCartao ? { acao: acaoDoCartao } : {})
             })
+            cartaoDoOk = resposta.perguntaId
             if (!resposta.texto.startsWith(`${ROTULO_EXECUTAR_NO_AMBIENTE} — `)) {
               const mensagem = `O Jean NÃO aprovou; nada foi enviado. O que ele disse: ${resposta.texto}`
               opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: mensagem, erro: false })
               return texto(mensagem)
             }
           }
-          const r = await mod.enviarParaAmbiente(opts.projeto.pasta, ambiente, origem, destino, origensExtras)
-          {
+          const r = await mod.enviarParaAmbiente(opts.projeto.pasta, ambiente, origem, destino, origensExtras, cartaoDoOk ? { cartao: cartaoDoOk } : undefined)
+          // B3b: envio que a VPS não chegou a fazer (`sem acesso ao ambiente pela VPS: …`) não é envio feito, e a ficha da VPS que não reconhece como prova
+          // sem cartão o que a local reconheceu também não tocou o servidor: nem índice, nem fase, nem observação (que destrava o ok de `marcar_fase`).
+          const semAcessoPelaVps = leituraSemAcessoPelaVps(r)
+          const fichasDiferentes = proSemCartao && !r.ok && r.saida.startsWith(RECUSA_ENVIO_SEM_CARTAO_DA_VPS)
+          if (!semAcessoPelaVps && !fichasDiferentes) {
             // B2 (Frente B): a impressão digital do envio e o repositório de origem vão ao índice.
             const impressao = impressaoDaSaida(r.saida)
             const repositorios = repositoriosDaOrigem(opts.projeto, [origem])
             registrarEscritaNoIndice(opts, atividades, ambiente, 'envio', `${origem} → ${destino}`, r.ok, { ...(impressao ? { impressao } : {}), ...(repositorios.length ? { repositorios } : {}) })
           }
-          const faseAberta = chegouAoServidor(r) ? abrirFaseDeAmbienteDaChamada() : ''
-          atividades.registrarObservacao()
-          const abertura = proSemCartao
+          const faseAberta = chegouAoServidor(r) && !fichasDiferentes ? abrirFaseDeAmbienteDaChamada() : ''
+          if (!semAcessoPelaVps && !fichasDiferentes) atividades.registrarObservacao()
+          if (fichasDiferentes) {
+            const mensagem = `NÃO enviou: a ficha que vale é a da VPS, e ela não reconhece "${destino}" como destino de prova sem cartão em "${ambiente}" (a ficha desta atividade reconhecia; as duas diferem). Nada foi ao servidor. Para enviar, escolha um destino que a ficha da VPS aceite, ou deixe o Jean aprovar: não conte este envio como feito.\n\n${r.saida}`
+            opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: mensagem.slice(0, 4000), erro: true })
+            return erro(mensagem)
+          }
+          const abertura = semAcessoPelaVps
+            ? 'NÃO enviou: a pasta não chegou ao servidor do cliente (a saída abaixo diz por quê); não dê o envio por feito.'
+            : proSemCartao
             ? `Enviado sem cartão (destino de prova pré-aprovado pela ficha de "${ambiente}").${r.ok ? '' : ' E FALHOU.'}`
             : r.ok ? 'Enviado, com o ok do Jean.' : 'Enviado com o ok do Jean, e FALHOU.'
           const corpo = `${abertura}\n\n${r.saida}${faseAberta}`
@@ -15684,56 +15654,60 @@ ${resp.resultado}`
         async ({ rotas, ambiente }) => {
           const ativa = atividades.obterAtiva()
           if (!ativa) return erro('sem atividade ativa: ler_legado grava o kit na provas/ da atividade.')
-          // Numa instância do executor o kit teria de ser ENVIADO ao servidor do cliente e rodado lá (escrita), o que ainda não vai pela VPS.
-          const naoRodaNaInstancia = recusadoNaInstancia('o ler_legado (ele envia o kit de prova ao servidor do cliente e o roda lá)')
-          if (naoRodaNaInstancia) return erro(naoRodaNaInstancia)
-          const malFormadas = rotas.filter((r) => !/^[A-Za-z0-9][A-Za-z0-9/_.,:%=-]{0,200}$/.test(r.trim()) || r.includes('..'))
-          if (malFormadas.length) return erro(`rota inválida: ${malFormadas.map((r) => `"${r}"`).join(', ')} — sem barra inicial, sem "..", sem "?" nem "&" (só letras, números e / _ . , : % = -).`)
-          let fichas: ReturnType<typeof lerAmbientes>
-          try {
-            fichas = lerAmbientes(opts.projeto.pasta)
-          } catch (e) {
-            return erro(`não consegui ler a ficha dos ambientes: ${String((e as Error).message)}`)
+          const mod = (await import(CAMINHO_AMBIENTE_MJS)) as AmbienteDoLegado & {
+            /** B3b: a leitura inteira pedida à VPS (só sob a instância; a VPS usa o kit e a ficha DELA, não os desta atividade). */
+            lerLegadoPelaVps?: (p: string, a: string, rotas: string[]) => Promise<{ ok: boolean; saida: string; truncado?: boolean }>
           }
-          const comKit = Object.entries(fichas).filter(([nome, f]) => !/prod/i.test(nome) && f.kitDeProva?.base && f.kitDeProva?.raiz)
-          const escolhido = ambiente ? comKit.find(([nome]) => nome === ambiente) : comKit.length === 1 ? comKit[0] : undefined
-          if (!escolhido) {
-            return erro(
-              comKit.length
-                ? `diga o ambiente: ${comKit.map(([n]) => `"${n}"`).join(', ')}.`
-                : 'nenhum ambiente de teste da ficha tem kit de prova com "base" e "raiz" (a URL da api/v1 e a pasta dela no servidor): peça ao Jean para completar a ficha. Enquanto isso, o legado se lê pelo código (observar_projeto) e pelo banco (consultar_ambiente, se for seu).'
-            )
+          let resultado: Awaited<ReturnType<typeof executarLeituraDoLegado>>
+          if (naInstancia()) {
+            // B3b: numa instância o kit NÃO é copiado nem enviado daqui: a VPS manda o kit da ficha DELA ao servidor do cliente e roda a leitura (sem cartão,
+            // como sempre foi). Aqui só se confere a forma das rotas e se descobre o NOME do ambiente (pela ficha desta atividade, que é cópia da de lá).
+            const malFormadas = motivoDasRotasDoLegado(rotas)
+            if (malFormadas) return erro(malFormadas)
+            let fichas: ReturnType<typeof lerAmbientes>
+            try {
+              fichas = lerAmbientes(opts.projeto.pasta)
+            } catch (e) {
+              return erro(`não consegui ler a ficha dos ambientes: ${String((e as Error).message)}`)
+            }
+            const escolhido = escolherAmbienteDoLegado(fichas, ambiente)
+            if ('erro' in escolhido) return erro(escolhido.erro)
+            if (!mod.lerLegadoPelaVps) return erro('a ponte de ambientes desta atividade é antiga demais para pedir o ler_legado à VPS (lerLegadoPelaVps ausente).')
+            ultimaMedicaoEm = Date.now()
+            opts.emitir({ event: 'ferramenta-inicio', ator: atorDaSessao(), detalhe: true, nome: 'ler_legado', input: { ambiente: escolhido.nome, rotas } })
+            const pedida = await mod.lerLegadoPelaVps(opts.projeto.pasta, escolhido.nome, rotas.map((x) => x.trim()))
+            // Nada medido (a VPS não chegou a rodar, ou recusou antes de tocar o servidor): não credita observação, não entra no índice e não vira leitura do legado.
+            if (leituraSemAcessoPelaVps(pedida) || pedida.saida.startsWith('recusado:')) {
+              const mensagem = `a leitura NÃO rodou em "${escolhido.nome}": ${pedida.saida.slice(0, 1500)}`
+              opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: mensagem.slice(0, 4000), erro: true })
+              return erro(mensagem)
+            }
+            resultado = { nomeAmb: escolhido.nome, r: pedida }
+          } else {
+            resultado = await executarLeituraDoLegado({
+              pastaDoProjeto: opts.projeto.pasta,
+              rotas,
+              ambiente,
+              mod,
+              // O kit vem da provas/ da atividade, onde `copiarKitsDeProva` o deixou (a atividade pode tê-lo ajustado).
+              origemDoKit: (nome) => {
+                const kit = copiarKitsDeProva(opts.projeto.pasta, ativa.pasta).find((k) => k.ambiente === nome)
+                return kit ? join(ativa.pasta, kit.pasta) : ''
+              },
+              // O kit vem da provas/ da atividade, fora do projeto: sem a pasta como origem extra o envio recusa (1ª atividade de teste, 14/11).
+              origensExtras: origensExtrasDoEnvio(atividades),
+              aoIniciar: (nomeAmb) => {
+                ultimaMedicaoEm = Date.now()
+                opts.emitir({ event: 'ferramenta-inicio', ator: atorDaSessao(), detalhe: true, nome: 'ler_legado', input: { ambiente: nomeAmb, rotas } })
+              }
+            })
           }
-          const [nomeAmb, ficha] = escolhido
-          const mod = (await import(CAMINHO_AMBIENTE_MJS)) as {
-            pastaDeProvaDoAmbiente?: (p: string, a: string) => string | null
-            envioDeProvaSemCartao?: (p: string, a: string, d: string) => { semCartao: boolean; motivo?: string }
-            enviarParaAmbiente: (p: string, a: string, o: string, d: string, extras?: string[]) => Promise<{ ok: boolean; saida: string }>
-            comando?: (p: string, a: string, c: string) => Promise<{ ok: boolean; saida: string }>
-            comandoDeProvaSemCartao?: (p: string, a: string, c: string, b: string[]) => { semCartao: boolean; motivo?: string }
-            comandoEscrita: (p: string, a: string, c: string) => Promise<{ ok: boolean; saida: string; truncado?: boolean }>
-          }
-          const pastaProva = mod.pastaDeProvaDoAmbiente?.(opts.projeto.pasta, nomeAmb) ?? null
-          if (!pastaProva) return erro(`o ambiente "${nomeAmb}" não tem pasta de prova válida na ficha (provaSemCartao): sem ela o kit não roda sem cartão.`)
-          const kit = copiarKitsDeProva(opts.projeto.pasta, ativa.pasta).find((k) => k.ambiente === nomeAmb)
-          const local = kit ? join(ativa.pasta, kit.pasta) : ''
-          if (!kit || !existsSync(join(local, 'ler-api.php'))) return erro(`o kit de prova de "${nomeAmb}" não tem ler-api.php na pasta da ficha.`)
-          // A pasta no servidor leva a versão do script: kit novo vai a pasta nova (o envio nunca sobrescreve).
-          const { destino, comando: cmd } = comandoDoKitDeLeitura(ficha, pastaProva, readFileSync(join(local, 'ler-api.php')), rotas)
-          const atalho = mod.comandoDeProvaSemCartao?.(opts.projeto.pasta, nomeAmb, cmd, [])
-          if (!atalho?.semCartao) return erro(`a leitura não cabe no atalho sem cartão de "${nomeAmb}": ${atalho?.motivo ?? 'ponte sem o atalho'}. Nada rodou.`)
-          const envio = mod.envioDeProvaSemCartao?.(opts.projeto.pasta, nomeAmb, destino)
-          if (!envio?.semCartao) return erro(`o kit não pode ir sem cartão para "${destino}": ${envio?.motivo ?? 'ponte sem o atalho'}. Nada rodou.`)
-          ultimaMedicaoEm = Date.now()
-          opts.emitir({ event: 'ferramenta-inicio', ator: atorDaSessao(), detalhe: true, nome: 'ler_legado', input: { ambiente: nomeAmb, rotas } })
-          // O kit vem da provas/ da atividade, fora do projeto: sem a pasta como origem extra o envio recusa (1ª atividade de teste, 14/11).
-          const enviado = await enviarKitDeLeitura(mod, opts.projeto.pasta, nomeAmb, local, destino, origensExtrasDoEnvio(atividades))
-          if (!enviado.ok) return erro(`não consegui enviar o kit para a pasta de prova: ${enviado.saida.slice(0, 400)}`)
-          const r = await mod.comandoEscrita(opts.projeto.pasta, nomeAmb, cmd)
+          if ('erro' in resultado) return erro(resultado.erro)
+          const { nomeAmb, r } = resultado
           registrarEscritaNoIndice(opts, atividades, nomeAmb, 'leitura', `ler_legado ${rotas.join(' ')}`, r.ok)
           if (r.ok && papelDaPerna().papel === 'po') atividades.registrarOlhadaNaExperiencia('lerLegado')
           atividades.registrarLeituraDoLegado(rotas.map((x) => x.trim()), r.ok)
-          const saida = mascararSegredosNaSaida(r.saida ?? '').slice(-12_000)
+          const saida = saidaDoLegado(r.saida)
           opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: saida.slice(0, 4000), erro: !r.ok })
           return r.ok ? texto(`GET assinado em "${nomeAmb}" (${rotas.join(', ')}), sem cartão:\n\n${saida}`) : erro(`a leitura falhou em "${nomeAmb}":\n\n${saida}`)
         }

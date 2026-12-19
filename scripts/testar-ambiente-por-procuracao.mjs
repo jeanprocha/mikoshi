@@ -11,6 +11,8 @@
  *
  * (10) lote B3a: a ESCRITA por procuração: `comandoEscrita` sob a instância, o cartão com `acao` e o id de volta (`perguntar()`), o texto do
  *      cartão e a CLI `escrita` / `escrita-de-prova` da VPS.
+ * (11) lote B3b: o ENVIO de arquivos, os DADOS DE TESTE e o LEGADO por procuração: os três pedidos, os cartões (`acao`, impressão digital), a ferramenta
+ *      `dados_de_teste` sob e fora da instância e a lógica do `ler_legado` extraída. (12) a CLI da VPS dos três, com um ssh de mentira.
  *
  * Usa os bundles de `ponte/` (`npm test` os refaz antes; rodando só esta suíte, gere-os antes com `npm run build:ponte`).
  */
@@ -324,10 +326,11 @@ const FRASE = 'esta atividade roda numa instância do notebook do dono'
     ok('B3a: avaliarEscrita NÃO recusa mais por ser instância: roda a guarda local (o cartão abre só para o que ela aceita)', e.ok === true && !JSON.stringify(e).includes(FRASE), JSON.stringify(e))
     const rec = amb.avaliarEscrita(PASTA, 'homologacao', 'cat .env')
     ok('...e a guarda local ainda recusa o que recusaria (sem cartão para ele)', rec.ok === false && !String(rec.motivo).includes(FRASE), JSON.stringify(rec))
+    writeFileSync(join(PASTA_REPO, 'dist-a.txt'), 'conteudo')
     const v = amb.avaliarEnvio(PASTA, 'homologacao', PASTA_REPO, '/var/www/hml/web/novo')
-    ok('avaliarEnvio recusa com a frase', v.ok === false && v.motivo.startsWith(FRASE), JSON.stringify(v))
-    const ev = await amb.enviarParaAmbiente(PASTA, 'homologacao', PASTA_REPO, '/var/www/hml/web/novo')
-    ok('enviarParaAmbiente (o kit do ler_legado) devolve "recusado: <frase>"', ev.ok === false && ev.saida.startsWith(`recusado: ${FRASE}`) && arquiteta.chegouAoServidor(ev) === false, ev.saida)
+    ok('B3b: avaliarEnvio NÃO recusa mais por ser instância: roda a guarda local (o cartão abre só para o que ela aceita)', v.ok === true && !JSON.stringify(v).includes(FRASE) && v.arquivos === 1, JSON.stringify(v))
+    const vFora = amb.avaliarEnvio(PASTA, 'homologacao', join(casa, 'fora-do-projeto'), '/var/www/hml/web/novo')
+    ok('...e a guarda local ainda recusa o que recusaria (origem fora do projeto, sem a frase da instância)', vFora.ok === false && !vFora.motivo.includes(FRASE), JSON.stringify(vFora))
     const pl = await amb.executarPlano(PASTA, 'homologacao', [{ tipo: 'comando', comando: 'chmod g+s storage/logs' }], [])
     ok('executarPlano recusa antes de rodar qualquer passo', pl.ok === false && pl.recusado === true && pl.saida.startsWith(`recusado: ${FRASE}`) && pl.passos.length === 0, JSON.stringify(pl).slice(0, 300))
     const av = amb.avaliarPlano(PASTA, 'homologacao', [{ tipo: 'comando', comando: 'chmod g+s storage/logs' }], [], [], {})
@@ -394,7 +397,7 @@ const FRASE = 'esta atividade roda numa instância do notebook do dono'
   ok('...e se o fetch falha por rede, a mensagem diz que a atividade roda no notebook e que a VPN do cliente não é alcançada daqui', !cai.ok && cai.texto.includes('a conexão falhou') && cai.texto.includes('instância do notebook') && /atrás dela não é alcançado/.test(cai.texto) && !/ligue a VPN pelo botão/.test(cai.texto), cai.texto)
   const dados = await qa.dadosDeTeste(ctx, { acao: 'criar' }, { carregarAmbiente: async () => amb, perguntar: async () => ({ texto: 'x' }), rotuloDoBotao: 'Executar' })
   delete process.env.MIKOSHI_ACAO_BASE
-  ok('sob a instância: dados_de_teste recusa antes da guarda e antes do cartão, com a frase uma vez só', !dados.ok && dados.texto.startsWith(`recusado: ${FRASE}`) && !/quem corrige é o Jean/i.test(dados.texto) && dados.texto.split(FRASE).length === 2, dados.texto)
+  ok('B3b: sob a instância dados_de_teste já não recusa por ser instância (segue as guardas da ficha: aqui a ficha não declara ambienteDeTeste)', !dados.ok && !dados.texto.includes(FRASE) && /não declara o ambienteDeTeste/.test(dados.texto), dados.texto)
   const dadosFora = await qa.dadosDeTeste(ctx, { acao: 'criar' }, { carregarAmbiente: async () => amb, perguntar: async () => ({ texto: 'x' }), rotuloDoBotao: 'Executar' })
   ok('fora da instância dados_de_teste segue as guardas de sempre', !dadosFora.texto.includes(FRASE), dadosFora.texto)
 }
@@ -417,7 +420,7 @@ console.log('\n(8) o que as ferramentas fazem antes do cartão (o fonte, para ni
   const tem = (re) => re.test(fonte)
   ok('publicar_no_ambiente recusa antes do cartão e depois da conferência do `porque`', tem(/recusadoNaInstancia\('a publicação no servidor do cliente \(publicar_no_ambiente\)'\)[\s\S]{0,200}return recusa\(naoRodaNaInstancia\)/))
   ok('a recusa vem ANTES do cartão "Permissão · plano de publicação"', fonte.indexOf("recusadoNaInstancia('a publicação no servidor do cliente") < fonte.indexOf("rotulo: 'Permissão · plano de publicação'"))
-  ok('ler_legado recusa antes de enviar o kit', tem(/recusadoNaInstancia\('o ler_legado[^']*'\)\s*\n\s*if \(naoRodaNaInstancia\) return erro\(naoRodaNaInstancia\)/))
+  ok('B3b: ler_legado já não recusa por ser instância: pede à VPS (lerLegadoPelaVps) e não copia kit local', !tem(/recusadoNaInstancia\('o ler_legado/) && tem(/mod\.lerLegadoPelaVps\(opts\.projeto\.pasta, escolhido\.nome/))
   ok('testar_na_tela e ver_tela já não recusam por ser instância: a prova vai à VPS (a recusa do preview mora em executarNaTela)', !/recusaNaInstancia\('a prova de tela'\)/.test(fonte) && (fonte.match(/pastaDoProjeto: opts\.projeto\.pasta/g) ?? []).length >= 1)
   ok('subir_preview recusa pela mesma frase (e a subida automática nem dispara)', tem(/recusaNaInstancia\('o preview da atividade'\)/) && (fonte.match(/if \(naInstancia\(\)\) return\n/g) ?? []).length >= 3)
   ok('o plano da fase continua conferido só pela forma (a guarda local de avaliarEscrita, sem a regra da instância)', tem(/avaliarEscrita\(opts\.projeto\.pasta, ambiente, comando\)/) && !/soGuarda: true \}\)\n\s*const daReceita/.test(fonte))
@@ -656,6 +659,412 @@ console.log('\n(10) B3a: a ESCRITA por procuração (cartão com `acao`, pedido 
   ok('escrita-de-prova: branch fora da lista (variável ausente) é recusada como "só roda com o ok do Jean"', naoDaAtividade.ok === false && naoDaAtividade.saida.startsWith(arquiteta.RECUSA_SEM_CARTAO_DA_VPS), JSON.stringify(naoDaAtividade))
   const daAtividade = decide('mikoshi/da-atividade', { MIKOSHI_BRANCHES_DA_ATIVIDADE: '["mikoshi/da-atividade"]' })
   ok('...e a branch listada na variável passa pela prova (a resposta já não é a recusa da prova: seguiu para a escrita)', !String(daAtividade.saida).startsWith(arquiteta.RECUSA_SEM_CARTAO_DA_VPS), JSON.stringify(daAtividade))
+}
+
+console.log('\n(11) B3b: envio de arquivos, dados de teste e legado por procuração (pedidos, cartões, CLI da VPS)')
+{
+  // ---------------------------------------------------------------------------------------------- o cliente: as três funções novas
+  limpar()
+  process.env.MIKOSHI_ACAO_BASE = BASE
+  writeFileSync(join(PASTA_REPO, 'dist-a.txt'), 'conteudo')
+  const ex = executorDeMentira((p) => ({ ok: true, resultado: { ok: true, saida: `feito:${p.funcao}`, truncado: false, duracaoMs: 11 } }))
+  const DESTINO = '/var/www/hml/web/novo'
+  const e1 = await amb.enviarParaAmbiente(PASTA, 'homologacao', PASTA_REPO, DESTINO, [], { cartao: '1766111111111' })
+  const e2 = await amb.enviarParaAmbiente(PASTA, 'homologacao', 'Ctrle', DESTINO, [])
+  const provas = join(casa, 'atividades', 'lab-1', 'provas')
+  mkdirSync(join(provas, 'kit'), { recursive: true })
+  writeFileSync(join(provas, 'kit', 'prova.php'), '<?php echo 1;')
+  await amb.enviarParaAmbiente(PASTA, 'homologacao', join(provas, 'kit'), '/var/www/hml/web/prova-x', [provas])
+  const d1 = await amb.dadosDeTesteNaVps(PASTA, 'homologacao', 'criar', { cartao: '1766111111112' })
+  const d2 = await amb.dadosDeTesteNaVps(PASTA, 'homologacao', 'limpar')
+  const l1 = await amb.lerLegadoPelaVps(PASTA, 'homologacao', ['clientes/1', 'listas/ie'])
+  await ex.parar()
+  delete process.env.MIKOSHI_ACAO_BASE
+  const [p1, p2, p3, p4, p5, p6] = ex.vistos
+  const CHAVES = ['id', 'em', 'tipo', 'funcao', 'pasta', 'ambiente', 'texto', 'timeoutMs']
+  ok('envio: o pedido tem funcao "envio", a origem RELATIVA à casa e o destino no texto (JSON), o `cartao` por último e 600 s', p1.funcao === 'envio' && JSON.stringify(JSON.parse(p1.texto)) === JSON.stringify({ origem: 'projetos/reforma/Ctrle', destino: DESTINO }) && p1.cartao === '1766111111111' && p1.timeoutMs === 600000 && p1.pasta === 'projetos/reforma' && p1.ambiente === 'homologacao' && JSON.stringify(Object.keys(p1)) === JSON.stringify([...CHAVES, 'cartao']), JSON.stringify(p1))
+  ok('...e devolve o resultado da VPS tal qual', JSON.stringify(e1) === JSON.stringify({ ok: true, saida: 'feito:envio', truncado: false, duracaoMs: 11 }), JSON.stringify(e1))
+  ok('envio sem cartão (prova): o campo `cartao` não aparece; a origem relativa ao projeto também vira relativa à casa', p2.funcao === 'envio' && !('cartao' in p2) && JSON.parse(p2.texto).origem === 'projetos/reforma/Ctrle' && e2.ok, JSON.stringify(p2))
+  ok('envio de uma pasta da provas/ da atividade: a origem é atividades/<slug>/provas/…', p3.funcao === 'envio' && JSON.parse(p3.texto).origem === 'atividades/lab-1/provas/kit' && JSON.parse(p3.texto).destino === '/var/www/hml/web/prova-x', JSON.stringify(p3))
+  ok('dados-de-teste: funcao, texto { operacao, ambiente }, cartão só quando houve, 600 s', p4.funcao === 'dados-de-teste' && JSON.stringify(JSON.parse(p4.texto)) === JSON.stringify({ operacao: 'criar', ambiente: 'homologacao' }) && p4.cartao === '1766111111112' && p4.timeoutMs === 600000 && !('cartao' in p5) && JSON.parse(p5.texto).operacao === 'limpar' && d1.ok && d2.ok, JSON.stringify([p4, p5]))
+  ok('ler-legado: funcao, texto { rotas }, NUNCA cartão e 420 s; nenhum kit local sai', p6.funcao === 'ler-legado' && JSON.stringify(JSON.parse(p6.texto)) === JSON.stringify({ rotas: ['clientes/1', 'listas/ie'] }) && !('cartao' in p6) && p6.timeoutMs === 420000 && JSON.stringify(Object.keys(p6)) === JSON.stringify(CHAVES) && l1.ok, JSON.stringify(p6))
+  ok('os timeouts exportados: 600 s, 600 s e 420 s', cliente.TIMEOUT_DO_ENVIO_MS === 600000 && cliente.TIMEOUT_DOS_DADOS_DE_TESTE_MS === 600000 && cliente.TIMEOUT_DO_LEGADO_MS === 420000)
+
+  // a recusa da guarda local vem ANTES do pedido (e antes do cartão); a origem de fora da casa nunca vira pedido
+  limpar()
+  process.env.MIKOSHI_ACAO_BASE = BASE
+  const fora = join(casa, 'fora')
+  mkdirSync(join(fora, 'x'), { recursive: true })
+  writeFileSync(join(fora, 'x', 'a.txt'), '1')
+  const foraDoProjeto = await amb.enviarParaAmbiente(PASTA, 'homologacao', join(fora, 'x'), DESTINO, [])
+  const foraDaRegua = await amb.enviarParaAmbiente(PASTA, 'homologacao', join(fora, 'x'), DESTINO, [fora])
+  delete process.env.MIKOSHI_ACAO_BASE
+  ok('origem fora do projeto e da provas/: recusada pela guarda local, nenhum pedido', foraDoProjeto.ok === false && foraDoProjeto.saida.startsWith('recusado: ') && !existsSync(PEDIDO), foraDoProjeto.saida)
+  ok('origem que a guarda aceita (origem extra) mas que não está em projetos/ nem em atividades/<slug>/provas/ da casa: recusada, nenhum pedido', foraDaRegua.ok === false && /não está em projetos\/<apelido>\/ nem em atividades\/<slug>\/provas\//.test(foraDaRegua.saida) && !existsSync(PEDIDO), foraDaRegua.saida)
+
+  // o texto de cada pedido é conferido antes de ir à VPS
+  limpar()
+  const mal = []
+  for (const extra of [
+    { funcao: 'envio', texto: 'não é json' },
+    { funcao: 'envio', texto: JSON.stringify({ origem: '/etc', destino: DESTINO }) },
+    { funcao: 'envio', texto: JSON.stringify({ origem: 'projetos/x/../../y', destino: DESTINO }) },
+    { funcao: 'envio', texto: JSON.stringify({ origem: 'outra/pasta/a', destino: DESTINO }) },
+    { funcao: 'envio', texto: JSON.stringify({ origem: 'projetos/reforma/Ctrle', destino: 'relativo' }) },
+    { funcao: 'envio', texto: JSON.stringify({ origem: 'projetos/reforma/Ctrle', destino: '/a/../b' }) },
+    { funcao: 'dados-de-teste', texto: JSON.stringify({ operacao: 'apagar-tudo' }) },
+    { funcao: 'ler-legado', texto: JSON.stringify({ rotas: [] }) },
+    { funcao: 'ler-legado', texto: JSON.stringify({ rotas: ['a', 'b', 'c', 'd', 'e', 'f'] }) },
+    { funcao: 'ler-legado', texto: JSON.stringify({ rotas: ['a'] }), cartao: '123' }
+  ]) {
+    const r = await pedir(extra, { esperaMs: 200 })
+    mal.push(r.ok === false && r.saida.startsWith(PREFIXO_SEM_ACESSO_PELA_VPS) && !existsSync(PEDIDO))
+  }
+  ok('texto torto, origem de fora da régua, destino relativo, operação inventada, 0 ou 6 rotas e legado com cartão: nenhum vai à VPS', mal.every(Boolean), JSON.stringify(mal))
+  limpar()
+  const exCerto = executorDeMentira(() => ({ ok: true, resultado: { ok: true, saida: 'x', truncado: false, duracaoMs: 1 } }))
+  const certo = await pedir({ funcao: 'envio', texto: JSON.stringify({ origem: 'atividades/lab-1/provas/kit', destino: DESTINO }) }, { esperaMs: 3000 })
+  await exCerto.parar()
+  ok('...e a forma certa passa (a validação não barra o que o contrato permite)', certo.ok === true && exCerto.vistos.length === 1)
+
+  // a VPS que não chegou a rodar: o prefixo "sem acesso", que não conta como feito nas três ferramentas
+  limpar()
+  const exRecusa = executorDeMentira(() => ({ ok: false, saida: 'o cartão não foi visto sair da instância' }))
+  const semAcesso = await pedir({ funcao: 'envio', texto: JSON.stringify({ origem: 'projetos/reforma/Ctrle', destino: DESTINO }), cartao: '999' }, { esperaMs: 3000 })
+  await exRecusa.parar()
+  ok('recusa do executor vira "sem acesso ao ambiente pela VPS: …" (não chegou ao servidor, não credita observação)', semAcesso.ok === false && semAcesso.saida.startsWith(`${PREFIXO_SEM_ACESSO_PELA_VPS}: o cartão`) && arquiteta.leituraSemAcessoPelaVps(semAcesso) && arquiteta.chegouAoServidor(semAcesso) === false, semAcesso.saida)
+  ok('a recusa "só roda com o ok do Jean no cartão" do envio e dos dados é da VPS (sem o prefixo de acesso) e não chega ao servidor', arquiteta.RECUSA_ENVIO_SEM_CARTAO_DA_VPS.startsWith('recusado: ') && arquiteta.RECUSA_DADOS_SEM_CARTAO_DA_VPS.startsWith('recusado: ') && arquiteta.chegouAoServidor({ ok: false, saida: `${arquiteta.RECUSA_ENVIO_SEM_CARTAO_DA_VPS} (…)` }) === false)
+
+  // fora da instância: o caminho antigo, nenhum pedido
+  limpar()
+  const foraDaInstancia = await amb.enviarParaAmbiente(PASTA, 'inexistente', PASTA_REPO, DESTINO, [], { cartao: '123' })
+  ok('fora da instância o envio segue o caminho local (a guarda diz "não existe") e nenhum pedido é gravado', foraDaInstancia.ok === false && /não existe em ambientes\.json/.test(foraDaInstancia.saida) && !existsSync(PEDIDO), foraDaInstancia.saida)
+
+  // ---------------------------------------------------------------------------------------------- os cartões: `acao` e a impressão digital
+  const pa = await import(pathToFileURL(join(process.cwd(), 'ponte', 'ponte-arquiteta.mjs')).href)
+  const digest = amb.impressaoDigitalLocal(PASTA_REPO)
+  const acaoEnvio = ambientes.acaoDeEnvioDoCartao(PASTA, 'homologacao', 'projetos/reforma/Ctrle', DESTINO, digest, 1, 8, casa)
+  ok('acaoDeEnvioDoCartao: { funcao, ambiente, pasta, origem, destino, digest, arquivos, bytes } com a impressão digital de impressaoDigitalLocal da origem', JSON.stringify(acaoEnvio) === JSON.stringify({ funcao: 'envio', ambiente: 'homologacao', pasta: 'projetos/reforma', origem: 'projetos/reforma/Ctrle', destino: DESTINO, digest, arquivos: 1, bytes: 8 }) && /^[0-9a-f]{32}$/.test(digest), JSON.stringify(acaoEnvio))
+  ok('...e pasta do projeto fora da casa não gera `acao`', ambientes.acaoDeEnvioDoCartao(join(tmpdir(), 'fora'), 'h', 'projetos/x/y', DESTINO, digest, 1, 1, casa) === null)
+  const acaoDados = ambientes.acaoDeDadosDoCartao(PASTA, 'teste', 'criar', casa)
+  ok('acaoDeDadosDoCartao: { funcao, ambiente, pasta, operacao } (sem comandos: quem decide é a ficha da VPS)', JSON.stringify(acaoDados) === JSON.stringify({ funcao: 'dados-de-teste', ambiente: 'teste', pasta: 'projetos/reforma', operacao: 'criar' }), JSON.stringify(acaoDados))
+  ok('origemDoEnvioRelativaACasa: só projetos/<apelido>/… e atividades/<slug>/provas/…', ambientes.origemDoEnvioRelativaACasa(PASTA_REPO, casa) === 'projetos/reforma/Ctrle' && ambientes.origemDoEnvioRelativaACasa(join(provas, 'kit'), casa) === 'atividades/lab-1/provas/kit' && ambientes.origemDoEnvioRelativaACasa(PASTA, casa) === null && ambientes.origemDoEnvioRelativaACasa(fora, casa) === null && ambientes.origemDoEnvioRelativaACasa(join(casa, 'atividades', 'lab-1', 'x'), casa) === null)
+  ok('acaoDoCartaoValida aceita as três formas, só com os campos delas', JSON.stringify(pa.acaoDoCartaoValida(acaoEnvio)) === JSON.stringify(acaoEnvio) && JSON.stringify(pa.acaoDoCartaoValida(acaoDados)) === JSON.stringify(acaoDados) && pa.acaoDoCartaoValida({ ...acaoEnvio, extra: 1 }).extra === undefined)
+  const malformadas = [
+    { ...acaoEnvio, origem: '/etc/passwd' }, { ...acaoEnvio, origem: 'projetos/x/../../y' }, { ...acaoEnvio, origem: 'outra/pasta/a' }, { ...acaoEnvio, origem: 7 },
+    { ...acaoEnvio, destino: 'relativo' }, { ...acaoEnvio, destino: '/a/../b' }, { ...acaoEnvio, destino: '/a b' },
+    { ...acaoEnvio, digest: 'xyz' }, { ...acaoEnvio, digest: digest.toUpperCase() }, { ...acaoEnvio, digest: undefined },
+    { ...acaoEnvio, arquivos: 0 }, { ...acaoEnvio, arquivos: 1.5 }, { ...acaoEnvio, arquivos: '1' }, { ...acaoEnvio, bytes: -1 }, { ...acaoEnvio, bytes: undefined },
+    { ...acaoEnvio, pasta: '/abs' }, { ...acaoEnvio, pasta: 'a/../b' }, { ...acaoEnvio, ambiente: '' },
+    { ...acaoDados, operacao: 'apagar' }, { ...acaoDados, operacao: undefined }, { ...acaoDados, pasta: '' }, { ...acaoDados, funcao: 'dados' }
+  ]
+  ok('acaoDoCartaoValida recusa as malformadas (origem fora da régua, destino torto, digest que não é md5, contagem inválida, operação inventada, pasta torta)', malformadas.every((m) => pa.acaoDoCartaoValida(m) === null), JSON.stringify(malformadas.filter((m) => pa.acaoDoCartaoValida(m) !== null)))
+
+  // perguntar(): a `acao` do envio e a dos dados de teste chegam ao .pergunta.json tal qual
+  const SESSOES_P = join(casa, 'mikoshi-ponte', 'sessoes')
+  mkdirSync(SESSOES_P, { recursive: true })
+  const ARQ_P = join(SESSOES_P, 'undefined.pergunta.json')
+  const ARQ_R = join(SESSOES_P, 'undefined.resposta.json')
+  const escrever = process.stdout.write.bind(process.stdout)
+  const perguntarEResponder = async (extra) => {
+    process.stdout.write = () => true
+    try {
+      const espera = pa.perguntar({ tipo: 'pergunta', texto: 'Posso?', ...extra })
+      const gravada = JSON.parse(readFileSync(ARQ_P, 'utf8'))
+      writeFileSync(ARQ_R, JSON.stringify({ id: gravada.id, texto: 'Executar — ok' }))
+      return { gravada, resposta: await espera }
+    } finally {
+      process.stdout.write = escrever
+    }
+  }
+  const g1 = await perguntarEResponder({ acao: acaoEnvio, natureza: 'permissao', rotulo: 'Permissão · envio ao servidor' })
+  await dormir(5)
+  const g2 = await perguntarEResponder({ acao: acaoDados, natureza: 'permissao', rotulo: 'Permissão · dados de teste' })
+  await dormir(5)
+  const g3 = await perguntarEResponder({ acao: { ...acaoEnvio, digest: 'torto' } })
+  ok('perguntar(): a `acao` de envio e a de dados de teste entram tal qual no .pergunta.json, com o id do cartão de volta; a malformada é descartada', JSON.stringify(g1.gravada.acao) === JSON.stringify(acaoEnvio) && JSON.stringify(g2.gravada.acao) === JSON.stringify(acaoDados) && g2.gravada.natureza === 'permissao' && g2.gravada.rotulo === 'Permissão · dados de teste' && g1.resposta.perguntaId === g1.gravada.id && !('acao' in g3.gravada), JSON.stringify([g1.gravada, g3.gravada]))
+
+  // o fonte: o que o handler de enviar_ao_ambiente e o de ler_legado fazem (como na seção 8)
+  const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
+  const iEnvio = fonte.indexOf("rotulo: 'Permissão · envio ao servidor'")
+  const antesDoCartao = fonte.slice(Math.max(0, iEnvio - 3200), iEnvio)
+  const blocoEnvio = fonte.slice(iEnvio - 200, iEnvio + 1400)
+  ok('enviar_ao_ambiente: a impressão digital é calculada ANTES do cartão (impressaoDigitalLocal da origem resolvida) e o cartão leva `acao` e o texto dela', antesDoCartao.includes('mod.impressaoDigitalLocal?.(previa.origem)') && antesDoCartao.includes('acaoDeEnvioDoCartao(opts.projeto.pasta, ambiente, origemRelativa, destino, digest, previa.arquivos ?? 0, previa.bytes ?? 0, homedir())') && blocoEnvio.includes('${linhaDaImpressao}') && fonte.includes('impressão digital da origem (md5 dos arquivos)') && blocoEnvio.includes('...(acaoDoCartao ? { acao: acaoDoCartao } : {})'))
+  ok('...o rótulo do botão é exatamente `Executar`, e o id do cartão aprovado vai a enviarParaAmbiente (sem cartão, na prova, não vai)', arquiteta.ROTULO_EXECUTAR_NO_AMBIENTE === 'Executar' && blocoEnvio.includes('ROTULO_EXECUTAR_NO_AMBIENTE') && fonte.includes('cartaoDoOk = resposta.perguntaId') && fonte.includes('mod.enviarParaAmbiente(opts.projeto.pasta, ambiente, origem, destino, origensExtras, cartaoDoOk ? { cartao: cartaoDoOk } : undefined)'))
+  ok('...a ficha da VPS que não reconhece a prova sem cartão que a local reconheceu e o "sem acesso" não abrem fase, não creditam observação e não entram no índice', fonte.includes("const fichasDiferentes = proSemCartao && !r.ok && r.saida.startsWith(RECUSA_ENVIO_SEM_CARTAO_DA_VPS)") && /if \(!semAcessoPelaVps && !fichasDiferentes\) atividades\.registrarObservacao\(\)/.test(fonte) && fonte.includes('chegouAoServidor(r) && !fichasDiferentes ? abrirFaseDeAmbienteDaChamada()'))
+  const fonteQa = readFileSync(join(process.cwd(), 'src', 'main', 'agentes', 'ferramentas-qa.ts'), 'utf8')
+  ok('dados_de_teste: o cartão ganha natureza "permissao", o rótulo "Permissão · dados de teste" e `acao`; já não recusa por ser instância', fonteQa.includes("rotulo: 'Permissão · dados de teste'") && fonteQa.includes("natureza: 'permissao'") && fonteQa.includes('...(acao ? { acao } : {})') && !/recusaNaInstancia\('criar ou limpar dado/.test(fonteQa))
+}
+
+// ---------------------------------------------------------------------------------------------------- dados_de_teste, a ferramenta
+{
+  const qa = await compilar('src/main/agentes/ferramentas-qa.ts', 'qa-b3b')
+  const proj = mkdtempSync(join(casa, 'proj-dados-'))
+  const atividade = mkdtempSync(join(casa, 'atv-dados-'))
+  mkdirSync(join(proj, '.IA', 'environment'), { recursive: true })
+  mkdirSync(join(casa, 'acessos', 'lab-dados'), { recursive: true })
+  writeFileSync(join(proj, '.IA', 'environment', 'ambientes.json'), JSON.stringify({ teste: { host: 'h-teste', pasta: '/var/www/teste', branchBase: 'homolog', escrita: true }, producao: { host: 'h-prod', pasta: '/var/www/prod', branchBase: 'master', escrita: true } }))
+  const ficha = (extra = {}) => writeFileSync(join(proj, '.IA', 'environment', 'navegador.json'), JSON.stringify({ hosts: [], logins: {}, ambienteDeTeste: 'teste', podeCriarDados: true, dadosDeTeste: { criar: ['php artisan qa:semear', 'php artisan depois'], limpar: ['php artisan qa:limpar'] }, ...extra }))
+  const eventos = []
+  const ctx = { atividades: { obterAtiva: () => ({ pasta: atividade, slug: 'lab' }) }, papelAtual: () => ({ papel: 'qa' }), emitir: (e) => eventos.push(e), home: casa, apelido: 'lab-dados', pastaDoProjeto: proj }
+  const BLOCOS = '$ php artisan qa:semear\nfeito\n[ok — comando 1 de 2]\n\n$ php artisan depois\nfeito 2\n[ok — comando 2 de 2]'
+  const chamadas = { local: [], vps: [] }
+  const cartoes = []
+  const montar = ({ vps, aprovar = true, idDoCartao = '1766999999999' }) => {
+    const mod = {
+      avaliarEscrita: () => ({ ok: true }),
+      comandoEscrita: async (_p, _a, c) => (chamadas.local.push(c), { ok: true, saida: `local:${c}`, truncado: false, duracaoMs: 1 }),
+      dadosDeTesteNaVps: async (_p, a, op, o) => (chamadas.vps.push({ a, op, cartao: o?.cartao }), vps(o?.cartao))
+    }
+    return { carregarAmbiente: async () => mod, perguntar: async (c) => (cartoes.push(c), aprovar ? { texto: 'Executar — ok', perguntaId: idDoCartao } : { texto: 'Não executar — agora não', perguntaId: idDoCartao }), rotuloDoBotao: 'Executar', aoRodar: (a, c, ok) => indice.push([a, c, ok]) }
+  }
+  const indice = []
+  const zerar = () => {
+    chamadas.local.length = 0
+    chamadas.vps.length = 0
+    cartoes.length = 0
+    indice.length = 0
+    eventos.length = 0
+  }
+
+  // fora da instância: os comandos rodam daqui, um a um, e a VPS nunca é pedida
+  ficha()
+  zerar()
+  const fora = await qa.dadosDeTeste(ctx, { acao: 'criar' }, montar({ vps: () => ({ ok: true, saida: 'não deveria' }) }))
+  ok('fora da instância: roda os comandos da ficha local em ordem (comandoEscrita), nenhum pedido à VPS, sem cartão com podeCriarDados', fora.ok && chamadas.local.join('|') === 'php artisan qa:semear|php artisan depois' && chamadas.vps.length === 0 && cartoes.length === 0 && indice.length === 2 && fora.texto.includes('2 de 2 comando(s) rodaram'), fora.texto)
+  ficha({ podeCriarDados: false })
+  zerar()
+  const foraCartao = await qa.dadosDeTeste(ctx, { acao: 'limpar' }, montar({ vps: () => ({ ok: true, saida: 'x' }) }))
+  const c0 = cartoes[0]
+  ok('fora da instância o cartão de dados tem natureza "permissao", o rótulo "Permissão · dados de teste", `acao` e as opções Executar / Não executar', cartoes.length === 1 && c0.natureza === 'permissao' && c0.rotulo === 'Permissão · dados de teste' && c0.opcoes.map((o) => o.rotulo).join('|') === 'Executar|Não executar' && JSON.stringify(c0.acao) === JSON.stringify({ funcao: 'dados-de-teste', ambiente: 'teste', pasta: relativeDe(proj), operacao: 'limpar' }) && foraCartao.ok, JSON.stringify(c0))
+  function relativeDe(p) {
+    return p.slice(casa.length + 1).split('\\').join('/')
+  }
+
+  process.env.MIKOSHI_ACAO_BASE = BASE
+  try {
+    // sob a instância, ficha local dispensa o cartão e a VPS também: pede sem cartão, o arquivo e o índice vêm da saída da VPS
+    ficha()
+    zerar()
+    const a = await qa.dadosDeTeste(ctx, { acao: 'criar' }, montar({ vps: () => ({ ok: true, saida: BLOCOS, truncado: false, duracaoMs: 5 }) }))
+    ok('instância + podeCriarDados: a VPS é pedida SEM cartão, nenhum comando roda daqui e nenhum cartão abre', a.ok && chamadas.vps.length === 1 && chamadas.vps[0].cartao === undefined && chamadas.vps[0].op === 'criar' && chamadas.vps[0].a === 'teste' && chamadas.local.length === 0 && cartoes.length === 0, JSON.stringify(chamadas))
+    const arq = readFileSync(join(atividade, 'provas', 'qa', 'dados-criar-1.txt'), 'utf8')
+    ok('...o arquivo da prova e a resposta têm a saída da VPS ([ok — comando i de n]), "sem cartão", e cada comando entra no índice pelo texto lido', arq.includes('[ok — comando 2 de 2]') && arq.includes('sem cartão') && a.texto.includes('2 de 2 comando(s) rodaram') && JSON.stringify(indice) === JSON.stringify([['teste', 'php artisan qa:semear', true], ['teste', 'php artisan depois', true]]) && eventos.some((e) => e.event === 'dados-de-teste' && e.semCartao === true && e.ok === true), `${a.texto}\n${JSON.stringify(indice)}`)
+
+    // a VPS exige o cartão que a ficha local dispensava: o cartão abre UMA vez e a VPS é pedida de novo, agora com o id
+    zerar()
+    const b = await qa.dadosDeTeste(ctx, { acao: 'criar' }, montar({ vps: (cartao) => (cartao ? { ok: true, saida: BLOCOS } : { ok: false, saida: `${arquiteta.RECUSA_DADOS_SEM_CARTAO_DA_VPS} (a ficha da VPS não marca podeCriarDados em "teste")` }) }))
+    ok('a ficha da VPS exige o cartão: um cartão (com `acao` e o aviso da ficha da VPS) e a segunda chamada leva o `cartao`', b.ok && cartoes.length === 1 && chamadas.vps.length === 2 && chamadas.vps[0].cartao === undefined && chamadas.vps[1].cartao === '1766999999999' && cartoes[0].texto.includes('ficha de QA do projeto NA VPS') && cartoes[0].acao?.funcao === 'dados-de-teste' && b.texto.includes('com o ok do Jean'), JSON.stringify([chamadas, cartoes[0]?.texto]))
+    zerar()
+    const b2 = await qa.dadosDeTeste(ctx, { acao: 'criar' }, montar({ aprovar: false, vps: () => ({ ok: false, saida: `${arquiteta.RECUSA_DADOS_SEM_CARTAO_DA_VPS} (…)` }) }))
+    ok('...se o dono não aprova, nada mais é pedido à VPS', chamadas.vps.length === 1 && b2.texto.includes('NÃO aprovou'), b2.texto)
+
+    // ficha local pede cartão: o cartão vem ANTES e a VPS recebe o id
+    ficha({ podeCriarDados: false })
+    zerar()
+    const c = await qa.dadosDeTeste(ctx, { acao: 'criar' }, montar({ vps: (cartao) => (cartao ? { ok: true, saida: BLOCOS } : { ok: false, saida: 'sem cartão?' }) }))
+    ok('ficha local sem podeCriarDados: o cartão abre primeiro e a VPS é pedida UMA vez, com o `cartao`; o texto mostra os comandos da ficha local e diz que rodam os da VPS', c.ok && cartoes.length === 1 && chamadas.vps.length === 1 && chamadas.vps[0].cartao === '1766999999999' && cartoes[0].texto.includes('php artisan qa:semear') && /ficha de QA do projeto NA VPS/.test(cartoes[0].texto), JSON.stringify([chamadas, cartoes[0]?.texto]))
+    zerar()
+    const c2 = await qa.dadosDeTeste(ctx, { acao: 'criar' }, montar({ aprovar: false, vps: () => ({ ok: true, saida: BLOCOS }) }))
+    ok('sem o Executar do dono nada vai à VPS', chamadas.vps.length === 0 && c2.texto.includes('NÃO aprovou'))
+
+    // falha de um comando na VPS: o resumo diz quantos rodaram, o arquivo marca, o índice vê só o que rodou
+    ficha()
+    zerar()
+    const FALHA = '$ php artisan qa:semear\nok\n[ok — comando 1 de 2]\n\n$ php artisan depois\nbum\n[FALHOU — comando 2 de 2]'
+    const f = await qa.dadosDeTeste(ctx, { acao: 'criar' }, montar({ vps: () => ({ ok: false, saida: FALHA }) }))
+    ok('comando que falha na VPS: erro com "FALHOU — 2 de 2", o arquivo marca o comando que falhou e o índice recebe os dois', !f.ok && f.texto.includes('FALHOU — 2 de 2 comando(s) rodaram') && JSON.stringify(indice) === JSON.stringify([['teste', 'php artisan qa:semear', true], ['teste', 'php artisan depois', false]]), f.texto)
+
+    // não chegou ao servidor: sem arquivo, sem índice, sem evento
+    for (const [rotulo, saida] of [['sem acesso pela VPS', `${PREFIXO_SEM_ACESSO_PELA_VPS}: sem resposta em 660 s`], ['recusado pela VPS (produção, guarda, ficha)', 'recusado: "producao" é produção (o nome diz "prod")']]) {
+      zerar()
+      const antes = existsSync(join(atividade, 'provas', 'qa')) ? readdirSync(join(atividade, 'provas', 'qa')).length : 0
+      const r = await qa.dadosDeTeste(ctx, { acao: 'limpar' }, montar({ vps: () => ({ ok: false, saida }) }))
+      const depois = existsSync(join(atividade, 'provas', 'qa')) ? readdirSync(join(atividade, 'provas', 'qa')).length : 0
+      ok(`${rotulo}: NÃO rodaram, nada vira arquivo, índice nem evento "dados criados"`, !r.ok && r.texto.includes('NÃO rodaram') && depois === antes && indice.length === 0 && eventos.length === 0, r.texto)
+    }
+    // a guarda local ainda recusa antes de tudo (sem cartão e sem pedido)
+    zerar()
+    const mod = montar({ vps: () => ({ ok: true, saida: BLOCOS }) })
+    const rec = await qa.dadosDeTeste(ctx, { acao: 'criar' }, { ...mod, carregarAmbiente: async () => ({ ...(await mod.carregarAmbiente()), avaliarEscrita: () => ({ ok: false, motivo: 'sudo não' }) }) })
+    ok('a guarda local recusa a lista antes do cartão e do pedido à VPS', !rec.ok && rec.texto.includes('sudo não') && cartoes.length === 0 && chamadas.vps.length === 0, rec.texto)
+    // produção sempre recusada, também sob a instância
+    zerar()
+    const prod = await qa.dadosDeTeste(ctx, { acao: 'criar', ambiente: 'producao' }, montar({ vps: () => ({ ok: true, saida: BLOCOS }) }))
+    ok('produção é recusada pela ficha local antes de qualquer pedido, com o mesmo texto de fora', !prod.ok && prod.texto.includes('é produção') && chamadas.vps.length === 0 && cartoes.length === 0, prod.texto)
+  } finally {
+    delete process.env.MIKOSHI_ACAO_BASE
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------- ler_legado: a lógica extraída
+{
+  const chamadas = []
+  const proj = mkdtempSync(join(casa, 'proj-legado-'))
+  mkdirSync(join(proj, '.IA', 'environment', 'kit-leitura'), { recursive: true })
+  writeFileSync(join(proj, '.IA', 'environment', 'ambientes.json'), JSON.stringify({ teste: { host: 'h-teste', pasta: '/var/www/t', branchBase: 'homolog', escrita: true, escritaExtra: ['/var/www/prova'], provaSemCartao: { pasta: '/var/www/prova' }, kitDeProva: { pasta: 'kit-leitura', base: 'https://api.teste/index.php', raiz: '/var/www/t/api' } } }))
+  writeFileSync(join(proj, '.IA', 'environment', 'kit-leitura', 'ler-api.php'), '<?php echo "ler";')
+  const mod = {
+    pastaDeProvaDoAmbiente: () => '/var/www/prova',
+    envioDeProvaSemCartao: () => ({ semCartao: true }),
+    comandoDeProvaSemCartao: () => ({ semCartao: true }),
+    comando: async (_p, _a, c) => (chamadas.push(['comando', c]), { ok: true, saida: 'nao-existe' }),
+    enviarParaAmbiente: async (_p, _a, o, d, extras) => (chamadas.push(['envio', o, d, extras]), { ok: true, saida: 'enviados 1' }),
+    comandoEscrita: async (_p, _a, c) => (chamadas.push(['escrita', c]), { ok: true, saida: 'GET 200 {"id":1}' })
+  }
+  const base = { pastaDoProjeto: proj, rotas: ['clientes/1'], mod, origensExtras: [] }
+  const r1 = await ambientes.executarLeituraDoLegado({ ...base, origemDoKit: () => join(proj, '.IA', 'environment', 'kit-leitura') })
+  ok('executarLeituraDoLegado: envia o kit à pasta de prova (com a versão do script no nome) e roda ler-api.php com a base e a raiz da ficha', r1.nomeAmb === 'teste' && r1.r.ok && chamadas.length === 3 && chamadas[1][2].startsWith('/var/www/prova/kit-leitura-') && /^php \/var\/www\/prova\/kit-leitura-[0-9a-f]{8}\/ler-api\.php --base=https:\/\/api\.teste\/index\.php --raiz=\/var\/www\/t\/api --rota=clientes\/1$/.test(chamadas[2][1]), JSON.stringify(chamadas))
+  chamadas.length = 0
+  const r2 = await ambientes.executarLeituraDoLegado({ ...base, rotas: ['../x'], origemDoKit: () => '' })
+  const r3 = await ambientes.executarLeituraDoLegado({ ...base, origemDoKit: () => join(proj, 'sem-kit') })
+  ok('rota inválida e kit sem ler-api.php: `erro` e nada enviado nem rodado', 'erro' in r2 && /rota inválida/.test(r2.erro) && 'erro' in r3 && /não tem ler-api\.php/.test(r3.erro) && chamadas.length === 0, JSON.stringify([r2, r3]))
+  const r4 = await ambientes.executarLeituraDoLegado({ ...base, ambiente: 'producao', origemDoKit: () => '' })
+  ok('ambiente que não tem kit na ficha (produção): pede para dizer o ambiente', 'erro' in r4 && /diga o ambiente: "teste"/.test(r4.erro), JSON.stringify(r4))
+  ok('saidaDoLegado: máscara e as 12 000 últimas letras', ambientes.saidaDoLegado('a'.repeat(20000) + 'FIM').length === 12000 && ambientes.saidaDoLegado('x').length === 1)
+}
+
+// ---------------------------------------------------------------------------------------------------- a CLI da VPS (B3b)
+console.log('\n(12) B3b: a CLI da VPS (envio, envio-de-prova, dados-de-teste, dados-de-teste-sem-cartao, ler-legado)')
+{
+  const raiz = mkdtempSync(join(casa, 'cli-b3b-'))
+  const logDoSsh = join(raiz, 'ssh.log')
+  writeFileSync(logDoSsh, '')
+  const dubleSsh = join(raiz, 'ssh-duble.mjs')
+  // O servidor de mentira: grava o script que recebeu; "tar -C" lê o tar do stdin e responde a contagem e (se FAKE_MD5) a impressão digital;
+  // "FALHA" sai 3; o resto responde "feito: <script>".
+  writeFileSync(
+    dubleSsh,
+    [
+      "import { appendFileSync } from 'node:fs'",
+      "const script = process.argv[process.argv.length - 1] || ''",
+      "appendFileSync(process.env.FAKE_SSH_LOG, script + '\\n')",
+      "if (script.includes(\"tar -C '\")) {",
+      "  process.stdin.on('data', () => {})",
+      "  process.stdin.on('end', () => { process.stdout.write('3\\n' + (process.env.FAKE_MD5 ? process.env.FAKE_MD5 + '  -\\n' : '')); process.exit(0) })",
+      "} else if (script.includes('FALHA')) { process.stderr.write('falha simulada\\n'); process.exit(3)",
+      "} else { process.stdout.write('feito: ' + script + '\\n'); process.exit(0) }"
+    ].join('\n')
+  )
+  const proj = join(casa, 'projetos', 'b3b')
+  mkdirSync(join(proj, '.IA', 'environment', 'kit-leitura'), { recursive: true })
+  writeFileSync(
+    join(proj, '.IA', 'environment', 'ambientes.json'),
+    JSON.stringify({
+      teste: { host: 'h-teste', pasta: '/var/www/t', branchBase: 'homolog', escrita: true, leituraExtra: ['/var/www/prova'], escritaExtra: ['/var/www/prova'], provaSemCartao: { pasta: '/var/www/prova' }, kitDeProva: { pasta: 'kit-leitura', base: 'https://api.teste/index.php', raiz: '/var/www/t/api' } },
+      producao: { host: 'h-prod', pasta: '/var/www/prod', branchBase: 'master', escrita: true }
+    })
+  )
+  writeFileSync(join(proj, '.IA', 'environment', 'kit-leitura', 'ler-api.php'), '<?php echo "ler";')
+  writeFileSync(join(proj, '.IA', 'environment', 'kit-leitura', 'LEIA.md'), 'leia')
+  const ficha = (extra = {}) => writeFileSync(join(proj, '.IA', 'environment', 'navegador.json'), JSON.stringify({ hosts: [], logins: {}, ambienteDeTeste: 'teste', podeCriarDados: false, dadosDeTeste: { criar: ['php artisan qa:semear', 'php artisan FALHA', 'php artisan depois'], limpar: ['php artisan qa:limpar'] }, ...extra }))
+  const sshLog = () => readFileSync(logDoSsh, 'utf8').split('\n').filter(Boolean)
+  const limparLog = () => writeFileSync(logDoSsh, '')
+  const espera = join(raiz, 'espera')
+  mkdirSync(join(espera, 'sub'), { recursive: true })
+  writeFileSync(join(espera, 'a.txt'), 'aaa')
+  writeFileSync(join(espera, 'sub', 'b.txt'), 'bbb')
+  const digestDaEspera = amb.impressaoDigitalLocal(espera)
+  const cli = (args, { env = {}, entrada } = {}) => {
+    const r = spawnSync(process.execPath, [join(process.cwd(), 'ponte', 'ambiente.mjs'), proj, ...args], {
+      encoding: 'utf8',
+      timeout: 30_000,
+      input: entrada,
+      env: { ...process.env, HOME: casa, MIKOSHI_ACAO_BASE: BASE, MIKOSHI_EXECUTOR: '1', AMBIENTE_SSH_CMD: dubleSsh, FAKE_SSH_LOG: logDoSsh, FAKE_MD5: '', ...env }
+    })
+    const linhas = (r.stdout ?? '').split('\n').filter(Boolean)
+    let json = null
+    try {
+      json = JSON.parse(linhas[0])
+    } catch {
+      // sem JSON
+    }
+    return { r, linhas, json }
+  }
+  const forma = (j) => j && JSON.stringify(Object.keys(j).slice(0, 4)) === JSON.stringify(['ok', 'saida', 'truncado', 'duracaoMs'])
+
+  // ---- envio
+  limparLog()
+  limpar()
+  const DEST = '/var/www/t/web/novo'
+  const v1 = cli(['envio', 'teste', espera, DEST], { env: { MIKOSHI_DIGEST_ESPERADO: 'a'.repeat(32) } })
+  ok('envio com MIKOSHI_DIGEST_ESPERADO diferente: "o conteúdo mudou depois do ok do Jean", saída 1, UMA linha e o servidor não é tocado', v1.json?.ok === false && v1.json.saida === 'recusado: o conteúdo mudou depois do ok do Jean' && v1.r.status === 1 && v1.linhas.length === 1 && forma(v1.json) && sshLog().length === 0, `${v1.r.stdout} ${v1.r.stderr} ${sshLog()}`)
+  const v2 = cli(['envio', 'teste', espera, DEST], { env: { MIKOSHI_DIGEST_ESPERADO: digestDaEspera, FAKE_MD5: digestDaEspera } })
+  ok('envio com a impressão digital certa: roda o envio de verdade (tar | ssh), com a conferência local × remota "igual nos dois lados", saída 0', v2.json?.ok === true && v2.r.status === 0 && /enviados 2 arquivo\(s\) para \/var\/www\/t\/web\/novo/.test(v2.json.saida) && v2.json.saida.includes('igual nos dois lados') && sshLog().length === 1 && sshLog()[0].includes(`mkdir -- '${DEST}'`), `${v2.r.stdout} ${v2.r.stderr}`)
+  limparLog()
+  const v3 = cli(['envio', 'teste', espera, DEST], { env: { MIKOSHI_DIGEST_ESPERADO: digestDaEspera, FAKE_MD5: 'f'.repeat(32) } })
+  ok('a impressão digital que chegou lá diferente da local: o envio FALHA (ok false) com o aviso, como sempre', v3.json?.ok === false && v3.json.saida.includes('impressão digital DIFERENTE') && v3.r.status === 1, v3.json?.saida)
+  limparLog()
+  const v4 = cli(['envio', 'teste', espera, DEST])
+  ok('sem MIKOSHI_DIGEST_ESPERADO o envio não confere a impressão do cartão (o executor decide se a exige) mas mantém todas as guardas', v4.json?.ok === true && sshLog().length === 1, `${v4.r.stdout}`)
+  limparLog()
+  const segredoDir = join(raiz, 'espera-segredo')
+  mkdirSync(segredoDir, { recursive: true })
+  writeFileSync(join(segredoDir, '.env'), 'X=1')
+  writeFileSync(join(segredoDir, 'ok.txt'), 'ok')
+  const v5 = cli(['envio', 'teste', segredoDir, DEST])
+  const v6 = cli(['envio', 'teste', espera, '/etc/nginx/novo'])
+  const v7 = cli(['envio', 'teste', 'relativa/espera', DEST])
+  const v8 = cli(['envio', 'inexistente', espera, DEST])
+  ok('as guardas de hoje valem na VPS: nome de segredo, destino fora da pasta do ambiente, pasta de espera relativa e ambiente que não existe recusam SEM tocar o servidor', [v5, v6, v7, v8].every((v) => v.json?.ok === false && v.json.saida.startsWith('recusado: ') && v.r.status === 1) && /segredo/.test(v5.json.saida) && /fora de/.test(v6.json.saida) && sshLog().length === 0, JSON.stringify([v5.json, v6.json, v7.json, v8.json]))
+
+  // ---- envio-de-prova
+  const p1 = cli(['envio-de-prova', 'teste', espera, DEST])
+  ok('envio-de-prova para fora da pasta de prova: "só roda com o ok do Jean no cartão", sem tocar o servidor', p1.json?.ok === false && p1.json.saida === 'recusado: este envio só roda com o ok do Jean no cartão (a ficha da VPS não o reconhece como prova sem cartão)' && p1.json.saida.startsWith(arquiteta.RECUSA_ENVIO_SEM_CARTAO_DA_VPS) && p1.r.status === 1 && sshLog().length === 0, `${p1.r.stdout}`)
+  const p2 = cli(['envio-de-prova', 'teste', espera, '/var/www/prova/rota-x'], { env: { FAKE_MD5: digestDaEspera, MIKOSHI_DIGEST_ESPERADO: digestDaEspera } })
+  ok('envio-de-prova para um subdiretório novo da pasta de prova da ficha DA VPS: envia', p2.json?.ok === true && sshLog().length === 1 && sshLog()[0].includes("mkdir -- '/var/www/prova/rota-x'"), `${p2.r.stdout} ${p2.r.stderr}`)
+  limparLog()
+  const p3 = cli(['envio-de-prova', 'teste', espera, '/var/www/prova/rota-y'], { env: { MIKOSHI_DIGEST_ESPERADO: 'b'.repeat(32) } })
+  ok('envio-de-prova também confere a impressão digital quando a variável vem', p3.json?.ok === false && p3.json.saida === 'recusado: o conteúdo mudou depois do ok do Jean' && sshLog().length === 0)
+  const p4 = cli(['envio-de-prova', 'producao', espera, '/var/www/prova/rota-z'])
+  ok('envio-de-prova em produção: nunca (a ficha de lá não tem prova em ambiente "prod")', p4.json?.ok === false && p4.json.saida.startsWith('recusado: ') && sshLog().length === 0, p4.json?.saida)
+
+  // ---- dados de teste
+  limparLog()
+  ficha({ podeCriarDados: false })
+  const s1 = cli(['dados-de-teste-sem-cartao', 'criar'])
+  ok('dados-de-teste-sem-cartao com a ficha de mentira EXIGINDO cartão: "só rodam com o ok do Jean no cartão", sem tocar o servidor', s1.json?.ok === false && s1.json.saida.startsWith(arquiteta.RECUSA_DADOS_SEM_CARTAO_DA_VPS) && s1.r.status === 1 && sshLog().length === 0 && forma(s1.json), `${s1.r.stdout}`)
+  const s2 = cli(['dados-de-teste', 'criar'])
+  ok('dados-de-teste (com o ok do dono já conferido) roda os comandos da ficha DA VPS em ordem e PARA no primeiro que falha', s2.json?.ok === false && s2.r.status === 1 && sshLog().length === 2 && sshLog()[0].includes("cd '/var/www/t' && php artisan qa:semear") && sshLog()[1].includes('php artisan FALHA') && s2.json.saida.includes('[ok — comando 1 de 3]') && s2.json.saida.includes('[FALHOU — comando 2 de 3]') && s2.json.saida.includes('(não rodou: um comando anterior falhou)') && !sshLog().some((l) => l.includes('depois')), `${s2.json?.saida}\n${sshLog().join('\n')}`)
+  limparLog()
+  ficha({ podeCriarDados: true, dadosDeTeste: { criar: ['php artisan qa:semear', 'php artisan depois'], limpar: ['php artisan qa:limpar'] } })
+  const s3 = cli(['dados-de-teste-sem-cartao', 'criar'])
+  ok('dados-de-teste-sem-cartao com a ficha da VPS dispensando o cartão (podeCriarDados): roda os dois, saída 0, cada bloco com $ comando, saída e a marca', s3.json?.ok === true && s3.r.status === 0 && sshLog().length === 2 && s3.json.saida.includes('$ php artisan qa:semear') && s3.json.saida.includes('[ok — comando 2 de 2]'), `${s3.json?.saida}`)
+  limparLog()
+  const s4 = cli(['dados-de-teste-sem-cartao', 'limpar', 'teste'])
+  ok('limpar com o ambiente igual ao da ficha é aceito e roda dadosDeTeste.limpar', s4.json?.ok === true && sshLog().length === 1 && sshLog()[0].includes('php artisan qa:limpar'), s4.json?.saida)
+  limparLog()
+  const s5 = cli(['dados-de-teste-sem-cartao', 'criar', 'producao'])
+  const s6 = cli(['dados-de-teste', 'criar', 'producao'])
+  ok('produção é recusada SEMPRE (com e sem cartão), sem tocar o servidor', [s5, s6].every((s) => s.json?.ok === false && /é produção/.test(s.json.saida) && s.json.saida.startsWith('recusado: ')) && sshLog().length === 0, JSON.stringify([s5.json, s6.json]))
+  ficha({ ambienteDeTeste: 'producao', podeCriarDados: true })
+  const s7 = cli(['dados-de-teste-sem-cartao', 'criar'])
+  ok('...nem quando é a PRÓPRIA ficha que declara "producao" como ambienteDeTeste', s7.json?.ok === false && /é produção/.test(s7.json.saida) && sshLog().length === 0, s7.json?.saida)
+  ficha({ podeCriarDados: true })
+  const s8 = cli(['dados-de-teste-sem-cartao', 'apagar'])
+  const s9 = cli(['dados-de-teste-sem-cartao', 'criar', 'outro-teste'])
+  ok('operação inventada e ambiente que não é o da ficha: recusados sem tocar o servidor', s8.json?.ok === false && s9.json?.ok === false && /não é ele|não declara/.test(s9.json.saida) && sshLog().length === 0, JSON.stringify([s8.json, s9.json]))
+  writeFileSync(join(proj, '.IA', 'environment', 'navegador.json'), JSON.stringify({ hosts: [], logins: {}, ambienteDeTeste: 'teste', podeCriarDados: true, dadosDeTeste: { criar: ['sudo reboot'], limpar: [] } }))
+  const s10 = cli(['dados-de-teste-sem-cartao', 'criar'])
+  ok('comando que a guarda de escrita recusa recusa a lista inteira (nada roda)', s10.json?.ok === false && /Recusado antes de rodar/.test(s10.json.saida) && sshLog().length === 0, s10.json?.saida)
+
+  // ---- ler-legado
+  limparLog()
+  ficha()
+  const lg = cli(['ler-legado', 'teste'], { entrada: JSON.stringify({ rotas: ['clientes/1', 'listas/ie'] }) })
+  const log = sshLog()
+  ok('ler-legado: usa o kit da ficha DA VPS: ls -d de leitura, envio do kit à pasta de prova e php ler-api.php com a base e a raiz, saída 0', lg.json?.ok === true && lg.r.status === 0 && log.length === 3 && log[0].includes("ls -d '/var/www/prova/kit-leitura-") && log[1].includes("tar -C '/var/www/prova/kit-leitura-") && /php \/var\/www\/prova\/kit-leitura-[0-9a-f]{8}\/ler-api\.php --base=https:\/\/api\.teste\/index\.php --raiz=\/var\/www\/t\/api --rota=clientes\/1 --rota=listas\/ie/.test(log[2]) && lg.json.saida.includes('feito:'), `${lg.r.stdout} ${lg.r.stderr}\n${log.join('\n')}`)
+  limparLog()
+  const lg2 = cli(['ler-legado', 'teste'], { entrada: JSON.stringify({ rotas: ['../x'] }) })
+  const lg3 = cli(['ler-legado', 'teste'], { entrada: 'não é json' })
+  const lg4 = cli(['ler-legado', 'teste'], { entrada: JSON.stringify({ rotas: ['a', 'b', 'c', 'd', 'e', 'f'] }) })
+  ok('ler-legado com rota inválida, stdin torto ou 6 rotas: recusado, sem tocar o servidor', [lg2, lg3, lg4].every((l) => l.json?.ok === false && l.json.saida.startsWith('recusado: ') && l.r.status === 1) && sshLog().length === 0, JSON.stringify([lg2.json, lg3.json, lg4.json]))
+  rmSync(join(proj, '.IA', 'environment', 'kit-leitura', 'ler-api.php'))
+  const lg5 = cli(['ler-legado', 'teste'], { entrada: JSON.stringify({ rotas: ['clientes/1'] }) })
+  ok('ficha sem o ler-api.php do kit: recusado ("não tem ler-api.php"), sem tocar o servidor', lg5.json?.ok === false && /ler-api\.php/.test(lg5.json.saida) && sshLog().length === 0, lg5.json?.saida)
+  ok('a CLI ignora MIKOSHI_ACAO_BASE/MIKOSHI_EXECUTOR nos cinco subcomandos (nenhum pedido gravado) e uma linha só por chamada', !existsSync(PEDIDO) && [v1, v2, p1, s1, lg].every((c) => c.linhas.length === 1))
+  const desc = cli(['envio-misterioso', 'x'])
+  ok('subcomando desconhecido continua recusado', desc.json?.ok === false && /subcomando desconhecido/.test(desc.json.saida))
 }
 
 rmSync(casa, { recursive: true, force: true })

@@ -51,7 +51,7 @@
  *
  * DENTRO DE UMA INSTÂNCIA DO EXECUTOR (`MIKOSHI_ACAO_BASE` no ambiente, 18/12): não há VPN, `segredos.env` nem ssh do cliente ali. `sql` e
  * `comando` (a LEITURA) pedem à VPS pelo canal de `ambiente-por-procuracao.mjs`, que roda a CLI deste mesmo arquivo lá e devolve o resultado;
- * o comando de ESCRITA (`comandoEscrita`, lote B3a) também vai à VPS, com o cartão do dono como autorização; o envio, o plano de publicação e o resto ainda recusam cedo (`recusaNaInstancia`). Fora da instância nada muda. A CLI no fim
+ * o comando de ESCRITA (`comandoEscrita`, lote B3a) também vai à VPS, com o cartão do dono como autorização, e o lote B3b faz o mesmo com o envio de arquivos (`enviarParaAmbiente`), os dados de teste (`dadosDeTesteNaVps`) e o legado (`lerLegadoPelaVps`); o plano de publicação e o resto ainda recusam cedo (`recusaNaInstancia`). Fora da instância nada muda. A CLI no fim
  * IGNORA a variável de propósito: é ela que o executor chama na VPS, e um ambiente herdado não pode fazer a VPS pedir a si mesma.
  */
 import { execFile, spawn } from 'node:child_process'
@@ -60,7 +60,7 @@ import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { lerAmbientes, guardaSql, mascararSegredosNaSaida, comandoRemotoPermitido, comandoRemotoDeEscrita, caminhosRelativosDeEscrita, naInstancia, recusaNaInstancia, recusadoNaInstancia, lerNomesDoAmbiente, ARQUIVO_NOMES_DO_AMBIENTE } from './ambientes.bundle.mjs'
+import { lerAmbientes, guardaSql, mascararSegredosNaSaida, comandoRemotoPermitido, comandoRemotoDeEscrita, caminhosRelativosDeEscrita, naInstancia, recusadoNaInstancia, origemDoEnvioRelativaACasa, lerNomesDoAmbiente, ARQUIVO_NOMES_DO_AMBIENTE } from './ambientes.bundle.mjs'
 import { pedirAoAmbientePelaVps } from './ambiente-por-procuracao.mjs'
 
 const AQUI = dirname(fileURLToPath(import.meta.url))
@@ -887,10 +887,9 @@ async function escritaSemVpn(previa, cmd) {
  */
 const NOME_DE_SEGREDO = /^\.env(?!\.(?:example|sample|dist|template)$)|\.pem$|\.key$|^id_(?:rsa|dsa|ecdsa|ed25519)|^\.netrc$|^\.npmrc$|^credentials(?:\.json)?$/i
 
-export function avaliarEnvio(pastaProjeto, nomeAmbiente, origem, destino, origensExtras = [], { soGuarda = false } = {}) {
-  // Como em `avaliarEscrita`: o envio de arquivos ainda não vai pela VPS sob a instância do executor; recusa antes do cartão.
-  const naoRoda = soGuarda ? null : recusaNaInstancia('enviar arquivos ao servidor do cliente')
-  if (naoRoda) return { ok: false, motivo: naoRoda }
+export function avaliarEnvio(pastaProjeto, nomeAmbiente, origem, destino, origensExtras = []) {
+  // B3b: o envio agora roda sob a instância (pela VPS, com o cartão do dono), então a instância não recusa mais aqui: só a guarda local, para o
+  // cartão nunca abrir para um envio que ela recusaria. Quem decide se roda de fato é a VPS (a ficha de lá vale).
   return avaliarEnvioDaGuarda(pastaProjeto, nomeAmbiente, origem, destino, origensExtras)
 }
 
@@ -988,11 +987,24 @@ function enviarPorTar(origem, host, destino) {
     ssh.on('close', (codigo) => acabar({ codigo: codigo ?? -1, stdout: out, stderr: err }))
   })
 }
-/** Envia a pasta já aprovada pelo Jean (o ok é da ferramenta, em arquiteta.ts). A guarda roda de novo aqui. */
-export async function enviarParaAmbiente(pastaProjeto, nomeAmbiente, origem, destino, origensExtras = []) {
+/**
+ * Envia a pasta já aprovada pelo Jean (o ok é da ferramenta, em arquiteta.ts). A guarda roda de novo aqui.
+ *
+ * Sob a instância do executor (B3b) o envio vai à VPS, que copia a origem (pelo executor, para uma área de espera) e roda a CLI `envio` com a ficha e a VPN
+ * de lá. `cartao` é o id do cartão em que o dono deu o Executar (o executor o confere, com a impressão digital da origem); sem ele a VPS só envia o que a
+ * ficha DELA reconhece como destino de prova sem cartão.
+ */
+export async function enviarParaAmbiente(pastaProjeto, nomeAmbiente, origem, destino, origensExtras = [], { cartao } = {}) {
   const inicio = agora()
   const previa = avaliarEnvio(pastaProjeto, nomeAmbiente, origem, destino, origensExtras)
   if (!previa.ok) return { ok: false, saida: `recusado: ${previa.motivo}`, truncado: false, duracaoMs: agora() - inicio }
+  if (naInstancia()) {
+    const origemRelativa = origemDoEnvioRelativaACasa(previa.origem, homedir())
+    if (origemRelativa === null) {
+      return { ok: false, saida: `recusado: a origem "${origem}" não está em projetos/<apelido>/ nem em atividades/<slug>/provas/ da casa desta instância, e é de lá que o executor a leva à VPS`, truncado: false, duracaoMs: agora() - inicio }
+    }
+    return pedirAoAmbientePelaVps({ funcao: 'envio', pastaProjeto, nomeAmbiente, texto: JSON.stringify({ origem: origemRelativa, destino: previa.destino }), ...(cartao ? { cartao } : {}) })
+  }
   const resultado = await comVpn(pastaProjeto, () => envioSemVpn(previa))
   return { ...resultado, duracaoMs: agora() - inicio }
 }
@@ -1042,6 +1054,21 @@ export function impressaoDigitalLocal(pasta) {
 export function lerSaidaDoEnvio(stdout) {
   const linhas = String(stdout ?? '').trim().split('\n').map((l) => l.trim()).filter(Boolean)
   return { chegaram: linhas[0] ?? '', remota: /^([0-9a-f]{32})\b/.exec(linhas[1] ?? '')?.[1] ?? null }
+}
+
+// ------------------------------------------------- dados de teste e legado, pela VPS (B3b)
+//
+// Sob a instância do executor os comandos de `dadosDeTeste` (ficha de QA) e o kit de leitura do legado são ESCRITA no servidor do cliente: a instância
+// não os roda. Estas funções só pedem à VPS; quem decide e roda (com a ficha DE LÁ) é `ambiente-b3b.mjs`, chamado pelo executor.
+
+/** Pede à VPS os dados de teste `operacao` ('criar' | 'limpar') do ambiente de teste; `cartao` é o id do cartão do dono, quando houve. */
+export function dadosDeTesteNaVps(pastaProjeto, nomeAmbiente, operacao, { cartao } = {}) {
+  return pedirAoAmbientePelaVps({ funcao: 'dados-de-teste', pastaProjeto, nomeAmbiente, texto: JSON.stringify({ operacao, ambiente: nomeAmbiente }), ...(cartao ? { cartao } : {}) })
+}
+
+/** Pede à VPS a leitura do legado (1 a 5 rotas): ela envia o kit DA FICHA DELA ao servidor e roda `ler-api.php`, sem cartão. Nenhum kit local sai daqui. */
+export function lerLegadoPelaVps(pastaProjeto, nomeAmbiente, rotas) {
+  return pedirAoAmbientePelaVps({ funcao: 'ler-legado', pastaProjeto, nomeAmbiente, texto: JSON.stringify({ rotas }) })
 }
 
 // ------------------------------------------------- comandos de prova sem cartão
@@ -1997,6 +2024,13 @@ export function comLimiteAcrescentado(query, dialeto) {
 // `node ambiente.mjs <pastaProjeto> sql <ambiente> <query...>`
 // `node ambiente.mjs <pastaProjeto> escrita <ambiente> <cmd...>`           (B3a: só a mando do executor, que já conferiu o cartão do dono)
 // `node ambiente.mjs <pastaProjeto> escrita-de-prova <ambiente> <cmd...>`  (B3a: sem cartão; só roda o que a ficha DESTA máquina reconhece como prova)
+// Lote B3b (a lógica mora em `ambiente-b3b.mjs`, que este arquivo importa só quando um destes subcomandos chega):
+// `node ambiente.mjs <pastaProjeto> envio <ambiente> <pasta de espera absoluta> <destino>`          (o ok do dono já foi conferido pelo executor)
+// `node ambiente.mjs <pastaProjeto> envio-de-prova <ambiente> <pasta de espera> <destino>`          (sem cartão: só se a ficha da VPS reconhece o destino como prova)
+// `node ambiente.mjs <pastaProjeto> dados-de-teste <criar|limpar> [ambiente]`                       (o ok do dono já foi conferido)
+// `node ambiente.mjs <pastaProjeto> dados-de-teste-sem-cartao <criar|limpar> [ambiente]`            (só se a ficha de QA da VPS dispensa o cartão)
+// `node ambiente.mjs <pastaProjeto> ler-legado <ambiente>`  com `{ "rotas": [...] }` no stdin       (kit da ficha da VPS, sem cartão)
+//   `MIKOSHI_DIGEST_ESPERADO` (só no `envio`): a impressão digital que o cartão levava; diferente da da pasta de espera, recusa antes de tocar o servidor.
 //   `escrita-de-prova` lê as branches da atividade de `MIKOSHI_BRANCHES_DA_ATIVIDADE` (JSON, lista de nomes; ausente ou malformada = lista vazia).
 //
 // Sempre imprime UMA linha de JSON `{ ok, saida, truncado, duracaoMs }` no
@@ -2022,16 +2056,19 @@ function recusaDeEscritaSemCartao(pastaProjeto, nomeAmbiente, cmd) {
   return { ok: false, saida: 'recusado: este comando só roda com o ok do Jean no cartão (a ficha da VPS não o reconhece como prova sem cartão)', truncado: false, duracaoMs: 0 }
 }
 
+const SUBCOMANDOS_B3B = ['envio', 'envio-de-prova', 'dados-de-teste', 'dados-de-teste-sem-cartao', 'ler-legado']
+
 async function main() {
   // A CLI é o que o executor roda NA VPS para atender o pedido de uma instância: aqui `sql` e `comando` executam de verdade, sempre. Um
   // `MIKOSHI_ACAO_BASE` herdado (de um shell de atividade, de um serviço mal configurado) faria a VPS pedir a si mesma e esperar para sempre.
   delete process.env.MIKOSHI_ACAO_BASE
+  delete process.env.MIKOSHI_EXECUTOR
   const [, , pastaProjeto, subcomando, ...resto] = process.argv
   if (!pastaProjeto || !subcomando) {
     process.stdout.write(
       `${JSON.stringify({
         ok: false,
-        saida: 'uso: ambiente.mjs <pastaProjeto> estado|vpn|comando|sql|escrita|escrita-de-prova ...',
+        saida: 'uso: ambiente.mjs <pastaProjeto> estado|vpn|comando|sql|escrita|escrita-de-prova|envio|envio-de-prova|dados-de-teste|dados-de-teste-sem-cartao|ler-legado ...',
         truncado: false,
         duracaoMs: 0
       })}\n`
@@ -2058,6 +2095,12 @@ async function main() {
       const recusa = subcomando === 'escrita-de-prova' ? recusaDeEscritaSemCartao(pastaProjeto, nomeAmbiente, cmd) : null
       resultado = recusa ?? (await comandoEscrita(pastaProjeto, nomeAmbiente, cmd))
       // A saída sai da VPS para a instância: passa pela máscara de credencial (só o `sql` a mascarava).
+      if (typeof resultado?.saida === 'string') resultado = { ...resultado, saida: mascararSegredosNaSaida(resultado.saida) }
+    } else if (SUBCOMANDOS_B3B.includes(subcomando)) {
+      // Import tardio: o resto da CLI e quem importa este arquivo (a ferramenta) nunca carregam `ambiente-b3b.mjs`.
+      const { rodarSubcomandoB3b } = await import('./ambiente-b3b.mjs')
+      resultado = await rodarSubcomandoB3b(pastaProjeto, subcomando, resto)
+      // A saída sai da VPS para a instância: passa pela máscara de credencial, como a da `escrita`.
       if (typeof resultado?.saida === 'string') resultado = { ...resultado, saida: mascararSegredosNaSaida(resultado.saida) }
     } else {
       resultado = { ok: false, saida: `subcomando desconhecido: "${subcomando}"`, truncado: false, duracaoMs: 0 }

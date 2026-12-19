@@ -3992,18 +3992,39 @@ let mensagemDoJean = ''
 /** O teto do comando de um cartão de escrita (o pedido ao executor tem teto próprio, menor; este é o do cartão). */
 export const TETO_DO_COMANDO_DA_ACAO = 60_000
 
+/** A origem do envio num cartão (B3b): relativa à casa, em `projetos/<apelido>/…` ou `atividades/<slug>/provas/…`; a mesma régua de `RE_ORIGEM_DO_ENVIO` (src/main/escritasNaVps.ts). */
+const RE_ORIGEM_DA_ACAO = /^(?:projetos\/[^/]+\/.+|atividades\/[^/]+\/provas\/.+)$/
+
 /**
- * B3a: a forma do campo `acao` de um cartão — `{ funcao: 'escrita', ambiente, pasta, comando }`; `pasta` é a do projeto RELATIVA à casa (com `/`,
- * sem `..`), como a leitura por procuração já manda. Devolve o objeto limpo (só estes quatro campos) ou `null` se a forma não fecha.
+ * B3a/B3b: a forma do campo `acao` de um cartão — o que o Executar deste cartão autoriza, para o executor do notebook conferir. `pasta` é a do projeto
+ * RELATIVA à casa (com `/`, sem `..`), como a leitura por procuração já manda. Três formas (cada uma com o seu `funcao`):
+ *  - `{ funcao: 'escrita', ambiente, pasta, comando }`;
+ *  - `{ funcao: 'envio', ambiente, pasta, origem, destino, digest, arquivos, bytes }` (`origem` relativa à casa; `digest` é o md5 de 32 letras de `impressaoDigitalLocal`);
+ *  - `{ funcao: 'dados-de-teste', ambiente, pasta, operacao: 'criar' | 'limpar' }` (os comandos NÃO vão: quem decide quais rodam é a ficha da VPS).
+ * Devolve o objeto limpo (só os campos da forma) ou `null` se a forma não fecha.
  */
 export function acaoDoCartaoValida(acao) {
   if (!acao || typeof acao !== 'object' || Array.isArray(acao)) return null
-  const { funcao, ambiente, pasta, comando } = acao
-  if (funcao !== 'escrita') return null
+  const { funcao, ambiente, pasta } = acao
+  if (funcao !== 'escrita' && funcao !== 'envio' && funcao !== 'dados-de-teste') return null
   if (typeof ambiente !== 'string' || !ambiente.trim() || ambiente.length > 200) return null
   if (typeof pasta !== 'string' || !pasta.trim() || pasta.length > 1000 || pasta.startsWith('/') || pasta.split('/').includes('..')) return null
-  if (typeof comando !== 'string' || !comando.trim() || comando.length > TETO_DO_COMANDO_DA_ACAO) return null
-  return { funcao, ambiente, pasta, comando }
+  if (funcao === 'escrita') {
+    const { comando } = acao
+    if (typeof comando !== 'string' || !comando.trim() || comando.length > TETO_DO_COMANDO_DA_ACAO) return null
+    return { funcao, ambiente, pasta, comando }
+  }
+  if (funcao === 'dados-de-teste') {
+    const { operacao } = acao
+    if (operacao !== 'criar' && operacao !== 'limpar') return null
+    return { funcao, ambiente, pasta, operacao }
+  }
+  const { origem, destino, digest, arquivos, bytes } = acao
+  if (typeof origem !== 'string' || origem.length > 1000 || !RE_ORIGEM_DA_ACAO.test(origem) || origem.split('/').includes('..')) return null
+  if (typeof destino !== 'string' || destino.length > 1000 || !destino.startsWith('/') || !/^[\w./-]+$/.test(destino) || destino.includes('..')) return null
+  if (typeof digest !== 'string' || !/^[0-9a-f]{32}$/.test(digest)) return null
+  if (!Number.isInteger(arquivos) || arquivos < 1 || !Number.isSafeInteger(bytes) || bytes < 0) return null
+  return { funcao, ambiente, pasta, origem, destino, digest, arquivos, bytes }
 }
 
 /**

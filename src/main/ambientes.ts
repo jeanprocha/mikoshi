@@ -29,6 +29,8 @@ import type { PassoDaFichaAposOMerge, PlanoDaFichaAposOMerge, ConferenciaDaFicha
 export type { PublicacaoDaFicha } from './receitaDePublicacao'
 // A costura única da instância do executor (recusas e `nomes-do-ambiente.json`): `ponte/ambiente.mjs` só importa deste bundle.
 export * from './instanciaDoExecutor'
+// B3b: o que a CLI da VPS (`ponte/ambiente-b3b.mjs`) divide com as ferramentas de envio, dados de teste e legado; só funções e tipos.
+export * from './escritasNaVps'
 
 export type Ambiente = {
   /** Alias do `~/.ssh/config` da VPS. */
