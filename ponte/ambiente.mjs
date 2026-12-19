@@ -51,7 +51,7 @@
  *
  * DENTRO DE UMA INSTÂNCIA DO EXECUTOR (`MIKOSHI_ACAO_BASE` no ambiente, 18/12): não há VPN, `segredos.env` nem ssh do cliente ali. `sql` e
  * `comando` (a LEITURA) pedem à VPS pelo canal de `ambiente-por-procuracao.mjs`, que roda a CLI deste mesmo arquivo lá e devolve o resultado;
- * a escrita, o envio, o plano de publicação e o resto ainda recusam cedo (`recusaNaInstancia`). Fora da instância nada muda. A CLI no fim
+ * o comando de ESCRITA (`comandoEscrita`, lote B3a) também vai à VPS, com o cartão do dono como autorização; o envio, o plano de publicação e o resto ainda recusam cedo (`recusaNaInstancia`). Fora da instância nada muda. A CLI no fim
  * IGNORA a variável de propósito: é ela que o executor chama na VPS, e um ambiente herdado não pode fazer a VPS pedir a si mesma.
  */
 import { execFile, spawn } from 'node:child_process'
@@ -800,11 +800,9 @@ const TIMEOUT_ESCRITA_MS = Number(process.env.AMBIENTE_TIMEOUT_ESCRITA_MS) || 30
  * `executar_no_ambiente` chama isto ANTES de perguntar, para nunca pedir o ok
  * de um comando que a guarda recusaria depois. Não sobe VPN nem toca o servidor.
  */
-export function avaliarEscrita(pastaProjeto, nomeAmbiente, cmd, { soGuarda = false } = {}) {
-  // Sob a instância do executor a escrita no servidor ainda não vai pela VPS: recusa ANTES do cartão do dono, com a frase única.
-  // `soGuarda` é de quem só confere a forma do comando (o plano na avaliação, a instrução de uma fase), sem ir ao servidor.
-  const naoRoda = soGuarda ? null : recusaNaInstancia('escrever no servidor do cliente')
-  if (naoRoda) return { ok: false, motivo: naoRoda }
+export function avaliarEscrita(pastaProjeto, nomeAmbiente, cmd) {
+  // B3a: o comando de escrita agora roda sob a instância (pela VPS, com o cartão do dono), então a instância não recusa mais aqui: só a guarda
+  // local, para o cartão nunca abrir para um comando que ela recusaria. Quem decide se roda de fato é a VPS (a ficha de lá vale).
   return avaliarEscritaDaGuarda(pastaProjeto, nomeAmbiente, cmd)
 }
 
@@ -840,11 +838,17 @@ export function redirecionamentoParaPhp(pastaDeProva, cmd) {
 
 /**
  * Roda o comando de ESCRITA já aprovado pelo Jean (o ok é da ferramenta, em
- * arquiteta.ts — esta função nunca é chamada sem ele, e por isso não tem CLI).
+ * arquiteta.ts — esta função nunca é chamada sem ele; a CLI `escrita` só roda na VPS, a mando do executor, que confere o cartão).
  * A guarda roda de novo aqui, de propósito: entre a pergunta e o ok a ficha do
  * ambiente pode ter mudado. Mesmo ciclo de VPN e SSH da leitura.
+ *
+ * Sob a instância do executor (B3a) o comando vai à VPS, que roda ESTA função com a ficha e a VPN de lá. `cartao` é o id do cartão em que o dono
+ * deu o Executar (uso único: o executor o confere); sem ele a VPS só roda o que a ficha DELA reconhece como prova sem cartão.
  */
-export async function comandoEscrita(pastaProjeto, nomeAmbiente, cmd) {
+export async function comandoEscrita(pastaProjeto, nomeAmbiente, cmd, { cartao } = {}) {
+  if (naInstancia()) {
+    return pedirAoAmbientePelaVps({ funcao: 'escrita', pastaProjeto, nomeAmbiente, texto: cmd, ...(cartao ? { cartao } : {}) })
+  }
   const inicio = agora()
   const previa = avaliarEscrita(pastaProjeto, nomeAmbiente, cmd)
   if (!previa.ok) return { ok: false, saida: `recusado: ${previa.motivo}`, truncado: false, duracaoMs: agora() - inicio }
@@ -1991,10 +1995,33 @@ export function comLimiteAcrescentado(query, dialeto) {
 // `node ambiente.mjs <pastaProjeto> vpn subir|descer`
 // `node ambiente.mjs <pastaProjeto> comando <ambiente> <cmd...>`
 // `node ambiente.mjs <pastaProjeto> sql <ambiente> <query...>`
+// `node ambiente.mjs <pastaProjeto> escrita <ambiente> <cmd...>`           (B3a: só a mando do executor, que já conferiu o cartão do dono)
+// `node ambiente.mjs <pastaProjeto> escrita-de-prova <ambiente> <cmd...>`  (B3a: sem cartão; só roda o que a ficha DESTA máquina reconhece como prova)
+//   `escrita-de-prova` lê as branches da atividade de `MIKOSHI_BRANCHES_DA_ATIVIDADE` (JSON, lista de nomes; ausente ou malformada = lista vazia).
 //
 // Sempre imprime UMA linha de JSON `{ ok, saida, truncado, duracaoMs }` no
 // stdout e sai com código 0 (ok) ou 1 (recusado/falhou) — nunca stack trace
 // cru, mesmo em erro inesperado.
+/** As branches que o executor diz serem da atividade; qualquer coisa fora de uma lista de textos vira lista vazia (nunca alarga a prova). */
+export function branchesDaVariavel(bruto = process.env.MIKOSHI_BRANCHES_DA_ATIVIDADE) {
+  try {
+    const l = JSON.parse(bruto ?? '[]')
+    return Array.isArray(l) && l.every((b) => typeof b === 'string') ? l : []
+  } catch {
+    return []
+  }
+}
+
+/** `null` quando o comando é prova sem cartão pela ficha desta máquina; senão o resultado de recusa, sem tocar o servidor. */
+function recusaDeEscritaSemCartao(pastaProjeto, nomeAmbiente, cmd) {
+  // A guarda de sempre primeiro: ambiente que não existe ou comando que ela recusa volta com o MESMO motivo que `comandoEscrita` daria.
+  const previa = avaliarEscrita(pastaProjeto, nomeAmbiente, cmd)
+  if (!previa.ok) return { ok: false, saida: `recusado: ${previa.motivo}`, truncado: false, duracaoMs: 0 }
+  const v = comandoDeProvaSemCartao(pastaProjeto, nomeAmbiente, cmd, branchesDaVariavel())
+  if (v.semCartao) return null
+  return { ok: false, saida: 'recusado: este comando só roda com o ok do Jean no cartão (a ficha da VPS não o reconhece como prova sem cartão)', truncado: false, duracaoMs: 0 }
+}
+
 async function main() {
   // A CLI é o que o executor roda NA VPS para atender o pedido de uma instância: aqui `sql` e `comando` executam de verdade, sempre. Um
   // `MIKOSHI_ACAO_BASE` herdado (de um shell de atividade, de um serviço mal configurado) faria a VPS pedir a si mesma e esperar para sempre.
@@ -2004,7 +2031,7 @@ async function main() {
     process.stdout.write(
       `${JSON.stringify({
         ok: false,
-        saida: 'uso: ambiente.mjs <pastaProjeto> estado|vpn|comando|sql ...',
+        saida: 'uso: ambiente.mjs <pastaProjeto> estado|vpn|comando|sql|escrita|escrita-de-prova ...',
         truncado: false,
         duracaoMs: 0
       })}\n`
@@ -2024,6 +2051,14 @@ async function main() {
     } else if (subcomando === 'sql') {
       const [nomeAmbiente, ...partesQuery] = resto
       resultado = await sql(pastaProjeto, nomeAmbiente, partesQuery.join(' '))
+    } else if (subcomando === 'escrita' || subcomando === 'escrita-de-prova') {
+      const [nomeAmbiente, ...partesCmd] = resto
+      const cmd = partesCmd.join(' ')
+      // Sem cartão, a ficha DA VPS decide: a da ponte da instância pode ser outra, e a instância não é confiável para dizer o que é prova.
+      const recusa = subcomando === 'escrita-de-prova' ? recusaDeEscritaSemCartao(pastaProjeto, nomeAmbiente, cmd) : null
+      resultado = recusa ?? (await comandoEscrita(pastaProjeto, nomeAmbiente, cmd))
+      // A saída sai da VPS para a instância: passa pela máscara de credencial (só o `sql` a mascarava).
+      if (typeof resultado?.saida === 'string') resultado = { ...resultado, saida: mascararSegredosNaSaida(resultado.saida) }
     } else {
       resultado = { ok: false, saida: `subcomando desconhecido: "${subcomando}"`, truncado: false, duracaoMs: 0 }
     }

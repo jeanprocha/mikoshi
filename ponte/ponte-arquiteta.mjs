@@ -3989,6 +3989,23 @@ let respostaPrevia = null
  */
 let mensagemDoJean = ''
 
+/** O teto do comando de um cartão de escrita (o pedido ao executor tem teto próprio, menor; este é o do cartão). */
+export const TETO_DO_COMANDO_DA_ACAO = 60_000
+
+/**
+ * B3a: a forma do campo `acao` de um cartão — `{ funcao: 'escrita', ambiente, pasta, comando }`; `pasta` é a do projeto RELATIVA à casa (com `/`,
+ * sem `..`), como a leitura por procuração já manda. Devolve o objeto limpo (só estes quatro campos) ou `null` se a forma não fecha.
+ */
+export function acaoDoCartaoValida(acao) {
+  if (!acao || typeof acao !== 'object' || Array.isArray(acao)) return null
+  const { funcao, ambiente, pasta, comando } = acao
+  if (funcao !== 'escrita') return null
+  if (typeof ambiente !== 'string' || !ambiente.trim() || ambiente.length > 200) return null
+  if (typeof pasta !== 'string' || !pasta.trim() || pasta.length > 1000 || pasta.startsWith('/') || pasta.split('/').includes('..')) return null
+  if (typeof comando !== 'string' || !comando.trim() || comando.length > TETO_DO_COMANDO_DA_ACAO) return null
+  return { funcao, ambiente, pasta, comando }
+}
+
 /**
  * O canal de pergunta (§C da 8.4b).
  *
@@ -4001,14 +4018,16 @@ let mensagemDoJean = ''
  * A resposta volta por arquivo, no mesmo padrão do sentinela do `interromper`
  * — e quem apaga é este lado, o que serve de confirmação de que chegou.
  */
-export function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, repositorios, spec, natureza, rotulo, conferencia, conferenciaDoChat, prazoMs }) {
+export function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, repositorios, spec, natureza, rotulo, conferencia, conferenciaDoChat, prazoMs, acao }) {
   const id = `${Date.now()}`
+  // B3a: `perguntaId` volta junto da resposta para a ferramenta poder citar ESTE cartão no pedido à VPS (o executor confere o cartão pelo id).
+  const comId = (resposta) => ({ ...resposta, perguntaId: id })
   if (respostaPrevia && respostaPrevia.tipo === tipo) {
     const previa = respostaPrevia
     respostaPrevia = null // uma vez só: a segunda pergunta é pergunta de verdade
     const resposta = { texto: String(previa.texto ?? ''), aprovado: previa.aprovado === true }
     enviar({ event: 'resposta', id, tipo, ...resposta, previa: true })
-    return Promise.resolve(resposta)
+    return Promise.resolve(comId(resposta))
   }
   // O pedido literal vai nos dois gates do entendimento: a SPEC é onde a
   // distância entre o pedido e o que ela entendeu mais importa
@@ -4035,6 +4054,10 @@ export function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, dec
   // 14/12: o PRAZO da pergunta (`perguntar_ao_jean` com `recomendacao`, ver `prazo-da-pergunta.ts`): passado ele, o cartão fecha e a Arquiteta segue a
   // recomendação. Só `tipo: 'pergunta'` (um gate nunca vence) e nunca na rodada de teste, onde o dublê já responde em 20 s. Sessão que morre durante o
   // prazo (VPS reiniciada, tmux derrubado) NÃO é tratada: o temporizador morre com o processo e o `.pergunta.json` fica esperando o Jean, como antes do prazo.
+  // B3a: `acao` (o que a aprovação deste cartão autoriza, hoje só a escrita no ambiente do cliente) vai tal qual no `.pergunta.json` e no evento,
+  // para o executor do notebook conferi-lo contra o texto que o dono leu. Malformada NÃO entra no cartão (cartão sem `acao` nunca autoriza nada).
+  const acaoDoCartao = acao === undefined ? null : acaoDoCartaoValida(acao)
+  if (acao !== undefined && !acaoDoCartao) enviar({ event: 'aviso', tipo: 'cartao-acao', texto: 'o campo `acao` do cartão está malformado e foi descartado: o cartão sai sem ele (nada será autorizado por ele).' })
   const prazoDaPergunta = tipo === 'pergunta' && Number.isFinite(prazoMs) && prazoMs > 0 && !(modoTeste?.atual() ?? null) ? Math.round(prazoMs) : null
   const pergunta = {
     id,
@@ -4050,6 +4073,7 @@ export function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, dec
     ...(frase ? { frase } : {}),
     ...(opcoes ? { opcoes } : {}),
     ...(recomendacao ? { recomendacao } : {}),
+    ...(acaoDoCartao ? { acao: acaoDoCartao } : {}),
     ...(fases ? { fases } : {}),
     ...(decisoes ? { decisoes } : {}),
     // docs/PLANO-MERGE-MULTI-REPO.md §2.3: só no `gate-merge` — o que entra em cada base.
@@ -4086,7 +4110,7 @@ export function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, dec
     // `ate` é a etapa deste cartão: ninguém responde. A ponte fecha a rodada (§5), que leva o `.pergunta.json` para a pasta
     // arquivada (`cartao-aberto-no-fim.json`), e a ferramenta volta sem aprovação para a perna terminar.
     enviar({ event: 'duble', tipo, decisao: 'parar', texto: duble.motivo })
-    return modoTeste.fimDaRodada(String(testeDaRodada.ate)).then(() => ({
+    return modoTeste.fimDaRodada(String(testeDaRodada.ate)).then(() => comId({
       texto: `${TEXTO_SEM_MERGE}: a rodada de teste parou em "${testeDaRodada.ate}" com este cartão aberto para o Jean — a ponte já mediu, gravou a régua e arquivou a atividade. Não há mais nada a fazer: encerre o turno.`,
       aprovado: false
     }))
@@ -4138,7 +4162,7 @@ export function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, dec
         const minutos = prazoDaPergunta / 60_000
         const resposta = { texto: `O prazo de ${Number.isInteger(minutos) ? minutos : minutos.toFixed(1)} min venceu sem resposta do Jean: a Arquiteta segue a recomendação${recomendacao ? ` ("${recomendacao}")` : ''}. Não é resposta dele.`, aprovado: false, porPrazo: true }
         enviar({ event: 'resposta', id, tipo, texto: resposta.texto, aprovado: false, respondidoPor: 'prazo' })
-        resolve(resposta)
+        resolve(comId(resposta))
       }, prazoDaPergunta)
     }
     function parar() {
@@ -4164,7 +4188,7 @@ export function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, dec
         rmSync(ARQUIVO_PERGUNTA, { force: true })
         if (!pernaSemCancelar()) consumirPedidoDeCancelamento()
         enviar({ event: 'resposta', id, tipo, texto: cancelamento, aprovado: false, respondidoPor: 'cancelamento' })
-        resolve({ texto: cancelamento, aprovado: false, cancelamento: true })
+        resolve(comId({ texto: cancelamento, aprovado: false, cancelamento: true }))
         return
       }
       if (!existsSync(ARQUIVO_RESPOSTA)) return
@@ -4199,7 +4223,7 @@ export function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, dec
       if (tipo === 'pergunta' && contextoDaSessao && devePedirSessaoNova({ modo: contextoDaSessao.modo, encerrada: encerradaNaSessao, viva: atividadeViva(contextoDaSessao.home, contextoDaSessao.apelido) })) {
         sessaoNovaPendente = { encerrada: encerradaNaSessao, pergunta: texto, resposta: resposta.texto }
       }
-      resolve(resposta)
+      resolve(comId(resposta))
     }
   })
 }

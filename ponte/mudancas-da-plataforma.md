@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-18 22:58
+Na atividade que roda no notebook, `executar_no_ambiente` passa a rodar: com o Executar do Jean no cartão, ou sem cartão quando a ficha da VPS reconhece o comando como prova sem cartão (a ficha que vale é a da VPS). Envio de arquivos, publicação, dados de teste, legado, prova de tela e preview seguem recusados ali.
+
 ## 2026-12-18 22:01
 Na atividade que roda no notebook, o `~/backlog` traz inteiras (sem `node_modules` nem arquivo protegido, com `provas/`) as pastas da atividade de origem e das 3 mais recentes da mesma task.
 Posso continuar uma branch que já existia se o pedido do Jean cita o nome exato dela; não posso apagá-la.

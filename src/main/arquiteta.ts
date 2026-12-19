@@ -4,10 +4,10 @@ import { blocoDaConferenciaDoReview, conferirInexistenciasDoReview } from './con
 import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { createHash } from 'crypto'
 import { createInterface } from 'readline'
-import { basename, dirname, join, relative, resolve, sep } from 'path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'path'
 import { iaVersionada, PARTES_LOCAIS_DA_IA, pastaIA } from './pastaIA'
 import { arquivosVersionadosComONome, avisoDoEscopoForaDaEscrita, conferirRepositorioDaFase, ehMultiRepo, escopoForaDaEscrita, mergePelaPlataforma, RAIZ_DO_PROJETO, repositorioPorNome, resumoRepositorios, type RepositorioDoProjeto } from './repositorios'
-import { tmpdir } from 'os'
+import { homedir, tmpdir } from 'os'
 import { decidirProcuracao, gitPorProcuracao } from './gitPorProcuracao'
 import { z } from 'zod'
 import {
@@ -435,7 +435,21 @@ const FRASE_NIVEIS_DE_ACHADO =
  */
 const CAMINHO_AMBIENTE_MJS = './ambiente.mjs'
 /** O único botão que faz `executar_no_ambiente` rodar o comando (o texto da resposta começa por ele). */
-const ROTULO_EXECUTAR_NO_AMBIENTE = 'Executar'
+export const ROTULO_EXECUTAR_NO_AMBIENTE = 'Executar'
+/**
+ * O trecho do `texto` do cartão de `executar_no_ambiente` que traz o comando: três crases, quebra de linha, o comando, quebra de linha, três crases.
+ * Lugar ÚNICO desta forma: o executor do notebook (B3a) só deixa passar o comando se o texto que o dono leu contém EXATAMENTE este trecho, e o
+ * teste compara com esta função.
+ */
+export function trechoDoComandoNoCartao(comando: string): string {
+  return `\`\`\`\n${comando}\n\`\`\``
+}
+/** `acao` do cartão de escrita (B3a): o que o Executar autoriza. `pasta` é a do projeto relativa à casa, com `/`; `null` se ela está fora da casa. */
+export function acaoDeEscritaDoCartao(pastaDoProjeto: string, ambiente: string, comando: string, casa: string = homedir()): AcaoDoCartao | null {
+  const rel = relative(resolve(casa), resolve(pastaDoProjeto))
+  if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return null
+  return { funcao: 'escrita', ambiente, pasta: rel.split(sep).join('/'), comando }
+}
 /**
  * PENDENCIAS-V3 1.28 (BC, prova da P2b, 29/10): o reload do php8.5-fpm exige sudo, que a guarda recusa sempre, e o techlead não
  * tinha como pedir ao Jean — foi triagem (Haiku, sessão nova, US$ 0,53, duas trocas de perna) para um `perguntar_ao_jean` cujo
@@ -1250,6 +1264,9 @@ export function textoDaSpecNoGate(spec: SpecDoGate): string {
   ].join('\n\n')
 }
 
+/** B3a: o que a aprovação de um cartão autoriza, para o executor do notebook conferir contra o texto que o dono leu. Só a escrita por enquanto. */
+export type AcaoDoCartao = { funcao: 'escrita'; ambiente: string; pasta: string; comando: string }
+
 export type Pergunta = {
   /**
    * `gate-spec` é o ok do Jean sobre o `SPEC.md`, antes do plano
@@ -1302,6 +1319,8 @@ export type Pergunta = {
    */
   natureza?: 'aprovacao' | 'permissao' | 'confirmacao' | 'pergunta' | 'replanejamento'
   rotulo?: string
+  /** B3a: o que o Executar deste cartão autoriza (gravado tal qual no `.pergunta.json`); a ponte descarta a forma inválida. */
+  acao?: AcaoDoCartao
   /**
    * G.24 §3.D (docs/G24-ANALISE-DE-USO-E-UX.md §3.D, "o gate como
    * checklist") — só em `tipo: 'gate-plano'`: as fases do plano, uma por
@@ -1330,6 +1349,8 @@ export type Pergunta = {
 
 export type Resposta = {
   texto: string
+  /** B3a: o id do cartão que esta resposta fechou (o `Date.now()` da ponte); a ferramenta o cita no pedido à VPS. Ausente numa ponte anterior. */
+  perguntaId?: string
   /** Só nos gates (`gate-spec`, `gate-plano`, `gate-merge`): o Jean aprovou ou não. */
   aprovado?: boolean
   /**
@@ -4301,8 +4322,11 @@ export function chegouAoServidor(r: { ok: boolean; saida: string }): boolean {
   return r.ok || !new RegExp(`^(recusado|ambiente ".*" não existe|não consegui ler os ambientes|VPN não subiu|${PREFIXO_SEM_ACESSO_PELA_VPS})`).test(r.saida)
 }
 
+/** O começo da recusa que a CLI `escrita-de-prova` (ponte/ambiente.mjs) devolve quando a ficha da VPS não reconhece o comando como prova sem cartão. */
+export const RECUSA_SEM_CARTAO_DA_VPS = 'recusado: este comando só roda com o ok do Jean no cartão'
+
 /**
- * A leitura pedida à VPS por uma atividade numa instância do executor não chegou a rodar (recusa do executor, transporte, tempo)? Diferente
+ * A leitura OU A ESCRITA (B3a) pedida à VPS por uma atividade numa instância do executor não chegou a rodar (recusa do executor, transporte, tempo)? Diferente
  * da recusa da guarda, que já contava como tentativa: aqui nada foi medido nem em lugar nenhum, então a chamada não credita observação (que
  * destrava o ok de `marcar_fase`) nem vira linha em `consultas-ao-ambiente.md` e no índice como se fosse evidência.
  */
@@ -10531,7 +10555,7 @@ export function criarFerramentasArquiteta(
     if (!fases.some((f) => f.tipo === 'ambiente' && comandosDeAmbienteNaInstrucao(f.instrucao ?? '', nomes).length > 0)) return ''
     let mod: {
       avaliarLeitura?: (p: string, a: string, c: string) => { ok: boolean; motivo?: string }
-      avaliarEscrita?: (p: string, a: string, c: string, o?: { soGuarda?: boolean }) => { ok: boolean; motivo?: string }
+      avaliarEscrita?: (p: string, a: string, c: string) => { ok: boolean; motivo?: string }
     }
     try {
       mod = await import(CAMINHO_AMBIENTE_MJS)
@@ -10544,8 +10568,8 @@ export function criarFerramentasArquiteta(
       fases,
       nomes,
       (ambiente, comando) => {
-        // `soGuarda`: aqui só se confere a FORMA do comando da instrução da fase; a regra da instância (escrita ainda não roda lá) é de quem vai executar.
-        const escrita = avaliarEscrita(opts.projeto.pasta, ambiente, comando, { soGuarda: true })
+        // Só a FORMA do comando da instrução da fase (a guarda local); quem vai executar é que decide, a VPS inclusive.
+        const escrita = avaliarEscrita(opts.projeto.pasta, ambiente, comando)
         const daReceita = escrita.ok ? recusaDaReceita(ambiente, comando) : null
         return { leitura: avaliarLeitura(opts.projeto.pasta, ambiente, comando), escrita: daReceita ? { ok: false, motivo: daReceita } : escrita }
       },
@@ -15093,7 +15117,7 @@ ${resp.resultado}`
           }
           let mod: {
             avaliarEscrita: (p: string, a: string, c: string) => { ok: boolean; motivo?: string; host?: string; pasta?: string }
-            comandoEscrita: (p: string, a: string, c: string) => Promise<{ ok: boolean; saida: string; truncado: boolean; duracaoMs: number }>
+            comandoEscrita: (p: string, a: string, c: string, o?: { cartao?: string }) => Promise<{ ok: boolean; saida: string; truncado: boolean; duracaoMs: number }>
             /** Opcional: a ponte antiga não tem — sem ela, o cartão de sempre. */
             comandoDeProvaSemCartao?: (p: string, a: string, c: string, branches: string[]) => { semCartao: boolean; motivo?: string }
             /** A guarda e o caminho de LEITURA de consultar_ambiente (AO): opcionais pelo mesmo motivo. */
@@ -15154,6 +15178,9 @@ ${resp.resultado}`
           // já passou acima; a ponte refaz as duas (a ficha pode mudar) e só aceita as formas exatas da lista fechada.
           const proSemCartao = mod.comandoDeProvaSemCartao?.(opts.projeto.pasta, ambiente, cmd, branchesDaAtividadeParaProva(atividades))?.semCartao === true
           let notaDoExecutar = ''
+          // B3a: o id do cartão em que o dono deu o Executar (só com cartão): a VPS o confere pelo executor, e a instância não é confiável para dizê-lo.
+          let cartaoDoOk: string | undefined
+          const acaoDoCartao = acaoDeEscritaDoCartao(opts.projeto.pasta, ambiente, cmd)
           if (!proSemCartao) {
             // BE (1.30): a partir da terceira escrita solta na mesma fase de ambiente, é plano — não cartão.
             const solta = recusaPorEscritaSolta(ambiente, 'comando')
@@ -15173,10 +15200,12 @@ ${resp.resultado}`
               tipo: 'pergunta',
               natureza: 'permissao',
               rotulo: 'Permissão · comando no servidor',
-              texto: `Posso rodar este comando de ESCRITA em "${ambiente}" (pasta ${previa.pasta})?\n\n\`\`\`\n${cmd}\n\`\`\`\n\nPor quê: ${porque}\n\nSó o botão "Executar" roda o comando, uma vez, EXATAMENTE como está acima. Qualquer outra resposta não roda nada. Para pedir uma mudança no comando antes de rodar, use "Não executar" com o comentário.`,
+              texto: `Posso rodar este comando de ESCRITA em "${ambiente}" (pasta ${previa.pasta})?\n\n${trechoDoComandoNoCartao(cmd)}\n\nPor quê: ${porque}\n\nSó o botão "Executar" roda o comando, uma vez, EXATAMENTE como está acima. Qualquer outra resposta não roda nada. Para pedir uma mudança no comando antes de rodar, use "Não executar" com o comentário.`,
               frase: `Tenho um comando de escrita para rodar em ${ambiente}. O comando exato está no cartão.`,
-              opcoes: opcoesDoComando
+              opcoes: opcoesDoComando,
+              ...(acaoDoCartao ? { acao: acaoDoCartao } : {})
             })
+            cartaoDoOk = resposta.perguntaId
             if (!resposta.texto.startsWith(`${ROTULO_EXECUTAR_NO_AMBIENTE} — `)) {
               const mensagem = `O Jean NÃO aprovou; nada rodou. O que ele disse: ${resposta.texto}`
               opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: mensagem, erro: false })
@@ -15187,16 +15216,31 @@ ${resp.resultado}`
             const comentarioDoExecutar = complementoDaResposta(opcoesDoComando, resposta.texto).replace(new RegExp(`^${ROTULO_EXECUTAR_NO_AMBIENTE} — `), '')
             if (comentarioDoExecutar && !soConfirmacao(comentarioDoExecutar)) notaDoExecutar = `\n\n**O Jean escreveu junto do Executar${resposta.comentarioId ? ` (${resposta.comentarioId})` : ''}:** "${comentarioDoExecutar.slice(0, 1200)}"\nO comando rodou EXATAMENTE como estava no cartão. Se o texto pedia mudança antes de rodar, ela NÃO foi feita: confira a saída contra o pedido dele e corrija agora (outro comando ou fase). Se era só observação, siga.`
           }
-          const r = await mod.comandoEscrita(opts.projeto.pasta, ambiente, cmd)
-          registrarEscritaNoIndice(opts, atividades, ambiente, 'escrita', cmd, r.ok)
-          const faseAberta = chegouAoServidor(r) ? abrirFaseDeAmbienteDaChamada() : ''
-          atividades.registrarObservacao()
+          // Com cartão aprovado, o id dele vai no pedido (sob a instância é a VPS/executor que o confere); sem cartão (prova), sem `cartao`.
+          const r = await mod.comandoEscrita(opts.projeto.pasta, ambiente, cmd, cartaoDoOk ? { cartao: cartaoDoOk } : undefined)
+          // B3a: escrita que a VPS não chegou a rodar (`sem acesso ao ambiente pela VPS: …`) não é escrita feita: não entra no índice, não abre fase
+          // e não credita observação (que destrava o ok de `marcar_fase`), como a leitura que não chegou.
+          const semAcessoPelaVps = leituraSemAcessoPelaVps(r)
+          // Uma ficha da VPS que não reconhece como prova sem cartão o que a da ponte local reconheceu: a VPS não tocou o servidor (`recusado: `).
+          const fichasDiferentes = proSemCartao && !r.ok && r.saida.startsWith(RECUSA_SEM_CARTAO_DA_VPS)
+          if (!semAcessoPelaVps && !fichasDiferentes) registrarEscritaNoIndice(opts, atividades, ambiente, 'escrita', cmd, r.ok)
+          const faseAberta = chegouAoServidor(r) && !fichasDiferentes ? abrirFaseDeAmbienteDaChamada() : ''
+          if (!semAcessoPelaVps && !fichasDiferentes) atividades.registrarObservacao()
           const cauda = r.truncado ? '\n\n(saída truncada — mais de 200 KB, ficaram as últimas linhas)' : ''
-          const abertura = proSemCartao
+          if (fichasDiferentes) {
+            const mensagem = `NÃO rodou: a ficha que vale é a da VPS, e ela não reconhece \`${cmd}\` como prova sem cartão em "${ambiente}" (a ficha desta atividade reconhecia; as duas diferem). Nada foi ao servidor. Para rodar, repita a chamada com um comando que a ficha da VPS aceite, ou deixe o Jean aprovar: não conte este passo como feito.\n\n${r.saida}`
+            opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: mensagem.slice(0, 4000), erro: true })
+            return erro(mensagem)
+          }
+          // Não chegou ao servidor (sem acesso pela VPS, ou recusa dela/da guarda): dizer "Rodou" seria falso.
+          const naoChegou = !chegouAoServidor(r)
+          const abertura = naoChegou
+            ? 'NÃO rodou: o comando não chegou ao servidor do cliente (a saída abaixo diz por quê); não dê o passo por feito.'
+            : proSemCartao
             ? `Rodou sem cartão (comando de prova pré-aprovado pela ficha de "${ambiente}").${r.ok ? '' : ' E FALHOU.'}`
             : r.ok ? 'Rodou, com o ok do Jean.' : 'Rodou, com o ok do Jean, e FALHOU.'
           // G5 (15/11): a prova sem cartão fica também em provas/ da atividade, com o comando e a saída (mascarada).
-          const gravadaEm = proSemCartao && atividades.obterAtiva() ? gravarSaidaDaProvaSemCartao(atividades.obterAtiva()!.pasta, ambiente, cmd, r.saida ?? '') : null
+          const gravadaEm = proSemCartao && !naoChegou && atividades.obterAtiva() ? gravarSaidaDaProvaSemCartao(atividades.obterAtiva()!.pasta, ambiente, cmd, r.saida ?? '') : null
           const corpo = `${abertura}${notaDoExecutar}\n\n${guardarSaidaGrandeDoAmbiente(atividades.obterAtiva(), ambiente, cmd, r.saida)}${cauda}${gravadaEm ? `\n\n(saída gravada em ${gravadaEm}, evidência citável)` : ''}${faseAberta}`
           opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: corpo.slice(0, 4000), erro: !r.ok })
           return r.ok ? texto(corpo) : erro(corpo)

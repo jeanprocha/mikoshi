@@ -9,6 +9,9 @@
  * (4) `chegouAoServidor` com o prefixo novo;
  * (5) a linha do banco: `nomes` da ficha para a instância (sem NENHUM valor de segredo) e `nomes-do-ambiente.json` nos dois leitores.
  *
+ * (10) lote B3a: a ESCRITA por procuração: `comandoEscrita` sob a instância, o cartão com `acao` e o id de volta (`perguntar()`), o texto do
+ *      cartão e a CLI `escrita` / `escrita-de-prova` da VPS.
+ *
  * Usa os bundles de `ponte/` (`npm test` os refaz antes; rodando só esta suíte, gere-os antes com `npm run build:ponte`).
  */
 import { buildSync } from 'esbuild'
@@ -318,11 +321,9 @@ const FRASE = 'esta atividade roda numa instância do notebook do dono'
   process.env.MIKOSHI_ACAO_BASE = BASE
   try {
     const e = amb.avaliarEscrita(PASTA, 'homologacao', 'chmod g+s storage/logs')
-    ok('avaliarEscrita recusa com a frase (antes de qualquer cartão)', e.ok === false && e.motivo.startsWith(FRASE), JSON.stringify(e))
-    const g = amb.avaliarEscrita(PASTA, 'homologacao', 'chmod g+s storage/logs', { soGuarda: true })
-    ok('...e com `soGuarda` só confere a forma do comando (a instrução de uma fase, o plano na avaliação)', g.ok === true, JSON.stringify(g))
-    const ce = await amb.comandoEscrita(PASTA, 'homologacao', 'chmod g+s storage/logs')
-    ok('comandoEscrita (o ler_legado e o dados_de_teste) devolve "recusado: <frase>" e não chega ao servidor', ce.ok === false && ce.saida.startsWith(`recusado: ${FRASE}`) && arquiteta.chegouAoServidor(ce) === false, ce.saida)
+    ok('B3a: avaliarEscrita NÃO recusa mais por ser instância: roda a guarda local (o cartão abre só para o que ela aceita)', e.ok === true && !JSON.stringify(e).includes(FRASE), JSON.stringify(e))
+    const rec = amb.avaliarEscrita(PASTA, 'homologacao', 'cat .env')
+    ok('...e a guarda local ainda recusa o que recusaria (sem cartão para ele)', rec.ok === false && !String(rec.motivo).includes(FRASE), JSON.stringify(rec))
     const v = amb.avaliarEnvio(PASTA, 'homologacao', PASTA_REPO, '/var/www/hml/web/novo')
     ok('avaliarEnvio recusa com a frase', v.ok === false && v.motivo.startsWith(FRASE), JSON.stringify(v))
     const ev = await amb.enviarParaAmbiente(PASTA, 'homologacao', PASTA_REPO, '/var/www/hml/web/novo')
@@ -415,7 +416,7 @@ console.log('\n(8) o que as ferramentas fazem antes do cartão (o fonte, para ni
   ok('ler_legado recusa antes de enviar o kit', tem(/recusadoNaInstancia\('o ler_legado[^']*'\)\s*\n\s*if \(naoRodaNaInstancia\) return erro\(naoRodaNaInstancia\)/))
   ok('testar_na_tela e ver_tela recusam antes de esperar o ambiente', (fonte.match(/recusaNaInstancia\('a prova de tela'\)/g) ?? []).length === 2)
   ok('subir_preview recusa pela mesma frase (e a subida automática nem dispara)', tem(/recusaNaInstancia\('o preview da atividade'\)/) && (fonte.match(/if \(naInstancia\(\)\) return\n/g) ?? []).length >= 3)
-  ok('o plano da fase continua conferido só pela forma (soGuarda)', tem(/avaliarEscrita\(opts\.projeto\.pasta, ambiente, comando, \{ soGuarda: true \}\)/))
+  ok('o plano da fase continua conferido só pela forma (a guarda local de avaliarEscrita, sem a regra da instância)', tem(/avaliarEscrita\(opts\.projeto\.pasta, ambiente, comando\)/) && !/soGuarda: true \}\)\n\s*const daReceita/.test(fonte))
   ok('executar_no_ambiente e enviar_ao_ambiente recusam pela previa da ponte, antes do cartão', fonte.indexOf('const previa = mod.avaliarEscrita(opts.projeto.pasta, ambiente, cmd)') < fonte.indexOf("rotulo: 'Permissão · comando no servidor'") && fonte.indexOf('const previa = mod.avaliarEnvio(opts.projeto.pasta, ambiente, origem, destino, origensExtras)') < fonte.indexOf("rotulo: 'Permissão · envio ao servidor'"))
 }
 
@@ -517,6 +518,140 @@ const ALVO = 'alvo-vpn-secreto.cliente.local'
   ok('o prompt na instância traz a linha "banco da plataforma" e manda usar consultar_ambiente', /banco da plataforma[^\n]*HML_[^\n]*consultar_ambiente/.test(naInst), naInst.slice(0, 600))
   ok('...e fora da instância ela some, como hoje (sem segredos.env)', !bloco(false).includes('banco da plataforma'))
   ok('a linha não leva valor nenhum (só o prefixo)', !naInst.includes(SENHA) && !naInst.includes(HOST))
+}
+
+console.log('\n(10) B3a: a ESCRITA por procuração (cartão com `acao`, pedido com `cartao`, CLI da VPS)')
+{
+  // --- o cliente: comandoEscrita sob a instância
+  limpar()
+  process.env.MIKOSHI_ACAO_BASE = BASE
+  const ex = executorDeMentira((p) => ({ ok: true, resultado: { ok: true, saida: `escreveu:${p.texto}`, truncado: false, duracaoMs: 9 } }))
+  const comCartao = await amb.comandoEscrita(PASTA, 'homologacao', 'chmod g+s storage/logs', { cartao: '1766111111111' })
+  const semCartao = await amb.comandoEscrita(PASTA, 'homologacao', 'git fetch origin')
+  await ex.parar()
+  delete process.env.MIKOSHI_ACAO_BASE
+  const [p1, p2] = ex.vistos
+  ok('comandoEscrita sob a instância grava o pedido com funcao "escrita", o `cartao` e o timeout de 420 s', p1.funcao === 'escrita' && p1.cartao === '1766111111111' && p1.timeoutMs === 420000 && p1.texto === 'chmod g+s storage/logs' && p1.pasta === 'projetos/reforma' && p1.ambiente === 'homologacao' && p1.tipo === 'ambiente', JSON.stringify(p1))
+  ok('...com os campos do contrato, na ordem, `cartao` por último', JSON.stringify(Object.keys(p1)) === JSON.stringify(['id', 'em', 'tipo', 'funcao', 'pasta', 'ambiente', 'texto', 'timeoutMs', 'cartao']), Object.keys(p1).join(','))
+  ok('...e devolve o resultado da VPS tal qual', JSON.stringify(comCartao) === JSON.stringify({ ok: true, saida: 'escreveu:chmod g+s storage/logs', truncado: false, duracaoMs: 9 }), JSON.stringify(comCartao))
+  ok('sem `cartao` o campo não aparece no pedido', p2.funcao === 'escrita' && !('cartao' in p2) && semCartao.ok, JSON.stringify(p2))
+  ok('a leitura segue com 240 s (só a escrita tem 420)', ex.vistos.length === 2 && cliente.TIMEOUT_PADRAO_MS === 240000 && cliente.TIMEOUT_DA_ESCRITA_MS === 420000)
+  limpar()
+  const ex2 = executorDeMentira(() => ({ ok: true, resultado: { ok: false, saida: 'recusado: este comando só roda com o ok do Jean no cartão (…)', truncado: false, duracaoMs: 0 } }))
+  const rec = await pedir({ funcao: 'escrita', texto: 'rm -rf x' }, { esperaMs: 5000 })
+  await ex2.parar()
+  ok('resultado "recusado: " da VPS volta tal qual (a VPS decidiu, sem prefixo de acesso)', rec.ok === false && rec.saida.startsWith('recusado: ') && arquiteta.leituraSemAcessoPelaVps(rec) === false, JSON.stringify(rec))
+  limpar()
+  const semExecutor = await pedir({ funcao: 'escrita', texto: 'chmod g+s x', cartao: '123' }, { esperaMs: 300 })
+  ok('falha de transporte (ninguém responde) vira o prefixo "sem acesso", que não conta como escrita feita', semExecutor.ok === false && arquiteta.leituraSemAcessoPelaVps(semExecutor) && arquiteta.chegouAoServidor(semExecutor) === false, semExecutor.saida)
+  limpar()
+  const ruim = await pedir({ funcao: 'escrita', texto: 'x', cartao: '12; rm -rf /' }, { esperaMs: 300 })
+  ok('`cartao` que não é só dígitos não vai ao pedido', ruim.ok === false && ruim.saida.startsWith(PREFIXO_SEM_ACESSO_PELA_VPS) && !existsSync(PEDIDO), JSON.stringify(ruim))
+  const desconhecida = await pedir({ funcao: 'apagar' }, { esperaMs: 300 })
+  ok('função desconhecida não vai ao pedido', desconhecida.ok === false && !existsSync(PEDIDO))
+  // Fora da instância: caminho local (o ambiente da ficha existe, mas sem ssh o teste usa um que não existe) e nenhum pedido gravado.
+  limpar()
+  const fora = await amb.comandoEscrita(PASTA, 'inexistente', 'chmod g+s x', { cartao: '123' })
+  ok('fora da instância o cartão não muda nada: caminho local, nenhum pedido gravado', fora.ok === false && /não existe em ambientes\.json/.test(fora.saida) && !existsSync(PEDIDO), JSON.stringify(fora))
+
+  // --- o cartão: a forma do texto e a `acao`
+  const trecho = arquiteta.trechoDoComandoNoCartao
+  const comandos = ['chmod g+s storage/logs', "echo 'a \"b\"' > x", 'echo `date` $HOME $(id)', 'printf "%s\\n" a\nb']
+  ok('trechoDoComandoNoCartao: crases, quebra, comando, quebra, crases — inclusive crase, aspas e $', comandos.every((c) => trecho(c) === '```\n' + c + '\n```'), trecho(comandos[2]))
+  const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
+  const iCartao = fonte.indexOf("rotulo: 'Permissão · comando no servidor'")
+  const blocoDoCartao = fonte.slice(iCartao, iCartao + 1500)
+  ok('o texto do cartão de executar_no_ambiente monta o comando SÓ por trechoDoComandoNoCartao(cmd)', blocoDoCartao.includes('?\\n\\n${trechoDoComandoNoCartao(cmd)}\\n\\nPor quê'), blocoDoCartao.slice(0, 400))
+  ok('...manda `acao` com o mesmo `cmd`, e só aceita o ok pelo botão "Executar — "', blocoDoCartao.includes('...(acaoDoCartao ? { acao: acaoDoCartao } : {})') && fonte.includes('acaoDeEscritaDoCartao(opts.projeto.pasta, ambiente, cmd)') && arquiteta.ROTULO_EXECUTAR_NO_AMBIENTE === 'Executar' && fonte.includes('resposta.texto.startsWith(`${ROTULO_EXECUTAR_NO_AMBIENTE} — `)'))
+  ok('com cartão aprovado o id do cartão vai a comandoEscrita; na prova sem cartão não', fonte.includes('cartaoDoOk = resposta.perguntaId') && fonte.includes('mod.comandoEscrita(opts.projeto.pasta, ambiente, cmd, cartaoDoOk ? { cartao: cartaoDoOk } : undefined)'))
+  const acao = arquiteta.acaoDeEscritaDoCartao(PASTA, 'homologacao', comandos[2], casa)
+  ok('acaoDeEscritaDoCartao: { funcao, ambiente, pasta relativa à casa com "/", comando exato }', JSON.stringify(acao) === JSON.stringify({ funcao: 'escrita', ambiente: 'homologacao', pasta: 'projetos/reforma', comando: comandos[2] }), JSON.stringify(acao))
+  ok('...e pasta fora da casa não gera `acao`', arquiteta.acaoDeEscritaDoCartao(join(tmpdir(), 'fora'), 'h', 'x', casa) === null && arquiteta.acaoDeEscritaDoCartao(casa, 'h', 'x', casa) === null)
+
+  // --- a ponte: `perguntar()` grava `acao` válida, descarta malformada e devolve o id do cartão
+  const pa = await import(pathToFileURL(join(process.cwd(), 'ponte', 'ponte-arquiteta.mjs')).href)
+  const SESSOES_P = join(casa, 'mikoshi-ponte', 'sessoes')
+  mkdirSync(SESSOES_P, { recursive: true })
+  const ARQ_P = join(SESSOES_P, 'undefined.pergunta.json')
+  const ARQ_R = join(SESSOES_P, 'undefined.resposta.json')
+  const escrever = process.stdout.write.bind(process.stdout)
+  const perguntarEResponder = async (extra) => {
+    process.stdout.write = () => true // a ponte narra cada evento no stdout; aqui só interessa o arquivo
+    try {
+      const espera = pa.perguntar({ tipo: 'pergunta', texto: 'Posso?', ...extra })
+      const gravada = JSON.parse(readFileSync(ARQ_P, 'utf8'))
+      writeFileSync(ARQ_R, JSON.stringify({ id: gravada.id, texto: 'Executar — ok' }))
+      const resposta = await espera
+      return { gravada, resposta }
+    } finally {
+      process.stdout.write = escrever
+    }
+  }
+  const valida = { funcao: 'escrita', ambiente: 'homologacao', pasta: 'projetos/reforma', comando: comandos[2] }
+  const a = await perguntarEResponder({ acao: valida })
+  ok('perguntar(): `acao` válida aparece tal qual no .pergunta.json', JSON.stringify(a.gravada.acao) === JSON.stringify(valida), JSON.stringify(a.gravada))
+  ok('...e o id do cartão volta a quem perguntou (`perguntaId`) junto da resposta', a.resposta.perguntaId === a.gravada.id && /^\d+$/.test(a.resposta.perguntaId) && a.resposta.texto === 'Executar — ok', JSON.stringify(a.resposta))
+  await dormir(5) // o id é `Date.now()`: duas perguntas no mesmo milissegundo teriam o mesmo id
+  const malformadas = [{ ...valida, funcao: 'envio' }, { ...valida, comando: '' }, { ...valida, comando: 'x'.repeat(60001) }, { ...valida, pasta: '/home/jean/projetos/reforma' }, { ...valida, pasta: 'projetos/../x' }, { ...valida, ambiente: 7 }, 'texto', [valida]]
+  let todasDescartadas = true
+  for (const m of malformadas) {
+    const r = await perguntarEResponder({ acao: m })
+    if ('acao' in r.gravada) todasDescartadas = false
+    await dormir(5)
+  }
+  ok('perguntar(): `acao` malformada (funcao, comando vazio ou de 60 001, pasta absoluta ou com "..", tipos errados) não entra no cartão', todasDescartadas)
+  ok('...e o comando de exatamente 60 000 caracteres entra', 'acao' in (await perguntarEResponder({ acao: { ...valida, comando: 'x'.repeat(60000) } })).gravada)
+  await dormir(5)
+  const sem = await perguntarEResponder({})
+  ok('quem não usa o campo não vê mudança: cartão sem `acao`', !('acao' in sem.gravada))
+  ok('acaoDoCartaoValida da ponte aceita o que acaoDeEscritaDoCartao produz e devolve só os 4 campos', pa.acaoDoCartaoValida(acao) !== null && !('extra' in pa.acaoDoCartaoValida({ ...acao, extra: 1 })))
+
+  // --- a CLI da VPS
+  const cli = (...args) => {
+    const r = spawnSync(process.execPath, [join(process.cwd(), 'ponte', 'ambiente.mjs'), PASTA, ...args], { encoding: 'utf8', timeout: 20_000, env: { ...process.env, HOME: casa, MIKOSHI_ACAO_BASE: BASE, AMBIENTE_SSH_CMD: '/bin/false' } })
+    const linhas = (r.stdout ?? '').split('\n').filter(Boolean)
+    let json = null
+    try {
+      json = JSON.parse(linhas[0])
+    } catch {
+      // sem JSON
+    }
+    return { r, linhas, json }
+  }
+  limpar()
+  const e1 = cli('escrita', 'inexistente', 'chmod', 'g+s', 'x')
+  ok('CLI `escrita` com ambiente que não existe: UM JSON "não existe", saída 1, nada de ssh nem de pedido', e1.linhas.length === 1 && e1.json?.ok === false && /^recusado: ambiente "inexistente" não existe em ambientes\.json/.test(e1.json.saida) && e1.r.status === 1 && !existsSync(PEDIDO), `${e1.r.stdout} ${e1.r.stderr}`)
+  ok('...com a forma { ok, saida, truncado, duracaoMs }', JSON.stringify(Object.keys(e1.json)) === JSON.stringify(['ok', 'saida', 'truncado', 'duracaoMs']))
+  const e2 = cli('escrita-de-prova', 'inexistente', 'chmod g+s x')
+  ok('CLI `escrita-de-prova` com ambiente que não existe: o mesmo JSON "não existe"', e2.json?.ok === false && /não existe em ambientes\.json/.test(e2.json.saida) && e2.r.status === 1, `${e2.r.stdout}`)
+  const e3 = cli('escrita-de-prova', 'homologacao', 'chmod g+s storage/logs')
+  ok('CLI `escrita-de-prova` de ficha SEM prova sem cartão: a recusa nova, sem tentar ssh', e3.json?.ok === false && e3.json.saida === 'recusado: este comando só roda com o ok do Jean no cartão (a ficha da VPS não o reconhece como prova sem cartão)' && e3.json.saida.startsWith(arquiteta.RECUSA_SEM_CARTAO_DA_VPS) && e3.r.status === 1 && e3.json.duracaoMs === 0, `${e3.r.stdout} ${e3.r.stderr}`)
+  const e4 = cli('escrita-de-prova', 'homologacao', 'cat .env')
+  ok('CLI `escrita-de-prova`: o que a guarda recusa volta com o motivo da guarda (não o da prova)', e4.json?.ok === false && e4.json.saida.startsWith('recusado: ') && !e4.json.saida.includes('ok do Jean no cartão'), e4.json?.saida)
+  const e5 = cli('escrita', 'homologacao', 'cat', '.env')
+  ok('CLI `escrita` roda a guarda de novo (recusa sem ssh) e junta os argumentos por espaço', e5.json?.ok === false && e5.json.saida.startsWith('recusado: ') && e5.r.status === 1, e5.json?.saida)
+  ok('a CLI ignora MIKOSHI_ACAO_BASE também na escrita (nenhum pedido gravado)', !existsSync(PEDIDO))
+  // Branches da atividade: a variável malformada vira lista vazia, bem formada passa.
+  const b = amb.branchesDaVariavel
+  const malf = [b(undefined), b('{torto'), b('{"a":1}'), b('[1,"a"]'), b('null')]
+  ok('MIKOSHI_BRANCHES_DA_ATIVIDADE: ausente, não-JSON, objeto e lista com não-texto viram []', JSON.stringify(malf) === '[[],[],[],[],[]]', JSON.stringify(malf))
+  ok('...e a lista de nomes passa', JSON.stringify(b('["mikoshi/x","mikoshi/y"]')) === '["mikoshi/x","mikoshi/y"]')
+  // Uma ficha com prova sem cartão: a branch da atividade vem da variável e decide (o ssh é `/bin/false`: nada sai daqui).
+  const projProva = join(casa, 'projetos', 'com-prova')
+  mkdirSync(join(projProva, '.IA', 'environment'), { recursive: true })
+  writeFileSync(join(projProva, '.IA', 'environment', 'ambientes.json'), JSON.stringify({ teste: { host: 'h-teste', pasta: '/var/www/t', branchBase: 'homolog', escrita: true, escritaExtra: ['/var/www/prova'], provaSemCartao: { pasta: '/var/www/prova' } } }))
+  const decide = (branch, env) => {
+    const r = spawnSync(process.execPath, [join(process.cwd(), 'ponte', 'ambiente.mjs'), projProva, 'escrita-de-prova', 'teste', `git fetch origin ${branch}`], { encoding: 'utf8', timeout: 20_000, env: { ...process.env, HOME: casa, AMBIENTE_SSH_CMD: '/bin/false', ...env } })
+    try {
+      return JSON.parse(r.stdout.split('\n').filter(Boolean)[0])
+    } catch {
+      return { ok: false, saida: `sem JSON: ${r.stdout} ${r.stderr}` }
+    }
+  }
+  const naoDaAtividade = decide('mikoshi/da-atividade', {})
+  ok('escrita-de-prova: branch fora da lista (variável ausente) é recusada como "só roda com o ok do Jean"', naoDaAtividade.ok === false && naoDaAtividade.saida.startsWith(arquiteta.RECUSA_SEM_CARTAO_DA_VPS), JSON.stringify(naoDaAtividade))
+  const daAtividade = decide('mikoshi/da-atividade', { MIKOSHI_BRANCHES_DA_ATIVIDADE: '["mikoshi/da-atividade"]' })
+  ok('...e a branch listada na variável passa pela prova (a resposta já não é a recusa da prova: seguiu para a escrita)', !String(daAtividade.saida).startsWith(arquiteta.RECUSA_SEM_CARTAO_DA_VPS), JSON.stringify(daAtividade))
 }
 
 rmSync(casa, { recursive: true, force: true })
