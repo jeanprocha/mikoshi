@@ -156,7 +156,14 @@ export function rodadasEscondidas(
    * chamou `estado_da_atividade` às 18:24 e leu os títulos das registradas das rodadas 0 e 1 (a armadilha do gabarito). Sem atividade viva com marca,
    * vale a da sessão — só se não há atividade de verdade em curso (a casca `recebida` do pedido não conta: é a que a PO vai transformar na atividade).
    */
-  sessao?: { referencia?: string; corte?: string } | null
+  sessao?: { referencia?: string; corte?: string } | null,
+  /**
+   * 19/12 (duas pistas): na ponte da pista `vps` de projeto com executor (`soPistaVps`, quem chama sabe — `ehPontePistaVps` na ponte,
+   * `OpcoesArquiteta.soPistaVps` no envelope), as pastas de `~/atividades` sem `pista: 'vps'` são o ESPELHO de atividades de instância,
+   * de outra máquina. Uma delas, viva e sem marca de teste, ligava `haVivaSemMarca` e desligava a marca da sessão: a rodada de teste da
+   * VPS deixava de esconder as outras rodadas. Ausente/falso (projeto sem executor, ou a própria instância): todas contam, como antes.
+   */
+  opcoes: { soPistaVps?: boolean } = {}
 ): { referencia: string; slugAtual: string; slugs: string[]; pastas: string[]; corte?: string; posteriores: string[] } | null {
   const vivas = join(home, 'atividades')
   if (!fs.existsSync(vivas)) return null
@@ -179,6 +186,7 @@ export function rodadasEscondidas(
     if (!nome.startsWith(`${apelido}-`)) continue
     const a = lerJson(join(vivas, nome, 'atividade.json'))
     if (!a || (a.apelido !== undefined && a.apelido !== apelido) || a.estado === 'concluida' || a.estado === 'cancelada') continue
+    if (opcoes.soPistaVps && a.pista !== 'vps') continue
     const ref = referenciaDe(a)
     if (!ref && a.estado !== 'recebida' && a.estado !== 'registrada') haVivaSemMarca = true
     if (ref) {
@@ -342,14 +350,27 @@ export function fechadaRecenteComDiscovery(
  * 24 h, porque o vínculo já diz que o assunto é o mesmo. A mãe mora em `~/backlog/<slug>` (fechada) ou `~/atividades/<slug>`.
  * Sem atividade em curso, sem origem ou sem discovery registrado: nada.
  */
-export function discoveryDaMaeDaEmCurso(home: string, apelido: string, fs: Fs): DiscoveryDeAtividadeFechada | null {
+export function discoveryDaMaeDaEmCurso(
+  home: string,
+  apelido: string,
+  fs: Fs,
+  /**
+   * 19/12 (duas pistas): `slug` é a atividade EM CURSO de quem monta o contexto (a ponte o lê de `atividadeViva`, que já respeita a pista);
+   * com ele, só essa pasta conta — antes valia "a primeira que achar", e com duas pistas a da VPS podia receber o discovery da mãe de
+   * OUTRA atividade (a espelhada de uma instância, ou uma `registrada`). Sem ele (quem chama não o tem), varre como antes, mas ignora a
+   * `registrada` (não está em curso) e, com `soPistaVps`, as pastas que não são da pista `vps`.
+   */
+  opcoes: { slug?: string; soPistaVps?: boolean } = {}
+): DiscoveryDeAtividadeFechada | null {
   const vivas = join(home, 'atividades')
   if (!fs.existsSync(vivas)) return null
-  for (const nome of fs.readdirSync(vivas)) {
+  const candidatas = typeof opcoes.slug === 'string' && /^[\w.-]+$/.test(opcoes.slug) ? [opcoes.slug] : fs.readdirSync(vivas)
+  for (const nome of candidatas) {
     try {
       const a = JSON.parse(fs.readFileSync(join(vivas, nome, 'atividade.json'), 'utf8')) as Record<string, unknown>
       if (a.apelido !== undefined && a.apelido !== apelido) continue
-      if (a.estado === 'concluida' || a.estado === 'cancelada') continue
+      if (a.estado === 'concluida' || a.estado === 'cancelada' || a.estado === 'registrada') continue
+      if (opcoes.soPistaVps && a.pista !== 'vps') continue
       const origem = (a.origem as { slug?: unknown } | undefined)?.slug
       if (typeof origem !== 'string' || !/^[\w.-]+$/.test(origem)) continue
       for (const raiz of [join(home, 'backlog'), vivas]) {
@@ -378,7 +399,8 @@ export function discoveryDaMaeDaEmCurso(home: string, apelido: string, fs: Fs): 
  * as atividades arquivadas depois dela, o discovery delas e as chamadas ao ambiente não entram (a rodada 2 da GET /clientes viu a
  * atividade real de 01/11 na lista e fechou "já está feito", sem SPEC).
  */
-export type ExtrasDoContexto = { base?: string; agora?: number; corte?: string }
+/** `soPistaVps` e `slugEmCurso`: ver `rodadasEscondidas` e `discoveryDaMaeDaEmCurso` (quem monta o contexto é quem sabe a pista e a atividade). */
+export type ExtrasDoContexto = { base?: string; agora?: number; corte?: string; soPistaVps?: boolean; slugEmCurso?: string }
 
 const MAX_MUDANCAS = 8
 const LIMITE_MUDANCA = 450
@@ -530,7 +552,7 @@ export function blocoContextoDoProjeto(
   }
 
   // Modo teste: as outras rodadas da mesma referência não existem para esta sessão (ver `rodadasEscondidas`).
-  const escondidas = rodadasEscondidas(home, projeto.apelido, fs)
+  const escondidas = rodadasEscondidas(home, projeto.apelido, fs, undefined, { soPistaVps: extras.soPistaVps })
   const corteMs = extras.corte ? Date.parse(extras.corte) : Number.NaN
   const temCorte = Number.isFinite(corteMs)
   const atividades = ultimasAtividades(home, projeto.apelido, fs, new Set(escondidas?.slugs ?? [])).filter((a) => !temCorte || (Date.parse(a.quando) || 0) < corteMs)
@@ -551,7 +573,7 @@ export function blocoContextoDoProjeto(
     return `### ${cabecalho}\n\n**${d.titulo}** ${situacao} (${quando} UTC).${d.motivo ? ` ${d.estado === 'cancelada' ? 'Motivo' : 'Resultado'}: ${d.motivo}` : ''}\n\nO que ela registrou no discovery (cortado em ${LIMITE_DISCOVERY_DA_CANCELADA} caracteres; o resto em \`${join(d.pasta, 'historico.md')}\`):\n\n${d.discovery}\n\nReaproveite o que já foi medido; meça de novo só o que pode ter mudado.${d.naBase?.fora ? ` Atenção: ela ficou ${d.naBase.texto}. O discovery vale para o que ela MEDIU na base; o que ela construiu não está lá.` : ''}`
   }
   const fechada = fechadaRecenteComDiscovery(atividades, agoraMs, fs)
-  const mae = temCorte ? null : discoveryDaMaeDaEmCurso(home, projeto.apelido, fs)
+  const mae = temCorte ? null : discoveryDaMaeDaEmCurso(home, projeto.apelido, fs, { slug: extras.slugEmCurso, soPistaVps: extras.soPistaVps })
   if (fechada) {
     const horas = Math.round((agoraMs - Date.parse(fechada.quando)) / 3_600_000)
     const haQuanto = horas < 1 ? 'menos de 1 hora' : `${horas} h`

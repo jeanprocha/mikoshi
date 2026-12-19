@@ -369,6 +369,62 @@ try {
       rmSync(home2, { recursive: true, force: true })
     }
   }
+  // 19/12 (duas pistas): na ponte da pista `vps` o contexto só olha as atividades da pista `vps`; o espelho de instância, a `registrada` e a
+  // mãe de outra atividade não entram. Sem `soPistaVps` (projeto sem executor, ou a própria instância) tudo conta como antes.
+  {
+    const home4 = mkdtempSync(join(tmpdir(), 'contexto-pistas-'))
+    try {
+      const gravar = (raiz, slug, a, historico) => {
+        const d = join(home4, raiz, slug)
+        mkdirSync(d, { recursive: true })
+        writeFileSync(join(d, 'atividade.json'), JSON.stringify({ apelido: 'rein', titulo: slug, ...a }))
+        if (historico) writeFileSync(join(d, 'historico.md'), historico)
+      }
+      const disc = (t) => `## Discovery — o que existe hoje (09:00)\n\n${t}\n\n## Resultado (10:00)\n\nFechou.\n`
+      gravar('backlog', 'rein-mae-vps', { estado: 'concluida', concluidaEm: '2026-10-20T10:00:00Z' }, disc('Discovery da mae da VPS.'))
+      gravar('backlog', 'rein-mae-instancia', { estado: 'concluida', concluidaEm: '2026-10-20T10:00:00Z' }, disc('Discovery da mae da instancia.'))
+      gravar('backlog', 'rein-mae-registrada', { estado: 'concluida', concluidaEm: '2026-10-20T10:00:00Z' }, disc('Discovery da mae da registrada.'))
+      // a ordem do readdir manda no "primeira que achar": os nomes põem as erradas na frente da em curso
+      gravar('atividades', 'rein-a-espelho', { estado: 'executando', pista: 'instancia', origem: { slug: 'rein-mae-instancia' } })
+      gravar('atividades', 'rein-b-sem-pista', { estado: 'executando', origem: { slug: 'rein-mae-instancia' } })
+      gravar('atividades', 'rein-c-registrada', { estado: 'registrada', pista: 'vps', origem: { slug: 'rein-mae-registrada' } })
+      gravar('atividades', 'rein-d-vps', { estado: 'executando', pista: 'vps', origem: { slug: 'rein-mae-vps' } })
+      const so = { soPistaVps: true }
+      const porSlug = discoveryDaMaeDaEmCurso(home4, 'rein', fs, { slug: 'rein-d-vps', ...so })
+      conferir('pistas: com o slug da em curso, o discovery é o da mãe DELA (não o da espelhada nem o da registrada)', !!porSlug && porSlug.discovery.includes('mae da VPS') && !porSlug.discovery.includes('instancia'), JSON.stringify(porSlug)?.slice(0, 200))
+      const semSlug = discoveryDaMaeDaEmCurso(home4, 'rein', fs, so)
+      conferir('pistas: sem o slug, filtra pela pista e ignora a registrada — acha a da VPS', !!semSlug && semSlug.discovery.includes('mae da VPS'), JSON.stringify(semSlug)?.slice(0, 200))
+      conferir('pistas: o slug de uma espelhada (não é da pista vps) não dá mãe', discoveryDaMaeDaEmCurso(home4, 'rein', fs, { slug: 'rein-a-espelho', ...so }) === null)
+      conferir('pistas: o slug de uma registrada não dá mãe (ela não está em curso)', discoveryDaMaeDaEmCurso(home4, 'rein', fs, { slug: 'rein-c-registrada', ...so }) === null)
+      // sem soPistaVps (projeto sem executor): a pista gravada não conta e o slug manda
+      const semExecutor = discoveryDaMaeDaEmCurso(home4, 'rein', fs, { slug: 'rein-b-sem-pista' })
+      conferir('pistas: projeto sem executor — a atividade sem pista é a em curso e a mãe é a dela', !!semExecutor && semExecutor.discovery.includes('mae da instancia'), JSON.stringify(semExecutor)?.slice(0, 200))
+      const bloco = blocoContextoDoProjeto({ apelido: 'rein', pasta: join(home4, 'p') }, home4, fs, { agora: Date.parse('2026-12-19T10:00:00Z'), slugEmCurso: 'rein-d-vps', ...so })
+      conferir('pistas: o bloco leva a seção da mãe da atividade em curso da VPS e só ela', bloco.includes('Discovery da mae da VPS') && !bloco.includes('mae da instancia') && !bloco.includes('mae da registrada'), bloco.slice(0, 500))
+
+      // rodada de teste da VPS com uma atividade de instância espelhada, viva e sem marca ao lado
+      const home5 = mkdtempSync(join(tmpdir(), 'contexto-pistas-teste-'))
+      try {
+        const g5 = (raiz, slug, a) => {
+          const d = join(home5, raiz, slug)
+          mkdirSync(d, { recursive: true })
+          writeFileSync(join(d, 'atividade.json'), JSON.stringify({ apelido: 'rein', titulo: slug, ...a }))
+        }
+        g5('atividades', 'rein-espelho', { estado: 'executando', pista: 'instancia' })
+        g5('backlog', 'rein-rodada-0', { estado: 'concluida', concluidaEm: '2026-10-28T12:00:00Z', teste: { referencia: 'ref-p', rodada: 0 } })
+        const sessao = { referencia: 'ref-p' }
+        conferir('pistas: sem a pista, a espelhada viva liga haVivaSemMarca e a marca da sessão não esconde nada (o defeito)', rodadasEscondidas(home5, 'rein', fs, sessao) === null)
+        const r5 = rodadasEscondidas(home5, 'rein', fs, sessao, so)
+        conferir('pistas: na pista vps a espelhada não conta e a rodada de teste continua escondendo as outras rodadas', !!r5 && r5.referencia === 'ref-p' && r5.slugs.join() === 'rein-rodada-0', JSON.stringify(r5))
+        g5('atividades', 'rein-vps-viva', { estado: 'executando', pista: 'vps' })
+        conferir('pistas: uma viva sem marca da pista vps continua desligando a marca da sessão', rodadasEscondidas(home5, 'rein', fs, sessao, so) === null)
+      } finally {
+        rmSync(home5, { recursive: true, force: true })
+      }
+    } finally {
+      rmSync(home4, { recursive: true, force: true })
+    }
+  }
   // 28/11: o ambiente de teste do projeto fora do ar vira seção do contexto (a causa do ambiente se repetiu em 4 atividades seguidas da REIN).
   {
     const home3 = mkdtempSync(join(tmpdir(), 'contexto-ambiente-'))

@@ -262,7 +262,7 @@ export async function iniciar(op, ctx) {
   const chave = chaveArquiteta(apelido)
   const anterior = lerJson(join(base, 'sessoes', `${chave}.pedido.json`))
   const pedido = montarPedido({ anterior, apelido, pasta: typeof op.pasta === 'string' ? op.pasta : null, home, texto, teste })
-  const viva = atividadeVivaDoProjeto(home, pedido.projeto.apelido)
+  const viva = await atividadeVivaDoProjeto(home, pedido.projeto.apelido, base)
   if (viva) throw new Error(`já existe uma atividade viva em "${pedido.projeto.apelido}" (${viva.slug}, ${viva.estado}) — conclua ou cancele antes de abrir uma rodada de teste`)
   // 08/11: o modelo da PO e da Arquiteta é o da plataforma (Opus 5.5); o fixo antigo fazia a rodada inteira delas no Opus 5.
   const r = await lancar(chave, { modelo: 'claude-opus-5-5', sessao: '', pedido })
@@ -275,12 +275,22 @@ export async function iniciar(op, ctx) {
   return 0
 }
 
-function atividadeVivaDoProjeto(home, apelido) {
+/**
+ * A atividade viva do projeto NESTA máquina. A rodada de teste sempre roda na VPS, e num projeto com executor `~/atividades` guarda
+ * também o ESPELHO das atividades de instância (`pista` ausente ou diferente de `vps`): elas rodam no notebook e não ocupam a pista
+ * da VPS — antes uma delas bloqueava abrir a rodada. A regra da pista é a de `ponte/chave-da-sessao.mjs` (`pistaDaAtividade`, a mesma
+ * de `soPistaVps` na ponte): importada de ao lado da ponte implantada ou de `../ponte/` no repositório (este script é copiado solto
+ * para a pasta da ponte, então um import estático de `./chave-da-sessao.mjs` não valeria nas duas árvores). Projeto sem executor: todas contam.
+ */
+async function atividadeVivaDoProjeto(home, apelido, base) {
   const raiz = join(home, 'atividades')
+  const dir = base && existsSync(join(base, 'chave-da-sessao.mjs')) ? base : resolve(AQUI, '..', 'ponte')
+  const { executorDe, pistaEfetiva } = await import(pathToFileURL(join(dir, 'chave-da-sessao.mjs')).href)
+  const executor = executorDe(home, apelido)
   try {
     for (const nome of readdirSync(raiz)) {
       const a = lerJson(join(raiz, nome, 'atividade.json'))
-      if (a?.apelido === apelido && !['concluida', 'cancelada', 'registrada'].includes(a.estado)) return a
+      if (a?.apelido === apelido && !['concluida', 'cancelada', 'registrada'].includes(a.estado) && pistaEfetiva(executor, a.pista) !== 'instancia') return a
     }
   } catch {
     // sem ~/atividades: nenhuma viva
@@ -303,7 +313,7 @@ export async function etapa(op, ctx) {
   const original = lerJson(join(pastaDoInstantaneo, 'atividade', 'atividade.json'))
   if (!original?.slug || !original.apelido) throw new Error('o atividade.json do instantâneo não tem slug/apelido')
   const apelido = typeof op.projeto === 'string' ? op.projeto : original.apelido
-  const viva = atividadeVivaDoProjeto(home, apelido)
+  const viva = await atividadeVivaDoProjeto(home, apelido, base)
   if (viva) throw new Error(`já existe uma atividade viva em "${apelido}" (${viva.slug}, ${viva.estado}) — conclua ou cancele antes de restaurar uma etapa`)
 
   const rodada = proximaRodada(home, teste.referencia)

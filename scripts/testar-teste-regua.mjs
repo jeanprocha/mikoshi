@@ -128,6 +128,28 @@ try {
     conferir('com atividade viva no projeto: recusa (uma de cada vez)', comViva.erro?.includes('já existe uma atividade viva'), comViva.erro)
     apagarVivas()
   }
+  // 19/12 (duas pistas): projeto com executor — a atividade de instância espelhada na VPS não ocupa a pista da VPS, a da pista `vps` ocupa.
+  {
+    const projetosJson = join(home, 'mikoshi-web', 'projetos.json')
+    mkdirSync(join(home, 'mikoshi-web'), { recursive: true })
+    writeFileSync(projetosJson, JSON.stringify([{ apelido: 'lab', executor: 'notebook' }]), 'utf8')
+    const viva = (slug, extra) => {
+      mkdirSync(join(home, 'atividades', slug), { recursive: true })
+      writeFileSync(join(home, 'atividades', slug, 'atividade.json'), JSON.stringify({ apelido: 'lab', slug, estado: 'executando', ...extra }), 'utf8')
+    }
+    try {
+      viva('lab-espelho', { pista: 'instancia' })
+      viva('lab-espelho-sem-pista', {})
+      const comEspelho = await rodarCli(['iniciar', '--projeto', 'lab', '--referencia', 'ref-lab'])
+      conferir('com executor e só atividades de instância vivas (espelhos): a rodada abre', comEspelho.codigo === 0 && !comEspelho.erro, comEspelho.erro)
+      viva('lab-na-vps', { pista: 'vps' })
+      const comVps = await rodarCli(['iniciar', '--projeto', 'lab', '--referencia', 'ref-lab'])
+      conferir('com executor e uma viva da pista vps ao lado: continua recusando, citando a da VPS', !!comVps.erro?.includes('já existe uma atividade viva') && comVps.erro.includes('lab-na-vps'), comVps.erro)
+    } finally {
+      rmSync(join(home, 'mikoshi-web'), { recursive: true, force: true })
+      apagarVivas()
+    }
+  }
 
   // =========================================================================
   console.log('\n(2) etapa: restaurar um instantâneo sem commit (diffs sobre a base, filtrados por repositório)')
