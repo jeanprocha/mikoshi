@@ -36,7 +36,7 @@
  */
 import { createInterface } from 'readline'
 import { basename, dirname, join, relative, resolve, sep } from 'path'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, watch } from 'fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, watch } from 'fs'
 import { execFileSync, execSync } from 'child_process'
 import { homedir } from 'os'
 import { query } from '@anthropic-ai/claude-agent-sdk'
@@ -134,6 +134,8 @@ async function carregarEnvelope() {
     const mod = await import('./envelope.bundle.mjs')
     if (typeof mod.decidir !== 'function') throw new Error('bundle sem `decidir`')
     if (typeof mod.registroDaRecusa === 'function') registroDaRecusa = mod.registroDaRecusa
+    // Bundle velho sem a função: a guarda da ficha vale pelo texto, só sem o `realpath` de link existente.
+    if (typeof mod.caminhosParaConferirNoDisco === 'function') caminhosParaConferirNoDisco = mod.caminhosParaConferirNoDisco
     return mod.decidir
   } catch (err) {
     enviar({
@@ -346,6 +348,42 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
 let decidirLocalmente = null
 /** 21/11: `registroDaRecusa` do bundle do envelope (o comando recusado, mascarado e cortado, para o evento `permissao-decidida`); sem ele o evento sai como sempre. */
 let registroDaRecusa = () => ({})
+/** Dez/2026: `caminhosParaConferirNoDisco` do bundle do envelope (os caminhos do pedido, resolvidos como a guarda da ficha os lê), para o hook pedir o `realpath` ao disco. */
+let caminhosParaConferirNoDisco = () => []
+
+/**
+ * O `realpath` de um caminho que pode nem existir ainda (o `Write` cria o arquivo): o do ancestral mais fundo que existe, com o resto
+ * colado. Link de arquivo ou de pasta que já está no disco aparece aqui; o envelope não toca o disco, então quem sabe é o hook.
+ */
+function realpathAteOndeExiste(abs) {
+  let atual = abs
+  const resto = []
+  for (let i = 0; i < 64; i++) {
+    try {
+      return [realpathSync(atual), ...resto.reverse()].join('/').replace(/\/\/+/g, '/')
+    } catch {
+      const pai = dirname(atual)
+      if (pai === atual) return null
+      resto.push(basename(atual))
+      atual = pai
+    }
+  }
+  return null
+}
+
+/** Dez/2026: só o que um link muda (o real difere do texto) interessa à guarda da ficha; o resto ela já vê pelo texto. */
+function caminhosReaisDoPedido(toolName, input, ctx) {
+  try {
+    const reais = []
+    for (const c of caminhosParaConferirNoDisco(toolName, input, ctx)) {
+      const r = realpathAteOndeExiste(c)
+      if (r && r !== c) reais.push(r)
+    }
+    return reais
+  } catch {
+    return []
+  }
+}
 
 /**
  * Esta sessão é um REVIEW (etapa 8.7a): mesmo envelope, sem escrever nada.
@@ -522,6 +560,9 @@ function ctxDoEnvelope(input) {
     branchBase: branchBaseArg || undefined,
     ...(regrasDosRepositorios ? { ...regrasDosRepositorios, cwd: process.cwd() } : {}),
     ...(protegerIA?.length ? { protegerIA, cwd: process.cwd() } : {}),
+    // Dez/2026: a ficha do projeto (`.IA/environment/*.json`) só é escrita pela fase de DOCUMENTAÇÃO do onboarding: ela chega com
+    // `adrsExistentes` (a Arquiteta só o manda com `liberarIA`) e sem o papel `documentacao`, que é o `documentar` do fim de atividade (e não a escreve).
+    ...(adrsExistentes !== null && papel !== 'documentacao' ? { liberarFicha: true } : {}),
     // BT (AVALIACAO-FECHAMENTO-REIN, 30/10): a saída de uma tarefa em segundo plano do próprio Claude Code fica em
     // `/tmp/claude-<uid>/…/tasks/*.output`; o revisor rodou a suíte em segundo plano, não pôde ler a saída e a rodou de novo (5 min).
     raizesExtras: [...(raizesExtras ?? []), ...pastaDeTarefasDoClaude()],
@@ -585,7 +626,10 @@ function hookDoEnvelope() {
     // `entrada.cwd`: a pasta em que o shell da sessão ESTÁ agora. Um `cd Core` fica de um comando para o outro (o Claude Code só volta
     // para a pasta da sessão quando o `cd` sai dela), e o piso do cofre resolve o caminho relativo contra a pasta de verdade.
     const pastaAgora = typeof entrada.cwd === 'string' && entrada.cwd.startsWith('/') ? entrada.cwd : process.cwd()
-    const decisao = decidirLocalmente(toolName, input, { ...ctxDoEnvelope(input), pastaDaSessao: pastaAgora, somenteLeitura: false })
+    const ctxDoHook = { ...ctxDoEnvelope(input), pastaDaSessao: pastaAgora, somenteLeitura: false }
+    // Dez/2026: link que já existe (arquivo ou pasta) e dá na ficha: o `realpath` dos operandos vai ao envelope, que não toca o disco.
+    const reais = ctxDoHook.liberarFicha ? [] : caminhosReaisDoPedido(toolName, input, ctxDoHook)
+    const decisao = decidirLocalmente(toolName, input, reais.length ? { ...ctxDoHook, caminhosReais: reais } : ctxDoHook)
     if (decisao.acao !== 'estacionar') return {}
     enviar({ event: 'permissao-decidida', toolName, acao: 'estacionar', motivo: decisao.motivo, tipo: decisao.tipo, via: 'hook', guardados: 0, ...registroDaRecusa(input, 'estacionar') })
     return {

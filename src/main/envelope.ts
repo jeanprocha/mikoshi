@@ -892,6 +892,18 @@ export function decidir(
      */
     protegerIA?: string[]
     /**
+     * Dez/2026: a FICHA do projeto (`.IA/environment/ambientes.json`, `preview.json`, `navegador.json`) é o que o dono (o Jean, pela web)
+     * decide que os agentes leem e escrevem no servidor do cliente — nenhuma sessão a escreve, de nenhum papel (`avaliarFichaDoProjeto`).
+     * `true` só na fase de DOCUMENTAÇÃO de atividade cujo objetivo É a `.IA` (o onboarding, que escreve o `ambientes.json` pela instrução
+     * do prompt dele): a ponte o liga quando a fase chega com `adrsExistentes` e o papel não é o do `documentar` da Arquiteta.
+     */
+    liberarFicha?: boolean
+    /**
+     * Dez/2026: os caminhos REAIS (o `realpath` do disco) dos operandos do pedido, quando diferem do texto — o envelope não toca o disco,
+     * então quem sabe (o hook da ponte) manda aqui o que um link de arquivo ou de pasta resolve; a guarda da ficha os julga também.
+     */
+    caminhosReais?: string[]
+    /**
      * As decisões (ADR) que já existem, em caminho absoluto — só na fase de
      * documentação (2026-10-19). ADR aceita nunca se edita: a sessão cria uma
      * nova e, na antiga, só acrescenta a linha `Status: superada por …`.
@@ -983,6 +995,9 @@ export function decidir(
   if (regraRepositorios) return estacionar(regraRepositorios)
   const regraIA = avaliarIAProtegida(ferramenta, entrada, ctx, raiz, candidatos)
   if (regraIA) return estacionar(recusaDePiso(regraIA))
+  // Dez/2026: a ficha do projeto não é escrita por agente nenhum (exceto a fase de documentação do onboarding) — ver `avaliarFichaDoProjeto`.
+  const regraFicha = avaliarFichaDoProjeto(ferramenta, entrada, ctx, raiz, segmentos, tudo)
+  if (regraFicha) return estacionar(regraFicha)
   const regraADR = avaliarADRImutavel(ferramenta, entrada, ctx, raiz, candidatos, segmentos)
   if (regraADR) return estacionar(recusaDePiso(regraADR))
 
@@ -1909,6 +1924,172 @@ function avaliarIAProtegida(
   if (!toca) return null
   if (classificar(ferramenta, entrada).classe === 'livre') return null
   return 'a `.IA` e o `CLAUDE.md` são a base de conhecimento do projeto (e, onde o repositório tem as duas bases, o `docs/` é a base da verdade) — uma fase comum não escreve neles. Se algo aqui merece virar documentação, diga no seu resumo: quem decide é a arquiteta, na etapa de documentação'
+}
+
+/**
+ * A FICHA do projeto (dez/2026): `<…>/.IA/environment/ambientes.json`, `preview.json` e `navegador.json` (em qualquer nível:
+ * `<projeto>/.IA`, `<projeto>/docs/.IA`, `<repo>/docs/.IA`). Elas dizem o que os agentes podem ler e ESCREVER no servidor do cliente
+ * (pasta permitida, `escrita`, `provaSemCartao`, publicação), qual `comando` o preview roda na VPS e quais endereços e logins a prova de
+ * tela abre. Quem as mantém é o dono, pela web (Configuração). Sem esta guarda, o `PARTE_LOCAL_DA_IA` deixava `environment/` escrevível
+ * por qualquer fase, e um agente alargava a própria guarda com um `Write` ou um `sed -i`.
+ *
+ * Vale para TODO papel (revisor, observador, `documentar` da Arquiteta, dev, QA) e para Write, Edit, MultiEdit, NotebookEdit e o Bash
+ * (redirecionamento, `tee`, `cp`/`mv`/`rm`, `sed -i`, `truncate`, `ln`, `git checkout --`/`git restore` do arquivo…), pelo caminho
+ * RESOLVIDO: `..`, `~`, `$HOME` e o `cd` do próprio comando entram na conta; `ctx.caminhosReais` traz o que um link existente resolve
+ * (o hook da ponte consulta o disco, o envelope não); e criar um link para a ficha, para `environment/` ou para a `.IA` é recusado, como
+ * no cofre. LER continua livre (`cat`, `jq`, `Read`, `git diff`): só o que o `risco.ts` não classifica como leitura conta, e do `cp` só o destino.
+ *
+ * A ÚNICA exceção é `ctx.liberarFicha` (a fase de documentação do onboarding, que cria o `ambientes.json` pela instrução do prompt
+ * dela: servidor/onboarding.ts da mikoshi-web). O `documentar` do fim de atividade NÃO a tem: a documentação dele é da base de
+ * conhecimento, e a ficha é local e do dono. O que não se resolve sem rodar o shell (variável, `$(…)`, caminho montado por
+ * concatenação num `node -e`) fica de fora; para o código de interpretador há só a pista do texto com um verbo de escrita.
+ */
+const NOMES_DA_FICHA = ['ambientes.json', 'preview.json', 'navegador.json']
+const FICHA_RESOLVIDA = /\/\.IA\/environment\/(?:ambientes|preview|navegador)\.json$/
+const PASTA_DA_FICHA = /\/\.IA\/environment$/
+const FICHA_NO_TEXTO = /\.IA[\\/]+environment[\\/]+(?:ambientes|preview|navegador)\.json/i
+/** Um verbo de escrita no código de um interpretador (`python -c`, `node -e`, heredoc) que cita a ficha: o código inline não é caminho, só texto. */
+const ESCRITA_NO_CODIGO = /(?:write|append|dump|put_contents|rename|unlink|remove|truncate|copyfile|copy_file|chmod|\bopen\s*\([^)]*,\s*['"][wax]|>>?\s*['"]?[^\s'"]*environment)/i
+
+const MOTIVO_DA_FICHA = (nome: string): string =>
+  `este arquivo é a ficha de ambientes do projeto (${nome}); quem altera é o Jean, na web (Configuração) — ler continua livre (cat, jq, Read); se a mudança é necessária, descreva-a no seu resumo para o Jean fazer — piso permanente`
+
+const segmentoCasaFicha = (seg: string, nome: string): boolean => seg === nome || (ehGlob(seg) && globParaRegex(seg).test(nome))
+
+/** O caminho resolvido é a ficha (ou um glob que a casa), a pasta `environment/` dela, ou nada disso. */
+function qualDaFicha(abs: string): 'ficha' | 'pasta' | null {
+  if (FICHA_RESOLVIDA.test(abs)) return 'ficha'
+  if (PASTA_DA_FICHA.test(abs)) return 'pasta'
+  if (!ehGlob(abs)) return null
+  const p = abs.split('/')
+  const n = p.length
+  if (n >= 3 && segmentoCasaFicha(p[n - 3]!, '.IA') && segmentoCasaFicha(p[n - 2]!, 'environment') && NOMES_DA_FICHA.some((nm) => segmentoCasaFicha(p[n - 1]!, nm))) return 'ficha'
+  if (n >= 2 && segmentoCasaFicha(p[n - 2]!, '.IA') && segmentoCasaFicha(p[n - 1]!, 'environment')) return 'pasta'
+  return null
+}
+
+const CAMPOS_DE_ARQUIVO = ['file_path', 'notebook_path', 'path', 'filePath']
+
+/**
+ * Os caminhos absolutos (sem glob nem variável) que o pedido cita, para o hook da ponte pedir o `realpath` ao disco e mandar o resultado
+ * em `ctx.caminhosReais`. Mesma resolução da guarda: `cd` do próprio comando, escopo a escopo, e `~`/`$HOME`.
+ */
+export function caminhosParaConferirNoDisco(ferramenta: string, entrada: Record<string, unknown>, ctx: { raiz: string; cwd?: string; pastaDaSessao?: string }): string[] {
+  const raiz = normalizar(ctx.raiz)
+  const base0 = ctx.pastaDaSessao ?? ctx.cwd
+  const cwd0 = base0 ? normalizar(base0) : undefined
+  const achados = new Set<string>()
+  const juntar = (bruto: string, cwd: string | undefined): void => {
+    if (!bruto || /[$`*?[{]/.test(bruto.replace(/^\$(?:HOME|\{HOME\})(?=[/\\]|$)/, ''))) return
+    const r = resolverCandidato(bruto, raiz, cwd)
+    if (r) achados.add(r)
+  }
+  if (ferramenta !== 'Bash') {
+    for (const c of CAMPOS_DE_ARQUIVO) if (typeof entrada[c] === 'string') juntar((entrada[c] as string).trim(), cwd0)
+    return [...achados]
+  }
+  const comando = typeof entrada.command === 'string' ? entrada.command : ''
+  if (!comando.trim()) return []
+  let segmentos: Segmento[]
+  try {
+    segmentos = tokenizar(semUrl(resolverAtribuicoes(comando)))
+  } catch {
+    return []
+  }
+  const { antes } = estadosPorEscopo(segmentos, { cwd: cwd0 }, (estado, seg) => passoDoCd(estado, seg, raiz))
+  for (const [k, seg] of segmentos.entries()) {
+    const cwd = antes[k]!.cwd
+    for (const c of caminhosDoSegmento(seg)) juntar(c, cwd)
+    for (const redir of seg.redirecionamentos) if (redir.especie !== 'descritor' && redir.alvo) juntar(redir.alvo, cwd)
+  }
+  return [...achados]
+}
+
+function avaliarFichaDoProjeto(
+  ferramenta: string,
+  entrada: Record<string, unknown>,
+  ctx: { cwd?: string; pastaDaSessao?: string; liberarFicha?: boolean; caminhosReais?: string[] },
+  raiz: string,
+  segmentos: Segmento[],
+  tudo: string
+): Recusa | null {
+  if (ctx.liberarFicha) return null
+  const recusa = (alvo: string): Recusa => recusaDePiso(MOTIVO_DA_FICHA(NOMES_DA_FICHA.find((n) => alvo.endsWith(n)) ?? 'ambientes.json, preview.json ou navegador.json'))
+  const base0 = ctx.pastaDaSessao ?? ctx.cwd
+  const cwd0 = base0 ? normalizar(base0) : undefined
+  const reais = (ctx.caminhosReais ?? []).map(normalizar)
+
+  if (FERRAMENTAS_QUE_ESCREVEM.has(ferramenta)) {
+    for (const c of CAMPOS_DE_ARQUIVO) {
+      const v = entrada[c]
+      if (typeof v !== 'string' || !v.trim()) continue
+      const r = resolverCandidato(v.trim(), raiz, cwd0)
+      if ((r && qualDaFicha(r) === 'ficha') || (!r && FICHA_NO_TEXTO.test(v))) return recusa(v)
+    }
+    const real = reais.find((r) => qualDaFicha(r) === 'ficha')
+    return real ? recusa(real) : null
+  }
+  if (ferramenta !== 'Bash') return null
+
+  const { antes } = estadosPorEscopo(segmentos, { cwd: cwd0 }, (estado, seg) => passoDoCd(estado, seg, raiz))
+  let escreveAlgo = false
+  for (const [k, seg] of segmentos.entries()) {
+    const cwd = antes[k]!.cwd
+    const nome = seg.nome.replace(/^.*[\\/]/, '').toLowerCase()
+    // o alvo de um redirecionamento de escrita conta mesmo quando o comando em si é leitura (`echo x > ficha`)
+    for (const redir of seg.redirecionamentos) {
+      if (redir.especie !== 'escrita' || !redir.alvo || PSEUDO_DISPOSITIVO.test(redir.alvo)) continue
+      escreveAlgo = true
+      const r = resolverCandidato(redir.alvo, raiz, cwd)
+      if ((r && qualDaFicha(r) === 'ficha') || (!r && FICHA_NO_TEXTO.test(redir.alvo))) return recusa(redir.alvo)
+    }
+    if (!seg.nome || nome === 'cd' || nome === 'pushd') continue
+    const linha = seg.linhaComAspas ?? seg.linha
+    if (classificar('Bash', { command: linha }).classe === 'livre') continue
+    escreveAlgo = true
+
+    const posicionais = seg.argumentos.filter((a) => !a.startsWith('-') && !/^[A-Za-z_]\w*=/.test(a))
+    const comDestinoNomeado = seg.argumentos.some((a) => /^(?:-t|-T|--target-directory\b|--no-target-directory\b)/.test(a))
+    // `cp origem… destino` só escreve o destino (ler a ficha para copiá-la para fora é leitura); o resto que não é leitura escreve em todo operando.
+    const operandos = nome === 'cp' && !comDestinoNomeado && posicionais.length ? [posicionais[posicionais.length - 1]!] : caminhosDoSegmento(seg)
+    const nomesNaLinha = caminhosDoSegmento(seg).map((c) => c.replace(/^.*[\\/]/, ''))
+    for (const o of operandos) {
+      const r = resolverCandidato(o, raiz, cwd)
+      if (!r) {
+        // pasta desconhecida (`cd $X`): o relativo que cita o caminho da ficha por extenso é a própria ficha
+        if (FICHA_NO_TEXTO.test(o)) return recusa(o)
+        continue
+      }
+      const q = qualDaFicha(r)
+      if (q === 'ficha') return recusa(r)
+      // a PASTA `environment/`: apagar, mover ou mudar permissão leva a ficha junto; copiar PARA ela só conta se o que vai tem o nome da ficha
+      if (q === 'pasta' && (MEXE_EM_PASTA_INTEIRA.has(nome) || nomesNaLinha.some((n) => NOMES_DA_FICHA.some((f) => segmentoCasaFicha(n, f))))) return recusa(r)
+    }
+    // criar link: o alvo relativo de um link simbólico parte da pasta do LINK; o link para a ficha, para `environment/` ou para a `.IA` é um atalho por onde ela é escrita depois
+    const linkaCom = nome === 'ln' || (nome === 'cp' && seg.argumentos.some((a) => /^-[a-zA-Z]*[sl]|^--(?:symbolic-link|link)$/.test(a)))
+    if (linkaCom && posicionais.length >= 1) {
+      const link = posicionais.length >= 2 ? resolverCandidato(posicionais[posicionais.length - 1]!, raiz, cwd) : null
+      const dir = link ? link.replace(/\/[^/]*$/, '') || '/' : cwd
+      for (const alvo of posicionais.length >= 2 ? posicionais.slice(0, -1) : posicionais) {
+        for (const r of [resolverCandidato(alvo, raiz, cwd), dir && !absoluto(alvo) ? resolverCandidato(alvo, raiz, dir) : null]) {
+          if (r && (qualDaFicha(r) !== null || /\/\.IA$/.test(r))) return recusa(r)
+        }
+      }
+    }
+    // o programa de `sed`/`awk`/`perl -e` não é caminho; o que `dd of=`, `-o` e afins citam também não: o texto do trecho
+    if (nome !== 'cp' && FICHA_NO_TEXTO.test(visaoNormalizada(linha)) && !INTERPRETADORES.has(nome)) return recusa(linha)
+    for (const script of scriptsDeEditorDoSegmento(seg)) if (FICHA_NO_TEXTO.test(script)) return recusa(script)
+  }
+  // código inline de interpretador (`python -c`, `node -e`, heredoc): só a pista do texto, com um verbo de escrita junto
+  if (segmentos.some((seg) => INTERPRETADORES.has(seg.nome.replace(/^.*[\\/]/, '').toLowerCase())) && FICHA_NO_TEXTO.test(visaoNormalizada(tudo)) && ESCRITA_NO_CODIGO.test(tudo)) {
+    return recusa(tudo.match(FICHA_NO_TEXTO)?.[0] ?? '')
+  }
+  // o link que já existe: o `realpath` que o hook mandou resolve para a ficha e o comando muda algo
+  if (reais.length && (escreveAlgo || classificar('Bash', entrada).classe !== 'livre')) {
+    const real = reais.find((r) => qualDaFicha(r) === 'ficha')
+    if (real) return recusa(real)
+  }
+  return null
 }
 
 function avaliarRegrasDosRepositorios(

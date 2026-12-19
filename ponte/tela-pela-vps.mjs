@@ -186,7 +186,7 @@ export async function rodar(pastaProjeto, slug, pastaDeSaida, textoDoPedido) {
     return recusa(`a ficha do navegador da VPS não pôde ser lida: ${e instanceof Error ? e.message : String(e)}`)
   }
   const pasta = pastaDeSaida.replace(/\/+$/, '')
-  const preparo = prepararTelaPedidaPelaVps(pedido, config, { apelido, pasta, slug })
+  const preparo = prepararTelaPedidaPelaVps(pedido, config, { apelido, pasta, slug, pastaDoProjeto: pastaProjeto })
   if (!preparo.ok) return recusa(preparo.motivo)
   const { entrada } = preparo
 

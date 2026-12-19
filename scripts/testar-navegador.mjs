@@ -531,6 +531,23 @@ if (!NA_VPS) {
       const r7 = await chamar({})
       ok('executarNaTela recusa: passo ruim, host fora da lista, file:, login inexistente, 1º passo sem abrir, sem hosts, sem nada', [r1, r2, r3, r4, r5, r6, r7].every((r) => r.ok === false && r.recusada === true && r.texto.startsWith('Recusado, nada foi aberto')) && r2.texto.includes('evil.com') && r3.texto.includes('passo 2 (abrir)') && r4.texto.includes('suporte') && r5.texto.includes('primeiro passo') && r6.texto.includes('nenhum host') && r7.texto.includes('informe'), [r1, r2, r3, r4, r5, r6, r7].map((r) => r.texto).join('\n'))
       ok('executarNaTela recusada não cria a pasta da prova', !existsSync(join(ativ, 'provas')))
+      // Dez/2026: produção. A ficha de ambientes liga o endereço a um ambiente de produção (mesma regra do `dados_de_teste`); a prova de tela não o abre.
+      const proj = mkdtempSync(join(tmpdir(), 'mikoshi-nav-proj-'))
+      try {
+        mkdirSync(join(proj, 'docs', '.IA', 'environment'), { recursive: true })
+        writeFileSync(join(proj, 'docs', '.IA', 'environment', 'ambientes.json'), JSON.stringify({ producao: { host: 'v', pasta: '/x', branchBase: 'master', url: 'https://c5.rein.net.br/ctrle7' }, homologacao: { host: 'v', pasta: '/x', branchBase: 'master', url: 'https://hml.rein.net.br/' } }))
+        const p1 = await chamar({ pastaDoProjeto: proj, urlInicial: 'https://c5.rein.net.br/ctrle7/os' })
+        const p2 = await chamar({ pastaDoProjeto: proj, config: { hosts: ['c5.rein.net.br', 'hml.rein.net.br'], logins: cfg.logins }, urlInicial: 'https://c5.rein.net.br/ctrle7/os' })
+        const p3 = await chamar({ pastaDoProjeto: proj, config: { hosts: ['c5.rein.net.br', 'hml.rein.net.br'], logins: cfg.logins }, urlInicial: 'https://c5.rein.net.br/ctrle7hml/os' })
+        ok('executarNaTela: endereço que a ficha liga a produção é recusado (com ou sem o host na ficha de QA), com a frase', [p1, p2].every((r) => r.recusada === true && r.texto.includes('este endereço é do ambiente de produção (producao): a prova de tela não abre produção')), `${p1.texto} | ${p2.texto}`)
+        ok('...e o vizinho de prefixo (ctrle7hml) segue sem a frase de produção (a recusa que vier é o filho que não existe)', !String(p3.texto).includes('produção'), p3.texto)
+        const hostsHml = N.decidirHostsDaChamada([{ acao: 'abrir', url: 'https://hml.rein.net.br/os' }], null, { hosts: ['hml.rein.net.br'], logins: {} }, [], N.enderecosDeProducaoDaFicha(proj))
+        ok('decidirHostsDaChamada: o host de homologação passa com a ficha de produção carregada', hostsHml.ok === true, JSON.stringify(hostsHml))
+        const semLigacao = N.decidirHostsDaChamada([{ acao: 'abrir', url: 'https://c5.rein.net.br/ctrle7/os' }], null, { hosts: ['c5.rein.net.br'], logins: {} }, [], [])
+        ok('decidirHostsDaChamada: sem a ligação da ficha (lista vazia) segue como sempre', semLigacao.ok === true, JSON.stringify(semLigacao))
+      } finally {
+        rmSync(proj, { recursive: true, force: true })
+      }
     } finally {
       rmSync(ativ, { recursive: true, force: true })
     }

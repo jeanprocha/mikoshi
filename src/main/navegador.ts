@@ -26,6 +26,8 @@ import { ambienteEmMontagem, esperarAmbiente, hostsDoAmbienteDePe, lerRegistroDo
 import { repositoriosDefasadosNoPreview } from './preview'
 import { MAX_TEXTO_DE_DOCUMENTO } from './arquivoBaixado'
 import { naInstancia, PREFIXO_SEM_ACESSO_PELA_VPS } from './instanciaDoExecutor'
+// A MESMA regra de produção do `dados_de_teste` (o nome do ambiente diz "prod"): a guarda de produção da prova de tela não cria outra.
+import { ehAmbienteDeProducao } from './escritasNaVps'
 
 // O filho (`ponte/arquivo-baixado.mjs`) só importa vizinhos: a parte pura do arquivo baixado sai por este bundle.
 export * from './arquivoBaixado'
@@ -1606,13 +1608,118 @@ export function validarChamadaDeTela(c: { passos?: unknown; urlInicial?: string;
   return { ok: true, passos, passosPedidos, login }
 }
 
-/** Os hosts da chamada e a conferência de cada `abrir` contra eles (a regra única de `hostPermitido`). */
+// ------------------------------------------------------------------------------------------------ produção: a prova de tela não a abre
+
+/**
+ * Os endereços que a FICHA liga a um ambiente de PRODUÇÃO (dez/2026). A única ligação confiável entre um endereço da web e um ambiente é a do
+ * `ambientes.json`: cada ambiente pode declarar `url`, `urlBase`, `urls` ou `hosts` (campos opcionais, lidos do JSON cru como
+ * `hostsDosAmbientes` de `ferramentas-qa.ts` os lê) e a CHAVE do ambiente é o nome. Produção é a mesma regra do `dados_de_teste`
+ * (`ehAmbienteDeProducao`: o nome diz "prod"); não há outra regra nem heurística por nome de host. Ficha sem esses campos num ambiente
+ * de produção não tem ligação, e a guarda não vê nada (continua como era: só o texto da ferramenta diz "nunca em produção").
+ * Ficha ausente ou torta: nenhuma entrada (a guarda nunca derruba a leitura).
+ */
+export type EnderecoDeProducao = { ambiente: string; entradas: string[] }
+
+export function enderecosDeProducaoDaFicha(pastaDoProjeto: string): EnderecoDeProducao[] {
+  try {
+    const caminho = join(pastaIA(pastaDoProjeto), 'environment', 'ambientes.json')
+    if (!existsSync(caminho)) return []
+    const bruto = JSON.parse(readFileSync(caminho, 'utf8')) as Record<string, Record<string, unknown> | null>
+    const saida: EnderecoDeProducao[] = []
+    for (const [nome, amb] of Object.entries(bruto)) {
+      if (!ehAmbienteDeProducao(nome) || !amb || typeof amb !== 'object') continue
+      const entradas: string[] = []
+      for (const campo of ['url', 'urlBase', 'urls', 'hosts']) {
+        const v = amb[campo]
+        for (const item of Array.isArray(v) ? v : [v]) {
+          if (typeof item !== 'string' || !item.trim()) continue
+          // endereço completo vira `host[:porta][/caminho]` (a mesma forma da lista de hosts); o resto já é entrada de host
+          const e = /^https?:\/\//i.test(item.trim()) ? entradaDoEndereco(item.trim()) : item.trim().toLowerCase().replace(/\/+$/, '')
+          if (e) entradas.push(e)
+        }
+      }
+      if (entradas.length) saida.push({ ambiente: nome, entradas })
+    }
+    return saida
+  } catch {
+    return []
+  }
+}
+
+function entradaDoEndereco(url: string): string {
+  try {
+    const u = new URL(url)
+    const caminho = u.pathname.replace(/\/+$/, '').toLowerCase()
+    return `${u.hostname.toLowerCase()}${u.port ? `:${u.port}` : ''}${caminho}`
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * O endereço pertence a uma entrada de produção? Mesma regra de host de `hostPermitido` (host exato ou `*.dominio`, porta só se a entrada a diz),
+ * mas o prefixo de caminho vale por SEGMENTO: `cdn.exemplo.com/ctrle7` é produção e `cdn.exemplo.com/ctrle7hml` não — a homologação do mesmo host não pode ser
+ * barrada por uma ficha que só diz onde a produção mora.
+ */
+function nomeDoAmbienteDeProducao(url: string, producao: readonly EnderecoDeProducao[]): string | null {
+  let u: URL
+  try {
+    u = new URL(url)
+  } catch {
+    return null
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return null
+  const host = u.hostname.toLowerCase()
+  const porta = u.port || (u.protocol === 'https:' ? '443' : '80')
+  const caminhoDoEndereco = u.pathname.replace(/\/+$/, '').toLowerCase()
+  for (const { ambiente, entradas } of producao) {
+    for (const entrada of entradas) {
+      const m = /^([^:/]+)(?::(\d+))?(\/.*)?$/.exec(entrada.trim().toLowerCase())
+      if (!m) continue
+      const [, h, p, caminho] = m
+      const hostCasa = h.startsWith('*.') ? host.endsWith(h.slice(1)) && host.length > h.length - 1 : host === h
+      const prefixo = (caminho ?? '').replace(/\/+$/, '')
+      if (hostCasa && (!p || p === porta) && (!prefixo || caminhoDoEndereco === prefixo || caminhoDoEndereco.startsWith(`${prefixo}/`))) return ambiente
+    }
+  }
+  return null
+}
+
+const FRASE_DE_PRODUCAO = (nome: string): string => `este endereço é do ambiente de produção (${nome}): a prova de tela não abre produção`
+
+/**
+ * A guarda de produção da prova de tela, em UM lugar (o caminho local e o roteador da VPS passam por `decidirHostsDaChamada`, que a chama): todo `abrir`
+ * (a `url_inicial` já virou o primeiro) e a `url` do login cujo endereço a ficha liga a um ambiente de produção é recusado ANTES de abrir o navegador. Mais
+ * um caso sem endereço: a ficha de QA declara `ambienteDeTeste` e ele é de produção (mesma regra) — então toda prova com login declarado é recusada, porque
+ * o login é como a prova entra no "ambiente de teste" da ficha (o login `preview`, sintético, não é desse ambiente e passa).
+ * O que não se vê daqui: a URL do login que vem só do `segredos.env` (o filho a lê; a plataforma não lê segredo) e o que a página navega sozinha depois de aberta.
+ */
+export function recusaDeProducaoNaTela(passos: readonly PassoDeTela[], login: LoginDeclarado | null, config: ConfigNavegador | null, producao: readonly EnderecoDeProducao[]): string | null {
+  for (const [i, p] of passos.entries()) {
+    if (p.acao !== 'abrir') continue
+    const nome = nomeDoAmbienteDeProducao(p.url ?? '', producao)
+    if (nome) return `passo ${i + 1} (abrir): ${FRASE_DE_PRODUCAO(nome)}`
+  }
+  if (login?.url) {
+    const nome = nomeDoAmbienteDeProducao(login.url, producao)
+    if (nome) return `o login desta chamada: ${FRASE_DE_PRODUCAO(nome)}`
+  }
+  if (login && !login.semSegredos && config?.ambienteDeTeste && ehAmbienteDeProducao(config.ambienteDeTeste)) {
+    return `a ficha de QA declara "${config.ambienteDeTeste}" como ambiente de teste e ele é de produção: a prova de tela não abre produção — o Jean precisa apontar um ambiente de teste na ficha (Configuração)`
+  }
+  return null
+}
+
+/** Os hosts da chamada e a conferência de cada `abrir` contra eles (a regra única de `hostPermitido`). Antes deles, a guarda de produção (`producao`: o que a ficha liga a produção). */
 export function decidirHostsDaChamada(
   passos: readonly PassoDeTela[],
   login: LoginDeclarado | null,
   config: ConfigNavegador | null,
-  hostsExtras: readonly string[] | undefined
+  hostsExtras: readonly string[] | undefined,
+  producao: readonly EnderecoDeProducao[] = []
 ): { ok: true; hosts: string[] } | { ok: false; motivo: string } {
+  const proibido = recusaDeProducaoNaTela(passos, login, config, producao)
+  if (proibido) return { ok: false, motivo: proibido }
   const hosts = hostsDaChamada(config, login, hostsExtras)
   if (!hosts.length) return { ok: false, motivo: `nenhum host declarado para o projeto — o ${ARQUIVO_NAVEGADOR} (hosts/logins) ou um preview vivo da atividade dá a lista` }
   // `abrir` precisa começar por um endereço permitido, e sem `entrar_como` nada abre a página antes dele.
@@ -1638,7 +1745,7 @@ export function montarEntradaDoFilho(a: { apelido: string; pasta: string; passos
 export function prepararTelaPedidaPelaVps(
   pedido: unknown,
   config: ConfigNavegador | null,
-  destino: { apelido: string; pasta: string; slug: string }
+  destino: { apelido: string; pasta: string; slug: string; /** A pasta do projeto NA VPS: de lá vem o que a ficha liga a produção. */ pastaDoProjeto?: string }
 ): { ok: true; entrada: EntradaDoFilho } | { ok: false; motivo: string } {
   if (!pedido || typeof pedido !== 'object' || Array.isArray(pedido)) return { ok: false, motivo: 'o pedido precisa ser um objeto { url_inicial?, entrar_como?, passos, tetoMs? }' }
   const p = pedido as Record<string, unknown>
@@ -1650,9 +1757,9 @@ export function prepararTelaPedidaPelaVps(
   if (!v.ok) return { ok: false, motivo: v.motivo }
   // Antes dos hosts: a frase do preview é mais útil que "o host 127.0.0.1 não está declarado".
   if (v.passos.some((s) => s.acao === 'abrir' && ehUrlDePreviewDaPlataforma(s.url ?? '')) || (v.login?.url && ehUrlDePreviewDaPlataforma(v.login.url))) return { ok: false, motivo: FRASE_PREVIEW_NA_INSTANCIA }
-  const h = decidirHostsDaChamada(v.passos, v.login, config, [])
+  const h = decidirHostsDaChamada(v.passos, v.login, config, [], destino.pastaDoProjeto ? enderecosDeProducaoDaFicha(destino.pastaDoProjeto) : [])
   if (!h.ok) return { ok: false, motivo: h.motivo }
-  return { ok: true, entrada: montarEntradaDoFilho({ ...destino, passos: v.passos, ...(entrarComo ? { entrarComo } : {}), login: v.login, hosts: h.hosts, tetoMs: tetoDeTelaDoPedido(p.tetoMs) }) }
+  return { ok: true, entrada: montarEntradaDoFilho({ apelido: destino.apelido, pasta: destino.pasta, slug: destino.slug, passos: v.passos, ...(entrarComo ? { entrarComo } : {}), login: v.login, hosts: h.hosts, tetoMs: tetoDeTelaDoPedido(p.tetoMs) }) }
 }
 
 /**
@@ -1685,9 +1792,13 @@ export async function executarNaTela(c: ChamadaDeTela): Promise<RespostaDaTela> 
   // Na instância os hosts valem só como aviso rápido, e só se a ficha local existe; a lista que vale é a da VPS, que confere tudo de novo.
   let hosts: string[] = []
   if (!instancia || c.config) {
-    const h = decidirHostsDaChamada(passos, login, c.config, hostsExtras)
+    const h = decidirHostsDaChamada(passos, login, c.config, hostsExtras, c.pastaDoProjeto ? enderecosDeProducaoDaFicha(c.pastaDoProjeto) : [])
     if (!h.ok) return recusa(h.motivo)
     hosts = h.hosts
+  } else if (c.pastaDoProjeto) {
+    // Na instância sem ficha local o roteador da VPS decide os hosts, mas a produção a ficha de ambientes daqui já diz: recusa cedo, sem ida à VPS.
+    const proibido = recusaDeProducaoNaTela(passos, login, c.config, enderecosDeProducaoDaFicha(c.pastaDoProjeto))
+    if (proibido) return recusa(proibido)
   }
   // 15/11 (defeito 5): prova de tela no preview que ficou para trás do código testa o defeito antigo. Recusa ANTES do limite de provas,
   // para a recusa não gastar tentativa da QA.

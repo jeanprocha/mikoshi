@@ -531,6 +531,96 @@ console.log('\n(E) o fonte: o que não pode mudar sem ver')
   ok('a frase da instância tira a prova de tela (e, no B3b, o envio, os dados de teste e o legado) da lista do que não roda e (B4) a publicação por plano também, deixando só o preview', /Continua fora só o preview \(e, portanto, a prova de tela do preview\)/.test(frase) && !/Continuam fora: a publicação por plano/.test(frase))
 }
 
+console.log('\n(P) a prova de tela não abre endereço de produção (dez/2026)')
+{
+  const FRASE = 'este endereço é do ambiente de produção (producao): a prova de tela não abre produção'
+  const PROD = 'app.cliente.exemplo.test'
+  const HML = 'hml.cliente.exemplo.test'
+  const ambientesJson = join(PROJ, 'docs', '.IA', 'environment', 'ambientes.json')
+  const navegadorJson = join(PROJ, 'docs', '.IA', 'environment', 'navegador.json')
+  const amb = (extra = {}) => ({ host: 'vps', pasta: '/srv/x', branchBase: 'master', ...extra })
+  // a ficha liga o endereço de produção ao ambiente "producao" (a chave do ambientes.json); a homologação mora no MESMO host, em outro prefixo, e no host de hml
+  writeFileSync(
+    ambientesJson,
+    JSON.stringify({
+      producao: amb({ url: `https://${PROD}/ctrle7` }),
+      homologacao: amb({ url: `https://${PROD}/ctrle7hml`, urls: [`https://${HML}`] })
+    })
+  )
+  const LOGIN_PROD = { url: `https://${PROD}/ctrle7/entrar`, passos: [{ acao: 'clicar', alvo: 'Entrar' }], entrouQuando: { texto: 'ok' } }
+  const FICHA_P = { hosts: [HOST, PROD, HML], logins: { suporte: LOGIN, prod: LOGIN_PROD } }
+  writeFileSync(navegadorJson, JSON.stringify(FICHA_P))
+
+  // --- o roteador da VPS (pedido vindo de instância): recusa ANTES de abrir, e nada é criado
+  for (const [nome, pedido] of [
+    ['`abrir` direto em produção', { passos: [{ acao: 'abrir', url: `https://${PROD}/ctrle7/os` }, { acao: 'ler' }] }],
+    ['`url_inicial` em produção', { url_inicial: `https://${PROD}/ctrle7/`, passos: [{ acao: 'ler' }] }],
+    ['a raiz exata do prefixo e maiúsculas no host', { url_inicial: `https://${PROD.toUpperCase()}/ctrle7`, passos: [{ acao: 'ler' }] }],
+    ['um `abrir` no meio dos passos', { url_inicial: `https://${HML}/`, passos: [{ acao: 'ler' }, { acao: 'abrir', url: `https://${PROD}/ctrle7/x` }] }],
+    ['o login declarado cuja `url` é de produção', { entrar_como: 'prod', passos: [{ acao: 'ler' }] }]
+  ]) {
+    const r = rodarRoteador(pedido)
+    ok(`roteador (produção): ${nome} é recusado, com a frase, e nada é criado`, r.status === 1 && r.json?.saida.startsWith('recusado: ') && r.json.saida.includes(FRASE) && !existsSync(r.saida), `${r.status} ${r.stdout}`)
+  }
+  const forjado = rodarRoteador({ producao: [], ambientes: {}, passos: [{ acao: 'abrir', url: `https://${PROD}/ctrle7/` }] })
+  ok('roteador: o pedido não consegue desligar a guarda (campos extras são ignorados)', forjado.status === 1 && forjado.json?.saida.includes(FRASE), forjado.stdout)
+  // --- a homologação (mesmo host, outro prefixo; ou outro host) continua passando
+  for (const [nome, pedido] of [
+    ['mesmo host, prefixo vizinho (ctrle7hml)', { passos: [{ acao: 'abrir', url: `https://${PROD}/ctrle7hml/os` }, { acao: 'ler' }] }],
+    ['outro host da homologação', { url_inicial: `https://${HML}/pagina`, passos: [{ acao: 'ler' }] }],
+    ['o mesmo host fora do prefixo de produção', { passos: [{ acao: 'abrir', url: `https://${PROD}/outra-coisa` }, { acao: 'ler' }] }],
+    ['o login de sempre', { entrar_como: 'suporte', passos: PASSOS_BONS }]
+  ]) {
+    const r = rodarRoteador(pedido)
+    ok(`roteador: ${nome} segue (o navegador roda)`, r.status === 0 && r.json?.ok === true, `${r.status} ${r.stdout}`)
+  }
+
+  // --- o mesmo pelo caminho local (atividade na VPS): `executarNaTela` e `decidirHostsDaChamada` (a validação que os dois dividem)
+  const ativ = novaAtividade()
+  const local = (extra) => nav.executarNaTela({ navegadorMjs: NAVEGADOR_MJS, pastaDaAtividade: ativ, apelido: 'lab', pastaDoProjeto: PROJ, config: FICHA_P, node: join(casa, 'node-que-nao-existe'), ...extra })
+  const l1 = await local({ urlInicial: `https://${PROD}/ctrle7/os`, passos: [{ acao: 'ler' }] })
+  ok('local: endereço de produção é recusado antes de abrir (recusada, com a frase, sem pasta de prova)', l1.recusada === true && l1.texto.startsWith('Recusado, nada foi aberto: ') && l1.texto.includes(FRASE) && !existsSync(join(ativ, 'provas')), l1.texto)
+  const l2 = await local({ entrarComo: 'prod', passos: [{ acao: 'ler' }] })
+  ok('local: login cuja url é de produção é recusado', l2.recusada === true && l2.texto.includes(FRASE) && !existsSync(join(ativ, 'provas')), l2.texto)
+  const producao = nav.enderecosDeProducaoDaFicha(PROJ)
+  ok('a ficha liga só o ambiente de produção (a homologação não entra)', producao.length === 1 && producao[0].ambiente === 'producao' && producao[0].entradas.join() === `${PROD}/ctrle7`, JSON.stringify(producao))
+  const hml = nav.decidirHostsDaChamada([{ acao: 'abrir', url: `https://${PROD}/ctrle7hml/os` }], null, FICHA_P, [], producao)
+  ok('local: a homologação do mesmo host passa pela validação', hml.ok === true, JSON.stringify(hml))
+  const preparo = nav.prepararTelaPedidaPelaVps({ url_inicial: `https://${PROD}/ctrle7/`, passos: [{ acao: 'ler' }] }, FICHA_P, { apelido: 'lab', pasta: join(casa, 'espera', 'x'), slug: 'lab-1', pastaDoProjeto: PROJ })
+  ok('o preparo da VPS (o mesmo `decidirHostsDaChamada`) recusa produção com a ficha DELA', preparo.ok === false && preparo.motivo.includes(FRASE), JSON.stringify(preparo))
+  ok('...e sem a pasta do projeto no preparo a guarda não vê nada (por isso o roteador sempre a passa)', nav.prepararTelaPedidaPelaVps({ url_inicial: `https://${PROD}/ctrle7/`, passos: [{ acao: 'ler' }] }, FICHA_P, { apelido: 'lab', pasta: join(casa, 'espera', 'x'), slug: 'lab-1' }).ok === true)
+
+  // --- a instância: recusa cedo (a ficha de ambientes que ela tem já diz que é produção) e nenhum pedido sai
+  limparCanal()
+  process.env.MIKOSHI_ACAO_BASE = BASE
+  const ex = executorDeMentira(() => ({ resposta: respostaOk, arquivos: arquivosDaVps() }))
+  const i1 = await chamarNaInstancia(novaAtividade(), { urlInicial: `https://${PROD}/ctrle7/`, entrarComo: undefined })
+  await ex.parar()
+  delete process.env.MIKOSHI_ACAO_BASE
+  ok('instância: produção é recusada antes de pedir à VPS (nenhum pedido no canal)', i1.recusada === true && i1.texto.includes(FRASE) && ex.vistos.length === 0, `${i1.texto} / pedidos: ${ex.vistos.length}`)
+
+  // --- o ambiente de teste da ficha de QA é produção: nenhuma prova com login (sem login, o endereço decide)
+  const ficha2 = { ...FICHA_P, ambienteDeTeste: 'producao-cliente' }
+  const q1 = nav.decidirHostsDaChamada([{ acao: 'ler' }], FICHA_P.logins.suporte, ficha2, [], [])
+  ok('ficha de QA com ambienteDeTeste de produção: prova com login é recusada', q1.ok === false && /ambiente de teste e ele é de produção/.test(q1.motivo ?? ''), JSON.stringify(q1))
+  const q2 = nav.decidirHostsDaChamada([{ acao: 'abrir', url: `https://${HML}/` }], null, ficha2, [], [])
+  ok('...e sem login o endereço de homologação segue', q2.ok === true, JSON.stringify(q2))
+  const q3 = nav.decidirHostsDaChamada([{ acao: 'abrir', url: `https://${HML}/` }, { acao: 'ler' }], FICHA_P.logins.suporte, { ...FICHA_P, ambienteDeTeste: 'homologacao' }, [], [])
+  ok('ambienteDeTeste que não é de produção: nada muda', q3.ok === true, JSON.stringify(q3))
+
+  // --- ficha SEM a ligação: tudo como hoje (o endereço "de produção" não é visto, só o texto da ferramenta o proíbe)
+  writeFileSync(ambientesJson, JSON.stringify({ producao: amb(), homologacao: amb({ url: `https://${HML}` }) }))
+  const sem = rodarRoteador({ url_inicial: `https://${PROD}/ctrle7/`, passos: [{ acao: 'ler' }] })
+  ok('roteador: ambiente de produção sem `url`/`hosts` na ficha: não há ligação, nada é recusado por isto', sem.status === 0 && sem.json?.ok === true, `${sem.status} ${sem.stdout}`)
+  rmSync(ambientesJson, { force: true })
+  const semArquivo = rodarRoteador({ url_inicial: `https://${PROD}/ctrle7/`, passos: [{ acao: 'ler' }] })
+  ok('roteador: sem ambientes.json: segue como sempre', semArquivo.status === 0 && semArquivo.json?.ok === true, `${semArquivo.status} ${semArquivo.stdout}`)
+  writeFileSync(ambientesJson, '{isto não é json')
+  ok('ambientes.json torto não derruba a prova (nenhuma ligação)', nav.enderecosDeProducaoDaFicha(PROJ).length === 0)
+  rmSync(ambientesJson, { force: true })
+  writeFileSync(navegadorJson, JSON.stringify(FICHA))
+}
+
 rmSync(casa, { recursive: true, force: true })
 rmSync(dirBundle, { recursive: true, force: true })
 console.log(`\n${falhas === 0 ? `OK — ${total} verificações` : `${falhas} FALHA(S) em ${total} verificações`}`)

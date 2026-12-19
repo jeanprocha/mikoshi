@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-19 03:00
+Nenhuma sessão escreve a ficha do projeto (`.IA/environment/ambientes.json`, `preview.json`, `navegador.json`): quem altera é o Jean, na web; ler segue livre. A prova de tela recusa endereço que a ficha liga a um ambiente de produção (nome com "prod", pela `url` do ambiente).
+
 ## 2026-12-19 02:36
 Na atividade que roda no notebook, `publicar_no_ambiente` e a publicação depois do merge passam a rodar: os passos `build` rodam ali, na instância, e o resto do plano vai inteiro à VPS (cartão "Executar o plano", ou o ok do plano/do merge onde a ficha da VPS dispensa). Os builds têm de vir ANTES do primeiro passo do servidor. Só o preview continua fora.
 
