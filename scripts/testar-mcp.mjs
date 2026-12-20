@@ -6158,19 +6158,27 @@ function conversar(arquivo, linhas, ambiente = {}) {
 
   // --- iniciar_atividade e assumir_atividade: `onde`
   const PEDIDO = 'Duplicar a tarefa\n\nO Jean quer duplicar uma tarefa pela tela, com os mesmos campos, porque hoje refaz tudo à mão.'
+  // 20/12/2026: a plataforma escolhe a pista; sem `onde` a ferramenta abre e NÃO manda o campo (a web decide), com a pista devolvida como informação.
+  web3.responder = () => new Response(j({ ok: true, onboarding: false, slug: 'rein-2026-12-20-duplicar-a-tarefa', pista: 'vps', pistaPor: 'instancia-cheia' }), { status: 202 })
   const semOnde = await chamar('iniciar_atividade', { projeto: 'rein', pedido: PEDIDO })
   ok(
-    'pistas: iniciar_atividade em projeto com executor sem `onde` recusa SEM chamar a web, dizendo as duas opções e quando usar cada uma',
-    semOnde.erro && web3.chamadas.length === 0 && /instancia/.test(semOnde.texto) && /vps/.test(semOnde.texto) && /desenvolvimento/.test(semOnde.texto) && /ambiente do cliente/.test(semOnde.texto) && /Nada foi aberto/.test(semOnde.texto),
-    semOnde.texto
+    'pistas: iniciar_atividade em projeto com executor sem `onde` abre, não manda o campo e diz a pista e o porquê como informação (não pergunta)',
+    !semOnde.erro && web3.chamadas.length === 1 && !('onde' in web3.chamadas[0].corpo) && semOnde.dados?.pista === 'vps' && semOnde.dados?.pistaPor === 'instancia-cheia' && /teto do projeto/.test(semOnde.dados?.oQueAconteceAgora) && /Diga ao Jean/.test(semOnde.dados?.oQueAconteceAgora) && !/Se não sabe, pergunte/.test(semOnde.texto),
+    j([web3.chamadas, semOnde.texto])
   )
+  web3.chamadas.length = 0
+  // A recusa da web (as duas pistas ocupadas) chega inteira, para a sessão contar ao Jean.
+  web3.responder = () => new Response(j({ erro: 'sem-pista-livre', mensagem: 'Não há pista livre para o rein agora: a instância tem 2 de 2 atividades do rein e a VPS tem uma atividade andando.' }), { status: 409 })
+  const semPista = await chamar('iniciar_atividade', { projeto: 'rein', pedido: PEDIDO })
+  ok('pistas: a recusa "sem pista livre" da web chega à sessão com o que ocupa cada pista', semPista.erro && /2 de 2 atividades/.test(semPista.texto) && /VPS tem uma atividade/.test(semPista.texto), semPista.texto)
+  web3.chamadas.length = 0
   const ondeRuim = await chamar('iniciar_atividade', { projeto: 'rein', pedido: PEDIDO, onde: 'nuvem' })
   ok('pistas: iniciar_atividade com `onde` inválido recusa sem chamar a web', ondeRuim.erro && web3.chamadas.length === 0 && /inválido/.test(ondeRuim.texto), ondeRuim.texto)
   web3.responder = () => new Response(j({ ok: true, onboarding: false, slug: 'rein-2026-12-18-duplicar-a-tarefa', pista: 'vps', pistaPor: 'executor-fora-do-ar' }), { status: 202 })
   const comOnde = await chamar('iniciar_atividade', { projeto: 'rein', pedido: PEDIDO, onde: 'instancia' })
   ok(
     'pistas: iniciar_atividade com `onde` manda no corpo e mostra a pista que a web devolveu (e por quê)',
-    !comOnde.erro && web3.chamadas.length === 1 && web3.chamadas[0].corpo.onde === 'instancia' && comOnde.dados?.pista === 'vps' && comOnde.dados?.pistaPor === 'executor-fora-do-ar' && /fora do ar/.test(comOnde.dados?.oQueAconteceAgora) && /Conte ao Jean/.test(comOnde.dados?.oQueAconteceAgora),
+    !comOnde.erro && web3.chamadas.length === 1 && web3.chamadas[0].corpo.onde === 'instancia' && comOnde.dados?.pista === 'vps' && comOnde.dados?.pistaPor === 'executor-fora-do-ar' && /fora do ar/.test(comOnde.dados?.oQueAconteceAgora) && /Diga ao Jean/.test(comOnde.dados?.oQueAconteceAgora),
     j([web3.chamadas, comOnde.texto])
   )
   web3.chamadas.length = 0
@@ -6185,12 +6193,14 @@ function conversar(arquivo, linhas, ambiente = {}) {
   ok('pistas: projeto sem executor continua abrindo sem `onde`', !semExec2.erro && web3.chamadas.length === 2 && !('onde' in web3.chamadas[1].corpo), semExec2.texto)
   web3.chamadas.length = 0
 
+  web3.responder = () => new Response(j({ ok: true, atividade: SR, projeto: 'rein', titulo: 'Registrada', pista: 'instancia' }), { status: 202 })
   const assSemOnde = await chamar('assumir_atividade', { atividade: SR })
   ok(
-    'pistas: assumir_atividade em projeto com executor sem `onde` recusa sem chamar a web',
-    assSemOnde.erro && web3.chamadas.length === 0 && /instancia/.test(assSemOnde.texto) && /vps/.test(assSemOnde.texto) && /Nada foi começado/.test(assSemOnde.texto),
-    assSemOnde.texto
+    'pistas: assumir_atividade em projeto com executor sem `onde` começa e manda o corpo sem o campo (a web escolhe)',
+    !assSemOnde.erro && web3.chamadas.length === 1 && j(web3.chamadas[0].corpo) === '{}' && assSemOnde.dados?.pista === 'instancia',
+    j([web3.chamadas, assSemOnde.texto])
   )
+  web3.chamadas.length = 0
   web3.responder = () => new Response(j({ ok: true, atividade: SR, projeto: 'rein', titulo: 'Registrada', pista: 'vps', pistaPor: 'modo-teste' }), { status: 202 })
   const assVps = await chamar('assumir_atividade', { atividade: SR, onde: 'vps' })
   ok(
@@ -6208,9 +6218,16 @@ function conversar(arquivo, linhas, ambiente = {}) {
   const di = tools.find((t) => t.name === 'iniciar_atividade')
   const da = tools.find((t) => t.name === 'assumir_atividade')
   ok(
-    'pistas: as descrições das duas ferramentas explicam as pistas (quando usar cada uma, executor fora do ar, contar ao Jean) e cabem em 2048',
-    [di, da].every((t) => /onde/.test(t.description) && /instancia/.test(t.description) && /vps/.test(t.description) && /fora do ar/.test(t.description) && /ao Jean/.test(t.description) && t.description.length <= 2048 && t.inputSchema.properties.onde?.enum?.join() === 'vps,instancia'),
+    'pistas: as descrições das duas ferramentas dizem que a plataforma escolhe (sem perguntar ao Jean), quando usar `onde`, executor fora do ar, e cabem em 2048',
+    [di, da].every((t) => /onde/.test(t.description) && /NÃO escolha a pista/.test(t.description) && /NÃO pergunte ao Jean/.test(t.description) && /preview/.test(t.description) && /de propósito/.test(t.description) && /fora do ar/.test(t.description) && /ao Jean/.test(t.description) && t.description.length <= 2048),
     j([di?.description.length, da?.description.length])
+  )
+  // O `onde` segue no esquema (sessão antiga ainda o manda), opcional e só com os dois valores, sem a frase velha de que a instância "não tem tela".
+  const todasAsFrases = [di, da].flatMap((t) => [t.description, t.inputSchema.properties.onde?.description ?? ''])
+  ok(
+    'pistas: o `onde` é opcional (fora de `required`), aceita vps e instancia, e nenhuma descrição diz mais que a instância "não tem tela nem o ambiente do cliente"',
+    [di, da].every((t) => t.inputSchema.properties.onde?.enum?.join() === 'vps,instancia' && !t.inputSchema.required.includes('onde')) && todasAsFrases.every((f) => !/não tem tela/.test(f) && !/exige `onde`|obrigatório nele/.test(f)),
+    j(todasAsFrases)
   )
 }
 

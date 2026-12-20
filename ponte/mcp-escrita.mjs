@@ -72,36 +72,40 @@ const MAX_MOTIVO_DO_STATUS = 300
 // Menos que isto não é um motivo que a Arquiteta consiga registrar no histórico da atividade cancelada.
 const MIN_MOTIVO_DO_CANCELAMENTO = 10
 const SLUG_DE_ATIVIDADE_RE = /^[a-z0-9][a-z0-9-]{0,159}$/
-// As duas pistas de um projeto com executor: onde a atividade RODA. A web decide pelo `onde` do corpo (e pode trocar `instancia` por `vps` com o
-// executor fora do ar, ou no modo teste); a sessão é quem sabe o que o trabalho precisa, então ele é obrigatório aqui, antes do cartão de permissão.
+// As duas pistas de um projeto com executor: onde a atividade RODA. Desde 20/12/2026 quem escolhe é a PLATAFORMA (a web): sem `onde` ela abre na instância
+// se o teto tem vaga e na VPS se não tem (e recusa, dizendo o que ocupa cada pista, se as duas estão ocupadas). A sessão não escolhe e não pergunta ao
+// Jean (ele não escolhe pista: uma sessão foi perguntar "VPS ou instância?" por causa de uma recusa). O `onde` ficou só como exceção, e a sessão antiga que
+// ainda o manda continua valendo, com o mesmo efeito de antes.
 const ONDE_DA_ATIVIDADE = ['vps', 'instancia']
 const COMO_ESCOLHER_ONDE =
-  'Este projeto tem executor, então diga onde a atividade roda: `onde: "instancia"` é para desenvolvimento (roda em paralelo com as outras, até o teto do projeto; a instância não tem tela nem o ambiente do cliente) e `onde: "vps"` é para o que precisa do ambiente do cliente ou de tela, como a prova no ambiente de teste (uma por vez no projeto).'
+  'Não escolha a pista e não pergunte ao Jean onde rodar: a plataforma escolhe (a instância, em paralelo, se o teto do projeto tem vaga; senão a VPS, uma por vez). Se as duas estiverem ocupadas, ela recusa e diz o que ocupa cada pista: conte isso ao Jean, sem perguntar onde abrir. `onde: "vps"` só quando a atividade precisa de preview (é a única coisa que a instância ainda recusa); `onde: "instancia"` só quando o Jean pedir de propósito.'
 
 /**
- * O `onde` do pedido. Projeto sem executor: ignorado (`undefined`, e não vai no corpo). Com executor: obrigatório, `vps` ou `instancia`;
- * sem ele a ferramenta recusa SEM falar com a web (e antes do cartão de permissão do Jean, que não deve ser aberto para uma chamada que vai falhar).
+ * O `onde` do pedido. Projeto sem executor: ignorado (`undefined`, e não vai no corpo). Com executor: opcional; ausente não vai no corpo e a web escolhe a
+ * pista. Presente, tem de ser `vps` ou `instancia`: o valor torto recusa SEM falar com a web (e antes do cartão de permissão do Jean, que não deve ser
+ * aberto para uma chamada que vai falhar).
  */
 function ondeDoPedido(comExecutor, onde, nada) {
   if (!comExecutor) return undefined
+  if (onde === undefined || onde === null) return undefined
   if (!ONDE_DA_ATIVIDADE.includes(onde))
-    throw new Error(
-      `${onde === undefined ? 'Falta o `onde`' : `\`onde\` inválido (${JSON.stringify(onde)})`}. ${COMO_ESCOLHER_ONDE} Se não sabe, pergunte ao Jean. ${nada}`
-    )
+    throw new Error(`\`onde\` inválido (${JSON.stringify(onde)}). ${COMO_ESCOLHER_ONDE} ${nada}`)
   return onde
 }
 
 /** Onde a web abriu, para a sessão contar ao Jean: a `pista` devolvida e, quando não é a pedida, por quê. */
 function frasePista(corpo) {
   if (corpo.pista !== 'vps' && corpo.pista !== 'instancia') return ''
-  const onde = corpo.pista === 'vps' ? 'na VPS (uma por vez no projeto, com o ambiente do cliente e tela)' : 'na instância do executor (em paralelo, sem tela nem o ambiente do cliente)'
+  const onde = corpo.pista === 'vps' ? 'na VPS (uma por vez no projeto)' : 'na instância do executor (em paralelo, até o teto do projeto)'
   const por =
     corpo.pistaPor === 'executor-fora-do-ar'
       ? ' A plataforma abriu na VPS porque o executor está fora do ar: conte isso ao Jean.'
       : corpo.pistaPor === 'modo-teste'
         ? ' A plataforma abriu na VPS porque o modo teste sempre roda lá.'
-        : ''
-  return ` Pista: ${corpo.pista}, ${onde}.${por} Conte ao Jean em que pista abriu.`
+        : corpo.pistaPor === 'instancia-cheia'
+          ? ' A plataforma abriu na VPS porque a instância estava no teto do projeto.'
+          : ''
+  return ` Pista: ${corpo.pista}, ${onde}.${por} Diga ao Jean em que pista abriu (é só informação: ele não precisa escolher).`
 }
 
 /** O script que espera o próximo cartão de uma atividade (vizinho deste arquivo na ponte): é o que acorda a sessão sem o Jean perguntar. */
@@ -224,7 +228,7 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
       title: 'Iniciar atividade',
       grava: true,
       description:
-        'GRAVA em nome do Jean e ABRE uma atividade na Mikoshi: ela começa a rodar e a gastar na hora. Use quando o Jean pedir a atividade (ele pode dizer "gere a SPEC": o que você escreve é o PEDIDO; a SPEC é da PO de dentro da atividade, que pergunta o que faltar pelos cartões). Na mesma fala, escreva o pedido inteiro para ele ler e chame a ferramenta: o cartão de permissão é o botão "Iniciar atividade" dele. `pedido`: a primeira linha é um título curto (vira o nome da atividade); depois, o que ele quer e por quê, nas palavras dele; o que vocês levantaram nesta conversa (onde fica, o que já existe, um exemplo); o card do Azure pelo código e nome, se houver, com o que dele importa (consultar_card); as decisões que ele já tomou e o que fica de fora. Não escreva critérios de aceite, fases nem o como: isso é da PO e da Arquiteta. Nunca comece com /exec-spec. `projeto` é o da pasta desta sessão. Projeto sem executor: uma atividade de cada vez, e com a Arquiteta ocupada nele a plataforma recusa. Projeto com executor: ele exige `onde`. `onde: "instancia"` é para desenvolvimento (roda em paralelo com as outras, até o teto do projeto; a instância não tem tela nem o ambiente do cliente) e `onde: "vps"` é para o que precisa do ambiente do cliente ou de tela, como a prova no ambiente de teste (uma por vez no projeto). Sem `onde` a ferramenta recusa e não abre nada. Se o executor estiver fora do ar a plataforma abre na VPS e a resposta diz (`pista`, `pistaPor`): conte ao Jean em que pista abriu. A plataforma recusa acima do teto. Depois de abrir, siga o `proximoPasso` da resposta para esperar o primeiro cartão; os oks (SPEC, plano, merge) o Jean dá aqui, por responder_cartao, ou na web.',
+        'GRAVA em nome do Jean e ABRE uma atividade na Mikoshi: ela começa a rodar e a gastar na hora. Use quando o Jean pedir a atividade (ele pode dizer "gere a SPEC": o que você escreve é o PEDIDO; a SPEC é da PO de dentro da atividade, que pergunta o que faltar pelos cartões). Na mesma fala, escreva o pedido inteiro para ele ler e chame a ferramenta: o cartão de permissão é o botão "Iniciar atividade" dele. `pedido`: a primeira linha é um título curto (vira o nome da atividade); depois, o que ele quer e por quê, nas palavras dele; o que vocês levantaram nesta conversa (onde fica, o que já existe, um exemplo); o card do Azure pelo código e nome, se houver, com o que dele importa (consultar_card); as decisões que ele já tomou e o que fica de fora. Não escreva critérios de aceite, fases nem o como: isso é da PO e da Arquiteta. Nunca comece com /exec-spec. `projeto` é o da pasta desta sessão. Projeto sem executor: uma atividade de cada vez, e com a Arquiteta ocupada nele a plataforma recusa. Projeto com executor: NÃO escolha a pista e NÃO pergunte ao Jean onde rodar; deixe `onde` de fora e a plataforma escolhe (a instância, em paralelo, se o teto do projeto tem vaga; senão a VPS, uma por vez). `onde: "vps"` só quando a atividade precisa de preview (é a única coisa que a instância ainda recusa); `onde: "instancia"` só quando o Jean pedir de propósito. Com as duas pistas ocupadas a plataforma recusa e a recusa diz o que ocupa cada uma: conte ao Jean, sem perguntar onde abrir. Se o executor estiver fora do ar ou a instância no teto, a plataforma abre na VPS e a resposta diz (`pista`, `pistaPor`): informe ao Jean em que pista abriu. Depois de abrir, siga o `proximoPasso` da resposta para esperar o primeiro cartão; os oks (SPEC, plano, merge) o Jean dá aqui, por responder_cartao, ou na web.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -240,7 +244,7 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
             type: 'string',
             enum: ONDE_DA_ATIVIDADE,
             description:
-              'Só em projeto com executor, e obrigatório nele: "instancia" (desenvolvimento, em paralelo, sem tela nem o ambiente do cliente) ou "vps" (o que precisa do ambiente do cliente ou de tela; uma por vez). Em projeto sem executor é ignorado.'
+              'Normalmente OMITA: a plataforma escolhe a pista. "vps" só quando a atividade precisa de preview (a instância ainda o recusa); "instancia" só quando o Jean pedir de propósito. Nunca pergunte ao Jean onde rodar. Em projeto sem executor é ignorado.'
           },
           confirmar_outro_projeto: {
             type: 'boolean',
@@ -316,7 +320,7 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
       title: 'Assumir atividade',
       grava: true,
       description:
-        'GRAVA em nome do Jean e COMEÇA uma atividade que estava só REGISTRADA (anotada para depois, esperando a vez): ela sai de "registrada" e passa a rodar e a gastar na hora, com a PO partindo do rascunho da SPEC. Use quando o Jean pedir para começá-la. Recusa o que não está registrada, o projeto que já tem atividade viva ou chegou ao teto, e o executor fora do ar; a recusa da plataforma vem no erro, e nada começa. `atividade` é o nome (slug) dela, como listar_atividades o devolve. Projeto com executor: exige `onde`, que decide a pista como em iniciar_atividade ("instancia" para desenvolvimento, em paralelo, sem tela nem o ambiente do cliente; "vps" para o que precisa do ambiente do cliente ou de tela, uma por vez); sem `onde` recusa e não começa nada. Com o executor fora do ar a plataforma começa na VPS e a resposta diz (`pista`, `pistaPor`): conte ao Jean em que pista começou.',
+        'GRAVA em nome do Jean e COMEÇA uma atividade que estava só REGISTRADA (anotada para depois, esperando a vez): ela sai de "registrada" e passa a rodar e a gastar na hora, com a PO partindo do rascunho da SPEC. Use quando o Jean pedir para começá-la. Recusa o que não está registrada, o projeto que já tem atividade viva ou chegou ao teto, e o executor fora do ar; a recusa da plataforma vem no erro, e nada começa. `atividade` é o nome (slug) dela, como listar_atividades o devolve. Projeto com executor: NÃO escolha a pista e NÃO pergunte ao Jean onde rodar; deixe `onde` de fora e a plataforma escolhe (a instância, em paralelo, se o teto tem vaga; senão a VPS, uma por vez; a prova no ambiente de teste do cliente, de tipo verificação, espera a VPS). `onde: "vps"` só quando a atividade precisa de preview (é a única coisa que a instância ainda recusa); `onde: "instancia"` só quando o Jean pedir de propósito. Com as duas pistas ocupadas a plataforma recusa e a recusa diz o que ocupa cada uma: conte ao Jean, sem perguntar onde começar. Com o executor fora do ar ou a instância no teto a plataforma começa na VPS e a resposta diz (`pista`, `pistaPor`): informe ao Jean em que pista começou.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -328,7 +332,7 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
             type: 'string',
             enum: ONDE_DA_ATIVIDADE,
             description:
-              'Só em projeto com executor, e obrigatório nele: "instancia" (desenvolvimento, em paralelo, sem tela nem o ambiente do cliente) ou "vps" (o que precisa do ambiente do cliente ou de tela; uma por vez). Em projeto sem executor é ignorado.'
+              'Normalmente OMITA: a plataforma escolhe a pista. "vps" só quando a atividade precisa de preview (a instância ainda o recusa); "instancia" só quando o Jean pedir de propósito. Nunca pergunte ao Jean onde rodar. Em projeto sem executor é ignorado.'
           }
         },
         required: ['atividade'],
