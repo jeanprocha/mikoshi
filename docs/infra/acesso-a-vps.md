@@ -52,7 +52,9 @@ publicação do Ctrl-e Campo, outro projeto na mesma VPS: não mexa nela.
 - **Claude Code pelo aplicativo (computador ou celular):** os servidores de controle remoto da VPS aparecem como
   ambientes. `claude-remoto-vps` abre na pasta `~/projetos` (um ambiente para todos os projetos: o projeto se diz na
   conversa); `claude-remoto@<projeto>` abre já na pasta do projeto. As unidades de referência estão em
-  `ponte/claude-remoto-vps.service` e `ponte/claude-remoto@.service`.
+  `ponte/claude-remoto-vps.service` e `ponte/claude-remoto@.service`. Cada servidor aceita no máximo 32 sessões, e
+  sessão aberta não sai sozinha: o zelador (`claude-sessoes-paradas`, de hora em hora) encerra a que está parada há 48 h.
+  Para ver o que ele fez: `systemctl --user list-timers` e `journalctl --user -u claude-sessoes-paradas`.
 - **Emergência** (chave perdida, SSH fora do ar): o terminal pelo navegador no painel da Hostinger.
 
 ## Túneis pelo SSH

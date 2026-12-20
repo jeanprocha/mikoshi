@@ -1,0 +1,20 @@
+# O zelador das sessões do controle remoto do Claude Code: encerra a sessão com 48 horas sem atividade (regra do Jean,
+# 20/12/2026). Cada servidor `claude remote-control` aceita no máximo 32 sessões e sessão aberta nunca sai sozinha; naquele
+# dia o servidor encheu e uma sessão nova não respondeu.
+#
+# Vale para todos os servidores `claude-remoto-*` da máquina. Só encerra (SIGTERM, nunca SIGKILL) a sessão parada, sem
+# trabalho em andamento e sem ok pendente; o servidor nunca é tocado. Quem dispara é `claude-sessoes-paradas.timer`.
+# Para ver o que ele faria sem encerrar nada: node ~/mikoshi-ponte/encerrar-sessoes-paradas.mjs (sem `--aplicar` é ensaio).
+#
+# Este arquivo é a referência; o implantador da ponte NÃO o copia. Instalar, na VPS:
+#   cp ponte/claude-sessoes-paradas.service ponte/claude-sessoes-paradas.timer ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now claude-sessoes-paradas.timer
+[Unit]
+Description=Claude Code — encerra as sessões do controle remoto paradas há 48 horas
+
+[Service]
+Type=oneshot
+# Pelo bash de login, como as unidades `claude-remoto-*`: o mesmo PATH de um terminal (o `node` vem dele).
+ExecStart=/bin/bash -lc 'exec node /home/jean/mikoshi-ponte/encerrar-sessoes-paradas.mjs --aplicar'
+# Cada sessão tem até 40 s para sair; com várias no mesmo ciclo o teto de uma execução fica folgado.
+TimeoutStartSec=300
