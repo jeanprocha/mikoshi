@@ -54,6 +54,8 @@ publicação do Ctrl-e Campo, outro projeto na mesma VPS: não mexa nela.
   conversa); `claude-remoto@<projeto>` abre já na pasta do projeto. As unidades de referência estão em
   `ponte/claude-remoto-vps.service` e `ponte/claude-remoto@.service`. Cada servidor aceita no máximo 32 sessões, e
   sessão aberta não sai sozinha: o zelador (`claude-sessoes-paradas`, de hora em hora) encerra a que está parada há 48 h.
+  A sessão encerrada não se perde: quando chega uma mensagem nela, o servidor a sobe de novo no mesmo transcrito
+  (provado em 20/12/2026). Sessão nova que não responde e mostra "Remote Control desconectado" é servidor cheio.
   Para ver o que ele fez: `systemctl --user list-timers` e `journalctl --user -u claude-sessoes-paradas`.
 - **Emergência** (chave perdida, SSH fora do ar): o terminal pelo navegador no painel da Hostinger.
 
