@@ -22,7 +22,7 @@ function ok(nome, condicao, detalhe = '') {
 }
 
 const caminho = resolve('ponte/encerrar-sessoes-paradas.mjs')
-const { zelar, lerArgumentos } = await import(pathToFileURL(caminho).href)
+const { zelar, lerArgumentos, agruparPorServidor } = await import(pathToFileURL(caminho).href)
 
 const CASA = '/home/teste'
 const AGORA = 1_800_000_000_000
@@ -310,6 +310,30 @@ console.log('segredos')
   ok(
     'sem servidor: sai com 0 dizendo isso',
     codigo === 0 && /nenhum servidor/.test(m.saida.join('\n'))
+  )
+}
+
+console.log('achar o servidor')
+{
+  const sessao = `/usr/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe --print --sdk-url ${SEGREDO} --session-id cse_x`
+  const achados = (args) =>
+    agruparPorServidor([
+      { pid: 1000, ppid: 1, args },
+      { pid: 1001, ppid: 1000, args: sessao }
+    ])
+  const r1 = achados('/usr/bin/claude remote-control --name VPS')
+  ok(
+    'servidor chamado pelo caminho inteiro do binário é achado, com a sessão dele',
+    r1.length === 1 && r1[0].pid === 1000 && r1[0].sessoes.length === 1,
+    JSON.stringify(r1.map((s) => s.pid))
+  )
+  ok(
+    'servidor chamado por claude.exe também',
+    achados('/opt/x/claude.exe remote-control').length === 1
+  )
+  ok(
+    'a sessão nunca é tomada por servidor, nem um comando que só cita o nome',
+    achados(sessao).length === 0 && achados('grep claude remote-control').length === 0
   )
 }
 

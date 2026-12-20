@@ -30,8 +30,12 @@ export const ESPERA_MS = 40_000
 const PASSO_MS = 1_000
 const HORA_MS = 3_600_000
 
-/** Os argumentos de um servidor de controle remoto: começam por `claude remote-control`. */
-const ehServidor = (args) => /^claude remote-control(\s|$)/.test(args)
+/**
+ * Os argumentos de um servidor de controle remoto: começam por `claude remote-control`. Aceita o caminho inteiro do binário
+ * (`/usr/bin/claude`, `claude.exe`): se a unidade um dia subir o servidor de outro jeito, o zelador não pode passar a não
+ * achar servidor nenhum e deixar o teto encher calado. A sessão não casa aqui: nela o que vem depois do binário é `--print`.
+ */
+const ehServidor = (args) => /^(\S*\/)?claude(\.exe)? remote-control(\s|$)/.test(args)
 /** Uma sessão é filha direta do servidor e leva `--sdk-url`. */
 const ehSessao = (args) => /(^|\s)--sdk-url(\s|=|$)/.test(args)
 /**
@@ -296,7 +300,19 @@ export function depsReais() {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+/** Executado direto? Com try: `realpathSync` estoura se o argv[1] não for um arquivo, e importar este módulo nunca pode falhar. */
+function executadoDireto() {
+  try {
+    return (
+      Boolean(process.argv[1]) &&
+      import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href
+    )
+  } catch {
+    return false
+  }
+}
+
+if (executadoDireto()) {
   zelar(depsReais(), process.argv.slice(2)).then(
     (c) => process.exit(c),
     (e) => {
