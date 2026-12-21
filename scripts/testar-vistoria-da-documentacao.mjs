@@ -2962,6 +2962,82 @@ await verificar(
 )
 
 await verificar(
+  '(37b) o conferente recebe SEMPRE as worktrees dos outros repositórios, o papel manda conferir lá o que a página diz deles, e "nao-confere" sobre outro repositório entra no laço de correção',
+  async () => {
+    const c = montarParaConciliar()
+    try {
+      pistaPara(c, 'A', ['c295-ana-1'])
+      const registro = registroComDatas([dec(295)])
+      const vistosEscritor = []
+      let chamadas = 0
+      const conferente = (a) => {
+        chamadas += 1
+        const ruim = chamadas === 1
+        return {
+          resultado: bloco({
+            afirmacoes: [
+              {
+                arquivo: 'docs/.IA/verdade/api.md',
+                trecho: 'o Core não soma o acréscimo na base',
+                veredito: ruim ? 'nao-confere' : 'confere',
+                porque: ruim ? 'na worktree de B a rota põe o acréscimo na base' : 'ok'
+              }
+            ],
+            decisoes: [{ chave: 'c295-ana-1', fiel: true, porque: 'ok' }]
+          }),
+          custoUsd: 0.5
+        }
+      }
+      const { resumo, conferentes, escritores } = await rodarPendente(c, {
+        decisoes: registro,
+        escritor: escritorDeDecisoes({ vistos: vistosEscritor }),
+        conferente
+      })
+      assert(resumo.ok, JSON.stringify([resumo.falhas, resumo.avisos]))
+      // Sem nenhuma decisão `outro-repositorio`, o pedido do conferente ainda traz o caminho da worktree de B (e só a de B).
+      const pedido = conferentes[0].prompt
+      assert(
+        pedido.includes('## Código dos outros repositórios do projeto (só leitura)') &&
+          /- B: `[^`]+codigo-B`/.test(pedido) &&
+          !/- A: `/.test(pedido) &&
+          !pedido.includes('## Decisões que o escritor diz estarem'),
+        pedido.slice(0, 900)
+      )
+      const papel = conferentes[0].systemPrompt
+      assert(
+        papel.includes('se confere na worktree DAQUELE repositório') &&
+          papel.includes('"Está em outro repositório" não é motivo para "nao-da-para-conferir"') &&
+          papel.includes('o dos outros repositórios, nas worktrees que o pedido lista') &&
+          !papel.includes('o CÓDIGO você lê só aqui'),
+        'o papel do conferente não traz as regras novas'
+      )
+      assert(
+        escritores[0].systemPrompt.includes(
+          '16. Ao escrever nesta página o que OUTRO repositório faz, confira antes na worktree dele'
+        ),
+        'o papel do escritor não traz a regra 16'
+      )
+      // O "nao-confere" sobre outro repositório foi para o laço: reprovação registrada, correção pedida, segunda conferência passou.
+      const x = resumo.reprovacoesDoConferente
+      assert(
+        x.length === 1 &&
+          x[0].tipo === 'afirmacao' &&
+          x[0].porque.includes('worktree de B') &&
+          x[0].situacao === 'corrigida' &&
+          conferentes.length === 2,
+        JSON.stringify([x, conferentes.length])
+      )
+      assert(
+        escritores.some((q) => q.prompt.startsWith('# Correção')),
+        'o escritor não foi chamado para corrigir'
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
   '(38) os caminhos da regra: outro repositório (na mesma passada e na seguinte), card aberto, card concluído e estado desconhecido',
   async () => {
     // (a) outro-repositorio, ainda nesta passada: A manda para B, B (processado depois) recebe e documenta.
