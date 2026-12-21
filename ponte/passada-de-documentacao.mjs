@@ -933,13 +933,28 @@ export function promptDoEscritor({
 /** Os tipos de "não dá para conferir" que a plataforma aceita: o resto é afirmação de código que o conferente não provou. */
 export const TIPOS_DE_NAO_CONFERIDO = ['ambiente', 'banco', 'fora-do-codigo']
 
-export function promptDeCorrecao({ problemas, que, restauradas = [] }) {
+export function promptDeCorrecao({
+  problemas,
+  que,
+  restauradas = [],
+  worktree = null,
+  outras = []
+}) {
   return [
     `# Correção (${que})`,
     '',
     'A conferência recusou o que você escreveu. Corrija SÓ isto, nos arquivos citados, e termine com o mesmo bloco JSON (só o que mudou desta vez):',
     '',
     ...problemas.map((p) => `- ${p}`),
+    // A correção é uma sessão NOVA do escritor: sem estes caminhos ele não acha o código para provar a afirmação (na passada real de 21/12 disse que não conseguiu ler o Core).
+    ...(worktree || outras.length
+      ? [
+          '',
+          'O código para provar o que a conferência recusou (só leitura):',
+          ...(worktree ? [`- este repositório: \`${worktree}\``] : []),
+          ...outras.map((o) => `- ${o.nome}: \`${o.caminho}\``)
+        ]
+      : []),
     ...restauradas.map(
       (a) =>
         `- A plataforma restaurou ${a} ao texto de antes (ADR aceita não tem o corpo editado); se a decisão foi substituída, mude só a linha Status. Isso não é pendência para pessoa.`
@@ -2477,7 +2492,13 @@ async function documentarRepositorio(ctx, p) {
     if (problemas.length) {
       item.problemasMecanicos = [...(item.problemasMecanicos ?? []), ...problemas]
       const c1 = await escrever(
-        promptDeCorrecao({ problemas, que: 'conferência mecânica', restauradas: restauradasAgora })
+        promptDeCorrecao({
+          problemas,
+          que: 'conferência mecânica',
+          restauradas: restauradasAgora,
+          worktree,
+          outras: p.outras ?? []
+        })
       )
       if (c1.erro) resumo.avisos.push(`${r.nome}: a correção mecânica falhou: ${c1.erro}`)
       else juntar(c1.resultado)
@@ -2506,7 +2527,9 @@ async function documentarRepositorio(ctx, p) {
           promptDeCorrecao({
             problemas: v.porque,
             que: 'o conferente achou o que o código não sustenta',
-            restauradas: restauradasAgora
+            restauradas: restauradasAgora,
+            worktree,
+            outras: p.outras ?? []
           })
         )
         if (c2.erro)

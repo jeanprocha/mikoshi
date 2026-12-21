@@ -3027,9 +3027,13 @@ await verificar(
           conferentes.length === 2,
         JSON.stringify([x, conferentes.length])
       )
+      // A correção é sessão nova: o pedido dela também traz a worktree deste repositório e a dos outros, e a guarda deixa ler (o clone é que não).
+      const correcao = escritores.find((q) => q.prompt.startsWith('# Correção'))
       assert(
-        escritores.some((q) => q.prompt.startsWith('# Correção')),
-        'o escritor não foi chamado para corrigir'
+        correcao &&
+          /- B: `[^`]+codigo-B`/.test(correcao.prompt) &&
+          /- este repositório: `[^`]+codigo-A`/.test(correcao.prompt),
+        'o pedido de correção não traz as worktrees'
       )
     } finally {
       c.limpar()
