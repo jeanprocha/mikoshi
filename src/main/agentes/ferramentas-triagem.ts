@@ -20,6 +20,7 @@ import {
   lerPendencias,
   lerPlano,
   lerSpec,
+  listarAchados,
   marcarDestinoDoAchado,
   MODELO_PADRAO_DA_QA,
   MODELOS_DA_QA_NO_PLANO,
@@ -36,7 +37,7 @@ import {
 import { TETOS_DOS_AGENTES } from './descricoes'
 import { recusaDeFasesSoDeDocumentacao } from './documentacao'
 import { avisoDaFasePresaNoVermelho, problemaDosPadroes, type ContextoDeAgentes, type Resposta } from './ferramentas-techlead'
-import { hostsDeProvaDoProjeto } from './ferramentas-qa'
+import { criteriosCitadosNoTexto, hostsDeProvaDoProjeto } from './ferramentas-qa'
 
 const recusa = (texto: string): Resposta => ({ ok: false, texto })
 const sucesso = (texto: string): Resposta => ({ ok: true, texto })
@@ -510,6 +511,7 @@ export function responderTriagem(
       const r = provarPeloCodigo(a.pasta, args.criterios_por_codigo)
       if (!r.ok) return recusa(`${r.erro} Nada foi gravado; a triagem ${t.id} continua aberta.`)
       porCodigo = r.valor
+      ctx.atividades.retirarFalhasConhecidas(porCodigo, `o Jean passou o critério para prova pelo código na triagem ${t.id}`)
       // 7.2 da REIN (11/11): sem critério de tela ou API a QA não tem o que testar — sem isto a entrega voltava à QA.
       const spec = lerSpec(a.pasta)
       if (spec.ok && spec.valor && spec.valor.criterios.every((c) => c.provaPor === 'codigo')) {
@@ -660,9 +662,13 @@ export function responderTriagem(
 
   // Destino dos achados que a triagem citou (e dos que as pendências citam): é o que tira a fila do "sem destino".
   const marcados: string[] = []
+  const comPendencia: Array<{ achado: string; pendencia: string }> = []
   const marcar = (id: string, destino: string): void => {
     const m = marcarDestinoDoAchado(a.pasta, id, destino)
-    if (m.ok) marcados.push(`${id}→${destino}`)
+    if (m.ok) {
+      marcados.push(`${id}→${destino}`)
+      if (destino.startsWith('pendencia:')) comPendencia.push({ achado: id, pendencia: destino.slice('pendencia:'.length) })
+    }
   }
   if (args.decisao === 'fase') for (const id of t.achados) marcar(id, `fase:${numeros[0]}`)
   // Achado citado pela triagem que encerra: não vira fase (não há código) — fica dito que a atividade encerrou, e o que for pendência tem a dela.
@@ -687,6 +693,35 @@ export function responderTriagem(
     for (const id of t.achados)
       if (!dasPendencias.has(id)) marcar(id, `pendencia:${idsDePendencias[0]}`)
   }
+
+  // 21/12 (falha conhecida): pendência registrada para o defeito de um critério que o último veredito deu como "falhou" tira esse critério das
+  // próximas rodadas da QA (na atividade só de teste, a pendência É o destino do defeito: refazer a prova repete o resultado). Quem decide é a
+  // pendência, não a decisão: vale em "pendencia" e em "jean" que a registrou. Fica de fora o critério que esta mesma resposta manda corrigir
+  // (fase que o atende), reescreve ou passa para prova por código: esses voltam à QA.
+  const falhasConhecidasNovas =
+    args.decisao === 'encerrar' || !idsDePendencias.length
+      ? { registradas: [] as Array<{ criterio: string; pendencia: string }>, ignoradas: [] as string[] }
+      : (() => {
+          const volta = new Set([
+            ...(args.criterios_reescritos ?? []).map((c) => c.id.trim().toUpperCase()),
+            ...porCodigo.map((c) => c.trim().toUpperCase()),
+            ...(args.fases ?? []).flatMap((f) => (typeof f.atende === 'string' ? f.atende.split(/[,\s]+/) : f.atende ?? []).map((x) => x.trim().toUpperCase()))
+          ])
+          const candidatos = new Map<string, string>()
+          // Dado estruturado primeiro: os critérios que abriram a triagem (classificar_reprovacao). A pendência de cada um é a que o cita; sem citação, a primeira.
+          const pendenciasGravadas = (args.pendencias ?? []).map((p, i) => ({ id: idsDePendencias[i], texto: `${p.titulo} ${p.motivo}` }))
+          for (const c of t.criterios ?? []) {
+            const dona = pendenciasGravadas.find((p) => criteriosCitadosNoTexto(p.texto).some((x) => x.toUpperCase() === c.toUpperCase()))
+            candidatos.set(c.toUpperCase(), (dona ?? pendenciasGravadas[0]).id)
+          }
+          // Sem triagem estruturada (pedir_triagem do techlead ou da própria Arquiteta), vale o "Cn" que o achado cita — e o registro só aceita o que falhou no último veredito.
+          const textoDoAchado = new Map(listarAchados(a.pasta).map((x) => [x.id, `${x.oQue} ${x.onde}`]))
+          for (const d of comPendencia) for (const c of criteriosCitadosNoTexto(textoDoAchado.get(d.achado) ?? '')) if (!candidatos.has(c.toUpperCase())) candidatos.set(c.toUpperCase(), d.pendencia)
+          return ctx.atividades.registrarFalhasConhecidas([...candidatos].filter(([c]) => !volta.has(c)).map(([criterio, pendencia]) => ({ criterio, pendencia })))
+        })()
+  const textoDasFalhasConhecidas = falhasConhecidasNovas.registradas.length
+    ? ` Falha(s) conhecida(s): ${falhasConhecidasNovas.registradas.map((r) => `${r.criterio} (${r.pendencia})`).join(', ')} — o defeito já está registrado como pendência: a QA não os refaz nas próximas rodadas e eles não voltam à classificação. Se só restarem eles (e o que depende deles), a entrega vai ao fechamento como reprovada. Para a QA voltar a prová-los: reescrever o critério, abrir fase de correção ou a rodada extra do Jean.`
+    : ''
 
   if (args.decisao === 'encerrar') {
     const e = ctx.atividades.encerrarSemCodigo({ triagem: t.id, motivo: args.texto.replace(/\s+/g, ' ').trim(), evidencia: (args.evidencia ?? '').trim(), fases: dispensar })
@@ -718,7 +753,7 @@ export function responderTriagem(
       `${porCodigo.length ? ` ${porCodigo.join(', ')} passa(m) a se provar pelo código (spec.json): a QA não os testa mais. Fase pendente que só servia a eles fecha SEM executor (julgar_fase com ja_existia: true).` : ''}` +
       `${reescritos.length ? ` Critério(s) reescrito(s) no spec.json, como o Jean decidiu: ${reescritos.map((c) => c.id).join(', ')} — a QA prova o texto novo.` : ''}` +
       `${qaDispensada ? ' Nenhum critério ficou com tela ou API: a QA foi DISPENSADA (qa.exigida: false), e o entregar_para_qa vai direto ao fechamento.' : ''}` +
-      `${marcados.length ? ` Destino dos achados: ${marcados.join(', ')}.` : ''}${avisoDoPlano ? ` ${avisoDoPlano}` : ''}${avisoDoVermelho ? ` ${avisoDoVermelho}` : ''}\n\nA bola voltou ao techlead (resume com a decisão em triagem.json; se a decisão fechou a fase que estava travada, ele a fecha com julgar_fase e ja_existia: true — marcar_fase não é dele): encerre o seu trabalho nesta sessão.`
+      `${marcados.length ? ` Destino dos achados: ${marcados.join(', ')}.` : ''}${textoDasFalhasConhecidas}${avisoDoPlano ? ` ${avisoDoPlano}` : ''}${avisoDoVermelho ? ` ${avisoDoVermelho}` : ''}\n\nA bola voltou ao techlead (resume com a decisão em triagem.json; se a decisão fechou a fase que estava travada, ele a fecha com julgar_fase e ja_existia: true — marcar_fase não é dele): encerre o seu trabalho nesta sessão.`
   )
 }
 

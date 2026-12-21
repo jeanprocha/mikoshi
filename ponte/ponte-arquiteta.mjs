@@ -2489,7 +2489,7 @@ function aberturaInlineDaQa(pasta, { ficha = null, respostaDoJean = null, dadosC
   const criterios = criteriosComComoProvar(pasta, atividade, preview?.url ?? null)
   const avisos = avisosDoPlanoSobreOPreview(pasta, atividade)
   const qaAnterior = lerJsonSeguro(join(pasta, 'qa.json'))
-  const listaDaRodadaParcial = listaDaRodadaParcialDaQa(qaAnterior)
+  const listaDaRodadaParcial = listaDaRodadaParcialDaQa(qaAnterior, atividade?.qa?.falhasConhecidas)
   // `PreviewAtivo` (navegador.ts): `entrada` é a URL de demonstração COMPLETA (por onde se entra), `url` a raiz do preview.
   // 15/11 (ambiente por atividade): o ambiente é da plataforma e reinicia sozinho; `estado` ausente é o registro antigo (de pé).
   const montando = preview && (preview.estado === 'subindo' || preview.estado === 'reiniciando')
@@ -2530,7 +2530,7 @@ function aberturaInlineDaQa(pasta, { ficha = null, respostaDoJean = null, dadosC
     secoes,
     fecho: comFerramentas(
       listaDaRodadaParcial.aProvar.length
-        ? `Rodada ${listaDaRodadaParcial.rodada}: prove SÓ ${listaDaRodadaParcial.aProvar.join(', ')} (falharam na rodada anterior) e entregue com \`entregar_veredito_qa\` apenas esses — os já provados herdam a prova da rodada anterior e não se reprovam; critério que falhou e não vier é recusado. Se faltou algo, diga em \`notas\`; não termine o turno com texto.`
+        ? `Rodada ${listaDaRodadaParcial.rodada}: prove SÓ ${listaDaRodadaParcial.aProvar.join(', ')} (${listaDaRodadaParcial.semProva ? 'falharam ou ficaram sem prova na rodada anterior' : 'falharam na rodada anterior'}) e entregue com \`entregar_veredito_qa\` apenas esses — os já provados herdam a prova da rodada anterior e não se reprovam; critério que falhou e não vier é recusado.${listaDaRodadaParcial.naoRefazer.length ? ` ${listaDaRodadaParcial.naoRefazer.join(', ')} também herdam (defeito já registrado): não os refaça.` : ''} Se faltou algo, diga em \`notas\`; não termine o turno com texto.`
         : 'Prove com o que está acima e entregue com `entregar_veredito_qa`, critério por critério, com a prova de cada um — se faltou algo, diga em `notas`; não termine o turno com texto.',
       'qa',
       undefined,
@@ -2545,20 +2545,51 @@ function aberturaInlineDaQa(pasta, { ficha = null, respostaDoJean = null, dadosC
  * rodada nova prova (os `falhou`) e o que herda a prova sem reprova (`passou`, e `nao-testavel-aqui` com o mesmo motivo). `entregar_veredito_qa`
  * faz a herança de verdade; aqui só se diz à QA, com os ids, o que ela NÃO precisa repetir. Sem falha na anterior, `aProvar` é vazio e nada muda.
  */
-export function listaDaRodadaParcialDaQa(qaAnterior) {
+export function listaDaRodadaParcialDaQa(qaAnterior, falhasConhecidas = {}) {
   const criterios = Array.isArray(qaAnterior?.criterios) ? qaAnterior.criterios.filter((c) => c?.id) : []
   const ids = (resultado) => criterios.filter((c) => c.resultado === resultado).map((c) => String(c.id))
-  const aProvar = ids('falhou')
-  if (qaAnterior?.veredito !== 'reprovado' || !aProvar.length) return { texto: '', aProvar: [], rodada: null }
+  const falhou = ids('falhou')
+  const naoProvado = ids('nao-provado')
+  if (qaAnterior?.veredito !== 'reprovado' || (!falhou.length && !naoProvado.length)) return { texto: '', aProvar: [], rodada: null, semProva: false, naoRefazer: [] }
   const n = Number(qaAnterior.rodada) || 1
+  // 21/12 (falha conhecida): o que o defeito já registrado como pendência reprovou NÃO se refaz, nem o "nao-provado" que só espera por ele
+  // ("depende de Cx: …", também em cadeia). A mesma regra de `repartirRestoDaQa` (src/main/atividades.ts): este arquivo é solto e não a importa.
+  const conhecidas = falhou.filter((id) => falhasConhecidas?.[id.toUpperCase()])
+  const dependentes = new Set()
+  const deps = (c) => {
+    const m = /\bdepende\s+(?:d[eoa]s?\s+)?(C\d+(?:\s*(?:,|e|\+)\s*C\d+)*)\s*[:—-]\s*\S/i.exec(String(c.porque ?? ''))
+    return m ? [...new Set([...m[1].matchAll(/C\d+/gi)].map((x) => x[0].toUpperCase()))] : []
+  }
+  const presas = new Set(conhecidas.map((id) => id.toUpperCase()))
+  for (let mudou = true; mudou; ) {
+    mudou = false
+    for (const c of criterios.filter((x) => x.resultado === 'nao-provado')) {
+      const id = String(c.id).toUpperCase()
+      const d = deps(c)
+      if (dependentes.has(id) || !d.length || !d.every((x) => presas.has(x) || dependentes.has(x))) continue
+      dependentes.add(id)
+      mudou = true
+    }
+  }
+  const falhouAProvar = falhou.filter((id) => !presas.has(id.toUpperCase()))
+  const semProvaAProvar = naoProvado.filter((id) => !dependentes.has(id.toUpperCase()))
+  const aProvar = [...falhouAProvar, ...semProvaAProvar]
   const passaram = ids('passou')
   const semAlcance = ids('nao-testavel-aqui')
+  const dosDependentes = naoProvado.filter((id) => dependentes.has(id.toUpperCase()))
+  const partes = [
+    falhouAProvar.length ? `${falhouAProvar.join(', ')} (falharam na rodada ${n})` : '',
+    semProvaAProvar.length ? `${semProvaAProvar.join(', ')} (ficaram sem prova na rodada ${n})` : ''
+  ].filter(Boolean)
   const linhas = [
-    `A PROVAR nesta rodada (${n + 1}): ${aProvar.join(', ')} (falharam na rodada ${n}).`,
+    aProvar.length ? `A PROVAR nesta rodada (${n + 1}): ${partes.join('; ')}.` : `A PROVAR nesta rodada (${n + 1}): nada — só restam critérios com defeito já registrado.`,
+    conhecidas.length
+      ? `NÃO REFAÇA (defeito já registrado; vale o resultado da rodada ${n}): ${conhecidas.map((id) => `${id} (pendência ${falhasConhecidas[id.toUpperCase()].pendencia})`).join(', ')}${dosDependentes.length ? `; e os que dependem deles: ${dosDependentes.join(', ')}` : ''}.`
+      : '',
     passaram.length ? `Já provados na rodada ${n} (herdam sem reprova — não os prove de novo): ${passaram.join(', ')}.` : '',
     semAlcance.length ? `Não testáveis na rodada ${n} (herdam o motivo): ${semAlcance.join(', ')}.` : ''
   ].filter(Boolean)
-  return { texto: linhas.join('\n'), aProvar, rodada: n + 1 }
+  return { texto: linhas.join('\n'), aProvar, rodada: n + 1, semProva: semProvaAProvar.length > 0, naoRefazer: [...conhecidas, ...dosDependentes] }
 }
 
 /**

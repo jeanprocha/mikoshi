@@ -13874,6 +13874,10 @@ ${resp.resultado}`
             )
           }
           if (a.qa?.aProvarDeNovo?.length) linhasDosAgentes.push(`PROVE DE NOVO só ${a.qa.aProvarDeNovo.join(', ')}: o código mudou depois do veredito anterior. Os outros critérios herdam a prova; mande só estes no veredito.`)
+          // 21/12: o defeito que a triagem já registrou como pendência não volta à QA — o techlead e a QA leem aqui quais critérios estão nessa situação.
+          if (a.qa?.falhasConhecidas && Object.keys(a.qa.falhasConhecidas).length) {
+            linhasDosAgentes.push(`Falhas conhecidas (defeito já registrado como pendência; a QA não as refaz e elas não voltam à classificação): ${Object.entries(a.qa.falhasConhecidas).map(([id, f]) => `${id} (${f.pendencia}, rodada ${f.rodada})`).join(', ')}`)
+          }
           if (a.qa?.condicaoDaExtra) linhasDosAgentes.push(`Rodada extra liberada pelo Jean com a condição: "${a.qa.condicaoDaExtra.slice(0, 600)}"`)
           // 14/11 (ponto 2): a régua do review final no plano — o que o review vai cobrar, para a Arquiteta pedir na fase e o techlead conferir.
           if ((papelDaPerna().papel === 'arquiteta' && papelDaPerna().momento === 'plano') || papelDaPerna().papel === 'techlead') {

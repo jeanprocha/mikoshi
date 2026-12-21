@@ -1272,6 +1272,18 @@ export type Atividade = {
     aClassificar?: { rodada: number; em: string; criterios: CriterioAClassificar[] }
     /** 14/11: o que o techlead classificou em cada reprovação — a QA da rodada seguinte lê. */
     classificacoes?: ClassificacaoDaReprovacao[]
+    /**
+     * 21/12: FALHA CONHECIDA — o critério reprovado cujo defeito a triagem já registrou como pendência e que esta atividade não vai consertar
+     * (a de só teste, ou o defeito que fica para outra atividade). Nasce em `responder_triagem`; a QA não o refaz, ele não volta a `aClassificar`, e
+     * quando só sobram falhas conhecidas (e o que depende delas) a entrega vai ao fechamento. Morre quando o critério é reescrito, passa a prova por
+     * código, ganha fase de correção, passa/deixa de falhar num veredito, ou o dono libera rodada extra. Chave = id do critério (C1…).
+     */
+    falhasConhecidas?: Record<string, FalhaConhecida>
+    /**
+     * 21/12: o que ficou de pé no último veredito reprovado (`falhou` e `nao-provado`, com o `depende de Cx` do segundo). A regra da parada
+     * (`proximaRodadaDaQa`) não lê o qa.json do disco: é função pura sobre o estado da atividade.
+     */
+    restoDoUltimoVeredito?: RestoDoVeredito[]
     /** 14/11: quando a rodada em curso abriu. A rodada sem nenhuma prova desde então (QA sem ferramentas) não conta. */
     rodadaAbertaEm?: string
     /** 14/11: o que o Jean escreveu no cartão da rodada extra. O techlead cumpre antes de entregar; a QA lê. */
@@ -1539,7 +1551,65 @@ export type ClassificacaoDaReprovacao = { rodada: number; id: string; causa: Cau
 /** 14/11: teto de rodadas de QA de qualquer tipo, com ou sem defeito de código (as que o Jean libera somam). */
 export const TETO_TOTAL_DE_RODADAS_DA_QA = 6
 
-type QaParaContar = { qa?: { rodada?: number; rodadasExtras?: number; rodadasAutomaticas?: number; rodadasSemDefeito?: number; provadosPorRodada?: number[]; extraLiberada?: boolean } }
+type QaParaContar = {
+  qa?: {
+    rodada?: number
+    rodadasExtras?: number
+    rodadasAutomaticas?: number
+    rodadasSemDefeito?: number
+    provadosPorRodada?: number[]
+    extraLiberada?: boolean
+    ultimoVeredito?: 'aprovado' | 'reprovado'
+    falhasConhecidas?: Record<string, FalhaConhecida>
+    restoDoUltimoVeredito?: RestoDoVeredito[]
+  }
+}
+
+/** 21/12: o defeito deste critério já está registrado como pendência `pendencia`, desde a rodada `rodada`. */
+export type FalhaConhecida = { pendencia: string; rodada: number }
+/** 21/12: um critério que o último veredito deixou sem passar. `dependeDe`: os Cn do "depende de Cn: …" do `porque` de um `nao-provado`. */
+export type RestoDoVeredito = { id: string; resultado: 'falhou' | 'nao-provado'; dependeDe?: string[] }
+
+/**
+ * 21/12: os critérios de que um "nao-provado" diz depender ("depende de C1: usa a OS que o C1 cria", "depende de C1 e C4: …"). Só o formato
+ * que o validador do veredito aceita para dependência; "como C1 falhou" solto não é dependência (é o que o validador recusa).
+ */
+export function dependenciasDoNaoProvado(porque: string | undefined): string[] {
+  const m = /\bdepende\s+(?:d[eoa]s?\s+)?(C\d+(?:\s*(?:,|e|\+)\s*C\d+)*)\s*[:—-]\s*\S/i.exec(porque ?? '')
+  return m ? [...new Set([...m[1].matchAll(/C\d+/gi)].map((x) => x[0].toUpperCase()))] : []
+}
+
+/**
+ * 21/12: o resto de um veredito repartido pela falha conhecida. `conhecidas`: as que ainda falham e têm pendência; `dependentes`: os
+ * `nao-provado` que só esperam falha conhecida (direta, ou em cadeia: C3 depende de C2, que depende de C1 conhecida); `independentes`: tudo
+ * o mais — o que a QA ainda tem de provar. Um `nao-provado` que depende de uma conhecida E de um independente fica entre os independentes
+ * (o independente pode passar e liberá-lo).
+ */
+export function repartirRestoDaQa(
+  resto: ReadonlyArray<RestoDoVeredito>,
+  conhecidas: Record<string, FalhaConhecida> | undefined
+): { conhecidas: string[]; dependentes: string[]; independentes: string[] } {
+  const chave = (id: string): string => id.trim().toUpperCase()
+  const pendencias = new Set(Object.keys(conhecidas ?? {}).map(chave))
+  const presas = new Set(resto.filter((r) => r.resultado === 'falhou' && pendencias.has(chave(r.id))).map((r) => chave(r.id)))
+  const conhecidasIds = [...presas]
+  const dependentes = new Set<string>()
+  let mudou = true
+  while (mudou) {
+    mudou = false
+    for (const r of resto) {
+      const id = chave(r.id)
+      const deps = (r.dependeDe ?? []).map(chave)
+      if (r.resultado !== 'nao-provado' || dependentes.has(id) || !deps.length) continue
+      if (deps.every((d) => presas.has(d) || dependentes.has(d))) {
+        dependentes.add(id)
+        mudou = true
+      }
+    }
+  }
+  const independentes = resto.map((r) => chave(r.id)).filter((id) => !presas.has(id) && !dependentes.has(id))
+  return { conhecidas: conhecidasIds, dependentes: [...dependentes], independentes }
+}
 
 /** As rodadas que contam no teto de `LIMITE_DE_RODADAS_DA_QA`: as reprovadas por defeito de código (e a aprovada). */
 export function rodadasQueContam(a: QaParaContar): number {
@@ -1566,6 +1636,19 @@ export function proximaRodadaDaQa(a: QaParaContar): { abre: true; automatica?: b
   const rodada = a.qa?.rodada ?? 0
   // A extra que o Jean liberou com condição já é a decisão dele: a entrega seguinte abre a rodada.
   if (a.qa?.extraLiberada) return { abre: true }
+  // 21/12 (atividade só de teste: a QA reprovou na rodada 1 por defeito do sistema testado, a triagem o registrou como pendência e a plataforma abriu
+  // mais cinco rodadas com os mesmos critérios, até o teto): se TUDO o que o último veredito deixou de pé é falha conhecida, ou espera uma, outra
+  // rodada só repetiria o mesmo resultado. Avaliada antes dos tetos: não é rodada gasta, é rodada sem o que provar.
+  if (a.qa?.ultimoVeredito === 'reprovado' && a.qa.restoDoUltimoVeredito?.length) {
+    const p = repartirRestoDaQa(a.qa.restoDoUltimoVeredito, a.qa.falhasConhecidas)
+    if (p.conhecidas.length && !p.independentes.length) {
+      const doCriterio = (id: string): string => `${id} (${a.qa?.falhasConhecidas?.[id]?.pendencia ?? '?'})`
+      return {
+        abre: false,
+        motivo: `só faltam critérios com defeito já registrado: ${p.conhecidas.map(doCriterio).join(', ')}${p.dependentes.length ? `; dependem deles: ${p.dependentes.join(', ')}` : ''} — outra rodada da QA repetiria o mesmo resultado. A atividade vai ao fechamento como reprovada, com esses critérios e as pendências; quem quiser o reteste libera a rodada extra (pedir_rodada_extra_da_qa)`
+      }
+    }
+  }
   if (rodada >= tetoTotalDeRodadas(a)) {
     return { abre: false, motivo: `a QA já rodou ${rodada} vezes, o teto total — outra só com o ok do Jean (pedir_rodada_extra_da_qa); a Arquiteta do fechamento lê o qa.json e leva a decisão ao Jean num cartão só` }
   }
@@ -4508,6 +4591,8 @@ export class AtividadeService {
     }
     this.salvar(a)
     this.avisar(a)
+    // 21/12: fase de correção que atende um critério o devolve à QA — o defeito vai ser consertado aqui, então "falha conhecida" deixa de valer para ele.
+    this.retirarFalhasConhecidas(novas.flatMap((f) => (Array.isArray(f.atende) ? f.atende : [])), `a fase ${novas.map((f) => f.numero).join(', ')} o atende`)
 
     const lista = novas
       .map(
@@ -5042,6 +5127,8 @@ export class AtividadeService {
     a.qa = { ...a.qa, rodadasExtras: (a.qa.rodadasExtras ?? 0) + 1, ...(condicao ? { condicaoDaExtra: condicao } : {}) }
     if (!condicao) delete a.qa.condicaoDaExtra
     delete a.qa.ultimoVeredito
+    // 21/12: quem libera a rodada extra quer o reteste: nenhuma falha deixa de ser provada por já ter pendência.
+    delete a.qa.falhasConhecidas
     // 14/11 (ponto 1: 13 de 13 cartões liberados, e a condição escrita neles não era cumprida por ninguém — a rodada começava direto): com
     // condição, a bola vai ao techlead, que a cumpre e entrega (a fumaça confere o ambiente); sem condição, direto à QA, como antes.
     if (condicao) {
@@ -5186,9 +5273,27 @@ export class AtividadeService {
     }
     const { aProvarDeNovo: _refeitos, ...base } = a.qa ?? { exigida: true, rodada: 0 } // a prova refeita foi entregue: a marca sai
     const provados = veredito.criterios.filter((c) => c.resultado === 'passou').length
+    // 21/12 (falha conhecida): o critério que o defeito registrado como pendência reprovou só segue conhecido enquanto ESTE veredito o dá como
+    // "falhou" (herdado ou repetido). Se passou, ficou sem prova ou não é mais testável, o defeito mudou de estado: volta a valer a regra de sempre.
+    const aindaFalham = new Set(falhados.map((c) => c.id.trim().toUpperCase()))
+    const conhecidas: Record<string, FalhaConhecida> = Object.fromEntries(Object.entries(base.falhasConhecidas ?? {}).filter(([id]) => aindaFalham.has(id.toUpperCase())))
+    const semConhecidas = { ...base }
+    delete semConhecidas.falhasConhecidas
+    const comConhecidas = Object.keys(conhecidas).length ? { falhasConhecidas: conhecidas } : {}
+    const novos = falhados.filter((c) => !conhecidas[c.id.trim().toUpperCase()])
+    // O que este veredito deixa de pé, para `proximaRodadaDaQa` decidir sem reler o qa.json.
+    const restoDoVeredito: RestoDoVeredito[] = veredito.criterios
+      .filter((c) => c.resultado === 'falhou' || c.resultado === 'nao-provado')
+      .map((c) => {
+        const dependeDe = c.resultado === 'nao-provado' ? dependenciasDoNaoProvado(c.porque) : []
+        return { id: c.id.trim().toUpperCase(), resultado: c.resultado as 'falhou' | 'nao-provado', ...(dependeDe.length ? { dependeDe } : {}) }
+      })
 
     if (veredito.veredito === 'aprovado') {
-      a.qa = { ...base, rodada, ultimoVeredito: 'aprovado' }
+      const semFalhas = { ...base }
+      delete semFalhas.falhasConhecidas
+      delete semFalhas.restoDoUltimoVeredito
+      a.qa = { ...semFalhas, rodada, ultimoVeredito: 'aprovado' }
       a.estado = 'revisao'
       a.agente = 'arquiteta'
       this.salvar(a)
@@ -5202,7 +5307,7 @@ export class AtividadeService {
     // 14/11 (ponto 1): a QA sem nenhuma prova na rodada (a sessão sem ferramentas da semana de 09/11) cai na mesma régua do preview: não conta.
     const semPreview = base.rodadasSemPreview ?? 0
     const naoViuNada = opcoes.previewNaoSubiu ?? (opcoes.semFerramentas ? 'a QA não fez nenhuma prova nesta rodada (nenhuma chamada de tela nem de API)' : '')
-    if (!falhados.length && provados === 0 && naoViuNada && semPreview < RODADAS_SEM_PREVIEW_QUE_NAO_CONTAM) {
+    if (!novos.length && provados === 0 && naoViuNada && semPreview < RODADAS_SEM_PREVIEW_QUE_NAO_CONTAM) {
       a.qa = { ...base, rodadasSemPreview: semPreview + 1, ultimoVeredito: 'reprovado' }
       a.estado = 'executando'
       a.agente = 'techlead'
@@ -5224,34 +5329,43 @@ export class AtividadeService {
     }
     // 02/11 (REIN, B1): reprovado SÓ por "nao-provado" — nenhum defeito visto, então nenhuma fase de código. A bola volta ao techlead, que
     // abre a rodada seguinte (entregar_para_qa) com a massa que esta já achou. 14/11: e a rodada não conta no teto das com defeito.
-    if (!falhados.length) {
-      a.qa = { ...base, provadosPorRodada: [...(base.provadosPorRodada ?? []), provados], rodada, ultimoVeredito: 'reprovado', rodadasSemDefeito: (base.rodadasSemDefeito ?? 0) + 1 }
+    // 21/12 (falha conhecida): o "falhou" que já é falha conhecida (herdado ou repetido) não é defeito NOVO: não volta a `aClassificar` nem abre outra triagem
+    // pelo mesmo defeito. Sem falha nova, a rodada cai neste mesmo ramo — a bola vai ao techlead, e a entrega seguinte decide por `proximaRodadaDaQa`
+    // (outra rodada, se sobrou algo a provar; o fechamento, se só restam falhas conhecidas e o que depende delas).
+    if (!novos.length) {
+      a.qa = { ...semConhecidas, ...comConhecidas, restoDoUltimoVeredito: restoDoVeredito, provadosPorRodada: [...(base.provadosPorRodada ?? []), provados], rodada, ultimoVeredito: 'reprovado', rodadasSemDefeito: (base.rodadasSemDefeito ?? 0) + 1 }
       a.estado = 'executando'
       a.agente = 'techlead'
       this.salvar(a)
       this.avisar(a)
       const lista = naoProvados.map((c) => `${c.id} (${(c.porque ?? '').slice(0, 140)})`).join('; ')
-      this.apendar(a, `\n### QA — rodada ${rodada}: não provada (${horaAgora()})\n\n${provados} de ${veredito.criterios.length} critérios provados. Não provados nesta rodada: ${lista}. Sem defeito visto: nenhuma fase de correção, e a rodada não conta no teto das com defeito; a próxima prova de novo.\n`)
+      const idsConhecidos = falhados.map((c) => `${c.id} (${conhecidas[c.id.trim().toUpperCase()]?.pendencia ?? '?'})`).join(', ')
+      const textoConhecidas = falhados.length ? ` Falha(s) conhecida(s), com pendência já registrada (não voltam à classificação): ${idsConhecidos}.` : ''
+      this.apendar(a, `\n### QA — rodada ${rodada}: ${falhados.length ? 'sem defeito novo' : 'não provada'} (${horaAgora()})\n\n${provados} de ${veredito.criterios.length} critérios provados.${naoProvados.length ? ` Não provados nesta rodada: ${lista}.` : ''}${textoConhecidas} Sem defeito novo: nenhuma fase de correção, e a rodada não conta no teto das com defeito.${falhados.length ? ' O techlead entrega de novo: se só restam falhas conhecidas e o que depende delas, a entrega vai ao fechamento.' : ' A próxima prova de novo.'}\n`)
       return {
         ok: true,
         rodada,
-        mensagem: `QA não provou ${naoProvados.map((c) => c.id).join(', ')} na rodada ${rodada} (${provados} de ${veredito.criterios.length} provados), sem defeito visto: nenhuma fase de código, e a rodada não conta no teto das com defeito. A atividade voltou ao techlead, que resolve o que impediu a prova (ambiente, massa) e chama entregar_para_qa de novo — a rodada ${rodada + 1} prova com a massa que esta achou.`
+        mensagem: falhados.length
+          ? `QA reprovou na rodada ${rodada} (${provados} de ${veredito.criterios.length} provados), sem defeito NOVO: ${idsConhecidos} já têm pendência registrada (falha conhecida) e não voltam à classificação${naoProvados.length ? `; sem prova: ${naoProvados.map((c) => c.id).join(', ')}` : ''}. A atividade voltou ao techlead, que chama entregar_para_qa: se só restam falhas conhecidas e o que depende delas, a entrega vai ao fechamento como reprovada; senão a rodada ${rodada + 1} prova o que falta.`
+          : `QA não provou ${naoProvados.map((c) => c.id).join(', ')} na rodada ${rodada} (${provados} de ${veredito.criterios.length} provados), sem defeito visto: nenhuma fase de código, e a rodada não conta no teto das com defeito. A atividade voltou ao techlead, que resolve o que impediu a prova (ambiente, massa) e chama entregar_para_qa de novo — a rodada ${rodada + 1} prova com a massa que esta achou.`
       }
     }
     // 14/11 (ponto 1 da avaliação da semana): reprovado com "falhou" NÃO abre mais fase sozinho. Das 28 "Corrigir Cn" da semana de 09/11,
     // 18 fecharam como "já existia": a falha era de ambiente, massa, roteiro ou da própria prova. A bola vai ao techlead, que classifica cada
     // falha com a evidência (`classificarReprovacao`) — só "código" abre fase. A QA não lê código para saber a causa; o techlead lê.
     // 12/11 (7.6b): a falha que a própria QA não sabe explicar (RE_DIAGNOSTICO_INCERTO) vai marcada, para o techlead investigar antes.
-    const incertos = new Set(falhados.filter((c) => RE_DIAGNOSTICO_INCERTO.test(`${c.oQueVi ?? ''} ${c.porque ?? ''}`)).map((c) => c.id))
+    const incertos = new Set(novos.filter((c) => RE_DIAGNOSTICO_INCERTO.test(`${c.oQueVi ?? ''} ${c.porque ?? ''}`)).map((c) => c.id))
     a.qa = {
-      ...base,
+      ...semConhecidas,
+      ...comConhecidas,
+      restoDoUltimoVeredito: restoDoVeredito,
       provadosPorRodada: [...(base.provadosPorRodada ?? []), provados],
       rodada,
       ultimoVeredito: 'reprovado',
       aClassificar: {
         rodada,
         em: new Date().toISOString(),
-        criterios: falhados.map((c) => ({
+        criterios: novos.map((c) => ({
           id: c.id,
           ...(c.oQueVi ? { oQueVi: c.oQueVi } : {}),
           ...(c.esperava ? { esperava: c.esperava } : {}),
@@ -5264,10 +5378,11 @@ export class AtividadeService {
     a.agente = 'techlead'
     this.salvar(a)
     this.avisar(a)
-    const ids = falhados.map((c) => c.id)
+    const ids = novos.map((c) => c.id)
+    const jaConhecidos = falhados.filter((c) => conhecidas[c.id.trim().toUpperCase()]).map((c) => c.id)
     this.apendar(
       a,
-      `\n### QA — rodada ${rodada}: reprovada (${horaAgora()})\n\n${provados} de ${veredito.criterios.length} critérios provados. Falharam: ${ids.join(', ')}${incertos.size ? ` (${[...incertos].join(', ')} sem diagnóstico da QA)` : ''}. O techlead classifica cada falha (código, ambiente, massa, critério ou prova) antes de qualquer fase.\n`
+      `\n### QA — rodada ${rodada}: reprovada (${horaAgora()})\n\n${provados} de ${veredito.criterios.length} critérios provados. Falharam: ${ids.join(', ')}${jaConhecidos.length ? ` (e, já com pendência, sem voltar à classificação: ${jaConhecidos.join(', ')})` : ''}${incertos.size ? ` (${[...incertos].join(', ')} sem diagnóstico da QA)` : ''}. O techlead classifica cada falha (código, ambiente, massa, critério ou prova) antes de qualquer fase.\n`
     )
     return {
       ok: true,
@@ -5428,10 +5543,61 @@ export class AtividadeService {
   }
 
   /**
+   * 21/12 (falha conhecida): `responder_triagem` registrou pendência para o defeito de critérios que o ÚLTIMO veredito deu como "falhou". Só entra
+   * quem de fato está "falhou" no último veredito reprovado (`restoDoUltimoVeredito`): o `C<n>` que um texto cita e já passou não vira falha
+   * conhecida. Devolve os que entraram (com a pendência de cada um) e os que ficaram de fora, para a resposta da ferramenta dizer.
+   */
+  registrarFalhasConhecidas(itens: ReadonlyArray<{ criterio: string; pendencia: string }>): { registradas: Array<{ criterio: string; pendencia: string }>; ignoradas: string[] } {
+    const a = this.obterAtiva()
+    const registradas: Array<{ criterio: string; pendencia: string }> = []
+    const ignoradas: string[] = []
+    if (!a?.qa || a.qa.ultimoVeredito !== 'reprovado') return { registradas, ignoradas: itens.map((i) => i.criterio.toUpperCase()) }
+    const falham = new Set((a.qa.restoDoUltimoVeredito ?? []).filter((r) => r.resultado === 'falhou').map((r) => r.id.toUpperCase()))
+    const atuais = { ...(a.qa.falhasConhecidas ?? {}) }
+    for (const i of itens) {
+      const id = i.criterio.trim().toUpperCase()
+      if (!falham.has(id)) {
+        if (!ignoradas.includes(id)) ignoradas.push(id)
+        continue
+      }
+      atuais[id] = { pendencia: i.pendencia, rodada: a.qa.rodada }
+      registradas.push({ criterio: id, pendencia: i.pendencia })
+    }
+    if (!registradas.length) return { registradas, ignoradas }
+    a.qa = { ...a.qa, falhasConhecidas: atuais }
+    this.salvar(a)
+    this.avisar(a)
+    this.apendar(a, `\n### Falha conhecida (${horaAgora()})\n\n${registradas.map((r) => `- ${r.criterio}: defeito registrado como pendência ${r.pendencia}`).join('\n')}\n\nA QA não os refaz nas rodadas seguintes e eles não voltam à classificação; se só restarem falhas conhecidas (e o que depende delas), a entrega vai ao fechamento como reprovada.\n`)
+    return { registradas, ignoradas }
+  }
+
+  /**
+   * 21/12: o critério volta a ser provado pela QA — foi reescrito, passou a prova por código ou ganhou fase de correção (ver `qa.falhasConhecidas`).
+   * Devolve os que saíram da lista; sem nenhum, nada é gravado.
+   */
+  retirarFalhasConhecidas(ids: readonly string[], motivo: string): string[] {
+    const a = this.obterAtiva()
+    if (!a?.qa?.falhasConhecidas) return []
+    const pedidos = new Set(ids.map((i) => i.trim().toUpperCase()))
+    const saem = Object.keys(a.qa.falhasConhecidas).filter((id) => pedidos.has(id.toUpperCase()))
+    if (!saem.length) return []
+    const resto = Object.fromEntries(Object.entries(a.qa.falhasConhecidas).filter(([id]) => !saem.includes(id)))
+    const novoQa: NonNullable<Atividade['qa']> = { ...a.qa, falhasConhecidas: resto }
+    if (!Object.keys(resto).length) delete novoQa.falhasConhecidas
+    a.qa = novoQa
+    this.salvar(a)
+    this.avisar(a)
+    this.apendar(a, `\n### Deixou de ser falha conhecida (${horaAgora()})\n\n${saem.join(', ')}: ${motivo}. A QA volta a prová-lo.\n`)
+    return saem
+  }
+
+  /**
    * 14/11 (ponto 1 da avaliação da semana): o texto novo de critérios que o Jean decidiu (na triagem) — o `spec.json` já foi regravado por quem
    * chama; aqui a atividade acompanha, para a fase de correção e o cartão de merge citarem o critério de agora.
    */
   reescreverCriterios(itens: ReadonlyArray<{ id: string; texto: string }>, motivo: string): void {
+    // 21/12: o critério com texto novo é outro a provar: deixa de ser falha conhecida.
+    this.retirarFalhasConhecidas(itens.map((x) => x.id), 'o critério foi reescrito')
     const a = this.obterAtiva()
     if (!a?.criterios?.length || !itens.length) return
     const porId = new Map(itens.map((x) => [x.id.toUpperCase(), x.texto]))

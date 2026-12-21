@@ -12,7 +12,8 @@
  *  (5) a fumaça da entrega: obrigatória com ambiente publicado; 5xx, 404 e conferência que falha seguram a bola;
  *  (6) o repositório sem publicação própria não herda a de outro; o cache do artisan pede reload; o prefixo do repositório termina na barra;
  *  (7) o teto de falhas de tela vira pausa que a leitura no código libera;
- *  (8) a triagem com o Jean reescreve o texto do critério no spec.json.
+ *  (8) a triagem com o Jean reescreve o texto do critério no spec.json;
+ *  (16) 21/12: falha conhecida — critério reprovado cujo defeito a triagem registrou como pendência não volta à QA.
  */
 import { buildSync } from 'esbuild'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
@@ -374,6 +375,151 @@ console.log('\n(15) a régua do review no plano')
   const itens = A.checklistDoReviewCondensado(repo)
   ok('o checklist vem condensado na primeira frase de cada item, só da seção "Checklist do projeto"', itens.length === 2 && itens[0] === '1. Rota nova entra no grupo fechado' && itens[1] === '2. Tipo mudado atualiza as fixtures', JSON.stringify(itens))
   ok('repositório sem a skill: nada', A.checklistDoReviewCondensado(mkdtempSync(join(dir, 'vazio-'))).length === 0)
+}
+
+console.log('\n(16) 21/12: falha conhecida — critério reprovado com defeito já registrado como pendência não volta à QA')
+{
+  const PONTE = await import(pathToFileURL(join(process.cwd(), 'ponte', 'ponte-arquiteta.mjs')).href)
+  const ids = ['C1', 'C2', 'C3', 'C4', 'C5', 'C6']
+  const deps = { perguntouDepoisDe: () => true }
+  /** Uma atividade em "qa" (rodada 0) com a SPEC de seis critérios de API e a prova que "passou" pode citar. */
+  function cenario(nome, extra = {}) {
+    const at = atividade(nome, {
+      estado: 'qa',
+      qa: { exigida: true, rodada: 0 },
+      criterios: ids.map((id) => ({ id, texto: `critério ${id}` })),
+      fases: [faseOk(1, { atende: ids })],
+      ...extra
+    })
+    const g = E.escreverSpec(at.raiz, { tipo: 'verificacao', porte: 'medio', objetivo: 'provar o fluxo', dentro: ['o fluxo'], fora: [], contrato: { muda: false }, decidiSozinha: [], aprovadaEm: new Date().toISOString(), criterios: ids.map((id) => ({ id, texto: `critério ${id}`, provaPor: 'api' })) })
+    if (!g.ok) throw new Error(`spec: ${g.erro}`)
+    mkdirSync(join(at.raiz, 'provas', 'qa', '1'), { recursive: true })
+    writeFileSync(join(at.raiz, 'provas', 'qa', '1', 'requisicao.json'), JSON.stringify({ metodo: 'GET', url: 'https://amb.exemplo/api/v1/x' }))
+    const ctx = { atividades: at.svc, validarTetos: () => null, emitir: () => {}, arquivosCitados: () => [], papelAtual: () => ({ papel: 'qa' }) }
+    return { ...at, ctx }
+  }
+  const passou = (id) => ({ id, resultado: 'passou', prova: 'provas/qa/1', como: 'GET na rota: 200 com o esperado' })
+  const falhou = (id) => ({ id, resultado: 'falhou', como: 'GET na rota', oQueVi: `o ${id} devolve 500`, esperava: 'a resposta 200' })
+  /** A rodada 1 do caso real: C1 e C4 falham, C2 espera o C1, C3 não foi provado (independente), C5 e C6 passam. */
+  const rodada1 = (x) => QA.entregarVereditoQa(x.ctx, { veredito: 'reprovado', criterios: [falhou('C1'), { id: 'C2', resultado: 'nao-provado', porque: 'depende de C1: usa a OS que o C1 cria' }, { id: 'C3', resultado: 'nao-provado', porque: 'o teto de tentativas da tela acabou' }, falhou('C4'), passou('C5'), passou('C6')] })
+  const classificarComoCriterio = (x, itens = ['C1', 'C4']) =>
+    T.classificarReprovacao(x.ctx, { criterios: itens.map((id) => ({ id, causa: 'criterio', evidencia: `defeito do sistema testado, visto no ${id}: a resposta é 500 e a atividade só prova, não corrige código` })) })
+  const triagemPendencia = (x, extra = {}) =>
+    G.responderTriagem(x.ctx, { decisao: 'pendencia', texto: 'Pendência: o defeito é do sistema testado; esta atividade só prova.', pendencias: [{ titulo: 'Defeito do sistema testado no C1 e no C4', motivo: 'o sistema devolve 500; atividade de teste não corrige código', nivel: 'bloqueia' }], ...extra }, deps)
+
+  // (a) o caso real: a rodada 2 não refaz o que já tem pendência, e a entrega seguinte vai ao fechamento
+  const a = cenario('fc-caso-real')
+  const r1 = await rodada1(a)
+  ok('rodada 1 reprovada: C1 e C4 esperam classificação (o C3 sem prova não)', r1.ok && a.ler().qa.aClassificar?.criterios.map((c) => c.id).join() === 'C1,C4', JSON.stringify(a.ler().qa))
+  const c1 = classificarComoCriterio(a)
+  ok('classificar como "criterio" abre a triagem com os Cn guardados (dado estruturado)', c1.ok && E.lerTriagem(a.raiz).valor?.criterios?.join() === 'C1,C4', JSON.stringify(E.lerTriagem(a.raiz)))
+  const tr = triagemPendencia(a)
+  const q = a.ler().qa
+  ok('responder "pendencia": C1 e C4 viram falha conhecida (p-1), e a resposta diz o que isso significa', tr.ok && q.falhasConhecidas?.C1?.pendencia === 'p-1' && q.falhasConhecidas?.C4?.pendencia === 'p-1' && /Falha\(s\) conhecida\(s\): C1 \(p-1\), C4 \(p-1\)/.test(tr.texto ?? JSON.stringify(tr)) && /fechamento como reprovada/.test(tr.texto ?? JSON.stringify(tr)), JSON.stringify({ q: q.falhasConhecidas, tr }).slice(0, 700))
+  const e2 = a.svc.entregarParaQa()
+  ok('sobrou o C3 independente: a entrega abre a rodada 2', e2.ok && e2.destino === 'qa' && e2.rodada === 2, e2.mensagem)
+  const abertura = PONTE.promptDeAbertura('qa', undefined, { pasta: a.raiz, ferramentas: ['mcp__arquiteta__entregar_veredito_qa'] })
+  ok('(e) a abertura: "A PROVAR" só com o C3 (o nao-provado independente aparece), e "NÃO REFAÇA" com C1 e C4 (p-1) e o C2 que depende deles', abertura.includes('A PROVAR nesta rodada (2): C3 (ficaram sem prova na rodada 1).') && abertura.includes('NÃO REFAÇA (defeito já registrado; vale o resultado da rodada 1): C1 (pendência p-1), C4 (pendência p-1); e os que dependem deles: C2.') && abertura.includes('prove SÓ C3') && abertura.includes('não os refaça'), abertura.slice(abertura.indexOf('qa.json')).slice(0, 900))
+  const r2 = await QA.entregarVereditoQa(a.ctx, { veredito: 'reprovado', criterios: [passou('C3')] })
+  const q2 = JSON.parse(readFileSync(join(a.raiz, 'qa.json'), 'utf8'))
+  const por = (id) => q2.criterios.find((c) => c.id === id)
+  ok('a rodada 2 sem C1, C4 e C2 é ACEITA (herdados), não é recusada', r2.ok && q2.rodada === 2 && q2.criterios.length === 6, JSON.stringify(r2).slice(0, 500))
+  ok('C1 e C4 herdados como FALHOU (com a evidência da rodada 1, a pendência e a rodada em que foram vistos); C2 segue nao-provado', por('C1').resultado === 'falhou' && por('C1').oQueVi === 'o C1 devolve 500' && por('C1').falha_conhecida === 'p-1' && por('C1').herdada_da_rodada === 1 && por('C4').resultado === 'falhou' && por('C2').resultado === 'nao-provado' && por('C2').herdada_da_rodada === 1 && por('C3').resultado === 'passou' && q2.veredito === 'reprovado', JSON.stringify(q2.criterios))
+  ok('o QA.md diz que é falha conhecida herdada', readFileSync(join(a.raiz, 'QA.md'), 'utf8').includes('falha conhecida, pendência p-1; herdado da rodada 1'))
+  const depois = a.ler()
+  ok('nada de C1/C4 em aClassificar: a bola vai ao techlead sem nova classificação nem triagem', !depois.qa.aClassificar && depois.estado === 'executando' && depois.agente === 'techlead' && E.triagemAberta(a.raiz) === null, JSON.stringify({ aClassificar: depois.qa.aClassificar, estado: depois.estado }))
+  ok('a rodada 2 conta como sem defeito novo (não gasta o teto das com defeito de código)', depois.qa.rodadasSemDefeito === 2 && depois.qa.rodada === 2, JSON.stringify(depois.qa))
+  const e3 = a.svc.entregarParaQa()
+  ok('só restam falhas conhecidas e o que depende delas: a entrega vai ao fechamento, com o motivo novo', e3.ok && e3.destino === 'revisao' && e3.mensagem.includes('só faltam critérios com defeito já registrado: C1 (p-1), C4 (p-1); dependem deles: C2'), e3.mensagem)
+  ok('o veredito final continua reprovado com C1 e C4', JSON.parse(readFileSync(join(a.raiz, 'qa.json'), 'utf8')).criterios.filter((c) => c.resultado === 'falhou').map((c) => c.id).join() === 'C1,C4' && depois.qa.ultimoVeredito === 'reprovado')
+
+  // (b) depois da rodada 1 só restam falhas conhecidas e dependentes: direto ao fechamento, sem rodada 2
+  const b = cenario('fc-so-conhecidas')
+  await QA.entregarVereditoQa(b.ctx, { veredito: 'reprovado', criterios: [falhou('C1'), { id: 'C2', resultado: 'nao-provado', porque: 'depende de C1: usa a OS que o C1 cria' }, passou('C3'), falhou('C4'), passou('C5'), passou('C6')] })
+  classificarComoCriterio(b)
+  triagemPendencia(b)
+  const eb = b.svc.entregarParaQa()
+  ok('(b) entregar_para_qa vai direto ao fechamento, sem rodada 2', eb.ok && eb.destino === 'revisao' && eb.rodada === 1 && b.ler().estado === 'revisao' && b.ler().qa.rodada === 1, eb.mensagem)
+
+  // (c) falha NOVA na rodada 2 segue o caminho de sempre (classificação, triagem)
+  const c = cenario('fc-falha-nova')
+  await rodada1(c)
+  classificarComoCriterio(c)
+  triagemPendencia(c)
+  c.svc.entregarParaQa()
+  const rc = await QA.entregarVereditoQa(c.ctx, { veredito: 'reprovado', criterios: [falhou('C3')] })
+  ok('(c) o C3 que falha agora é defeito novo: só ele vai a aClassificar (C1 e C4 conhecidos ficam de fora)', rc.ok && c.ler().qa.aClassificar?.criterios.map((x) => x.id).join() === 'C3' && c.ler().qa.rodadasSemDefeito === 1, JSON.stringify(c.ler().qa))
+  const cl = c.svc.classificarReprovacao([{ id: 'C3', causa: 'codigo', evidencia: 'Rota.php:40 não trata a lista vazia, o 500 vem daí e é código desta atividade' }])
+  ok('(c) com causa "codigo" abre a fase de correção só do C3, e a conhecida C1 continua conhecida', cl.ok && c.ler().fases.at(-1).atende.join() === 'C3' && Object.keys(c.ler().qa.falhasConhecidas).join() === 'C1,C4', JSON.stringify(c.ler().qa.falhasConhecidas))
+
+  // (d) cada jeito de morrer devolve o critério à QA
+  const preparada = async (nome) => {
+    const x = cenario(nome)
+    await rodada1(x)
+    classificarComoCriterio(x)
+    triagemPendencia(x)
+    return x
+  }
+  const d1 = await preparada('fc-morre-reescrito')
+  d1.svc.reescreverCriterios([{ id: 'C1', texto: 'o C1 agora pede outra coisa, bem dita' }], 'decisão do Jean')
+  ok('(d) critério reescrito: C1 sai das falhas conhecidas (C4 fica)', Object.keys(d1.ler().qa.falhasConhecidas).join() === 'C4')
+  const d2 = await preparada('fc-morre-fase')
+  d2.svc.acrescentarFases([{ nome: 'Corrigir o C4', instrucao: 'Corrigir o C4 na rota', teste: 'GET devolve 200', atende: ['C4'], origem: 'triagem' }], 'o Jean mandou corrigir')
+  ok('(d) fase de correção que atende o critério: C4 sai das falhas conhecidas (C1 fica)', Object.keys(d2.ler().qa.falhasConhecidas).join() === 'C1', JSON.stringify(d2.ler().qa.falhasConhecidas))
+  const d3 = await preparada('fc-morre-codigo')
+  E.abrirTriagem(d3.raiz, { motivo: 'o Jean decide sobre o C1', bloqueia: true })
+  d3.svc.abrirTriagem()
+  const rj = G.responderTriagem(d3.ctx, { decisao: 'jean', texto: 'O Jean passou o C1 para prova pelo código.', criterios_por_codigo: ['C1'] }, deps)
+  ok('(d) passa a provaPor "codigo": C1 sai das falhas conhecidas', rj.ok && Object.keys(d3.ler().qa.falhasConhecidas).join() === 'C4', JSON.stringify({ rj, f: d3.ler().qa.falhasConhecidas }).slice(0, 500))
+  const d4 = await preparada('fc-morre-extra')
+  const eParada = d4.svc.entregarParaQa()
+  ok('(d) premissa da extra: antes dela a entrega ia ao fechamento só se não houvesse independente (aqui há o C3)', eParada.ok && eParada.destino === 'qa')
+  const d5 = cenario('fc-morre-extra-2')
+  await QA.entregarVereditoQa(d5.ctx, { veredito: 'reprovado', criterios: [falhou('C1'), passou('C2'), passou('C3'), passou('C4'), passou('C5'), passou('C6')] })
+  classificarComoCriterio(d5, ['C1'])
+  triagemPendencia(d5)
+  d5.svc.entregarParaQa()
+  const x5 = d5.svc.liberarRodadaExtraDaQa('o Jean quer o reteste')
+  ok('(d) rodada extra liberada pelo dono: limpa todas as falhas conhecidas e a rodada abre', x5.ok && !d5.ler().qa.falhasConhecidas && d5.ler().estado === 'qa', JSON.stringify({ x5, qa: d5.ler().qa }))
+  const d6 = cenario('fc-extra-com-condicao')
+  await QA.entregarVereditoQa(d6.ctx, { veredito: 'reprovado', criterios: [falhou('C1'), passou('C2'), passou('C3'), passou('C4'), passou('C5'), passou('C6')] })
+  classificarComoCriterio(d6, ['C1'])
+  triagemPendencia(d6)
+  d6.svc.entregarParaQa()
+  ok('(d) premissa da extra com condição: só restava falha conhecida, a entrega foi ao fechamento e ela continua registrada', d6.ler().estado === 'revisao' && d6.ler().qa.falhasConhecidas?.C1?.pendencia === 'p-1')
+  const d7 = d6.svc.liberarRodadaExtraDaQa('o Jean quer o reteste', { condicao: 'republique a Api antes' })
+  const d8 = d6.svc.entregarParaQa()
+  ok('(d) extra com condição: a entrega seguinte abre a rodada mesmo com só falha conhecida', d7.ok && d8.ok && d8.destino === 'qa' && !d6.ler().qa.falhasConhecidas, JSON.stringify({ d7, d8 }))
+
+  // (f) sem nenhuma falha conhecida, tudo como antes
+  ok('(f) proximaRodadaDaQa sem falhas conhecidas ignora o resto do veredito', S.proximaRodadaDaQa({ qa: { rodada: 1, ultimoVeredito: 'reprovado', restoDoUltimoVeredito: [{ id: 'C1', resultado: 'falhou' }] } }).abre === true)
+  ok('(f) triagem "pendencia" sem critério reprovado não cria falha conhecida', (() => {
+    const x = atividade('fc-sem-nada', { qa: { exigida: true, rodada: 0 }, fases: [faseOk(1)] })
+    E.abrirTriagem(x.raiz, { motivo: 'o legado recusa o formato', bloqueia: true })
+    x.svc.abrirTriagem()
+    const r = G.responderTriagem({ atividades: x.svc, validarTetos: () => null, emitir: () => {}, arquivosCitados: () => [] }, { decisao: 'pendencia', texto: 'Fica para depois, sem critério envolvido.', pendencias: [{ titulo: 'Formato', motivo: 'adiado', nivel: 'corrige' }] }, deps)
+    return r.ok && !x.ler().qa.falhasConhecidas && !/conhecida/.test(JSON.stringify(r))
+  })())
+
+  // funções puras: cadeia de dependência, a regra da parada e a herança direta
+  const resto = [{ id: 'C1', resultado: 'falhou' }, { id: 'C2', resultado: 'nao-provado', dependeDe: ['C1'] }, { id: 'C3', resultado: 'nao-provado', dependeDe: ['C2'] }, { id: 'C4', resultado: 'nao-provado', dependeDe: ['C1', 'C5'] }, { id: 'C5', resultado: 'nao-provado' }]
+  const rep = S.repartirRestoDaQa(resto, { C1: { pendencia: 'p-1', rodada: 1 } })
+  ok('repartirRestoDaQa: C3 depende de C2, que depende de C1 conhecida (cadeia); C4 depende também de C5 independente e fica independente', rep.conhecidas.join() === 'C1' && rep.dependentes.sort().join() === 'C2,C3' && rep.independentes.sort().join() === 'C4,C5', JSON.stringify(rep))
+  ok('dependenciasDoNaoProvado: só o formato "depende de Cn: …" (lista aceita); "como C1 falhou" não é dependência', S.dependenciasDoNaoProvado('depende de C1 e C4: usa a OS').join() === 'C1,C4' && S.dependenciasDoNaoProvado('como C1 falhou, não segui').length === 0)
+  const parada = S.proximaRodadaDaQa({ qa: { rodada: 1, ultimoVeredito: 'reprovado', provadosPorRodada: [0], restoDoUltimoVeredito: [{ id: 'C1', resultado: 'falhou' }, { id: 'C2', resultado: 'nao-provado', dependeDe: ['C1'] }], falhasConhecidas: { C1: { pendencia: 'p-3', rodada: 1 } } } })
+  ok('a parada vale antes dos tetos e diz as pendências e os dependentes', parada.abre === false && parada.motivo.includes('C1 (p-3); dependem deles: C2'), JSON.stringify(parada))
+  const comIndep = S.proximaRodadaDaQa({ qa: { rodada: 1, ultimoVeredito: 'reprovado', restoDoUltimoVeredito: [{ id: 'C1', resultado: 'falhou' }, { id: 'C7', resultado: 'falhou' }], falhasConhecidas: { C1: { pendencia: 'p-3', rodada: 1 } } } })
+  ok('com um membro independente (C7 falhou e não é conhecido) a rodada abre', comIndep.abre === true)
+  const herdaCadeia = QA.herdarDaRodadaAnterior(
+    { rodada: 2, criterios: [{ id: 'C1', resultado: 'falhou', oQueVi: 'x', esperava: 'y', falha_conhecida: 'p-1', herdada_da_rodada: 1 }, { id: 'C2', resultado: 'nao-provado', porque: 'depende de C1: usa o C1', herdada_da_rodada: 1 }, { id: 'C3', resultado: 'nao-provado', porque: 'depende de C2: usa o C2' }, { id: 'C4', resultado: 'passou', prova: 'provas/qa/1' }] },
+    [],
+    ['C1', 'C2', 'C3', 'C4'],
+    [],
+    { C1: { pendencia: 'p-1', rodada: 1 } }
+  )
+  ok('herdar: a cadeia C1 → C2 → C3 volta sem recusa e a rodada em que o C1 foi VISTO não avança (1, não 2)', herdaCadeia.ok && herdaCadeia.criterios.find((x) => x.id === 'C1').herdada_da_rodada === 1 && herdaCadeia.criterios.find((x) => x.id === 'C3').herdada_da_rodada === 2 && herdaCadeia.criterios.find((x) => x.id === 'C4').herdada_da_rodada === undefined, JSON.stringify(herdaCadeia))
+  const semConhecida = QA.herdarDaRodadaAnterior({ rodada: 1, criterios: [{ id: 'C1', resultado: 'falhou', oQueVi: 'x', esperava: 'y' }] }, [], ['C1'], [], {})
+  ok('herdar: sem falha conhecida, o que falhou e não veio segue recusado', !semConhecida.ok && semConhecida.texto.includes('C1 falhou na rodada 1 e não veio'))
 }
 
 console.log(`\n${total - falhas}/${total} passaram`)

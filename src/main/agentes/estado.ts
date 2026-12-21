@@ -601,6 +601,11 @@ export type Triagem = {
   fase: number | null
   bloqueia: boolean
   achados: string[]
+  /**
+   * 21/12: os critérios (Cn) que fizeram a triagem nascer, quando ela vem de `classificar_reprovacao` com causa "criterio". É o vínculo
+   * ESTRUTURADO com a falha que a pendência registra (a `responder_triagem` não adivinha pelo texto do achado quando este dado existe).
+   */
+  criterios?: string[]
   resposta?: RespostaDaTriagem
 }
 
@@ -613,7 +618,8 @@ export function validarTriagem(x: unknown): Resultado<Triagem> {
   if (x.fase !== null && !ehInteiroPositivo(x.fase)) return falha(`${a}: "fase" precisa ser o número da fase ou null`)
   if (typeof x.bloqueia !== 'boolean') return falha(`${a}: "bloqueia" precisa ser true|false`)
   if (!ehListaDeTexto(x.achados) || !x.achados.every((id) => RE_ID_ACHADO.test(id))) return falha(`${a}: "achados" precisa ser uma lista de ids a-N ([] se não cita nenhum)`)
-  const base: Triagem = { id: x.id, em: x.em, motivo: x.motivo, fase: x.fase as number | null, bloqueia: x.bloqueia, achados: x.achados }
+  if (x.criterios !== undefined && (!ehListaDeTexto(x.criterios) || !x.criterios.every((id) => RE_ID_CRITERIO.test(id)))) return falha(`${a}: "criterios" precisa ser uma lista de ids C1, C2…`)
+  const base: Triagem = { id: x.id, em: x.em, motivo: x.motivo, fase: x.fase as number | null, bloqueia: x.bloqueia, achados: x.achados, ...(Array.isArray(x.criterios) && x.criterios.length ? { criterios: x.criterios as string[] } : {}) }
   if (x.resposta === undefined) return sucesso(base)
   const r = x.resposta
   if (!ehObjeto(r)) return falha(`${a}: "resposta" precisa ser um objeto`)
@@ -653,7 +659,7 @@ export function triagemAberta(pasta: string): Triagem | null {
  */
 export function abrirTriagem(
   pasta: string,
-  entrada: { motivo: string; fase?: number | null; bloqueia: boolean; achados?: string[] },
+  entrada: { motivo: string; fase?: number | null; bloqueia: boolean; achados?: string[]; criterios?: string[] },
   em: string = new Date().toISOString()
 ): Resultado<Triagem> {
   const atual = lerTriagem(pasta)
@@ -675,7 +681,8 @@ export function abrirTriagem(
     motivo,
     fase: entrada.fase ?? null,
     bloqueia: entrada.bloqueia,
-    achados
+    achados,
+    ...(entrada.criterios?.length ? { criterios: entrada.criterios } : {})
   })
   if (!v.ok) return v
   escreverAtomico(join(pasta, ARQUIVO_TRIAGEM), JSON.stringify(v.valor, null, 2) + '\n')
@@ -735,6 +742,13 @@ export type CriterioDoQa = {
   porque?: string
   /** 15/11: o porquê de um "passou" citar prova com passo que FALHOU (o passo não era o que o critério pede). */
   falha_aceita?: string
+  /**
+   * 21/12: a pendência (p-N) que já registra o defeito deste critério ("falha conhecida"). Só aparece no que a PLATAFORMA copiou da rodada
+   * anterior (ou no que a QA repetiu): a QA não escreve este campo, e a rodada não refaz o que já está registrado.
+   */
+  falha_conhecida?: string
+  /** 21/12: a rodada em que a QA VIU este resultado, quando ele foi herdado (a falha conhecida e o que depende dela não são refeitos). */
+  herdada_da_rodada?: number
 }
 export type NotaDoQa = { nivel: NivelDeAchado; oQue: string; onde: string; prova?: string }
 /**
@@ -783,7 +797,7 @@ export function validarQa(x: unknown): Resultado<QaJson> {
     vistos.add(c.id)
     if (!(RESULTADOS_DO_CRITERIO as readonly string[]).includes(c.resultado as string)) return falha(`${a}: ${c.id}: "resultado" precisa ser passou, falhou, nao-provado ou nao-testavel-aqui`)
     const r = c.resultado as ResultadoDoCriterio
-    for (const campo of ['prova', 'como', 'oQueVi', 'esperava', 'porque', 'falha_aceita'] as const) {
+    for (const campo of ['prova', 'como', 'oQueVi', 'esperava', 'porque', 'falha_aceita', 'falha_conhecida'] as const) {
       if (c[campo] !== undefined && typeof c[campo] !== 'string') return falha(`${a}: ${c.id}: "${campo}" precisa ser texto`)
     }
     if (r === 'passou' && !ehTexto(c.prova)) return falha(`${a}: ${c.id} "passou" sem "prova" — passou é com prova anexada (provas/qa/…); sem prova, o resultado é nao-testavel-aqui, com o motivo`)
@@ -798,7 +812,9 @@ export function validarQa(x: unknown): Resultado<QaJson> {
       ...(typeof c.oQueVi === 'string' ? { oQueVi: c.oQueVi } : {}),
       ...(typeof c.esperava === 'string' ? { esperava: c.esperava } : {}),
       ...(typeof c.porque === 'string' ? { porque: c.porque } : {}),
-      ...(typeof c.falha_aceita === 'string' && c.falha_aceita.trim() ? { falha_aceita: c.falha_aceita } : {})
+      ...(typeof c.falha_aceita === 'string' && c.falha_aceita.trim() ? { falha_aceita: c.falha_aceita } : {}),
+      ...(typeof c.falha_conhecida === 'string' && c.falha_conhecida.trim() ? { falha_conhecida: c.falha_conhecida } : {}),
+      ...(ehInteiroPositivo(c.herdada_da_rodada) ? { herdada_da_rodada: c.herdada_da_rodada as number } : {})
     })
   }
   const falhados = criterios.filter((c) => c.resultado === 'falhou').length
@@ -845,6 +861,10 @@ export function conferirQaComSpec(qa: QaJson, spec: SpecJson): string | null {
   return null
 }
 
+/** 21/12: o que o QA.md diz de um resultado que a plataforma herdou da rodada anterior por já estar registrado como pendência. */
+const marcaDaHeranca = (c: CriterioDoQa): string =>
+  c.herdada_da_rodada ? ` (${c.falha_conhecida ? `falha conhecida, pendência ${c.falha_conhecida}` : 'depende de falha conhecida'}; herdado da rodada ${c.herdada_da_rodada}: a QA não refez)` : ''
+
 const celula = (s: string | undefined): string => (s ?? '').replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ').trim()
 
 /**
@@ -872,8 +892,10 @@ export function gerarQaMd(qa: QaJson, spec?: SpecJson | null): string {
       c.resultado === 'passou'
         ? celula(c.como)
         : c.resultado === 'falhou'
-          ? `${celula(c.como)} Viu: ${celula(c.oQueVi)} Esperava: ${celula(c.esperava)}${c.porque ? ` Por quê: ${celula(c.porque)}` : ''}`.trim()
-          : `Não testável aqui: ${celula(c.porque)}`
+          ? `${celula(c.como)} Viu: ${celula(c.oQueVi)} Esperava: ${celula(c.esperava)}${c.porque ? ` Por quê: ${celula(c.porque)}` : ''}${marcaDaHeranca(c)}`.trim()
+          : c.resultado === 'nao-provado' && c.herdada_da_rodada
+            ? `Sem prova: ${celula(c.porque)}${marcaDaHeranca(c)}`
+            : `Não testável aqui: ${celula(c.porque)}`
     linhas.push(`| ${rotulo} | ${c.resultado} | ${c.prova ? `\`${celula(c.prova)}\`` : '—'} | ${detalhe} |`)
   }
   linhas.push('')

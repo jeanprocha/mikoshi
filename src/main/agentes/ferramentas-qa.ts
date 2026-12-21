@@ -17,7 +17,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpat
 import { homedir } from 'os'
 import { extname, isAbsolute, join, relative, resolve } from 'path'
 import { z } from 'zod'
-import { rodadaDaQaForaDoTeto } from '../atividades'
+import { dependenciasDoNaoProvado, repartirRestoDaQa, rodadaDaQaForaDoTeto, type FalhaConhecida } from '../atividades'
 import {
   caminhoDaConfigNavegador,
   chavesDeSegredo,
@@ -208,6 +208,9 @@ type EntradaDoVeredito = {
     esperava?: string
     porque?: string
     falha_aceita?: string
+    // 21/12: só a plataforma escreve estes dois (a herança da falha conhecida); a QA não os manda.
+    falha_conhecida?: string
+    herdada_da_rodada?: number
   }>
   notas?: Array<{
     nivel: (typeof NIVEIS_DE_ACHADO)[number]
@@ -511,16 +514,28 @@ export function herdarDaRodadaAnterior(
   anterior: QaJson | null,
   criterios: EntradaDoVeredito['criterios'],
   idsDaSpec: readonly string[],
-  idsDeCodigo: readonly string[] = []
+  idsDeCodigo: readonly string[] = [],
+  falhasConhecidas: Record<string, FalhaConhecida> = {}
 ): { ok: true; criterios: EntradaDoVeredito['criterios']; herdados: string[] } | { ok: false; texto: string } {
   if (!anterior) return { ok: true, criterios, herdados: [] }
   const chave = (id: string): string => id.trim().toUpperCase()
   const vieram = new Set(criterios.map((c) => chave(c.id)))
+  // 21/12 (falha conhecida): o que a rodada anterior deu como "falhou" e a triagem já registrou como pendência NÃO se refaz — herda como "falhou" (o
+  // defeito continua aparecendo e o veredito continua reprovado; nunca vira passou nem nao-testavel-aqui). O mesmo vale para o "nao-provado" que
+  // só espera uma falha conhecida ("depende de Cx: …", também em cadeia). Só vale se o critério está "falhou" NA RODADA ANTERIOR: pendência de um
+  // critério que depois passou ou mudou de resultado não o poupa de ser provado.
+  const repartido = repartirRestoDaQa(
+    anterior.criterios
+      .filter((c) => c.resultado === 'falhou' || c.resultado === 'nao-provado')
+      .map((c) => ({ id: c.id, resultado: c.resultado as 'falhou' | 'nao-provado', dependeDe: c.resultado === 'nao-provado' ? dependenciasDoNaoProvado(c.porque) : [] })),
+    falhasConhecidas
+  )
+  const heranca = new Set([...repartido.conhecidas, ...repartido.dependentes])
   // Rodada 0 dos vendedores (08/11): o critério que a triagem do Jean passou para o código (`criterios_por_codigo`) não volta à QA — nem
   // é exigido, nem herda a falha (que abriria fase de correção para o que o review final já responde).
   const deCodigo = new Set(idsDeCodigo.map(chave))
   // `nao-provado` não herda: a rodada seguinte existe justamente para prová-lo.
-  const faltaramQueFalharam = anterior.criterios.filter((c) => (c.resultado === 'falhou' || c.resultado === 'nao-provado') && !vieram.has(chave(c.id)) && !deCodigo.has(chave(c.id)))
+  const faltaramQueFalharam = anterior.criterios.filter((c) => (c.resultado === 'falhou' || c.resultado === 'nao-provado') && !vieram.has(chave(c.id)) && !deCodigo.has(chave(c.id)) && !heranca.has(chave(c.id)))
   if (faltaramQueFalharam.length) {
     return {
       ok: false,
@@ -544,6 +559,22 @@ export function herdarDaRodadaAnterior(
       herdados.push({ id: c.id, resultado: 'nao-testavel-aqui', porque: 'passou a se provar pelo código por decisão do Jean na triagem; o review final responde por ele' })
       continue
     }
+    if (heranca.has(chave(c.id))) {
+      // Herdado com a evidência de quando a QA o VIU (`herdada_da_rodada` não avança a cada cópia), a marca da pendência e o que o validador do qa.json exige do "falhou".
+      const pendencia = falhasConhecidas[chave(c.id)]?.pendencia
+      herdados.push({
+        id: c.id,
+        resultado: c.resultado,
+        ...(c.prova ? { prova: PREFIXO_DE_RODADA.test(c.prova) ? c.prova : `rodada ${anterior.rodada}: ${c.prova}` } : {}),
+        ...(c.como ? { como: c.como } : {}),
+        ...(c.oQueVi ? { oQueVi: c.oQueVi } : {}),
+        ...(c.esperava ? { esperava: c.esperava } : {}),
+        ...(c.porque ? { porque: c.porque } : {}),
+        ...(c.resultado === 'falhou' && pendencia ? { falha_conhecida: pendencia } : {}),
+        herdada_da_rodada: c.herdada_da_rodada ?? anterior.rodada
+      })
+      continue
+    }
     herdados.push({
       id: c.id,
       resultado: c.resultado,
@@ -552,8 +583,10 @@ export function herdarDaRodadaAnterior(
       ...(c.porque ? { porque: c.porque } : {})
     })
   }
+  // O critério conhecido que a QA REPETIU (veio na chamada como "falhou") leva a marca da pendência também: o qa.json e o QA.md dizem que o defeito já tem registro.
+  const marcados = criterios.map((c) => (c.resultado === 'falhou' && falhasConhecidas[chave(c.id)] && repartido.conhecidas.includes(chave(c.id)) ? { ...c, falha_conhecida: falhasConhecidas[chave(c.id)].pendencia } : c))
   const ordem = new Map(idsDaSpec.map((id, i) => [chave(id), i]))
-  const todos = [...criterios, ...herdados].sort((a, b) => (ordem.get(chave(a.id)) ?? 1e6) - (ordem.get(chave(b.id)) ?? 1e6))
+  const todos = [...marcados, ...herdados].sort((a, b) => (ordem.get(chave(a.id)) ?? 1e6) - (ordem.get(chave(b.id)) ?? 1e6))
   return { ok: true, criterios: todos, herdados: herdados.map((c) => c.id) }
 }
 
@@ -715,7 +748,8 @@ export function motivoDoPreviewQueNaoSubiu(pastaDaAtividade: string): string | n
  */
 export function problemaDeNaoProvadoPorOutro(porque: string, falharam: readonly string[]): boolean {
   if (!falharam.length) return false
-  if (/\bdepende\s+(d[oa]s?\s+)?C\d+\s*[:—-]\s*\S/i.test(porque)) return false
+  // 21/12: `d[eoa]s?` (antes `d[oa]s?`, que não casava o "depende de C1" que a própria recusa ensina a escrever).
+  if (/\bdepende\s+(d[eoa]s?\s+)?C\d+\s*[:—-]\s*\S/i.test(porque)) return false
   const ids = falharam.map((id) => id.trim().toUpperCase()).filter(Boolean)
   const citaOutro = ids.some((id) => new RegExp(`\\b${id}\\b`, 'i').test(porque))
   return citaOutro && /\b(falhou|falha|reprovad|não passou|nao passou|quebrou|bloquead)/i.test(porque)
@@ -829,7 +863,7 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
   const porOutroQueFalhou = args.criterios.filter(
     (c) =>
       c.resultado === 'nao-provado' &&
-      problemaDeNaoProvadoPorOutro(c.porque ?? '', args.criterios.filter((x) => x.resultado === 'falhou').map((x) => x.id))
+      problemaDeNaoProvadoPorOutro(c.porque ?? '', [...args.criterios.filter((x) => x.resultado === 'falhou').map((x) => x.id), ...Object.keys(a.qa?.falhasConhecidas ?? {})])
   )
   if (porOutroQueFalhou.length) {
     return recusa(
@@ -970,10 +1004,12 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
     rodada >= 2 ? lerQaDaRodada(a.pasta, rodada - 1) : null,
     args.criterios,
     spec.valor.criterios.map((c) => c.id),
-    spec.valor.criterios.filter((c) => c.provaPor === 'codigo').map((c) => c.id)
+    spec.valor.criterios.filter((c) => c.provaPor === 'codigo').map((c) => c.id),
+    a.qa?.falhasConhecidas ?? {}
   )
   if (!heranca.ok) return recusa(heranca.texto)
   const criteriosDoVeredito = heranca.criterios
+  const conhecidasHerdadas = criteriosDoVeredito.filter((c) => c.herdada_da_rodada && (c.falha_conhecida || c.resultado === 'nao-provado')).map((c) => (c.falha_conhecida ? `${c.id} (${c.falha_conhecida})` : `${c.id} (espera falha conhecida)`))
   // B1 (avaliação de 30/10, QA: "3 de 13" onde só 3 eram de tela): a conta é só dos critérios de TELA/API — os de código, se vieram, ficam
   // gravados (o que a interface mostrou é evidência) mas não contam; o review e a conferência da publicação respondem por eles.
   const daQa = criteriosDoVeredito.filter((c) => provaPorDe(c.id) !== 'codigo')
@@ -1048,7 +1084,8 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
   ctx.emitir({ event: 'qa-veredito', veredito: gravado.valor.veredito, provados, total, rodada, ...(heranca.herdados.length ? { herdados: heranca.herdados.length } : {}), ...(idsDeCodigoDaSpec.length ? { deCodigo: idsDeCodigoDaSpec.length } : {}) })
   return sucesso(
     `${r.mensagem}\n\nGravado: qa.json e QA.md (${provados} de ${total} critérios de tela/API provados${idsDeCodigoDaSpec.length ? `; os de código — ${idsDeCodigoDaSpec.join(', ')} — ficam com o review e a conferência da publicação e não entram na conta` : ''}). ` +
-      (heranca.herdados.length ? `Herdados da rodada ${rodada - 1} (não foram reprovados agora; a prova leva o prefixo "rodada ${rodada - 1}: "): ${heranca.herdados.join(', ')}. ` : '') +
+      (heranca.herdados.filter((id) => !conhecidasHerdadas.some((x) => x.startsWith(`${id} `))).length ? `Herdados da rodada ${rodada - 1} (não foram reprovados agora; a prova leva o prefixo "rodada ${rodada - 1}: "): ${heranca.herdados.filter((id) => !conhecidasHerdadas.some((x) => x.startsWith(`${id} `))).join(', ')}. ` : '') +
+      (conhecidasHerdadas.length ? `Falha conhecida herdada (defeito já registrado como pendência; a rodada não o refaz e o veredito segue reprovado por ele): ${conhecidasHerdadas.join(', ')}. ` : '') +
       `${ids.length ? `Notas na fila de achados: ${ids.join(', ')}. ` : ''}` +
       (superadas.length ? `Notas [bloqueia]/[corrige] de rodadas anteriores cujo critério citado esta rodada aprovada retestou foram fechadas como superadas (destino superada:rodada-${rodada}): ${superadas.join(', ')} — o techlead e o concluir_atividade não as veem mais. ` : '') +
       textoDosRoteiros +

@@ -891,7 +891,8 @@ export const ESQUEMA_PEDIR_TRIAGEM = {
 
 export function pedirTriagem(
   ctx: ContextoDeAgentes,
-  args: { motivo: string; fase?: number; bloqueia: boolean; achados?: string[] }
+  // `criterios` não é parâmetro da ferramenta: só `classificar_reprovacao` o preenche (os Cn da reprovação que abriu a triagem).
+  args: { motivo: string; fase?: number; bloqueia: boolean; achados?: string[]; criterios?: string[] }
 ): Resposta {
   const a = ctx.atividades.obterAtiva()
   if (!a) return recusa('sem atividade ativa')
@@ -916,7 +917,8 @@ export function pedirTriagem(
     motivo: args.motivo,
     fase: faseDaTriagem ?? null,
     bloqueia: args.bloqueia,
-    achados: args.achados ?? []
+    achados: args.achados ?? [],
+    ...(args.criterios?.length ? { criterios: args.criterios } : {})
   })
   if (!t.ok) return recusa(t.erro)
   const passou = ctx.atividades.abrirTriagem()
@@ -1312,7 +1314,8 @@ export function classificarReprovacao(
     .map((c) => `${c.id}: ${c.evidencia.trim()}`)
     .join(' | ')
   const motivo = `A QA reprovou ${deCriterio.join(', ')} e a causa é o critério ou o roteiro, não o código: ${evidencias}`.slice(0, 590)
-  const t = pedirTriagem(ctx, { motivo, bloqueia: true })
+  // 21/12: os Cn vão na triagem, para a resposta "pendência" saber de que falha se trata (falha conhecida) sem adivinhar pelo texto.
+  const t = pedirTriagem(ctx, { motivo, bloqueia: true, criterios: deCriterio })
   return t.ok
     ? sucesso(`${r.mensagem}\n\n${t.texto}`)
     : sucesso(`${r.mensagem}\n\n⚠ A triagem do critério não abriu (${t.texto}). Peça com pedir_triagem: a Arquiteta decide com o Jean se o critério muda (responder_triagem reescreve o texto no spec.json).`)
