@@ -223,6 +223,7 @@ O que muda, incluindo o que fica pior.
 
 - Uma decisão por arquivo, com no máximo uma página.
 - As três linhas `Decidido por:`, `Origem:` e `Citação:` valem para decisão que vem do time. Decisão só de desenvolvimento, tomada numa atividade, cita a atividade em `Origem:`.
+- Esse formato vale para ADR nova. A que já existe não é editada para recebê-lo.
 - **Nunca se edita o corpo** de uma decisão aceita, e a citação nunca é reescrita. Mudou? Escreve-se outra, que cita a antiga, e na antiga só muda a linha `Status:` (para
   `superada por <nova>.md`, ou `superada em parte por <nova>.md: <o trecho que caiu>`). Uma linha `Status:` só por arquivo. O envelope da Mikoshi garante isso para o agente de
   documentação. O histórico das decisões é a parte mais valiosa das duas bases.

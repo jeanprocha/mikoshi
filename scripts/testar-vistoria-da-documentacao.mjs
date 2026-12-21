@@ -1961,5 +1961,443 @@ await verificar(
   }
 )
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Decisão substituída: a base já reflete uma decisão MAIS NOVA sobre o mesmo ponto
+// ---------------------------------------------------------------------------------------------------------------------
+
+const dataBR = (iso) => new Date(iso).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })
+/** Registro vivo cuja origem traz a data DE VERDADE de cada decisão (a regra de substituição compara datas). */
+function registroComDatas(entradas) {
+  const r = registroVivo(entradas)
+  r.origemDaDecisao = (e) => `(decisão de ${e.autor}, card ${e.card}, ${dataBR(e.em)})`
+  return r
+}
+const NOVA_FRASE = 'A linha de totais aparece sempre (decisão de Bia, card 99, 09/12/2026).'
+const ORIGEM_NOVA = '(decisão de Bia, card 99, 09/12/2026)'
+const doDia = (n, autor, em) =>
+  decisao({
+    chave: `c${n}-${autor.toLowerCase()}-1`,
+    card: String(n),
+    autor,
+    em,
+    estado: 'a-documentar',
+    resumo: `Decisão ${n}`
+  })
+function montarSubstituicao() {
+  const c = montarParaConciliar({
+    extraB: (b) =>
+      writeFileSync(
+        join(b.ia, 'verdade', 'prazo.md'),
+        `# Prazo\n\nOs totais só aparecem quando há valor (decisão de Ana, card 50, 07/12/2026).\n${NOVA_FRASE}\n`,
+        'utf8'
+      )
+  })
+  mkdirSync(c.doc, { recursive: true })
+  const pistas = Object.fromEntries(
+    ['c50-ana-1', 'c60-ana-1', 'c61-bia-1'].map((k) => [
+      k,
+      {
+        situacao: 'contradiz',
+        repositorio: 'B',
+        arquivo: 'docs/.IA/verdade/prazo.md',
+        trecho: 'Os totais só aparecem quando há valor',
+        porque: 'x'
+      }
+    ])
+  )
+  writeFileSync(
+    join(c.doc, 'conciliacao.json'),
+    JSON.stringify({ em: 'x', resultados: pistas }),
+    'utf8'
+  )
+  return c
+}
+const paginaB = (c) => readFileSync(join(c.repos[1].ia, 'verdade', 'prazo.md'), 'utf8')
+const conferenteDeDecisoes =
+  (fiel = () => true, vistos = []) =>
+  (a) => {
+    vistos.push(a.prompt)
+    return {
+      resultado: bloco({
+        afirmacoes: [
+          { arquivo: 'docs/.IA/verdade/prazo.md', trecho: 'x', veredito: 'confere', porque: 'ok' }
+        ],
+        decisoes: chavesDoPedido(a.prompt).map((chave) => ({
+          chave,
+          fiel: fiel(chave),
+          porque: 'não cita'
+        }))
+      }),
+      custoUsd: 0.5
+    }
+  }
+const escritorResponde =
+  (decisoes, { escreve = null, precisa = [], vistos = [] } = {}) =>
+  (a) => {
+    if (a.prompt.startsWith('# Correção')) return { resultado: bloco({}), custoUsd: 0.5 }
+    vistos.push(a)
+    if (escreve) escreve(a)
+    return {
+      resultado: bloco({
+        paginas: escreve
+          ? [
+              {
+                arquivo: 'docs/.IA/verdade/prazo.md',
+                oQueMudou: 'corrigida',
+                porQue: 'decisão mais nova',
+                origem: 'card'
+              }
+            ]
+          : [],
+        decisoes,
+        conferidas: [
+          { arquivo: 'docs/.IA/verdade/prazo.md', resultado: escreve ? 'corrigida' : 'confere' }
+        ],
+        precisaDePessoa: precisa
+      }),
+      custoUsd: 0.5
+    }
+  }
+const rodarPendente = (c, o) =>
+  varrer(c, { item: { slug: 'pendentes-1', origem: 'pendentes', em: AGORA().toISOString() }, ...o })
+
+await verificar(
+  '(27) a base já cita decisão MAIS NOVA: o escritor devolve `substituida` sem mexer na página, o conferente confere só isso e o registro é marcado',
+  async () => {
+    const c = montarSubstituicao()
+    try {
+      const entradas = [doDia(50, 'Ana', '2026-12-07T15:00:00.000Z')]
+      const registro = registroComDatas(entradas)
+      const antes = paginaB(c)
+      const vistosEscritor = []
+      const vistosConferente = []
+      const { resumo, escritores, conferentes } = await rodarPendente(c, {
+        decisoes: registro,
+        escritor: escritorResponde(
+          [
+            {
+              chave: 'c50-ana-1',
+              estado: 'substituida',
+              destino: ORIGEM_NOVA,
+              porque: 'a página já cita a de 09/12'
+            }
+          ],
+          { vistos: vistosEscritor }
+        ),
+        conferente: conferenteDeDecisoes(() => true, vistosConferente)
+      })
+      assert(resumo.ok, JSON.stringify([resumo.falhas, resumo.avisos]))
+      assert(paginaB(c) === antes, 'a página foi mudada')
+      assert(
+        escritores.length === 1 && conferentes.length === 1,
+        `${escritores.length}/${conferentes.length}`
+      )
+      const q = escritores[0]
+      assert(
+        q.systemPrompt.includes('11. Decisão do pedido com conciliação `contradiz`') &&
+          q.systemPrompt.includes('`estado: "substituida"`'),
+        'a regra não está no papel'
+      )
+      assert(
+        q.prompt.includes('(decisão de Ana, card 50, 07/12/2026)') &&
+          q.prompt.includes('autor com a palavra final: não') &&
+          q.prompt.includes('conciliação: contradiz'),
+        q.prompt.slice(-900)
+      )
+      const pc = conferentes[0].prompt
+      assert(
+        pc.includes('## Decisões substituídas') &&
+          pc.includes(`a mais nova, como o escritor diz que está na página: ${ORIGEM_NOVA}`) &&
+          pc.includes('a substituída: (decisão de Ana, card 50, 07/12/2026)'),
+        pc.slice(-900)
+      )
+      assert(
+        conferentes[0].systemPrompt.includes('6. Decisões SUBSTITUÍDAS') &&
+          conferentes[0].systemPrompt.includes('POSTERIOR'),
+        'a regra do conferente'
+      )
+      const e = entradas[0]
+      assert(e.estado === 'substituida' && e.destino === ORIGEM_NOVA, JSON.stringify(e))
+      assert(registro.marcados[0].porque.includes('09/12'), JSON.stringify(registro.marcados[0]))
+      assert(resumo.decisoes.substituida === 1, JSON.stringify(resumo.decisoes))
+      const s = P.saudeDaDocumentacao(c.home, APELIDO, {
+        agora: AGORA,
+        lerRegistro: registro.lerRegistro
+      })
+      assert(
+        s.decisoes.porEstado.substituida === 1 && s.ultimaPassada.decisoes.substituida === 1,
+        JSON.stringify([s.decisoes, s.ultimaPassada])
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(28) a decisão do pedido é a mais nova: o escritor corrige a página, a frase antiga SAI e a origem fica na linha',
+  async () => {
+    const c = montarSubstituicao()
+    try {
+      const entradas = [doDia(70, 'Ana', '2026-12-12T15:00:00.000Z')]
+      entradas[0].chave = 'c50-ana-1'
+      const registro = registroComDatas(entradas)
+      const { resumo } = await rodarPendente(c, {
+        decisoes: registro,
+        escritor: escritorResponde(
+          [
+            {
+              chave: 'c50-ana-1',
+              estado: 'documentada',
+              destino: 'docs/.IA/verdade/prazo.md',
+              porque: 'a página estava atrasada'
+            }
+          ],
+          {
+            escreve: (a) =>
+              writeFileSync(
+                join(a.cwd, 'docs/.IA/verdade/prazo.md'),
+                '# Prazo\n\nOs totais só aparecem quando há valor (decisão de Ana, card 70, 12/12/2026).\n',
+                'utf8'
+              )
+          }
+        ),
+        conferente: conferenteDeDecisoes()
+      })
+      assert(resumo.ok, JSON.stringify([resumo.falhas, resumo.avisos]))
+      const texto = paginaB(c)
+      assert(
+        !texto.includes('aparece sempre') &&
+          texto.includes('card 70') &&
+          texto.split('Os totais').length === 2,
+        texto
+      )
+      assert(entradas[0].estado === 'documentada', JSON.stringify(entradas[0]))
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(29) sem como saber qual vale: nada muda, a decisão vai para pessoa com as duas frases e as duas origens',
+  async () => {
+    const c = montarSubstituicao()
+    try {
+      const entradas = [doDia(50, 'Ana', '2026-12-09T15:00:00.000Z')]
+      const registro = registroComDatas(entradas)
+      const antes = paginaB(c)
+      const { resumo } = await rodarPendente(c, {
+        decisoes: registro,
+        escritor: escritorResponde(
+          [{ chave: 'c50-ana-1', estado: 'precisa-de-pessoa', porque: 'mesmo dia' }],
+          {
+            precisa: [
+              'Prazo: "Os totais só aparecem quando há valor" (decisão de Ana, card 50, 09/12/2026) contra "A linha de totais aparece sempre" (decisão de Bia, card 99, 09/12/2026): mesmo dia'
+            ]
+          }
+        ),
+        conferente: conferenteDeDecisoes()
+      })
+      assert(
+        paginaB(c) === antes && entradas[0].estado === 'precisa-de-pessoa',
+        JSON.stringify(entradas[0])
+      )
+      assert(
+        resumo.precisaDePessoa.length === 1 && /card 50.*card 99/.test(resumo.precisaDePessoa[0]),
+        JSON.stringify(resumo.precisaDePessoa)
+      )
+      assert(resumo.decisoes['precisa-de-pessoa'] === 1, JSON.stringify(resumo.decisoes))
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(30) o conferente reprova uma "substituída" que não é: a decisão NÃO fica substituída, vai para pessoa, e a página não é tocada',
+  async () => {
+    const c = montarSubstituicao()
+    try {
+      const entradas = [doDia(50, 'Ana', '2026-12-07T15:00:00.000Z')]
+      const registro = registroComDatas(entradas)
+      const antes = paginaB(c)
+      const { resumo } = await rodarPendente(c, {
+        decisoes: registro,
+        escritor: escritorResponde([
+          {
+            chave: 'c50-ana-1',
+            estado: 'substituida',
+            destino: '(decisão de Bia, card 7, 05/12/2026)',
+            porque: 'acho que já está'
+          }
+        ]),
+        conferente: conferenteDeDecisoes(() => false)
+      })
+      assert(paginaB(c) === antes, 'a página mudou')
+      assert(
+        entradas[0].estado === 'precisa-de-pessoa' &&
+          entradas[0].destino === null &&
+          /não foi confirmada/.test(registro.marcados[0].porque),
+        JSON.stringify(entradas[0])
+      )
+      assert(
+        !resumo.decisoes.substituida &&
+          resumo.precisaDePessoa.some((x) => /não foi confirmada/.test(x)),
+        JSON.stringify([resumo.decisoes, resumo.precisaDePessoa])
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(31) duas decisões do MESMO pedido em conflito: o pedido diz quem tem a palavra final; a antiga volta `substituida` e a nova entra na página',
+  async () => {
+    const c = montarSubstituicao()
+    try {
+      mkdirSync(join(c.home, 'tasks', APELIDO), { recursive: true })
+      writeFileSync(
+        join(c.home, 'tasks', APELIDO, 'time.json'),
+        JSON.stringify({
+          dono: 'Ana',
+          responsaveis: [
+            { nome: 'Bia', responde: 'totais', palavraFinal: true },
+            { nome: 'Ana', responde: 'tela' }
+          ]
+        }),
+        'utf8'
+      )
+      const entradas = [
+        doDia(60, 'Ana', '2026-12-05T15:00:00.000Z'),
+        doDia(61, 'Bia', '2026-12-10T15:00:00.000Z')
+      ]
+      const registro = registroComDatas(entradas)
+      const vistos = []
+      const { resumo, escritores, conferentes } = await rodarPendente(c, {
+        decisoes: registro,
+        escritor: escritorResponde(
+          [
+            {
+              chave: 'c60-ana-1',
+              estado: 'substituida',
+              destino: '(decisão de Bia, card 61, 10/12/2026)',
+              porque: 'a de Bia é mais nova e ela tem a palavra final'
+            },
+            {
+              chave: 'c61-bia-1',
+              estado: 'documentada',
+              destino: 'docs/.IA/verdade/prazo.md',
+              porque: 'ok'
+            }
+          ],
+          {
+            vistos,
+            escreve: (a) =>
+              writeFileSync(
+                join(a.cwd, 'docs/.IA/verdade/prazo.md'),
+                '# Prazo\n\nA linha de totais aparece sempre (decisão de Bia, card 61, 10/12/2026).\n',
+                'utf8'
+              )
+          }
+        ),
+        conferente: conferenteDeDecisoes()
+      })
+      assert(resumo.ok, JSON.stringify([resumo.falhas, resumo.avisos]))
+      const p = escritores[0].prompt
+      assert(
+        /chave `c60-ana-1`[\s\S]*?autor com a palavra final: não[\s\S]*?chave `c61-bia-1`[\s\S]*?autor com a palavra final: sim/.test(
+          p
+        ),
+        p.slice(-1500)
+      )
+      assert(
+        entradas[0].estado === 'substituida' &&
+          entradas[0].destino === '(decisão de Bia, card 61, 10/12/2026)' &&
+          entradas[1].estado === 'documentada',
+        JSON.stringify(entradas)
+      )
+      assert(
+        !paginaB(c).includes('Os totais só aparecem') && paginaB(c).includes('card 61'),
+        paginaB(c)
+      )
+      const pc = conferentes[0].prompt
+      assert(
+        pc.includes('## Decisões substituídas') && pc.includes('## Decisões documentadas'),
+        'o conferente devia receber as duas seções'
+      )
+      assert(
+        resumo.decisoes.substituida === 1 && resumo.decisoes.documentada === 1,
+        JSON.stringify(resumo.decisoes)
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(32) o papel do escritor traz as três regras novas (ADR antiga, origem no código, forma da origem) e a vistoria com --so não avisa "sem resposta" das decisões de outros repositórios',
+  async () => {
+    const papel = P.PAPEL_DO_ESCRITOR('A', 'docs/.IA')
+    for (const frase of [
+      '12. ADR que já existe NÃO é editada, nem para ganhar as linhas `Decidido por:`, `Origem:` e `Citação:`',
+      'Não ponha em "precisaDePessoa" o fato de uma ADR antiga não ter as linhas novas.',
+      '13. A origem de uma regra pode ser o código que a aplica, a decisão do time ou a norma. Regra que você conferiu no código FICA, citando onde o código a aplica.',
+      'essa sai da página e é listada.',
+      '14. A forma nova da origem vale para o que você ESCREVE ou CORRIGE. Não mexa em linha correta só para trocar a forma da referência'
+    ])
+      assert(papel.includes(frase), `faltou no papel: ${frase}`)
+    const c = montar({
+      repos: [
+        { nome: 'A', paginas: 1, grande: false },
+        { nome: 'B', paginas: 1, grande: false }
+      ]
+    })
+    try {
+      // O sistema que o escritor recebe também as traz.
+      const registro = registroDe([
+        decisao({ chave: 'c1-ana-1', card: '1', estado: 'a-documentar' })
+      ])
+      const { resumo, escritores } = await varrer(c, { decisoes: registro, extra: { so: 'B' } })
+      assert(
+        escritores.length === 1 &&
+          escritores[0].systemPrompt.includes('12. ADR que já existe') &&
+          escritores[0].systemPrompt.includes('14. A forma nova da origem'),
+        'o system prompt não traz as regras'
+      )
+      // A decisão FOI enviada a B, que não respondeu (o dublê responde sem decisões): o aviso vale.
+      assert(
+        resumo.avisos.some((x) => /sem resposta do escritor.*c1-ana-1/.test(x)),
+        JSON.stringify(resumo.avisos)
+      )
+      // Decisão com pista em A, vistoria só de B: ela não foi enviada a ninguém e não vira "sem resposta".
+      mkdirSync(c.doc, { recursive: true })
+      writeFileSync(
+        join(c.doc, 'conciliacao.json'),
+        JSON.stringify({
+          em: 'x',
+          resultados: {
+            'c1-ana-1': { situacao: 'falta', repositorio: 'A', arquivo: 'verdade/api.md' }
+          }
+        }),
+        'utf8'
+      )
+      const r2 = await varrer(c, { decisoes: registro, extra: { so: 'B' } })
+      assert(
+        !r2.resumo.avisos.some((x) => /sem resposta do escritor/.test(x)),
+        JSON.stringify(r2.resumo.avisos)
+      )
+      assert(
+        !r2.escritores.some((e) => e.prompt.includes('chave `c1-ana-1`')),
+        'a decisão de A foi enviada ao escritor de B'
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
 console.log(falhou ? `\n${falhou} falha(s)` : '\nTodos os cenários passaram.')
 process.exit(falhou ? 1 : 0)

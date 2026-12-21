@@ -18,6 +18,9 @@ A plataforma que conduz atividades de desenvolvimento com agentes (a Arquiteta e
 - Mudou o que a Arquiteta vê ou pode fazer? No mesmo commit, uma entrada `## AAAA-MM-DD HH:MM` (Brasília) em `ponte/mudancas-da-plataforma.md`, escrita do ponto de vista dela, de 1 a 3 linhas e até 450 caracteres — garantido por `npm run test:contexto-arquiteta` (confere as 8 mais recentes).
 - Regra de permissão de sessão do SDK precisa valer no hook `PreToolUse` (`hookDoEnvelope`, em `ponte/ponte-trabalho.mjs`), não só no `canUseTool`: comando que o Claude Code vê como leitura (`cat`, `ls`, `Read`) nunca chega no `canUseTool`. Suítes: `npm run test:envelope`, `npm run test:permitidas`.
 - A REIN roda atividade de verdade, com merge na `homolog`, desde 17/11. Quem abre a atividade e dá os oks (SPEC, plano, merge, conclusão) é o Jean, pela web: uma sessão daqui prepara o texto do pedido e acompanha pelo registro, sem abrir atividade nem responder cartão. Para provar a plataforma sem merge no cliente, use o modo teste (`node scripts/teste-regua.mjs`) ou o projeto Laboratório.
+- A documentação dos projetos é um fluxo da plataforma (`docs/PADRAO-IA.md`, §13). Com `documentacaoPorPassada` no `ambientes.json` de um repositório, o documentador de fundo fica inerte e quem escreve é a passada (`ponte/passada-de-documentacao.mjs`), na VPS, depois da entrega. O texto que o escritor recebe é o próprio `docs/PADRAO-IA.md`, que vai com a ponte: mudou o padrão, mudou o agente.
+- `ponte/ambiente-por-procuracao.mjs` é módulo solto (só importa Node): a prova de tela e várias suítes o carregam sozinho. Quem precisa de algo dele importa DELE, nunca o contrário (`npm run test:tela-pela-vps` pega).
+- O executor do notebook roda direto desta árvore de trabalho (`executor/`). Não edite ali com atividade rodando e, depois do commit, `systemctl --user restart mikoshi-executor`.
 - Este arquivo segue `docs/PADRAO-IA.md`: até 120 linhas, só o que o código não diz e faria um agente errar. Relatório de review nunca fica no repositório.
 
 ## Armadilhas que mais pegam
@@ -29,6 +32,7 @@ A plataforma que conduz atividades de desenvolvimento com agentes (a Arquiteta e
 - `git stash`, `checkout`, `restore` e `reset` não servem para saber se um erro é antigo, com outra sessão editando o mesmo repositório. Use `git show HEAD:<arquivo> | npx eslint --stdin --stdin-filename <arquivo>`.
 - Antes de `git add <arquivo>`, leia o `git diff <arquivo>` inteiro: o add leva os trechos de outra sessão junto.
 - Script mandado do PowerShell para a VPS leva BOM e pode imprimir segredo no erro. Nunca atribua segredo numa linha solta; leia `~/acessos` com `set -a; . arquivo; set +a` dentro de subshell.
+- Esperar uma suíte com `pgrep -f "<nome do script>"` num laço nunca termina: o padrão casa com o próprio shell da espera. Rode em primeiro plano com `timeout`, ou use o colchete (`pgrep -f "[t]estar-executor"`).
 - `ssh mikoshi 'tmux ls'` devolve 1 sem sessão e derruba um `&&`; não encadeie a implantação atrás dele.
 - `ponte/conversa.mjs`, `conversa.bundle.mjs`, `conversa.sh` e `mesa.bundle.mjs` (a persona) e `persona.md`/`LEIA-ME-MESA.md` ficam fora do implantador: têm instalador próprio ou são vivos da VPS.
 - Algumas suítes de `scripts/` não têm entrada no `package.json` e nunca rodam (`testar-lote-0711*.mjs`, `testar-lote-0811.mjs`, `testar-modelo.mjs`, `testar-preview-arvore.mjs`, `testar-valores-do-teste.mjs`).
@@ -36,6 +40,7 @@ A plataforma que conduz atividades de desenvolvimento com agentes (a Arquiteta e
 
 ## Onde está o conhecimento
 - Não existem hoje `docs/README.md` nem `docs/.IA`: a `docs/` é, em grande parte, diário e avaliações (`AVALIACAO-*`, `G*-*`, `PLANO-*`, `PENDENCIAS-*`), e nenhuma das duas bases foi montada aqui. Não trate nada dela como verdade sem conferir o código.
+- A passada de documentação em operação (onde fica cada arquivo na VPS, os comandos, como ligar num projeto e como voltar atrás): `docs/infra/documentacao-por-passada.md`.
 - Referências que valem: `docs/infra/acesso-a-vps.md` (como entrar na VPS, dar acesso a uma máquina nova e o que fica onde), `docs/PADRAO-IA.md` (o padrão das duas bases), `docs/PADRAO-SPEC-E-PLAN.md` (SPEC e PLAN de atividade), `docs/CONVERSA-NA-WEB.md` (como a ponte, o chat e a web se ligam e a receita de implantação), `docs/PLANO-IA-ENXUTA.md` (o porquê da base enxuta).
 - Ponte e web só conversam por arquivo (`sessoes/<chave>.jsonl`, `.pergunta.json`, `.resposta.json`, `.recado.json`); não há WebSocket.
 - Comente o PORQUÊ no código (regra, decisão, armadilha), não o "o quê".

@@ -1,0 +1,70 @@
+# Documentação por passada: operação na VPS
+
+Como a passada de documentação roda, onde fica cada arquivo e como voltar atrás. As regras estão em `docs/PADRAO-IA.md`
+(§3, §4 e §13 a §17); aqui é só a operação.
+
+## Onde fica cada coisa
+
+| O quê | Onde (na VPS) |
+|---|---|
+| Retrato de cada card do Azure | `~/tasks/<apelido>/referencia-do-azure/<N>.md`; imagens e anexos em `anexos/<N>/`. Quem grava é a web |
+| Histórico das leituras do Azure | `~/tasks/<apelido>/.azure-leituras.jsonl` (cada leitura de um card e as mudanças de estado do ciclo) |
+| Quem responde pelo quê | `~/tasks/<apelido>/time.json`, escrito por pessoa |
+| Registro de decisões do time | `~/tasks/<apelido>/decisoes-do-time.jsonl`, só de acréscimo |
+| Fila, trava, marcas, resumos, saúde e conciliação | `~/tasks/<apelido>/documentacao/` (`fila/`, `.trava/`, `marca.json`, `passadas/`, `saude.json`, `conciliacao.json`) |
+| Custo de cada peça | `~/tasks/<apelido>/.custo-da-documentacao.jsonl` (leitor, conciliador, escritor, conferente) |
+| Histórico da documentação que mora fora do git do repositório | `~/documentacao-git/<apelido>/<repositório>.git`: git separado, com a árvore de trabalho apontando para a `docs/.IA`. Nunca há `.git` dentro da pasta da documentação, porque os agentes a varrem e a copiam |
+| O padrão que o escritor e o conferente leem | `~/mikoshi-ponte/PADRAO-IA.md`, levado pelo implantador a partir de `docs/PADRAO-IA.md` |
+
+## Ligar e desligar num projeto
+
+A chave é `"documentacaoPorPassada": true` em qualquer ambiente do `docs/.IA/environment/ambientes.json`, o da raiz do
+projeto ou o de um repositório. Esse arquivo existe na VPS e desce para a instância com a pasta do projeto, por isso a
+chave vale nas duas pistas.
+
+- **Ligada:** o documentador de fundo fica inerte e a passada roda depois de cada atividade concluída. Na pista da VPS
+  quem dispara é a ponte da atividade; na de instância, o `pos-fechamento.mjs`.
+- **Desligada:** tudo como antes, com o documentador de fundo.
+- A passada só trata repositório cuja `.IA` está fora do git dele. Os outros ficam de fora, com aviso no resumo.
+
+## Comandos (a partir de `~/mikoshi-ponte`)
+
+| Para | Comando |
+|---|---|
+| Classificar os comentários de um card, ou de todos | `node decisoes-do-time.mjs ler --projeto <apelido> --card <N>` ou `--todos` |
+| Ver o registro | `node decisoes-do-time.mjs relatorio --projeto <apelido>` |
+| Ver fila, trava e marcas | `node passada-de-documentacao.mjs estado --projeto <apelido>` |
+| Saber o que das decisões a base já diz | `node passada-de-documentacao.mjs conciliar --projeto <apelido>` |
+| Conferir todas as páginas contra o código | `node passada-de-documentacao.mjs varredura --projeto <apelido>` (`--so <repositório>` para um só) |
+| Documentar as decisões que faltam | `node passada-de-documentacao.mjs rodar --projeto <apelido> --pendentes` |
+| Pedir a passada de um card ou de uma atividade | `node passada-de-documentacao.mjs enfileirar --projeto <apelido> --card <N>` (ou `--atividade <slug>`) e depois `rodar` |
+
+`conciliar`, `varredura` e `rodar` aceitam `--ensaio <pasta>`: trabalham numa cópia da documentação, não commitam, não
+movem marca e não mexem no registro. O diff e o resumo ficam na pasta. Todos têm `--teto-usd`.
+
+Pela conversa do Claude Code: `decisoes_do_time` e `saude_da_documentacao` (leitura).
+
+## Voltar atrás
+
+Cada passada é um commit no git da documentação. Para ver e desfazer:
+
+```bash
+git --git-dir=$HOME/documentacao-git/<apelido>/<repositório>.git log --stat
+git --git-dir=$HOME/documentacao-git/<apelido>/<repositório>.git checkout <commit> -- <arquivo>
+```
+
+O `checkout` traz o arquivo de volta ao que era naquele commit. Depois dele, rode a passada (ou commite à mão no mesmo
+git) para o histórico registrar a volta.
+
+## A vistoria semanal
+
+`mikoshi-vistoria-da-documentacao.timer` (systemd de usuário, domingo 04:00 de Brasília) roda
+`vistoria-da-documentacao.mjs --aplicar`, que faz a `varredura` de cada projeto com a chave ligada, um por vez. As
+unidades estão em `ponte/`; a instalação é manual e está no cabeçalho do `.service`. Para ver:
+`systemctl --user list-timers | grep vistoria`.
+
+## O que só uma pessoa resolve
+
+A passada nunca decide sozinha o que não consegue provar. Esses casos ficam no resumo da passada (`passadas/`), em
+`saude.json` e numa pendência do projeto por passada. São, em geral: decisão que substitui outra sem data clara, regra
+que não está no código e não tem decisão, e ponto confirmado no card sem dizer o quê.
