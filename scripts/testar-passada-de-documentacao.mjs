@@ -666,7 +666,7 @@ await verificar(
 )
 
 await verificar(
-  '(8) commit de FORA (varredura) que não toca nenhuma página, sem decisão e sem nota: "sem trabalho", sem sessão, marca anda',
+  '(8) commit de FORA (item sem atividade nossa) que não toca nenhuma página, sem decisão e sem nota: "sem trabalho", sem sessão, marca anda',
   async () => {
     const c = montar()
     try {
@@ -682,7 +682,8 @@ await verificar(
         'utf8'
       )
       const { resumo, chamadas } = await rodar(c, {
-        itens: [{ slug: 'varredura-1', origem: 'varredura', em: '2026-12-21T12:00:00.000Z' }]
+        // Item de atividade sem pasta (a vistoria, `origem: varredura`, é outra coisa: confere TODAS as páginas e tem a suíte dela).
+        itens: [{ slug: 'proj-sem-pasta', origem: 'atividade', em: '2026-12-21T12:00:00.000Z' }]
       })
       assert(chamadas.length === 0, 'abriu sessão')
       assert(
@@ -1988,6 +1989,318 @@ await verificar(
         'argumento torto devia sair com 2'
       )
       assert(statSync(c.doc).isDirectory(), 'sem a pasta da documentação')
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(25) a chave por repositório: a ficha de uma subpasta direta liga o projeto',
+  () => {
+    const raiz = mkdtempSync(join(tmpdir(), 'passada-chave-repos-'))
+    try {
+      const projeto = join(raiz, 'projeto')
+      const ficha = (pasta, prefixo, conteudo) => {
+        mkdirSync(join(pasta, prefixo, 'environment'), { recursive: true })
+        writeFileSync(join(pasta, prefixo, 'environment', 'ambientes.json'), conteudo, 'utf8')
+      }
+      const ligada = JSON.stringify({
+        local: { devGrandeEmSonnet: true },
+        homolog: { documentacaoPorPassada: true }
+      })
+      const desligada = JSON.stringify({ local: { devGrandeEmSonnet: true } })
+      // Três repositórios: a chave só em um (o terceiro usa `.IA` sem `docs/`).
+      ficha(join(projeto, 'Api'), 'docs/.IA', desligada)
+      ficha(join(projeto, 'Web'), 'docs/.IA', desligada)
+      ficha(join(projeto, 'Core'), '.IA', ligada)
+      assert(
+        P.documentacaoPorPassada(raiz, 'proj', projeto, {}) === true,
+        'a ficha de um repositório devia ligar'
+      )
+      rmSync(join(projeto, 'Core'), { recursive: true, force: true })
+      ficha(join(projeto, 'Web'), 'docs/.IA', ligada)
+      assert(
+        P.documentacaoPorPassada(raiz, 'proj', projeto, {}) === true,
+        'a ficha do segundo repositório'
+      )
+      // Sem chave em lugar nenhum.
+      ficha(join(projeto, 'Web'), 'docs/.IA', desligada)
+      assert(
+        P.documentacaoPorPassada(raiz, 'proj', projeto, {}) === false,
+        'três repositórios sem chave'
+      )
+      // Pasta oculta e `node_modules` não são repositórios; mais fundo que uma subpasta direta também não.
+      ficha(join(projeto, '.oculta'), 'docs/.IA', ligada)
+      ficha(join(projeto, 'node_modules', 'pacote'), 'docs/.IA', ligada)
+      ficha(join(projeto, 'node_modules'), 'docs/.IA', ligada)
+      ficha(join(projeto, 'Api', 'fundo'), 'docs/.IA', ligada)
+      assert(
+        P.documentacaoPorPassada(raiz, 'proj', projeto, {}) === false,
+        'oculta, node_modules e fundo não valem'
+      )
+      // Só na raiz do projeto.
+      ficha(projeto, 'docs/.IA', ligada)
+      assert(
+        P.documentacaoPorPassada(raiz, 'proj', projeto, {}) === true,
+        'a ficha da raiz continua valendo'
+      )
+      // Ficha ilegível num repositório não derruba a leitura dos outros.
+      rmSync(join(projeto, 'docs'), { recursive: true, force: true })
+      ficha(join(projeto, 'Api'), 'docs/.IA', '{quebrado')
+      ficha(join(projeto, 'Core'), 'docs/.IA', ligada)
+      assert(
+        P.documentacaoPorPassada(raiz, 'proj', projeto, {}) === true,
+        'uma ficha ruim não esconde as outras'
+      )
+    } finally {
+      rmSync(raiz, { recursive: true, force: true })
+    }
+  }
+)
+
+await verificar(
+  '(26) estadoDaDocumentacao: fila vazia, com itens (título), rodando, trava velha e erro de leitura',
+  () => {
+    const c = montar()
+    try {
+      const vazio = P.estadoDaDocumentacao(c.home, APELIDO, { agora: AGORA })
+      assert(
+        vazio.ligada === false &&
+          vazio.emDia === true &&
+          vazio.rodando === false &&
+          Array.isArray(vazio.pendentes) &&
+          !vazio.pendentes.length,
+        JSON.stringify(vazio)
+      )
+      P.enfileirar({
+        home: c.home,
+        apelido: APELIDO,
+        slug: SLUG,
+        origem: 'atividade',
+        agora: AGORA
+      })
+      P.enfileirar({ home: c.home, apelido: APELIDO, card: '4321', agora: AGORA })
+      P.enfileirar({ home: c.home, apelido: APELIDO, origem: 'varredura', agora: AGORA })
+      const cheio = P.estadoDaDocumentacao(c.home, APELIDO, { agora: AGORA })
+      const ativ = cheio.pendentes.find((i) => i.origem === 'atividade')
+      const card = cheio.pendentes.find((i) => i.origem === 'card')
+      const vistoria = cheio.pendentes.find((i) => i.origem === 'varredura')
+      assert(
+        cheio.emDia === false && cheio.rodando === false && cheio.pendentes.length === 3,
+        JSON.stringify(cheio)
+      )
+      assert(
+        ativ.slug === SLUG &&
+          ativ.titulo === 'Busca de peça' &&
+          ativ.desde === AGORA().toISOString(),
+        JSON.stringify(ativ)
+      )
+      assert(card.card === '4321' && !('slug' in card) && !('titulo' in card), JSON.stringify(card))
+      assert(vistoria.slug.startsWith('varredura-') && vistoria.desde, JSON.stringify(vistoria))
+      // Corredor vivo, fila vazia: não está em dia (a passada em curso ainda vai gravar).
+      for (const i of P.lerFila(c.home, APELIDO)) rmSync(i.arquivo)
+      const trava = P.pegarTrava({ home: c.home, apelido: APELIDO, agora: AGORA })
+      const rodando = P.estadoDaDocumentacao(c.home, APELIDO, { agora: AGORA })
+      assert(
+        rodando.rodando === true && rodando.emDia === false && !rodando.pendentes.length,
+        JSON.stringify(rodando)
+      )
+      // A trava com mais de 45 min é de um corredor morto: já não conta.
+      const depois = () => new Date(AGORA().getTime() + 46 * 60_000)
+      const velha = P.estadoDaDocumentacao(c.home, APELIDO, { agora: depois })
+      assert(velha.rodando === false && velha.emDia === true, JSON.stringify(velha))
+      trava.soltar()
+      assert(P.estadoDaDocumentacao(c.home, APELIDO).emDia === true, 'solta, em dia')
+      // Erro de leitura (home que nem é texto): o estado nunca lança e vale "em dia".
+      const ruim = P.estadoDaDocumentacao(null, APELIDO)
+      assert(
+        ruim.emDia === true &&
+          ruim.rodando === false &&
+          !ruim.pendentes.length &&
+          ruim.ligada === false,
+        JSON.stringify(ruim)
+      )
+      // Item de fila ilegível não derruba a leitura.
+      mkdirSync(join(c.doc, 'fila'), { recursive: true })
+      writeFileSync(join(c.doc, 'fila', 'quebrado.json'), '{x', 'utf8')
+      assert(
+        P.estadoDaDocumentacao(c.home, APELIDO).pendentes.length === 0,
+        'arquivo quebrado não é item'
+      )
+      // A chave ligada vem da variável.
+      process.env.MIKOSHI_DOCUMENTACAO_POR_PASSADA = APELIDO
+      try {
+        assert(P.estadoDaDocumentacao(c.home, APELIDO).ligada === true, 'ligada pela variável')
+      } finally {
+        delete process.env.MIKOSHI_DOCUMENTACAO_POR_PASSADA
+      }
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+/** Uma atividade da VPS em `<home>/atividades/<slug>` com o estado dado. */
+function atividadeViva(home, slug, estado, apelido = APELIDO) {
+  const pasta = join(home, 'atividades', slug)
+  mkdirSync(pasta, { recursive: true })
+  writeFileSync(
+    join(pasta, 'atividade.json'),
+    JSON.stringify({ slug, apelido, estado, titulo: slug }),
+    'utf8'
+  )
+}
+const recadoDe = (home, chave) => {
+  const f = join(home, 'mikoshi-ponte', 'sessoes', `${chave}.recado.json`)
+  return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : null
+}
+
+await verificar(
+  '(27) o aviso: entrega às vivas, não sobrescreve recado, ignora concluídas e registradas, não avisa em ensaio nem sem mudança',
+  async () => {
+    const c = montar()
+    try {
+      // Projeto COM executor: cada atividade tem a sua sessão (`at-<slug>`).
+      mkdirSync(join(c.home, 'mikoshi-web'), { recursive: true })
+      writeFileSync(
+        join(c.home, 'mikoshi-web', 'projetos.json'),
+        JSON.stringify([{ apelido: APELIDO, pasta: join(c.raiz, 'x'), executor: 'inc' }]),
+        'utf8'
+      )
+      atividadeViva(c.home, 'proj-2026-12-21-a-viva', 'execucao')
+      atividadeViva(c.home, 'proj-2026-12-21-b-spec', 'spec')
+      atividadeViva(c.home, 'proj-2026-12-21-c-com-recado', 'plano')
+      for (const [n, e] of [
+        ['d-concluida', 'concluida'],
+        ['e-cancelada', 'cancelada'],
+        ['f-registrada', 'registrada'],
+        ['g-recebida', 'recebida']
+      ])
+        atividadeViva(c.home, `proj-2026-12-21-${n}`, e)
+      atividadeViva(c.home, 'outro-2026-12-21-h-de-outro-projeto', 'execucao', 'outro')
+      // O recado do dono, ainda não lido, jamais é trocado.
+      const sessoes = join(c.home, 'mikoshi-ponte', 'sessoes')
+      mkdirSync(sessoes, { recursive: true })
+      const doJean = JSON.stringify({ texto: 'Jean: pare de mexer na rota', autor: 'jean' })
+      writeFileSync(join(sessoes, 'at-proj-2026-12-21-c-com-recado.recado.json'), doJean, 'utf8')
+
+      // Ensaio: não avisa ninguém.
+      const dir = mkdtempSync(join(tmpdir(), 'passada-ensaio-'))
+      try {
+        await rodar(c, {
+          escritor: ESCRITOR_QUE_ATUALIZA,
+          conferente: () => confere('docs/.IA/verdade/api.md'),
+          ensaio: { pasta: dir }
+        })
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+      assert(readdirSync(sessoes).length === 1, `o ensaio avisou: ${readdirSync(sessoes)}`)
+
+      // Passada real que publica uma página.
+      const novo = empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD~1']))
+      assert(novo, 'sem commit novo')
+      const { resumo } = await rodar(c, {
+        escritor: ESCRITOR_QUE_ATUALIZA,
+        conferente: () => confere('docs/.IA/verdade/api.md')
+      })
+      assert(resumo.ok && resumo.repositorios[0].commit, JSON.stringify(resumo))
+      const a = recadoDe(c.home, 'at-proj-2026-12-21-a-viva')
+      const b = recadoDe(c.home, 'at-proj-2026-12-21-b-spec')
+      assert(a && b, 'as duas vivas sem recado')
+      assert(
+        JSON.stringify(Object.keys(a).sort()) === '["autor","texto"]' && a.autor === 'plataforma',
+        JSON.stringify(a)
+      )
+      assert(
+        a.texto ===
+          'A documentação do projeto foi atualizada agora. Páginas que mudaram: Repo: docs/.IA/verdade/api.md. Se a sua atividade se apoia em alguma delas, releia antes de seguir.',
+        a.texto
+      )
+      assert(
+        readFileSync(join(sessoes, 'at-proj-2026-12-21-c-com-recado.recado.json'), 'utf8') ===
+          doJean,
+        'sobrescreveu o recado do dono'
+      )
+      for (const quieta of ['d-concluida', 'e-cancelada', 'f-registrada', 'g-recebida'])
+        assert(!recadoDe(c.home, `at-proj-2026-12-21-${quieta}`), `avisou ${quieta}`)
+      assert(!recadoDe(c.home, 'at-outro-2026-12-21-h-de-outro-projeto'), 'avisou outro projeto')
+      assert(!readdirSync(sessoes).some((n) => n.endsWith('.tmp')), 'sobrou temporário')
+      const av = resumo.avisoAAtividades
+      assert(
+        JSON.stringify(av.avisadas) ===
+          JSON.stringify(['proj-2026-12-21-a-viva', 'proj-2026-12-21-b-spec']) &&
+          av.naoEntregues.length === 1 &&
+          av.naoEntregues[0].slug === 'proj-2026-12-21-c-com-recado' &&
+          resumo.avisos.some((x) => x.includes('c-com-recado')),
+        JSON.stringify(av)
+      )
+      const gravadoNoDisco = JSON.parse(
+        readFileSync(join(c.doc, 'passadas', `${resumo.inicio}.json`), 'utf8')
+      )
+      assert(
+        gravadoNoDisco.avisoAAtividades.avisadas.length === 2,
+        'o resumo do disco não lista a quem avisou'
+      )
+
+      // Passada em que nada mudou na `.IA` (só a marca anda): ninguém é avisado.
+      for (const n of readdirSync(sessoes)) rmSync(join(sessoes, n))
+      empurrar(c.repo, { 'src/outra.ts': 'export const outraCoisa = 1\n' })
+      const { resumo: r2 } = await rodar(c, {
+        escritor: () =>
+          `Nada.\n${bloco({ paginas: [], decisoes: [], conferidas: [{ arquivo: 'docs/.IA/verdade/api.md', resultado: 'confere' }], precisaDePessoa: [] })}`,
+        conferente: () => confere()
+      })
+      assert(
+        r2.repositorios[0].estado !== 'falhou' && !r2.repositorios[0].commit,
+        JSON.stringify(r2.repositorios)
+      )
+      assert(
+        !r2.avisoAAtividades && readdirSync(sessoes).length === 0,
+        'avisou sem nada ter mudado'
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(27b) o aviso: projeto sem executor tem UMA sessão e todas contam como avisadas; 12 páginas viram 10 e "e mais 2"',
+  () => {
+    const c = montar()
+    try {
+      atividadeViva(c.home, 'proj-2026-12-21-a', 'execucao')
+      atividadeViva(c.home, 'proj-2026-12-21-b', 'qa')
+      const paginas = Array.from({ length: 12 }, (_, i) => `Repo: docs/.IA/p${i + 1}.md`)
+      const r = P.avisarAtividadesVivas({ home: c.home, apelido: APELIDO, paginas })
+      assert(r.avisadas.length === 2 && !r.naoEntregues.length, JSON.stringify(r))
+      const recado = recadoDe(c.home, `arq-${APELIDO}`)
+      assert(
+        recado.texto.includes('Repo: docs/.IA/p10.md') &&
+          !recado.texto.includes('p11.md') &&
+          recado.texto.includes('(e mais 2)'),
+        recado.texto
+      )
+      // Segunda vez: o recado ainda não foi lido, então nada é sobrescrito e o resumo diz.
+      const r2 = P.avisarAtividadesVivas({
+        home: c.home,
+        apelido: APELIDO,
+        paginas: ['Repo: docs/.IA/novo.md']
+      })
+      assert(
+        !r2.avisadas.length &&
+          r2.naoEntregues.length === 2 &&
+          recadoDe(c.home, `arq-${APELIDO}`).texto === recado.texto,
+        JSON.stringify(r2)
+      )
+      assert(
+        P.avisarAtividadesVivas({ home: join(c.raiz, 'nada'), apelido: APELIDO, paginas }).avisadas
+          .length === 0,
+        'sem atividades, ninguém'
+      )
     } finally {
       c.limpar()
     }

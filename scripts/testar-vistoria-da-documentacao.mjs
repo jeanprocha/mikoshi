@@ -1,0 +1,1965 @@
+#!/usr/bin/env node
+/**
+ * TESTE SECO da VISTORIA DA DOCUMENTAÇÃO (21/12/2026) — a `varredura` de `ponte/passada-de-documentacao.mjs`, o script semanal
+ * `ponte/vistoria-da-documentacao.mjs` e a saúde (`saudeDaDocumentacao`).
+ *
+ * Sem rede e sem modelo: o escritor e o conferente são dublês (`rodarSessao`) que escrevem na `cwd` que recebem. O git é de verdade
+ * (repositório temporário com `origin` bare, a `.IA` FORA do git do repositório, como na VPS). A chave por repositório, o `estadoDaDocumentacao`
+ * e o aviso às atividades têm os cenários em `scripts/testar-passada-de-documentacao.mjs`; a ferramenta `saude_da_documentacao`, em `testar-mcp.mjs`.
+ *
+ * Rode com `node scripts/testar-vistoria-da-documentacao.mjs`.
+ */
+import { execFileSync, spawnSync } from 'node:child_process'
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const url = (p) => pathToFileURL(join(process.cwd(), p)).href
+const P = await import(url('ponte/passada-de-documentacao.mjs'))
+const G = await import(url('ponte/documentacao-git.mjs'))
+const V = await import(url('ponte/vistoria-da-documentacao.mjs'))
+
+let falhou = 0
+async function verificar(nome, fn) {
+  try {
+    await fn()
+    console.log(`OK   - ${nome}`)
+  } catch (err) {
+    falhou++
+    console.log(`ERRO - ${nome}\n       ${err.stack ?? err.message}`)
+  }
+}
+const assert = (c, m) => {
+  if (!c) throw new Error(m)
+}
+const g = (cwd, args) =>
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+    cwd,
+    stdio: 'pipe',
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }
+  })
+    .toString()
+    .trim()
+const bloco = (o) => `\`\`\`json\n${JSON.stringify(o)}\n\`\`\``
+const AGORA = () => new Date('2026-12-21T12:00:00.000Z')
+const APELIDO = 'proj'
+
+/**
+ * Um repositório git com `origin` bare, o código e a `.IA` fora do git, com `paginas` páginas pequenas em `verdade/` (`p01.md`...), `api.md`,
+ * o `README.md` e, se `grande`, `verdade/grande.md` com 450 linhas. A `p01.md` traz a origem de uma decisão já documentada (card 1111).
+ */
+function criarRepo(raiz, nome, { paginas = 24, grande = true } = {}) {
+  const remoto = join(raiz, `${nome}-origin.git`)
+  mkdirSync(remoto)
+  g(remoto, ['init', '-q', '--bare'])
+  const clone = join(raiz, nome)
+  mkdirSync(join(clone, 'src'), { recursive: true })
+  const ia = join(clone, 'docs', '.IA')
+  mkdirSync(join(ia, 'verdade'), { recursive: true })
+  g(clone, ['init', '-q', '-b', 'develop'])
+  writeFileSync(join(clone, 'src', 'rota.ts'), 'export function buscarPeca(c) {\n  return c\n}\n')
+  writeFileSync(join(ia, 'README.md'), '# .IA\n\n- verdade/api.md\n', 'utf8')
+  writeFileSync(
+    join(ia, 'verdade', 'api.md'),
+    'Status: vigente\n\n# API\n\nA rota vive em `src/rota.ts`.\n',
+    'utf8'
+  )
+  for (let i = 1; i <= paginas; i++) {
+    const n = String(i).padStart(2, '0')
+    writeFileSync(
+      join(ia, 'verdade', `p${n}.md`),
+      `Status: vigente\n\n# Página ${n}\n\nTexto da página ${n}.\n${i === 1 ? 'O frete grátis só vale acima de R$ 100 (decisão de Ana, card 1111, 10/12/2026).\n' : ''}`,
+      'utf8'
+    )
+  }
+  if (grande)
+    writeFileSync(
+      join(ia, 'verdade', 'grande.md'),
+      `# Grande\n\n${Array.from({ length: 450 }, (_, i) => `Linha ${i + 1} da página grande.`).join('\n')}\n`,
+      'utf8'
+    )
+  appendFileSync(join(clone, '.git', 'info', 'exclude'), 'docs/.IA/\n')
+  g(clone, ['add', '.'])
+  g(clone, ['commit', '-q', '-m', 'base'])
+  g(clone, ['remote', 'add', 'origin', remoto])
+  g(clone, ['push', '-q', '-u', 'origin', 'develop'])
+  return { nome, clone, remoto, base: 'develop', ia }
+}
+
+/** O cenário: `home` com `repositorios.json` (a vistoria não precisa de atividade) e os repositórios. */
+function montar({ repos = [{ nome: 'Repo' }] } = {}) {
+  const raiz = mkdtempSync(join(tmpdir(), 'vistoria-teste-'))
+  const home = join(raiz, 'home')
+  mkdirSync(home, { recursive: true })
+  const lista = repos.map(({ nome, ...o }) => criarRepo(raiz, nome, o))
+  const doc = join(home, 'tasks', APELIDO, 'documentacao')
+  mkdirSync(doc, { recursive: true })
+  writeFileSync(
+    join(doc, 'repositorios.json'),
+    JSON.stringify({
+      em: 'x',
+      repositorios: lista.map((r) => ({ nome: r.nome, pasta: r.clone, base: r.base }))
+    }),
+    'utf8'
+  )
+  return {
+    raiz,
+    home,
+    repos: lista,
+    repo: lista[0],
+    doc,
+    limpar: () => rmSync(raiz, { recursive: true, force: true })
+  }
+}
+const lerMarca = (c) => {
+  try {
+    return JSON.parse(readFileSync(join(c.doc, 'marca.json'), 'utf8'))
+  } catch {
+    return {}
+  }
+}
+const commitsDaDoc = (c, repo = c.repo) =>
+  G.historico({ home: c.home, apelido: APELIDO, repositorio: repo.nome, pastaIA: repo.ia })
+const ponta = (repo) => g(repo.clone, ['rev-parse', 'origin/develop'])
+
+/** O registro de decisões de mentira (o módulo real tem a suíte dele). */
+function registroDe(entradas = []) {
+  const marcados = []
+  return {
+    marcados,
+    classificarCard: async () => ({ ok: true, novas: 0, porTipo: {}, custoUsd: 0, falhas: 0 }),
+    pendentes: () => entradas.filter((e) => e.estado === 'a-documentar'),
+    decisoesDoCard: (h, a, card) => entradas.filter((e) => e.card === String(card)),
+    origemDaDecisao: (e) => `(decisão de ${e.autor}, card ${e.card}, 15/12/2026)`,
+    marcar: (a) => {
+      marcados.push(a)
+      return { ok: true }
+    },
+    lerRegistro: () => new Map(entradas.map((e) => [e.chave, e]))
+  }
+}
+const decisao = (o) => ({
+  autor: 'Ana',
+  em: '2026-12-15T10:00:00.000Z',
+  texto: 't',
+  tipo: 'regra',
+  peso: 'decisao',
+  resumo: 'O frete grátis só vale acima de R$ 100',
+  citacao: 'Só vale para pedidos acima de R$ 100.',
+  respondeA: null,
+  ...o
+})
+const PENDENTE = decisao({ chave: 'c4321-ana-1', card: '4321', estado: 'a-documentar' })
+const JA_DOCUMENTADA = decisao({
+  chave: 'c1111-ana-1',
+  card: '1111',
+  estado: 'documentada',
+  destino: 'Repo/docs/.IA/verdade/p01.md'
+})
+
+/** As páginas de um pedido do escritor ("- `docs/.IA/...` — vistoria; ..."). */
+const paginasDoPedido = (prompt) => [...prompt.matchAll(/^- `([^`]+\.md)` — /gm)].map((m) => m[1])
+const chavesDoPedido = (prompt) => [...prompt.matchAll(/chave `([^`]+)`/g)].map((m) => m[1])
+const arquivoDoDiffDoPedido = (prompt) => /^\+\+\+ b\/(.+)$/m.exec(prompt)?.[1] ?? null
+
+/**
+ * O escritor da vistoria: no primeiro lote responde as decisões (a pendente entra no 1º arquivo do lote com `card 4321`, a já documentada
+ * se reconfirma); em todo lote acrescenta uma linha à primeira página e confere todas.
+ */
+function escritorDaVistoria({ custoUsd = 0.5, quebraNoLote = null } = {}) {
+  let lote = 0
+  return (a) => {
+    if (a.prompt.startsWith('# Correção')) {
+      const alvo = /`(docs\/\.IA\/[^`]+)`|(verdade\/[\w.]+)/.exec(a.prompt)
+      const rel = alvo ? (alvo[1] ?? `docs/.IA/${alvo[2]}`) : null
+      if (rel) appendFileSync(join(a.cwd, rel), 'Corrigido.\n')
+      return { resultado: bloco({ paginas: [], decisoes: [], conferidas: [] }), custoUsd }
+    }
+    lote++
+    if (quebraNoLote === lote) throw new Error('a sessão caiu')
+    const paginas = paginasDoPedido(a.prompt)
+    const primeira = paginas[0]
+    const decisoes = []
+    const chaves = chavesDoPedido(a.prompt)
+    appendFileSync(join(a.cwd, primeira), `Conferida no lote ${lote}.\n`)
+    if (chaves.includes('c4321-ana-1')) {
+      appendFileSync(
+        join(a.cwd, primeira),
+        'Frete grátis só acima de R$ 100 (decisão de Ana, card 4321, 15/12/2026).\n'
+      )
+      decisoes.push({
+        chave: 'c4321-ana-1',
+        estado: 'documentada',
+        destino: primeira,
+        porque: 'ok'
+      })
+    }
+    if (chaves.includes('c1111-ana-1'))
+      decisoes.push({
+        chave: 'c1111-ana-1',
+        estado: 'documentada',
+        destino: 'docs/.IA/verdade/p01.md',
+        porque: 'continua dita'
+      })
+    return {
+      resultado: `Pronto.\n${bloco({
+        paginas: [
+          { arquivo: primeira, oQueMudou: 'conferida', porQue: 'vistoria', origem: 'código' }
+        ],
+        decisoes,
+        conferidas: paginas.map((arquivo) => ({ arquivo, resultado: 'confere' })),
+        precisaDePessoa: [],
+        naoDocumentei: ''
+      })}`,
+      custoUsd
+    }
+  }
+}
+/** O conferente da vistoria: confere o arquivo do diff; `reprova(n)` (n = rodada 1 contada) devolve um "não confere" no arquivo. */
+function conferenteDaVistoria({ custoUsd = 0.5, reprova = () => false } = {}) {
+  let rodada1 = 0
+  return (a) => {
+    const rodada2 = /^# Conferência \(rodada 2/.test(a.prompt)
+    if (!rodada2) rodada1++
+    const rel = arquivoDoDiffDoPedido(a.prompt)
+    const arquivo = rel ? `docs/.IA/${rel}` : 'docs/.IA/README.md'
+    const ruim = !rodada2 && reprova(rodada1)
+    return {
+      resultado: bloco({
+        afirmacoes: [
+          {
+            arquivo,
+            trecho: 'x',
+            veredito: ruim ? 'nao-confere' : 'confere',
+            porque: ruim ? 'o código diz outra coisa' : 'ok'
+          }
+        ],
+        decisoes: chavesDoPedido(a.prompt).map((chave) => ({ chave, fiel: true, porque: 'ok' }))
+      }),
+      custoUsd
+    }
+  }
+}
+
+/** Roda UMA vistoria (um item `varredura` na fila) com sessões de mentira. */
+async function varrer(
+  c,
+  {
+    escritor = escritorDaVistoria(),
+    conferente = conferenteDaVistoria(),
+    decisoes = registroDe(),
+    ensaio,
+    extra = {},
+    item
+  } = {}
+) {
+  const chamadas = []
+  const rodarSessao = async (a) => {
+    chamadas.push(a)
+    const f = a.papel === 'escritor' ? escritor : conferente
+    const r = await f(a)
+    return typeof r === 'string' ? { resultado: r, custoUsd: 0.5 } : r
+  }
+  const itens = [
+    item ?? { slug: 'varredura-20261221120000', origem: 'varredura', em: AGORA().toISOString() }
+  ]
+  const resumo = await P.executarPassada(
+    {
+      home: c.home,
+      apelido: APELIDO,
+      agora: AGORA,
+      rodarSessao,
+      decisoes,
+      ...(ensaio ? { ensaio } : {}),
+      ...extra
+    },
+    itens
+  )
+  const por = (papel) => chamadas.filter((x) => x.papel === papel)
+  return { resumo, chamadas, escritores: por('escritor'), conferentes: por('conferente'), decisoes }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+await verificar(
+  '(1) lotes: até 10 páginas pequenas juntas (as menores primeiro) e a página acima de 400 linhas sozinha, depois',
+  () => {
+    const pag = (arquivo, linhas) => ({ arquivo, linhas, motivos: ['vistoria'] })
+    const todas = [
+      ...Array.from({ length: 23 }, (_, i) => pag(`p${String(i).padStart(2, '0')}.md`, 10 + i)),
+      pag('enorme.md', 900),
+      pag('limite.md', 400),
+      pag('grande.md', 401)
+    ]
+    const lotes = P.lotesDaVistoria(todas)
+    assert(
+      JSON.stringify(lotes.map((l) => l.length)) === '[10,10,4,1,1]',
+      JSON.stringify(lotes.map((l) => l.length))
+    )
+    assert(
+      lotes[0][0].arquivo === 'p00.md' && lotes[2].some((x) => x.arquivo === 'limite.md'),
+      '400 linhas ainda é pequena e a ordem é pelo tamanho'
+    )
+    assert(
+      lotes[3][0].arquivo === 'grande.md' && lotes[4][0].arquivo === 'enorme.md',
+      'as grandes vão sozinhas, as menores primeiro'
+    )
+    assert(P.lotesDaVistoria([]).length === 0, 'sem página, sem lote')
+    assert(P.lotesDaVistoria(todas.slice(0, 5), { porLote: 2 }).length === 3, 'porLote vale')
+  }
+)
+
+await verificar(
+  '(2) a vistoria: todas as páginas em lotes, um conferente por lote, decisões no 1º lote, um commit "vistoria de <data>", resumo com os totais, marca anda',
+  async () => {
+    const c = montar()
+    try {
+      const registro = registroDe([PENDENTE, JA_DOCUMENTADA])
+      const { resumo, escritores, conferentes } = await varrer(c, { decisoes: registro })
+      assert(resumo.ok, JSON.stringify([resumo.falhas, resumo.erro]))
+      // 26 pequenas (README, api e 24) + 1 grande = 4 lotes: 10, 10, 6 e a grande sozinha.
+      const lotes = escritores.map((e) => paginasDoPedido(e.prompt))
+      assert(
+        JSON.stringify(lotes.map((l) => l.length)) === '[10,10,6,1]',
+        JSON.stringify(lotes.map((l) => l.length))
+      )
+      assert(lotes[3][0] === 'docs/.IA/verdade/grande.md', `a grande não está sozinha: ${lotes[3]}`)
+      assert(new Set(lotes.flat()).size === 27, 'faltou página ou repetiu')
+      escritores.forEach((e, i) =>
+        assert(
+          e.prompt.includes(`lote ${i + 1} de 4`) && /VISTORIA/.test(e.prompt),
+          `o pedido ${i + 1} não diz o lote`
+        )
+      )
+      assert(
+        escritores.every(
+          (e) =>
+            e.systemPrompt.includes('Missão desta passada: VISTORIA') &&
+            e.systemPrompt.includes('CADA afirmação')
+        ),
+        'a missão da vistoria não está no papel do escritor'
+      )
+      assert(
+        !escritores[0].systemPrompt.includes('PADRAO') ||
+          escritores[0].systemPrompt.includes('ESCRITOR'),
+        'o papel base sumiu'
+      )
+      // Decisões só no 1º lote.
+      assert(
+        chavesDoPedido(escritores[0].prompt).sort().join() === 'c1111-ana-1,c4321-ana-1',
+        'as decisões não entraram no lote 1'
+      )
+      assert(
+        escritores.slice(1).every((e) => chavesDoPedido(e.prompt).length === 0),
+        'decisão repetida nos outros lotes'
+      )
+      // Um conferente por lote, e cada um só vê o diff do seu lote.
+      assert(conferentes.length === 4, `conferentes: ${conferentes.length}`)
+      const arquivosDosDiffs = conferentes.map((x) => arquivoDoDiffDoPedido(x.prompt))
+      assert(
+        new Set(arquivosDosDiffs).size === 4,
+        `diffs repetidos entre lotes: ${arquivosDosDiffs}`
+      )
+      for (let i = 1; i < 4; i++)
+        assert(
+          !conferentes[i].prompt.includes(arquivosDosDiffs[0]),
+          `o conferente do lote ${i + 1} releu o diff do lote 1`
+        )
+      // O commit.
+      const historico = commitsDaDoc(c)
+      assert(historico.length === 2, `historico: ${JSON.stringify(historico)}`)
+      assert(historico[0].assunto === 'documentação: vistoria de 21/12/2026', historico[0].assunto)
+      assert(lerMarca(c).Repo.commit === ponta(c.repo), 'a marca não foi para a ponta')
+      assert(
+        readFileSync(join(c.repo.ia, 'verdade', 'grande.md'), 'utf8').includes(
+          'Conferida no lote 4'
+        ),
+        'a grande não foi gravada'
+      )
+      // O resumo.
+      const v = resumo.varredura
+      assert(
+        v.paginasVistas === 27 &&
+          v.paginasAlteradas === 4 &&
+          v.afirmacoesReprovadas === 0 &&
+          v.decisoesDocumentadas === 1 &&
+          v.precisaDePessoa === 0 &&
+          v.lotes.feitos === 4 &&
+          v.lotes.total === 4 &&
+          !v.paradaNoTeto.length,
+        JSON.stringify(v)
+      )
+      assert(
+        registro.marcados.length === 1 && registro.marcados[0].chave === 'c4321-ana-1',
+        'só a nova é marcada (a já documentada só foi reconfirmada)'
+      )
+      assert(resumo.decisoes.documentada === 1, JSON.stringify(resumo.decisoes))
+      assert(
+        JSON.parse(readFileSync(join(c.doc, 'passadas', `${resumo.inicio}.json`), 'utf8')).varredura
+          .paginasVistas === 27,
+        'o resumo do disco não traz os totais'
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(3) o conferente que reprova no lote 2: uma correção, nova conferência, e a afirmação reprovada entra na soma',
+  async () => {
+    const c = montar()
+    try {
+      const { resumo, escritores, conferentes } = await varrer(c, {
+        conferente: conferenteDaVistoria({ reprova: (n) => n === 2 })
+      })
+      assert(resumo.ok, JSON.stringify([resumo.falhas, resumo.avisos]))
+      assert(
+        escritores.length === 5 && conferentes.length === 5,
+        `${escritores.length} escritores, ${conferentes.length} conferentes`
+      )
+      assert(
+        escritores[2].prompt.startsWith('# Correção'),
+        'a correção devia vir logo depois do lote 2'
+      )
+      assert(resumo.varredura.afirmacoesReprovadas === 1, JSON.stringify(resumo.varredura))
+      assert(resumo.varredura.lotes.feitos === 4, 'os 4 lotes passaram')
+      assert(
+        commitsDaDoc(c)[0].assunto.startsWith('documentação: vistoria de'),
+        'sem o commit da vistoria'
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(4) teto de custo: para ENTRE lotes, publica o que passou, diz onde parou e a marca NÃO anda',
+  async () => {
+    const c = montar()
+    try {
+      const { resumo, escritores, conferentes } = await varrer(c, {
+        escritor: escritorDaVistoria({ custoUsd: 5 }),
+        conferente: conferenteDaVistoria({ custoUsd: 5 }),
+        extra: { tetoUsd: 15 }
+      })
+      // Cada lote custa 10: depois do 2º já são 20 e o 3º nem começa.
+      assert(
+        escritores.length === 2 && conferentes.length === 2,
+        `${escritores.length}/${conferentes.length}`
+      )
+      assert(resumo.custoUsd === 20, `custo ${resumo.custoUsd}`)
+      const r = resumo.repositorios[0]
+      assert(
+        r.parouNoTeto.lote === 3 && r.parouNoTeto.de === 4 && r.parouNoTeto.paginasSemVer === 7,
+        JSON.stringify(r.parouNoTeto)
+      )
+      assert(
+        resumo.avisos.some((x) => /parou no teto de US\$ 15 antes do lote 3 de 4/.test(x)),
+        JSON.stringify(resumo.avisos)
+      )
+      assert(
+        resumo.varredura.paginasVistas === 20 &&
+          resumo.varredura.lotes.feitos === 2 &&
+          resumo.varredura.paradaNoTeto.length === 1,
+        JSON.stringify(resumo.varredura)
+      )
+      assert(resumo.ok, 'parar no teto não é falha')
+      assert(
+        commitsDaDoc(c).length === 2 && r.paginas.length === 2,
+        'o que passou devia estar publicado'
+      )
+      assert(!lerMarca(c).Repo, 'a marca andou com a vistoria incompleta')
+      // O teto vem do item quando a chamada não o traz (corredor já rodando).
+      const c2 = montar()
+      try {
+        const x = await varrer(c2, {
+          escritor: escritorDaVistoria({ custoUsd: 5 }),
+          conferente: conferenteDaVistoria({ custoUsd: 5 }),
+          item: { slug: 'varredura-1', origem: 'varredura', em: AGORA().toISOString(), tetoUsd: 5 }
+        })
+        assert(x.escritores.length === 1, `o teto do item não valeu: ${x.escritores.length}`)
+      } finally {
+        c2.limpar()
+      }
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar('(5) o teto padrão é de US$ 40', () => {
+  assert(
+    P.TETO_DA_VARREDURA_USD === 40 &&
+      P.PAGINAS_POR_LOTE === 10 &&
+      P.LINHAS_DE_PAGINA_GRANDE === 400,
+    'constantes'
+  )
+})
+
+await verificar(
+  '(6) lote que cai: os outros são publicados, a falha aparece, a marca não anda; todos caindo = falhou',
+  async () => {
+    const c = montar()
+    try {
+      const { resumo, escritores } = await varrer(c, {
+        escritor: escritorDaVistoria({ quebraNoLote: 2 })
+      })
+      assert(escritores.length === 4, 'os outros lotes seguem')
+      assert(
+        !resumo.ok && resumo.falhas.some((x) => /lote 2 de 4 da vistoria caiu/.test(x)),
+        JSON.stringify(resumo.falhas)
+      )
+      const r = resumo.repositorios[0]
+      assert(
+        r.vistoria.lotesFeitos === 3 &&
+          JSON.stringify(r.vistoria.lotesCaidos) === '[2]' &&
+          r.incompleta === true,
+        JSON.stringify(r.vistoria)
+      )
+      assert(
+        r.estado !== 'falhou' && commitsDaDoc(c).length === 2,
+        'os lotes bons deviam estar publicados'
+      )
+      assert(!lerMarca(c).Repo, 'a marca não devia andar')
+      assert(resumo.varredura.paginasVistas === 17, JSON.stringify(resumo.varredura))
+    } finally {
+      c.limpar()
+    }
+    const t = montar()
+    try {
+      const { resumo } = await varrer(t, {
+        escritor: () => {
+          throw new Error('caiu')
+        }
+      })
+      assert(
+        resumo.repositorios[0].estado === 'falhou' &&
+          !resumo.ok &&
+          !commitsDaDoc(t).some((x) => /vistoria/.test(x.assunto)),
+        JSON.stringify(resumo.repositorios[0])
+      )
+    } finally {
+      t.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(7) `--so`: só o repositório pedido é vistoriado; nome que não existe é falha',
+  async () => {
+    const c = montar({
+      repos: [
+        { nome: 'A', paginas: 2, grande: false },
+        { nome: 'B', paginas: 2, grande: false }
+      ]
+    })
+    try {
+      const { resumo, escritores } = await varrer(c, { extra: { so: 'B' } })
+      const [a, b] = resumo.repositorios
+      assert(a.estado === 'pulado' && /--so B/.test(a.motivo), JSON.stringify(a))
+      assert(
+        b.estado === 'documentado' && escritores.length === 1 && escritores[0].cwd.endsWith('/B'),
+        JSON.stringify(b)
+      )
+      assert(
+        commitsDaDoc(c, c.repos[0]).length === 0 && commitsDaDoc(c, c.repos[1]).length === 2,
+        'só B devia ter commit'
+      )
+      const semNome = await varrer(c, { extra: { so: 'Z' } })
+      assert(
+        !semNome.resumo.ok &&
+          semNome.resumo.falhas.some((x) => /--so Z/.test(x)) &&
+          !semNome.escritores.length,
+        JSON.stringify(semNome.resumo.falhas)
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(8) ensaio: trabalha na cópia, não commita no git real, não move marca, não tira da fila; deixa diff e resumo',
+  async () => {
+    const c = montar()
+    const pasta = mkdtempSync(join(tmpdir(), 'vistoria-ensaio-'))
+    try {
+      const antes = readFileSync(join(c.repo.ia, 'verdade', 'api.md'), 'utf8')
+      const fila = []
+      const r = await P.vistoria({
+        home: c.home,
+        apelido: APELIDO,
+        ensaio: pasta,
+        agora: AGORA,
+        decisoes: registroDe(),
+        rodarSessao: async (a) => {
+          fila.push(a.papel)
+          return a.papel === 'escritor' ? escritorDaVistoria()(a) : conferenteDaVistoria()(a)
+        }
+      })
+      assert(r.ok && r.passadas === 1 && fila.length === 8, JSON.stringify([r, fila.length]))
+      assert(
+        commitsDaDoc(c).length === 0 && !existsSync(join(c.doc, 'marca.json')),
+        'o ensaio mexeu no git ou na marca'
+      )
+      assert(
+        readFileSync(join(c.repo.ia, 'verdade', 'api.md'), 'utf8') === antes,
+        'o ensaio escreveu no clone'
+      )
+      assert(
+        !existsSync(join(c.doc, 'fila')) && !existsSync(join(c.doc, 'passadas')),
+        'o ensaio enfileirou ou gravou passada'
+      )
+      assert(
+        readFileSync(join(pasta, 'documentacao.diff'), 'utf8').includes('Conferida no lote'),
+        'sem o diff do ensaio'
+      )
+      const resumo = JSON.parse(readFileSync(join(pasta, 'resumo.json'), 'utf8'))
+      assert(
+        resumo.ensaio === true && resumo.varredura.paginasVistas === 27,
+        JSON.stringify(resumo.varredura)
+      )
+    } finally {
+      rmSync(pasta, { recursive: true, force: true })
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(9) `vistoria` de verdade: enfileira o item (com as opções), roda o corredor, consome a fila e solta a trava',
+  async () => {
+    const c = montar({ repos: [{ nome: 'Repo', paginas: 3, grande: false }] })
+    try {
+      const r = await P.vistoria({
+        home: c.home,
+        apelido: APELIDO,
+        so: 'Repo',
+        tetoUsd: 7,
+        agora: AGORA,
+        decisoes: registroDe(),
+        rodarSessao: async (a) =>
+          a.papel === 'escritor' ? escritorDaVistoria()(a) : conferenteDaVistoria()(a)
+      })
+      assert(
+        r.ok && r.passadas === 1 && r.itens === 1 && /^varredura-/.test(r.enfileirado),
+        JSON.stringify(r)
+      )
+      assert(
+        P.lerFila(c.home, APELIDO).length === 0 && !existsSync(join(c.doc, '.trava')),
+        'fila ou trava ficaram'
+      )
+      assert(lerMarca(c).Repo.commit === ponta(c.repo), 'a marca não andou')
+      assert(
+        commitsDaDoc(c)[0].assunto === 'documentação: vistoria de 21/12/2026',
+        commitsDaDoc(c)[0].assunto
+      )
+      // As opções viajam no item: quem enfileira fora do corredor as deixa gravadas.
+      const f = P.enfileirar({
+        home: c.home,
+        apelido: APELIDO,
+        origem: 'varredura',
+        so: 'Repo',
+        tetoUsd: 7,
+        agora: AGORA
+      })
+      const item = P.lerFila(c.home, APELIDO).find((i) => i.slug === f.slug)
+      assert(item.so === 'Repo' && item.tetoUsd === 7, JSON.stringify(item))
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(10) a CLI `varredura`: argumentos (inclui --so e --teto-usd) e uso torto sai com 2',
+  () => {
+    const cli = (...args) =>
+      spawnSync(
+        process.execPath,
+        [join(process.cwd(), 'ponte/passada-de-documentacao.mjs'), ...args],
+        { encoding: 'utf8' }
+      )
+    assert(cli('varredura').status === 2, 'sem --projeto')
+    assert(cli('varredura', '--projeto', 'p', '--teto-usd', '0').status === 2, '--teto-usd 0')
+    assert(cli('varredura', '--projeto', 'p', '--teto-usd', 'x').status === 2, '--teto-usd x')
+    assert(cli('varredura', '--projeto', 'p', '--nada', 'x').status === 2, 'argumento desconhecido')
+    const c = montar()
+    try {
+      // Sem a chave nem sessão: enfileira, o corredor roda e acaba sem repositório (a lista só traz o que existe).
+      const r = cli(
+        'varredura',
+        '--projeto',
+        APELIDO,
+        '--home',
+        c.home,
+        '--so',
+        'Repo',
+        '--ensaio',
+        join(c.raiz, 'ens')
+      )
+      const saida = JSON.parse(r.stdout.trim().split('\n').pop())
+      assert(
+        r.stdout.trim().split('\n').length === 1 && typeof saida.ok === 'boolean',
+        `${r.stdout}${r.stderr}`
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// O script semanal
+// ---------------------------------------------------------------------------------------------------------------------
+
+await verificar(
+  '(11) script semanal: ensaio só lista; --aplicar chama só quem tem a chave, UM POR VEZ, e o erro de um não derruba os outros',
+  async () => {
+    const projetos = [
+      { apelido: 'a', pasta: '/a' },
+      { apelido: 'b', pasta: '/b' },
+      { apelido: 'c', pasta: '/c' },
+      { apelido: 'd', pasta: '/d' }
+    ]
+    const ligadas = new Set(['a', 'c', 'd'])
+    let emAndamento = 0
+    let picoSimultaneo = 0
+    const chamados = []
+    const deps = {
+      projetos: () => projetos,
+      ligada: (home, apelido) => ligadas.has(apelido),
+      varrer: async ({ apelido, tetoUsd }) => {
+        emAndamento++
+        picoSimultaneo = Math.max(picoSimultaneo, emAndamento)
+        chamados.push([apelido, tetoUsd])
+        await new Promise((r) => setTimeout(r, 15))
+        emAndamento--
+        if (apelido === 'c') throw new Error('o projeto c caiu')
+        return { ok: true, custoUsd: 3.5, resumos: [{ ok: true }] }
+      }
+    }
+    const ensaio = await V.rodarVistoriaSemanal({ home: '/h', aplicar: false }, deps)
+    assert(chamados.length === 0 && ensaio.ok && !ensaio.aplicado, 'o ensaio chamou a varredura')
+    assert(
+      JSON.stringify(ensaio.projetos.map((p) => p.apelido)) === '["a","c","d"]' &&
+        ensaio.projetos.every((p) => p.faria === 'varredura'),
+      JSON.stringify(ensaio)
+    )
+    const r = await V.rodarVistoriaSemanal({ home: '/h', aplicar: true, tetoUsd: 12 }, deps)
+    assert(JSON.stringify(chamados) === '[["a",12],["c",12],["d",12]]', JSON.stringify(chamados))
+    assert(picoSimultaneo === 1, `rodaram ${picoSimultaneo} ao mesmo tempo`)
+    assert(!r.ok && r.aplicado, 'um projeto falhou: o ciclo devia sair com ok false')
+    const por = Object.fromEntries(r.projetos.map((p) => [p.apelido, p]))
+    assert(
+      por.a.ok && por.d.ok && por.c.ok === false && /o projeto c caiu/.test(por.c.erro) && !por.b,
+      JSON.stringify(r.projetos)
+    )
+    // `ok: false` do corredor também conta, e uma chave que lança vira "desligada".
+    const r2 = await V.rodarVistoriaSemanal(
+      { home: '/h', aplicar: true },
+      {
+        ...deps,
+        ligada: (h, a) => {
+          if (a === 'a') throw new Error('x')
+          return a === 'd'
+        },
+        varrer: async () => ({ ok: false, erro: 'falhou' })
+      }
+    )
+    assert(!r2.ok && r2.projetos.length === 1 && r2.projetos[0].apelido === 'd', JSON.stringify(r2))
+  }
+)
+
+await verificar(
+  '(12) script semanal: argumentos, `projetos.json` ausente ou ruim, importar não roda nada e o ensaio pela CLI lista os projetos com a chave',
+  () => {
+    assert(
+      V.lerArgumentos([], {}).aplicar === false &&
+        V.lerArgumentos(['--aplicar'], {}).aplicar === true,
+      '--aplicar'
+    )
+    assert(
+      V.lerArgumentos(['--teto-usd', '12.5'], {}).tetoUsd === 12.5 &&
+        V.lerArgumentos(['--home', '/x'], {}).home === '/x',
+      'opções'
+    )
+    assert(
+      V.lerArgumentos(['--teto-usd', '0'], {}).erro &&
+        V.lerArgumentos(['--nada'], {}).erro &&
+        V.lerArgumentos(['--home'], {}).erro,
+      'erros'
+    )
+    assert(
+      V.lerArgumentos([], { MIKOSHI_HOME: '/da-variavel' }).home === '/da-variavel',
+      'MIKOSHI_HOME'
+    )
+    const raiz = mkdtempSync(join(tmpdir(), 'vistoria-semanal-'))
+    try {
+      assert(V.projetosDaPlataforma(raiz).length === 0, 'sem projetos.json')
+      mkdirSync(join(raiz, 'mikoshi-web'), { recursive: true })
+      writeFileSync(join(raiz, 'mikoshi-web', 'projetos.json'), '{quebrado', 'utf8')
+      assert(V.projetosDaPlataforma(raiz).length === 0, 'projetos.json ruim')
+      writeFileSync(
+        join(raiz, 'mikoshi-web', 'projetos.json'),
+        JSON.stringify([
+          { apelido: 'a', pasta: join(raiz, 'a') },
+          { apelido: 'b' },
+          { pasta: '/sem-apelido' },
+          null,
+          { apelido: 'c', pasta: join(raiz, 'c') }
+        ]),
+        'utf8'
+      )
+      assert(
+        V.projetosDaPlataforma(raiz)
+          .map((p) => p.apelido)
+          .join() === 'a,b,c',
+        'projetos lidos'
+      )
+      const importar = spawnSync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `await import(${JSON.stringify(url('ponte/vistoria-da-documentacao.mjs'))}); console.log('importou')`
+        ],
+        { encoding: 'utf8' }
+      )
+      assert(
+        importar.status === 0 && importar.stdout.trim() === 'importou',
+        `importar fez algo: ${importar.stdout}${importar.stderr}`
+      )
+      const cli = (args, env = {}) =>
+        spawnSync(
+          process.execPath,
+          [join(process.cwd(), 'ponte/vistoria-da-documentacao.mjs'), ...args],
+          {
+            encoding: 'utf8',
+            env: { ...process.env, MIKOSHI_DOCUMENTACAO_POR_PASSADA: '', ...env }
+          }
+        )
+      const e = cli(['--home', raiz], { MIKOSHI_DOCUMENTACAO_POR_PASSADA: 'a, c' })
+      const saida = JSON.parse(e.stdout.trim())
+      assert(
+        e.status === 0 &&
+          e.stdout.trim().split('\n').length === 1 &&
+          saida.ok &&
+          !saida.aplicado &&
+          saida.projetos.map((p) => p.apelido).join() === 'a,c',
+        `${e.stdout}${e.stderr}`
+      )
+      const sem = JSON.parse(cli(['--home', raiz]).stdout.trim())
+      assert(sem.ok && sem.projetos.length === 0, 'sem a chave em ninguém, nada a fazer')
+      assert(
+        cli(['--xyz']).status === 2 && cli(['--teto-usd', 'abc']).status === 2,
+        'argumento torto devia sair com 2'
+      )
+    } finally {
+      rmSync(raiz, { recursive: true, force: true })
+    }
+  }
+)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A saúde
+// ---------------------------------------------------------------------------------------------------------------------
+
+await verificar(
+  '(13) saúde: última passada e última vistoria, fila, rodando, marcas, decisões e o que precisa de pessoa (até 20, com o detalhe)',
+  async () => {
+    const c = montar()
+    try {
+      const registro = registroDe([
+        PENDENTE,
+        decisao({
+          chave: 'c9-ana-1',
+          card: '9',
+          estado: 'a-documentar',
+          em: '2026-12-21T10:00:00.000Z'
+        }),
+        JA_DOCUMENTADA,
+        decisao({
+          chave: 'c8-ana-1',
+          card: '8',
+          estado: 'precisa-de-pessoa',
+          porque: 'duas regras se contradizem'
+        })
+      ])
+      const vazia = P.saudeDaDocumentacao(c.home, APELIDO, {
+        agora: AGORA,
+        lerRegistro: () => new Map()
+      })
+      assert(
+        vazia.ultimaPassada === null &&
+          vazia.ultimaVistoria === null &&
+          vazia.fila.total === 0 &&
+          vazia.fila.maisAntigaDesde === null &&
+          vazia.emDia &&
+          !vazia.rodando &&
+          vazia.precisaDePessoa.total === 0,
+        JSON.stringify(vazia)
+      )
+      const { resumo } = await varrer(c, { decisoes: registro })
+      // Uma passada comum DEPOIS da vistoria: a última passada muda, a última vistoria continua a de antes.
+      const depois = () => new Date('2026-12-22T12:00:00.000Z')
+      empurrarCodigo(c.repo)
+      const comum = await P.executarPassada(
+        {
+          home: c.home,
+          apelido: APELIDO,
+          agora: depois,
+          decisoes: registro,
+          rodarSessao: async (a) =>
+            a.papel === 'escritor' ? escritorDaVistoria()(a) : conferenteDaVistoria()(a)
+        },
+        [{ slug: 'proj-sem-pasta', origem: 'atividade', em: depois().toISOString() }]
+      )
+      assert(comum.ok, JSON.stringify(comum.falhas))
+      P.enfileirar({
+        home: c.home,
+        apelido: APELIDO,
+        card: '777',
+        agora: () => new Date('2026-12-22T13:00:00.000Z')
+      })
+      const trava = P.pegarTrava({ home: c.home, apelido: APELIDO, agora: depois })
+      const s = P.saudeDaDocumentacao(c.home, APELIDO, {
+        agora: depois,
+        lerRegistro: registro.lerRegistro
+      })
+      assert(s.projeto === APELIDO && s.rodando === true && s.emDia === false, JSON.stringify(s))
+      assert(
+        s.ultimaPassada.em === comum.inicio && s.ultimaPassada.origem === 'atividade',
+        JSON.stringify(s.ultimaPassada)
+      )
+      assert(
+        s.ultimaVistoria.em === resumo.inicio &&
+          s.ultimaVistoria.origem === 'varredura' &&
+          s.ultimaVistoria.paginasAlteradas === 4 &&
+          s.ultimaVistoria.resumo.paginasVistas === 27 &&
+          s.ultimaVistoria.ok === true,
+        JSON.stringify(s.ultimaVistoria)
+      )
+      assert(
+        s.fila.total === 1 &&
+          s.fila.maisAntigaDesde === '2026-12-22T13:00:00.000Z' &&
+          s.pendentes[0].card === '777',
+        JSON.stringify(s.fila)
+      )
+      assert(s.marcas.Repo.commit === ponta(c.repo) && s.marcas.Repo.em, JSON.stringify(s.marcas))
+      // Decisões: por estado e as a-documentar com mais de 2 dias (a de 15/12 sim, a de 21/12 não).
+      assert(
+        s.decisoes.porEstado['a-documentar'] === 2 &&
+          s.decisoes.porEstado.documentada === 1 &&
+          s.decisoes.aDocumentarHaMaisDeDoisDias === 1,
+        JSON.stringify(s.decisoes)
+      )
+      assert(
+        s.precisaDePessoa.total === 1 &&
+          /duas regras/.test(s.precisaDePessoa.itens[0].texto) &&
+          s.precisaDePessoa.itens[0].onde.endsWith('decisoes-do-time.jsonl'),
+        JSON.stringify(s.precisaDePessoa)
+      )
+      // O arquivo que a passada grava é a mesma saúde.
+      const noDisco = JSON.parse(readFileSync(join(c.doc, 'saude.json'), 'utf8'))
+      assert(
+        noDisco.ultimaPassada.ok === true &&
+          noDisco.ultimaVistoria.origem === 'varredura' &&
+          noDisco.marcas.Repo,
+        JSON.stringify(noDisco).slice(0, 400)
+      )
+      trava.soltar()
+      // Mais de 20 pendências de pessoa: corta em 20, conta o total e aponta o arquivo do resumo.
+      const arquivo = join(c.doc, 'passadas', `${depois().toISOString()}.json`)
+      const resumoDoDisco = JSON.parse(readFileSync(arquivo, 'utf8'))
+      resumoDoDisco.precisaDePessoa = Array.from({ length: 25 }, (_, i) => `Repo: ponto ${i + 1}`)
+      writeFileSync(arquivo, JSON.stringify(resumoDoDisco), 'utf8')
+      const muitas = P.saudeDaDocumentacao(c.home, APELIDO, {
+        agora: depois,
+        lerRegistro: () => new Map()
+      })
+      assert(
+        muitas.precisaDePessoa.total === 25 &&
+          muitas.precisaDePessoa.itens.length === 20 &&
+          muitas.precisaDePessoa.itens[0].onde === arquivo,
+        JSON.stringify(muitas.precisaDePessoa).slice(0, 300)
+      )
+      // Nunca lança: home que nem é texto.
+      assert(P.saudeDaDocumentacao(null, APELIDO).emDia === true, 'home torta')
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+/** Um commit novo no código, para a passada comum ter diff. */
+function empurrarCodigo(repo) {
+  writeFileSync(
+    join(repo.clone, 'src', 'rota.ts'),
+    'export function buscarPeca(c, f) {\n  return f + c\n}\n'
+  )
+  g(repo.clone, ['add', '.'])
+  g(repo.clone, ['commit', '-q', '-m', 'muda'])
+  g(repo.clone, ['push', '-q', 'origin', 'develop'])
+}
+
+await verificar(
+  '(14) o git da documentação aceita restringir o diff a alguns arquivos (a base do conferente por lote)',
+  () => {
+    const raiz = mkdtempSync(join(tmpdir(), 'vistoria-git-'))
+    try {
+      const ia = join(raiz, 'repo', 'docs', '.IA')
+      mkdirSync(ia, { recursive: true })
+      writeFileSync(join(ia, 'a.md'), 'a\n')
+      writeFileSync(join(ia, 'b.md'), 'b\n')
+      const args = { home: join(raiz, 'home'), apelido: 'p', repositorio: 'R', pastaIA: ia }
+      G.garantir(args)
+      G.commitar({ ...args, mensagem: 'base' })
+      writeFileSync(join(ia, 'a.md'), 'a2\n')
+      writeFileSync(join(ia, 'b.md'), 'b2\n')
+      const soA = G.diffDesde({ ...args, arquivos: ['a.md'] })
+      assert(soA.includes('a2') && !soA.includes('b2'), soA)
+      assert(G.diffDesde({ ...args, arquivos: [] }) === '', 'lista vazia = nada')
+      assert(G.diffDesde({ ...args }).includes('b2'), 'sem a lista, o diff é inteiro')
+      assert(!G.diffDesde({ ...args, arquivos: ['../x'] }), 'caminho que sobe não vale')
+    } finally {
+      rmSync(raiz, { recursive: true, force: true })
+    }
+  }
+)
+
+/** Três repositórios na pasta do projeto, SEM `repositorios.json` e sem fila: a primeira vistoria do projeto. */
+function montarPrimeiraVez() {
+  const c = montar({
+    repos: ['A', 'B', 'C'].map((nome) => ({ nome, paginas: 2, grande: false }))
+  })
+  rmSync(join(c.doc, 'repositorios.json'))
+  mkdirSync(join(c.home, 'mikoshi-web'), { recursive: true })
+  writeFileSync(
+    join(c.home, 'mikoshi-web', 'projetos.json'),
+    JSON.stringify([{ apelido: APELIDO, pasta: c.raiz }]),
+    'utf8'
+  )
+  return c
+}
+const sessaoDeMentira = async (a) =>
+  a.papel === 'escritor' ? escritorDaVistoria()(a) : conferenteDaVistoria()(a)
+const vistoriar = (c, extra = {}) =>
+  P.vistoria({
+    home: c.home,
+    apelido: APELIDO,
+    agora: AGORA,
+    decisoes: registroDe(),
+    rodarSessao: sessaoDeMentira,
+    ...extra
+  })
+const resumoGravado = (c) => {
+  const nomes = readdirSync(join(c.doc, 'passadas'))
+  return JSON.parse(readFileSync(join(c.doc, 'passadas', nomes[0]), 'utf8'))
+}
+
+await verificar(
+  '(15) primeira vistoria sem fila e sem `repositorios.json`: acha os três repositórios pelo arquivo de regras da web',
+  async () => {
+    const c = montarPrimeiraVez()
+    try {
+      const sessoes = join(c.home, 'mikoshi-ponte', 'sessoes')
+      mkdirSync(sessoes, { recursive: true })
+      writeFileSync(
+        join(sessoes, `arq-${APELIDO}.repositorios.json`),
+        JSON.stringify({
+          em: 'x',
+          repositorios: c.repos.map((r) => ({
+            nome: r.nome,
+            pasta: r.clone,
+            branchBase: 'develop'
+          }))
+        }),
+        'utf8'
+      )
+      const r = await vistoriar(c)
+      assert(r.ok, JSON.stringify(r))
+      const resumo = resumoGravado(c)
+      assert(/arquivo de regras/.test(resumo.origemDosRepositorios), resumo.origemDosRepositorios)
+      assert(
+        resumo.repositorios.map((x) => `${x.nome}:${x.estado}`).join() ===
+          'A:documentado,B:documentado,C:documentado',
+        JSON.stringify(resumo.repositorios.map((x) => x.estado))
+      )
+      assert(
+        JSON.parse(readFileSync(join(c.doc, 'repositorios.json'), 'utf8')).repositorios.length ===
+          3,
+        'repositorios.json não foi gravado'
+      )
+      assert(
+        commitsDaDoc(c, c.repos[2])[0].assunto.startsWith('documentação: vistoria de'),
+        'sem o commit no terceiro'
+      )
+    } finally {
+      c.limpar()
+    }
+    // Os filtros de sempre valem: só leitura fica de fora.
+    const d = montarPrimeiraVez()
+    try {
+      const sessoes = join(d.home, 'mikoshi-ponte', 'sessoes')
+      mkdirSync(sessoes, { recursive: true })
+      writeFileSync(
+        join(sessoes, `arq-${APELIDO}.repositorios.json`),
+        JSON.stringify({
+          em: 'x',
+          repositorios: d.repos.map((r) => ({
+            nome: r.nome,
+            pasta: r.clone,
+            branchBase: 'develop',
+            ...(r.nome === 'C' ? { somenteLeitura: true } : {})
+          }))
+        }),
+        'utf8'
+      )
+      await vistoriar(d)
+      const e = resumoGravado(d).repositorios
+      assert(
+        e[2].estado === 'pulado' &&
+          /só de leitura/.test(e[2].motivo) &&
+          e[0].estado === 'documentado',
+        JSON.stringify(e.map((x) => x.estado))
+      )
+    } finally {
+      d.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(16) sem o arquivo de regras: descoberta no disco com `branchBase` da ficha, com `origin/HEAD`, e sem nenhum dos dois',
+  async () => {
+    const ficha = (r, conteudo) => {
+      mkdirSync(join(r.ia, 'environment'), { recursive: true })
+      writeFileSync(join(r.ia, 'environment', 'ambientes.json'), JSON.stringify(conteudo), 'utf8')
+    }
+    const c = montarPrimeiraVez()
+    try {
+      // A: branchBase do primeiro ambiente; B: origin/HEAD; C: nenhum dos dois.
+      ficha(c.repos[0], { local: { branchBase: 'develop' }, outro: { branchBase: 'main' } })
+      g(c.repos[1].clone, ['remote', 'set-head', 'origin', 'develop'])
+      const r = await vistoriar(c)
+      const resumo = resumoGravado(c)
+      assert(/descoberta no disco/.test(resumo.origemDosRepositorios), resumo.origemDosRepositorios)
+      assert(
+        resumo.repositorios.map((x) => x.nome).join() === 'A,B',
+        JSON.stringify(resumo.repositorios.map((x) => x.nome))
+      )
+      assert(
+        resumo.repositorios.every((x) => x.estado === 'documentado' && x.base === 'develop'),
+        JSON.stringify(resumo.repositorios)
+      )
+      assert(
+        resumo.avisos.some((x) => /^C: não descobri a base/.test(x)),
+        JSON.stringify(resumo.avisos)
+      )
+      assert(
+        r.ok &&
+          JSON.parse(readFileSync(join(c.doc, 'repositorios.json'), 'utf8')).repositorios.length ===
+            2,
+        'repositorios.json'
+      )
+    } finally {
+      c.limpar()
+    }
+    const d = montarPrimeiraVez()
+    try {
+      for (const r of d.repos) ficha(r, { local: { branchBase: 'develop' } })
+      const r = await vistoriar(d)
+      assert(r.ok && resumoGravado(d).repositorios.length === 3, 'a ficha devia achar os três')
+    } finally {
+      d.limpar()
+    }
+    const e = montarPrimeiraVez()
+    try {
+      for (const r of e.repos) g(r.clone, ['remote', 'set-head', 'origin', 'develop'])
+      await vistoriar(e)
+      assert(resumoGravado(e).repositorios.length === 3, 'o origin/HEAD devia achar os três')
+    } finally {
+      e.limpar()
+    }
+    const f = montarPrimeiraVez()
+    try {
+      await vistoriar(f)
+      const resumo = resumoGravado(f)
+      assert(
+        !resumo.repositorios.length &&
+          resumo.avisos.filter((x) => /não descobri a base/.test(x)).length === 3,
+        JSON.stringify(resumo.avisos)
+      )
+    } finally {
+      f.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(17) vistoria em ENSAIO com a chave do projeto desligada acha os repositórios e trabalha na cópia',
+  async () => {
+    const c = montarPrimeiraVez()
+    const pasta = mkdtempSync(join(tmpdir(), 'vistoria-ensaio-'))
+    try {
+      for (const r of c.repos) g(r.clone, ['remote', 'set-head', 'origin', 'develop'])
+      assert(
+        P.documentacaoPorPassada(c.home, APELIDO, null, {}) === false,
+        'a chave devia estar desligada'
+      )
+      const r = await vistoriar(c, { ensaio: pasta })
+      assert(r.ok && r.passadas === 1, JSON.stringify(r))
+      const resumo = JSON.parse(readFileSync(join(pasta, 'resumo.json'), 'utf8'))
+      assert(
+        resumo.repositorios.length === 3 &&
+          resumo.repositorios.every((x) => x.estado === 'documentado'),
+        JSON.stringify(resumo.repositorios.map((x) => x.estado))
+      )
+      assert(
+        !existsSync(join(c.doc, 'repositorios.json')) && !existsSync(join(c.doc, 'marca.json')),
+        'o ensaio gravou fora da pasta de saída'
+      )
+    } finally {
+      rmSync(pasta, { recursive: true, force: true })
+      c.limpar()
+    }
+  }
+)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A conciliação, a pista na passada e o laço das pendentes
+// ---------------------------------------------------------------------------------------------------------------------
+
+const FRASE_FRETE =
+  'O frete grátis só vale acima de R$ 100 (decisão de Ana, card 1111, 10/12/2026).'
+const FRASE_PRAZO = 'O prazo de entrega é de 5 dias úteis.'
+/** Dois repositórios com uma página de verdade cada: `A` tem o frete (com origem) e `B` o prazo (sem origem). */
+function montarParaConciliar({ extraB = null } = {}) {
+  const c = montar({
+    repos: [
+      { nome: 'A', paginas: 1, grande: false },
+      { nome: 'B', paginas: 1, grande: false }
+    ]
+  })
+  writeFileSync(join(c.repos[0].ia, 'verdade', 'frete.md'), `# Frete\n\n${FRASE_FRETE}\n`, 'utf8')
+  writeFileSync(join(c.repos[1].ia, 'verdade', 'prazo.md'), `# Prazo\n\n${FRASE_PRAZO}\n`, 'utf8')
+  if (extraB) extraB(c.repos[1])
+  return c
+}
+/** Registro de mentira em que `marcar` MUDA o estado (o laço das pendentes depende disso). */
+function registroVivo(entradas) {
+  const r = registroDe(entradas)
+  const marcar = r.marcar
+  r.marcar = (a) => {
+    const e = entradas.find((x) => x.chave === a.chave)
+    if (e) {
+      e.estado = a.estado
+      e.destino = a.destino
+    }
+    return marcar(a)
+  }
+  return r
+}
+const dec = (n, estado = 'a-documentar') =>
+  decisao({ chave: `c${n}-ana-1`, card: String(n), estado })
+/** O modelo do conciliador: `respostas[chave]` é o objeto (sem a chave); o que não está lá vira `fora-da-base`. */
+function modeloConciliador(respostas, { custoUsd = 0.5, chamadas = [] } = {}) {
+  return async (a) => {
+    chamadas.push(a)
+    const chaves = [...a.prompt.matchAll(/^- chave `([^`]+)`/gm)].map((m) => m[1])
+    return {
+      texto: bloco(
+        chaves.map((chave) => ({
+          chave,
+          ...(respostas[chave] ?? { situacao: 'fora-da-base', porque: 'fora da base: processo' })
+        }))
+      ),
+      custoUsd
+    }
+  }
+}
+const lerConciliacao = (c, pasta = c.doc) =>
+  JSON.parse(readFileSync(join(pasta, 'conciliacao.json'), 'utf8'))
+
+await verificar(
+  '(18) conciliar: ja-dita (documentada, destino repo:arquivo), fora-da-base (sem-efeito), falta e contradiz seguem a-documentar; trecho inventado é descartado',
+  async () => {
+    const c = montarParaConciliar()
+    try {
+      const entradas = [dec(1111), dec(2), dec(3), dec(4), dec(5), dec(6)]
+      const registro = registroVivo(entradas)
+      const chamadas = []
+      const r = await P.conciliar({
+        home: c.home,
+        apelido: APELIDO,
+        agora: AGORA,
+        decisoes: registro,
+        rodarModelo: modeloConciliador(
+          {
+            'c1111-ana-1': {
+              situacao: 'ja-dita',
+              repositorio: 'A',
+              arquivo: 'docs/.IA/verdade/frete.md',
+              trecho: 'O frete grátis só vale   acima de R$ 100',
+              temOrigem: false,
+              porque: 'dita'
+            },
+            'c2-ana-1': {
+              situacao: 'ja-dita',
+              repositorio: 'B',
+              arquivo: 'verdade/prazo.md',
+              trecho: FRASE_PRAZO,
+              temOrigem: true,
+              porque: 'dita'
+            },
+            'c3-ana-1': {
+              situacao: 'falta',
+              repositorio: 'B',
+              arquivo: 'verdade/api.md',
+              porque: 'a base não diz'
+            },
+            'c4-ana-1': {
+              situacao: 'contradiz',
+              repositorio: 'B',
+              arquivo: 'docs/.IA/verdade/prazo.md',
+              trecho: 'é de 5 dias úteis',
+              porque: 'diz 5, a decisão diz 10'
+            },
+            'c5-ana-1': { situacao: 'fora-da-base', porque: 'processo do time' },
+            'c6-ana-1': {
+              situacao: 'ja-dita',
+              repositorio: 'A',
+              arquivo: 'docs/.IA/verdade/frete.md',
+              trecho: 'texto que a página NÃO tem',
+              porque: 'inventado'
+            }
+          },
+          { chamadas }
+        )
+      })
+      assert(r.ok && chamadas.length === 1, JSON.stringify(r))
+      const q = chamadas[0]
+      assert(
+        q.sistema === P.INSTRUCOES_DO_CONCILIADOR && q.modelo === 'claude-sonnet-5-5',
+        'sistema ou modelo'
+      )
+      assert(
+        q.prompt.includes('=== A: docs/.IA/verdade/frete.md ===') &&
+          q.prompt.includes('=== B: docs/.IA/verdade/prazo.md ==='),
+        'a base não está inteira no pedido'
+      )
+      assert(
+        q.prompt.includes('(decisão de Ana, card 1111, 15/12/2026)') &&
+          q.prompt.includes('citação literal'),
+        'faltou origem ou citação'
+      )
+      const por = Object.fromEntries(entradas.map((e) => [e.chave, e]))
+      assert(
+        por['c1111-ana-1'].estado === 'documentada' &&
+          por['c1111-ana-1'].destino === 'A:docs/.IA/verdade/frete.md',
+        JSON.stringify(por['c1111-ana-1'])
+      )
+      assert(
+        por['c2-ana-1'].estado === 'documentada' &&
+          por['c2-ana-1'].destino === 'B:docs/.IA/verdade/prazo.md',
+        JSON.stringify(por['c2-ana-1'])
+      )
+      assert(por['c5-ana-1'].estado === 'sem-efeito', 'fora-da-base')
+      assert(
+        ['c3-ana-1', 'c4-ana-1', 'c6-ana-1'].every((k) => por[k].estado === 'a-documentar'),
+        'falta, contradiz e a descartada ficam como estavam'
+      )
+      const marcado = (k) => registro.marcados.find((m) => m.chave === k)
+      assert(
+        /sem a origem/.test(marcado('c2-ana-1').porque) &&
+          /com a origem/.test(marcado('c1111-ana-1').porque),
+        'o porque não diz se tinha a origem'
+      )
+      assert(marcado('c5-ana-1').porque.startsWith('fora da base:'), marcado('c5-ana-1').porque)
+      assert(
+        r.descartadas.length === 1 &&
+          r.descartadas[0].chave === 'c6-ana-1' &&
+          /não é um trecho/.test(r.descartadas[0].motivo),
+        JSON.stringify(r.descartadas)
+      )
+      const j = lerConciliacao(c)
+      // `temOrigem` é do código: o modelo errou nos dois (disse false para o frete, true para o prazo).
+      assert(
+        j.resultados['c1111-ana-1'].temOrigem === true &&
+          j.resultados['c2-ana-1'].temOrigem === false,
+        JSON.stringify(j.resultados)
+      )
+      assert(
+        j.resultados['c4-ana-1'].arquivo === 'docs/.IA/verdade/prazo.md' &&
+          !j.resultados['c6-ana-1'],
+        'resultado do arquivo'
+      )
+      assert(
+        JSON.stringify(j.totais.porSituacao) ===
+          JSON.stringify({ 'ja-dita': 2, falta: 1, contradiz: 1, 'fora-da-base': 1 }) &&
+          j.totais.porRepositorio.B === 3 &&
+          j.totais.porRepositorio.A === 1,
+        JSON.stringify(j.totais)
+      )
+      const custo = readFileSync(
+        join(c.home, 'tasks', APELIDO, '.custo-da-documentacao.jsonl'),
+        'utf8'
+      )
+      assert(/"peca":"conciliador"/.test(custo), custo)
+      // A saúde traz os totais da última conciliação.
+      const s = P.saudeDaDocumentacao(c.home, APELIDO, {
+        agora: AGORA,
+        lerRegistro: registro.lerRegistro
+      })
+      assert(
+        s.ultimaConciliacao.totais.porSituacao['ja-dita'] === 2 && s.ultimaConciliacao.em,
+        JSON.stringify(s.ultimaConciliacao)
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(19) conciliar: lotes de 40 decisões, uma chamada por lote; modelo que falha duas vezes não grava nada e o lote vira falha',
+  async () => {
+    const c = montarParaConciliar()
+    try {
+      const entradas = Array.from({ length: 85 }, (_, i) => dec(100 + i))
+      const chamadas = []
+      const r = await P.conciliar({
+        home: c.home,
+        apelido: APELIDO,
+        agora: AGORA,
+        decisoes: registroVivo(entradas),
+        rodarModelo: modeloConciliador({}, { chamadas })
+      })
+      const tam = chamadas.map((x) => [...x.prompt.matchAll(/^- chave `/gm)].length)
+      assert(r.ok && JSON.stringify(tam) === '[40,40,5]' && r.lotes === 3, JSON.stringify([tam, r]))
+      assert(
+        entradas.every((e) => e.estado === 'sem-efeito'),
+        'todas fora da base'
+      )
+    } finally {
+      c.limpar()
+    }
+    const d = montarParaConciliar()
+    try {
+      const entradas = [dec(1), dec(2)]
+      let n = 0
+      const r = await P.conciliar({
+        home: d.home,
+        apelido: APELIDO,
+        agora: AGORA,
+        decisoes: registroVivo(entradas),
+        rodarModelo: async () => {
+          n++
+          return { texto: 'sem json', custoUsd: 0.1 }
+        }
+      })
+      assert(
+        n === 2 &&
+          !r.ok &&
+          r.falhas.length === 1 &&
+          entradas.every((e) => e.estado === 'a-documentar'),
+        JSON.stringify([n, r])
+      )
+    } finally {
+      d.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(20) conciliar: base acima de 500 mil caracteres vai por repositório',
+  async () => {
+    const c = montarParaConciliar({})
+    try {
+      for (let i = 0; i < 6; i++)
+        writeFileSync(
+          join(c.repos[0].ia, 'verdade', `enorme${i}.md`),
+          `# E${i}\n\n${'x'.repeat(100_000)}\n`,
+          'utf8'
+        )
+      const chamadas = []
+      const r = await P.conciliar({
+        home: c.home,
+        apelido: APELIDO,
+        agora: AGORA,
+        decisoes: registroVivo([dec(2), dec(3)]),
+        rodarModelo: modeloConciliador(
+          {
+            'c2-ana-1': {
+              situacao: 'ja-dita',
+              repositorio: 'B',
+              arquivo: 'verdade/prazo.md',
+              trecho: FRASE_PRAZO,
+              porque: 'dita'
+            },
+            'c3-ana-1': {
+              situacao: 'falta',
+              repositorio: 'A',
+              arquivo: 'verdade/api.md',
+              porque: 'falta'
+            }
+          },
+          { chamadas }
+        )
+      })
+      assert(
+        r.ok && r.porRepositorio === true && chamadas.length === 2,
+        JSON.stringify([r.porRepositorio, chamadas.length])
+      )
+      assert(
+        chamadas[0].prompt.includes('=== A:') &&
+          !chamadas[0].prompt.includes('=== B:') &&
+          chamadas[1].prompt.includes('=== B:') &&
+          !chamadas[1].prompt.includes('=== A:'),
+        'cada chamada devia ter uma base só'
+      )
+      // O resultado que vale é o melhor das duas bases: ja-dita em B vence o "fora-da-base" que A devolveu por falta de resposta.
+      const j = lerConciliacao(c)
+      assert(
+        j.resultados['c2-ana-1'].situacao === 'ja-dita' &&
+          j.resultados['c2-ana-1'].repositorio === 'B',
+        JSON.stringify(j.resultados['c2-ana-1'])
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(21) conciliar: para ENTRE lotes ao bater o teto de custo e diz onde parou',
+  async () => {
+    const c = montarParaConciliar()
+    try {
+      const entradas = Array.from({ length: 85 }, (_, i) => dec(100 + i))
+      const chamadas = []
+      const r = await P.conciliar({
+        home: c.home,
+        apelido: APELIDO,
+        agora: AGORA,
+        tetoUsd: 10,
+        decisoes: registroVivo(entradas),
+        rodarModelo: modeloConciliador({}, { chamadas, custoUsd: 6 })
+      })
+      assert(
+        chamadas.length === 2 &&
+          r.parouNoTeto.antesDoLote === 3 &&
+          r.parouNoTeto.decisoesSemVer === 5,
+        JSON.stringify(r.parouNoTeto)
+      )
+      assert(
+        entradas.filter((e) => e.estado === 'sem-efeito').length === 80 &&
+          r.avisos.some((x) => /parou no teto de US\$ 10/.test(x)),
+        'os dois lotes feitos valem'
+      )
+      assert(lerConciliacao(c).parouNoTeto && r.custoUsd === 12, JSON.stringify(r))
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar('(22) conciliar em ENSAIO: não marca nada e grava na pasta de saída', async () => {
+  const c = montarParaConciliar()
+  const pasta = mkdtempSync(join(tmpdir(), 'conciliar-ensaio-'))
+  try {
+    const entradas = [dec(2), dec(5)]
+    const registro = registroVivo(entradas)
+    const r = await P.conciliar({
+      home: c.home,
+      apelido: APELIDO,
+      agora: AGORA,
+      ensaio: { pasta },
+      decisoes: registro,
+      rodarModelo: modeloConciliador({
+        'c2-ana-1': {
+          situacao: 'ja-dita',
+          repositorio: 'B',
+          arquivo: 'verdade/prazo.md',
+          trecho: FRASE_PRAZO,
+          porque: 'dita'
+        }
+      })
+    })
+    assert(
+      r.ok &&
+        r.ensaio &&
+        !registro.marcados.length &&
+        entradas.every((e) => e.estado === 'a-documentar'),
+      JSON.stringify(r)
+    )
+    assert(
+      lerConciliacao(c, pasta).resultados['c2-ana-1'].situacao === 'ja-dita' &&
+        !existsSync(join(c.doc, 'conciliacao.json')),
+      'onde gravou?'
+    )
+    assert(
+      !existsSync(join(c.home, 'tasks', APELIDO, '.custo-da-documentacao.jsonl')),
+      'ensaio não contabiliza custo'
+    )
+  } finally {
+    rmSync(pasta, { recursive: true, force: true })
+    c.limpar()
+  }
+})
+
+await verificar(
+  '(23) CLI `conciliar`: UMA linha JSON com os totais; argumentos tortos saem com 2',
+  () => {
+    const c = montarParaConciliar()
+    try {
+      const cli = (...args) =>
+        spawnSync(
+          process.execPath,
+          [join(process.cwd(), 'ponte/passada-de-documentacao.mjs'), ...args],
+          { encoding: 'utf8' }
+        )
+      const r = cli('conciliar', '--projeto', APELIDO, '--home', c.home)
+      const saida = JSON.parse(r.stdout.trim())
+      assert(
+        r.status === 0 &&
+          r.stdout.trim().split('\n').length === 1 &&
+          saida.ok &&
+          saida.decisoes === 0 &&
+          saida.totais &&
+          'porSituacao' in saida.totais,
+        `${r.stdout}${r.stderr}`
+      )
+      assert(
+        cli('conciliar').status === 2 &&
+          cli('conciliar', '--projeto', 'p', '--teto-usd', '0').status === 2 &&
+          cli('conciliar', '--projeto', 'p', '--pendentes').status === 2,
+        'argumento torto'
+      )
+      assert(
+        cli('rodar', '--projeto', APELIDO, '--home', c.home, '--pendentes', '--teto-usd', '5')
+          .status !== 2,
+        '`rodar --pendentes` é aceito'
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+/** Escritor das pendentes: documenta TODA decisão do pedido, escrevendo a linha com origem em `verdade/api.md`. */
+function escritorDeDecisoes({ resolve = true, custoUsd = 0.5, vistos = [] } = {}) {
+  return (a) => {
+    if (a.prompt.startsWith('# Correção')) return { resultado: bloco({}), custoUsd }
+    const chaves = [...a.prompt.matchAll(/^- chave `(c(\d+)-ana-1)`/gm)].map((m) => [m[1], m[2]])
+    vistos.push({ cwd: a.cwd, prompt: a.prompt, chaves: chaves.map((x) => x[0]) })
+    if (!resolve)
+      return { resultado: bloco({ paginas: [], decisoes: [], conferidas: [] }), custoUsd }
+    for (const [chave, n] of chaves)
+      appendFileSync(
+        join(a.cwd, 'docs/.IA/verdade/api.md'),
+        `Regra ${chave} (decisão de Ana, card ${n}, 15/12/2026).\n`
+      )
+    return {
+      resultado: bloco({
+        paginas: chaves.length
+          ? [
+              {
+                arquivo: 'docs/.IA/verdade/api.md',
+                oQueMudou: 'regras',
+                porQue: 'decisões',
+                origem: 'card'
+              }
+            ]
+          : [],
+        decisoes: chaves.map(([chave]) => ({
+          chave,
+          estado: 'documentada',
+          destino: 'docs/.IA/verdade/api.md',
+          porque: 'ok'
+        })),
+        conferidas: []
+      }),
+      custoUsd
+    }
+  }
+}
+
+await verificar(
+  '(24) a passada usa a conciliação como pista: decisão com pista vai SÓ ao repositório dela e o pedido traz situação, arquivo e trecho',
+  async () => {
+    const c = montarParaConciliar()
+    try {
+      mkdirSync(c.doc, { recursive: true })
+      writeFileSync(
+        join(c.doc, 'conciliacao.json'),
+        JSON.stringify({
+          em: 'x',
+          resultados: {
+            'c7-ana-1': {
+              situacao: 'contradiz',
+              repositorio: 'B',
+              arquivo: 'docs/.IA/verdade/prazo.md',
+              trecho: FRASE_PRAZO,
+              temOrigem: false,
+              porque: 'x'
+            },
+            'c8-ana-1': { situacao: 'falta', repositorio: 'Z', arquivo: 'x.md' }
+          }
+        }),
+        'utf8'
+      )
+      const vistos = []
+      const { resumo } = await varrer(c, {
+        item: { slug: 'pendentes-1', origem: 'pendentes', em: AGORA().toISOString() },
+        decisoes: registroDe([dec(7), dec(8), dec(9)]),
+        escritor: escritorDeDecisoes({ vistos }),
+        conferente: conferenteDaVistoria()
+      })
+      assert(resumo.ok, JSON.stringify([resumo.falhas, resumo.avisos]))
+      const deA = vistos.find((v) => v.cwd.endsWith('/A'))
+      const deB = vistos.find((v) => v.cwd.endsWith('/B'))
+      // c7 (pista em B) só em B; c8 (pista em repositório que não existe) e c9 (sem pista) como sempre.
+      assert(
+        deA && !deA.chaves.includes('c7-ana-1') && deA.chaves.includes('c9-ana-1'),
+        JSON.stringify(deA?.chaves)
+      )
+      assert(
+        !deB || !deB.chaves.includes('c9-ana-1') || deB.chaves.includes('c7-ana-1'),
+        'B recebeu o que A já documentou ou perdeu a pista'
+      )
+      assert(resumo.decisoes.documentada >= 2, JSON.stringify(resumo.decisoes))
+    } finally {
+      c.limpar()
+    }
+    const d = montarParaConciliar()
+    try {
+      mkdirSync(d.doc, { recursive: true })
+      writeFileSync(
+        join(d.doc, 'conciliacao.json'),
+        JSON.stringify({
+          em: 'x',
+          resultados: {
+            'c7-ana-1': {
+              situacao: 'contradiz',
+              repositorio: 'B',
+              arquivo: 'docs/.IA/verdade/prazo.md',
+              trecho: FRASE_PRAZO,
+              porque: 'x'
+            }
+          }
+        }),
+        'utf8'
+      )
+      const vistos = []
+      await varrer(d, {
+        item: { slug: 'pendentes-1', origem: 'pendentes', em: AGORA().toISOString() },
+        decisoes: registroDe([dec(7)]),
+        escritor: escritorDeDecisoes({ vistos, resolve: false })
+      })
+      assert(
+        vistos.length === 1 && vistos[0].cwd.endsWith('/B'),
+        `só o repositório B devia abrir: ${vistos.map((v) => v.cwd)}`
+      )
+      assert(
+        vistos[0].prompt.includes(
+          `conciliação: contradiz — B:docs/.IA/verdade/prazo.md; trecho em questão: "${FRASE_PRAZO}"`
+        ),
+        vistos[0].prompt.slice(-900)
+      )
+    } finally {
+      d.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(25) a vistoria entrega ao escritor as `ja-dita` SEM origem que moram na página do lote (e só elas)',
+  async () => {
+    const c = montarParaConciliar()
+    try {
+      mkdirSync(c.doc, { recursive: true })
+      writeFileSync(
+        join(c.doc, 'conciliacao.json'),
+        JSON.stringify({
+          em: 'x',
+          resultados: {
+            'c2-ana-1': {
+              situacao: 'ja-dita',
+              repositorio: 'B',
+              arquivo: 'docs/.IA/verdade/prazo.md',
+              trecho: FRASE_PRAZO,
+              temOrigem: false
+            },
+            'c1111-ana-1': {
+              situacao: 'ja-dita',
+              repositorio: 'A',
+              arquivo: 'docs/.IA/verdade/frete.md',
+              trecho: 'O frete grátis só vale acima de R$ 100',
+              temOrigem: true
+            }
+          }
+        }),
+        'utf8'
+      )
+      const registro = registroDe([
+        { ...dec(2, 'documentada'), destino: 'B:docs/.IA/verdade/prazo.md' },
+        { ...dec(1111, 'documentada'), destino: 'A:docs/.IA/verdade/frete.md' }
+      ])
+      const { resumo, escritores } = await varrer(c, { decisoes: registro })
+      assert(resumo.ok, JSON.stringify(resumo.falhas))
+      const deB = escritores.find((e) => e.cwd.endsWith('/B'))
+      const deA = escritores.find((e) => e.cwd.endsWith('/A'))
+      assert(
+        deB.prompt.includes('## Origens a acrescentar nesta página') &&
+          deB.prompt.includes('chave `c2-ana-1` em `docs/.IA/verdade/prazo.md`') &&
+          deB.prompt.includes('origem: (decisão de Ana, card 2, 15/12/2026)') &&
+          deB.prompt.includes(`trecho: "${FRASE_PRAZO}"`),
+        deB.prompt.slice(-1200)
+      )
+      assert(
+        !deA.prompt.includes('Origens a acrescentar'),
+        'o frete já tem a origem na linha: não entra'
+      )
+      // As documentadas com destino `Repo:arquivo` voltam para a conferência da vistoria (o prefixo é aceito nos dois jeitos).
+      assert(
+        deB.prompt.includes('chave `c2-ana-1` — origem'),
+        'a decisão de destino `B:` não voltou ao pedido'
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(26) o laço das pendentes: zera, para sem progresso, para no teto, e leva as com pista ao repositório delas primeiro',
+  async () => {
+    const montarLaco = (n) => {
+      const c = montarParaConciliar()
+      const entradas = Array.from({ length: n }, (_, i) => dec(200 + i))
+      return { c, entradas, registro: registroVivo(entradas) }
+    }
+    const sessoes = (escritor) => async (a) =>
+      a.papel === 'escritor' ? escritor(a) : conferenteDaVistoria()(a)
+    // Zera: 90 = 40 + 40 + 10.
+    let { c, entradas, registro } = montarLaco(90)
+    try {
+      const r = await P.rodarPendentes({
+        home: c.home,
+        apelido: APELIDO,
+        agora: AGORA,
+        decisoes: registro,
+        rodarSessao: sessoes(escritorDeDecisoes())
+      })
+      assert(
+        r.ok &&
+          r.passadas === 3 &&
+          r.documentadas === 90 &&
+          r.restantes === 0 &&
+          /não sobrou/.test(r.motivoDaParada),
+        JSON.stringify(r)
+      )
+      assert(
+        entradas.every((e) => e.estado === 'documentada') && !existsSync(join(c.doc, '.trava')),
+        'estado final ou trava'
+      )
+      assert(
+        commitsDaDoc(c, c.repos[0])[0].assunto.startsWith('documentação: decisões pendentes'),
+        commitsDaDoc(c, c.repos[0])[0].assunto
+      )
+    } finally {
+      c.limpar()
+    }
+    // Sem progresso: a passada não resolve nada.
+    ;({ c, entradas, registro } = montarLaco(90))
+    try {
+      const r = await P.rodarPendentes({
+        home: c.home,
+        apelido: APELIDO,
+        agora: AGORA,
+        decisoes: registro,
+        rodarSessao: sessoes(escritorDeDecisoes({ resolve: false }))
+      })
+      assert(
+        r.passadas === 1 &&
+          r.documentadas === 0 &&
+          r.restantes === 90 &&
+          /não resolveu nenhuma/.test(r.motivoDaParada),
+        JSON.stringify(r)
+      )
+    } finally {
+      c.limpar()
+    }
+    // Teto: cada passada custa 1 (escritor 0,5 + conferente 0,5 ou só o escritor); com teto 1 a segunda nem começa.
+    ;({ c, entradas, registro } = montarLaco(90))
+    try {
+      const r = await P.rodarPendentes({
+        home: c.home,
+        apelido: APELIDO,
+        agora: AGORA,
+        tetoUsd: 1,
+        decisoes: registro,
+        rodarSessao: sessoes(escritorDeDecisoes({ custoUsd: 2 }))
+      })
+      assert(
+        r.passadas === 1 && r.restantes === 50 && /bateu o teto de US\$ 1/.test(r.motivoDaParada),
+        JSON.stringify(r)
+      )
+    } finally {
+      c.limpar()
+    }
+    // Pista: as três com pista em B vão na frente, mesmo sendo as MAIS NOVAS do registro, e só ao escritor de B.
+    ;({ c, entradas, registro } = montarLaco(90))
+    try {
+      mkdirSync(c.doc, { recursive: true })
+      const pistas = Object.fromEntries(
+        ['c287-ana-1', 'c288-ana-1', 'c289-ana-1'].map((k) => [
+          k,
+          { situacao: 'falta', repositorio: 'B', arquivo: 'verdade/api.md', trecho: null }
+        ])
+      )
+      writeFileSync(
+        join(c.doc, 'conciliacao.json'),
+        JSON.stringify({ em: 'x', resultados: pistas }),
+        'utf8'
+      )
+      const vistos = []
+      await P.rodarPendentes({
+        home: c.home,
+        apelido: APELIDO,
+        agora: AGORA,
+        tetoUsd: 1,
+        decisoes: registro,
+        rodarSessao: sessoes(escritorDeDecisoes({ custoUsd: 2, vistos }))
+      })
+      const deB = vistos.find((v) => v.cwd.endsWith('/B'))
+      const deA = vistos.find((v) => v.cwd.endsWith('/A'))
+      assert(
+        deB && Object.keys(pistas).every((k) => deB.chaves.includes(k)),
+        `B sem as de pista: ${deB?.chaves.length}`
+      )
+      assert(
+        deA && Object.keys(pistas).every((k) => !deA.chaves.includes(k)),
+        'A recebeu decisão de pista de B'
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+console.log(falhou ? `\n${falhou} falha(s)` : '\nTodos os cenários passaram.')
+process.exit(falhou ? 1 : 0)

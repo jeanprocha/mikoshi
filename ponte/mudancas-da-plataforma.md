@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-21 04:59
+A PO abre já com o card do Azure e as decisões do time (e espera a documentação ficar em dia, até 15 min) e as cita na SPEC em `decisoesDoTime`; sem citar nenhuma, `aprovar_spec` recusa. A fase do plano que existe por causa de uma decisão cita a origem, e o review final confere o diff contra elas. Aviso de documentação chega como "Aviso da plataforma", não do Jean.
+
 ## 2026-12-21 03:28
 Nos projetos com `documentacaoPorPassada` ligada, o documentador de fundo fica inerte: depois que `concluir_atividade` dá certo, a documentação é uma passada da plataforma na VPS (diff que entrou na base, card e decisões do time; um agente escreve, outro confere; commit num git à parte). Suas notas de `para_documentar` seguem valendo; ela não segura a entrega.
 

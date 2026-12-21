@@ -14,7 +14,7 @@
  * ferramenta e, no `aprovar_spec`, usa `specEscritaPelaFerramenta` para conferir pelo JSON.
  */
 import { createHash } from 'crypto'
-import { existsSync, readFileSync, writeFileSync } from 'fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { z } from 'zod'
 import { ARQUIVO_SPEC, ehNada } from '../atividades'
@@ -108,6 +108,14 @@ export function conferirTetoDaSecao(
   return { problema: `${secao}: ${tamanho} caracteres${noSpecMd ? " no SPEC.md" : ""}; o teto é ${teto} (passa até ${Math.floor(teto * (1 + TOLERANCIA_DO_TETO_DA_SPEC))}). Faltam cortar ${tamanho - teto}.${onde}` }
 }
 
+/** 21/12: quantas decisões do time uma SPEC cita (cada uma vira uma linha do cartão do ok e do pedido do revisor). */
+export const MAXIMO_DE_DECISOES_DO_TIME = 12
+export const TETO_DA_ORIGEM_DA_DECISAO = 160
+export const TETO_DO_TEXTO_DA_DECISAO = 400
+/** A saída da guarda de `aprovar_spec`: nenhuma decisão do card se aplica a esta atividade (o `texto` diz por quê). */
+export const ORIGEM_NENHUMA_DECISAO = 'nenhuma'
+export const ehNenhumaDecisao = (origem: string): boolean => origem.trim().toLowerCase() === ORIGEM_NENHUMA_DECISAO
+
 export const ESQUEMA_ESCREVER_SPEC = {
   objetivo: z.string().describe('O resultado que se busca e por quê, não o como: duas a cinco frases.'),
   contexto: z.string().optional().describe('O que existe hoje e importa para entender o pedido (curto). Detalhe de discovery não entra.'),
@@ -136,7 +144,14 @@ export const ESQUEMA_ESCREVER_SPEC = {
   contrato: z
     .object({ muda: z.boolean(), oQue: z.string().optional() })
     .optional()
-    .describe('Se a atividade muda contrato entre repositórios (rota, campo, retorno): muda e o que muda. O aprovar_spec ainda pede a declaração própria dele.')
+    .describe('Se a atividade muda contrato entre repositórios (rota, campo, retorno): muda e o que muda. O aprovar_spec ainda pede a declaração própria dele.'),
+  // A orientação mora aqui (e no bloco de abertura), não em DESCRICAO_ESCREVER_SPEC: ela já está no teto que o teste mede.
+  decisoesDoTime: z
+    .array(z.object({ origem: z.string().describe('Como está no bloco de abertura: "(decisão de <nome>, card <número>, DD/MM/AAAA)". Até 160 caracteres.'), texto: z.string().describe('O que a decisão manda para esta atividade, em uma frase. Até 400 caracteres.') }))
+    .optional()
+    .describe(
+      'As decisões do time, registradas no card e listadas na abertura, que VALEM para esta atividade (até 12). Obrigatório quando o card tem decisão de regra ou escopo: o aprovar_spec recusa a SPEC que não cita nenhuma. Nenhuma vale: UM item com origem "nenhuma" e, em texto, por que nenhuma decisão do card se aplica. A fase do plano que existe por causa de uma delas cita a origem.'
+    )
 }
 
 export type EntradaEscreverSpec = {
@@ -149,9 +164,12 @@ export type EntradaEscreverSpec = {
   decidiSozinha?: string[]
   perguntasParaArquiteta?: string[]
   contrato?: { muda: boolean; oQue?: string }
+  decisoesDoTime?: Array<{ origem: string; texto: string }>
 }
 
 const limpar = (lista: readonly string[] | undefined): string[] => (lista ?? []).map((s) => String(s).replace(/\s+/g, ' ').trim()).filter(Boolean)
+const decisoesLimpas = (lista: EntradaEscreverSpec['decisoesDoTime']): Array<{ origem: string; texto: string }> =>
+  (Array.isArray(lista) ? lista : []).map((d) => ({ origem: String(d?.origem ?? '').replace(/\s+/g, ' ').trim(), texto: String(d?.texto ?? '').replace(/\s+/g, ' ').trim() })).filter((d) => d.origem || d.texto)
 const semNumero = (s: string): string => s.replace(/^\s*(?:\d+[.)]|[-*•])\s+/, '')
 const comAspas = (s: string): string => (/^["“«].*["”»]$/.test(s) ? s : `"${s}"`)
 
@@ -168,6 +186,12 @@ export function gerarSpecMd(titulo: string, e: EntradaEscreverSpec): string {
   }
   const decisoes = limpar(e.decidiSozinha).filter((d) => !ehNada(d))
   if (decisoes.length) partes.push('', '## Decidi sozinha', ...decisoes.map((d) => `- ${d}`))
+  const doTime = decisoesLimpas(e.decisoesDoTime)
+  if (doTime.length) {
+    partes.push('', '## Decisões do time que valem aqui', ...doTime.map((d) => `- ${d.origem} ${d.texto}`))
+    // "nenhuma" não tem fase de plano que dependa dela: a frase só faz sentido quando alguma decisão vale.
+    if (!doTime.every((d) => ehNenhumaDecisao(d.origem))) partes.push('A fase do plano que existe por causa de uma delas cita a origem.')
+  }
   partes.push('', '## Como saber que ficou certo', ...e.criterios.map((c) => `- ${c.id}: ${c.texto.trim()}`))
   const fluxo = limpar(e.experiencia?.fluxo).map(semNumero)
   const textos = limpar(e.experiencia?.textos)
@@ -284,6 +308,14 @@ export function validarEntradaDaSpec(
     if (falta.length) problemas.push(`${idsDeTelaOuApi.join(', ')} se prova por tela ou API, então a experiência é obrigatória. Falta: ${falta.join('; ')}.`)
   }
   if (e.contrato && typeof e.contrato.muda !== 'boolean') problemas.push('contrato.muda: true ou false.')
+  const doTime = decisoesLimpas(e.decisoesDoTime)
+  if (doTime.length > MAXIMO_DE_DECISOES_DO_TIME) problemas.push(`decisoesDoTime: ${doTime.length} itens; o teto é ${MAXIMO_DE_DECISOES_DO_TIME} — cite só as que valem para esta atividade.`)
+  doTime.forEach((d, i) => {
+    if (!d.origem || !d.texto) problemas.push(`decisoesDoTime[${i}]: origem e texto são obrigatórios.`)
+    if (d.origem.length > TETO_DA_ORIGEM_DA_DECISAO) problemas.push(`decisoesDoTime[${i}].origem: ${d.origem.length} caracteres; o teto é ${TETO_DA_ORIGEM_DA_DECISAO}.`)
+    if (d.texto.length > TETO_DO_TEXTO_DA_DECISAO) problemas.push(`decisoesDoTime[${i}].texto: ${d.texto.length} caracteres; o teto é ${TETO_DO_TEXTO_DA_DECISAO}.`)
+  })
+  if (doTime.some((d) => ehNenhumaDecisao(d.origem)) && doTime.length > 1) problemas.push('decisoesDoTime: o item com origem "nenhuma" vai sozinho (nenhuma decisão vale); se alguma vale, tire-o e cite só as que valem.')
 
   const entrada: EntradaEscreverSpec = {
     objetivo,
@@ -294,6 +326,7 @@ export function validarEntradaDaSpec(
     criterios: criterios as EntradaEscreverSpec['criterios'],
     decidiSozinha: decidi,
     perguntasParaArquiteta: perguntas,
+    ...(doTime.length ? { decisoesDoTime: doTime } : {}),
     ...(e.contrato ? { contrato: { muda: e.contrato.muda, ...(e.contrato.oQue?.trim() ? { oQue: e.contrato.oQue.trim() } : {}) } } : {})
   }
   // Segunda régua, sobre o texto gerado: a mesma `avaliarExperiencia` do gate (cenário por critério numa linha com o id), só para não
@@ -378,6 +411,7 @@ export function escreverSpecEstruturada(ctx: ContextoDeAgentes, args: EntradaEsc
         ? { experiencia: experienciaDoMd(md) }
         : {}),
       ...(entrada.perguntasParaArquiteta?.length ? { perguntasParaArquiteta: entrada.perguntasParaArquiteta } : {}),
+      ...(entrada.decisoesDoTime?.length ? { decisoesDoTime: entrada.decisoesDoTime } : {}),
       aprovadaEm: new Date().toISOString()
     }
   )
@@ -462,6 +496,77 @@ export function specEscritaPelaFerramenta(pasta: string, criteriosDoEstado: Read
   return { spec: l, aviso }
 }
 
+
+/** Uma decisão do time como a abertura da PO a grava em `<pasta da atividade>/card/<N>.decisoes.json` (ponte/card-na-abertura.mjs). */
+export type DecisaoDoCardNaAbertura = { chave: string; origem: string; tipo: string; peso: string; resumo: string; citacao?: string; respondeA?: string | null; estado: string }
+
+/**
+ * As decisões que a plataforma gravou do card na abertura (`card/<N>.decisoes.json`, objeto `{ decisoes }` ou a lista pura). Sem a pasta, sem
+ * arquivo ou com arquivo ilegível: lista vazia — a guarda de `aprovar_spec` só existe quando o arquivo existe, e arquivo torto não pode travar a SPEC.
+ */
+export function decisoesDoCardGravadasNaAbertura(pastaDaAtividade: string): DecisaoDoCardNaAbertura[] {
+  const saida: DecisaoDoCardNaAbertura[] = []
+  try {
+    const pasta = join(pastaDaAtividade, 'card')
+    for (const nome of readdirSync(pasta).sort()) {
+      if (!/^\d{3,9}\.decisoes\.json$/.test(nome)) continue
+      try {
+        const o = JSON.parse(readFileSync(join(pasta, nome), 'utf8')) as unknown
+        const lista = Array.isArray(o) ? o : (o as { decisoes?: unknown })?.decisoes
+        if (!Array.isArray(lista)) continue
+        for (const d of lista) {
+          if (d && typeof d === 'object' && typeof (d as DecisaoDoCardNaAbertura).origem === 'string' && typeof (d as DecisaoDoCardNaAbertura).resumo === 'string') saida.push(d as DecisaoDoCardNaAbertura)
+        }
+      } catch {
+        // arquivo ilegível: este card fica sem guarda
+      }
+    }
+  } catch {
+    // sem a pasta card/: nada a conferir
+  }
+  return saida
+}
+
+/** As decisões de regra ou escopo, com peso de decisão e ainda em vigor: as que a SPEC tem de citar (ou dizer por que nenhuma vale). */
+export function decisoesQueExigemCitacao(pastaDaAtividade: string): DecisaoDoCardNaAbertura[] {
+  return decisoesDoCardGravadasNaAbertura(pastaDaAtividade).filter((d) => (d.tipo === 'regra' || d.tipo === 'escopo') && d.peso === 'decisao' && d.estado !== 'sem-efeito' && d.estado !== 'substituida')
+}
+
+/** O `card/<N>.decisoes.md` (todas as decisões, com a citação) que a abertura gravou ao lado do `.json`, se existir. */
+export function arquivoComTodasAsDecisoes(pastaDaAtividade: string): string | null {
+  try {
+    const nome = readdirSync(join(pastaDaAtividade, 'card')).sort().find((n) => /^\d{3,9}\.decisoes\.md$/.test(n))
+    return nome ? join(pastaDaAtividade, 'card', nome) : null
+  } catch {
+    return null
+  }
+}
+
+/** A recusa de `aprovar_spec` quando o card tem decisões em vigor e a SPEC não cita nenhuma (nem diz "nenhuma"). */
+export function textoDaRecusaDeDecisoesNaoCitadas(decisoes: DecisaoDoCardNaAbertura[], arquivoComTodas?: string | null): string {
+  const linhas = decisoes.slice(0, 8).map((d) => `- ${d.origem} ${d.resumo.replace(/\s+/g, ' ').trim().slice(0, 200)}`)
+  const mais = decisoes.length > 8 ? `\n- … e mais ${decisoes.length - 8} (a lista inteira está em card/*.decisoes.json, na pasta da atividade)` : ''
+  return (
+    `a SPEC não cita nenhuma decisão do time, e o card desta atividade registra ${decisoes.length} de regra ou escopo ainda em vigor:\n${linhas.join('\n')}${mais}\n${arquivoComTodas ? `Todas, com a citação literal, em ${arquivoComTodas}\n` : ''}` +
+    'Chame escrever_spec de novo com `decisoesDoTime` citando as que valem para esta atividade (origem como está acima), ou com UM item de origem "nenhuma" e, em `texto`, por que nenhuma decisão do card se aplica a esta atividade.'
+  )
+}
+
+/**
+ * O trecho do pedido de `revisar_mudanca` (review final) com as decisões do time que a SPEC cita: o diff é conferido contra cada uma. Vazio sem
+ * `decisoesDoTime` no spec.json, ou só com o item "nenhuma". Pura.
+ */
+export function blocoDasDecisoesDoTimeNoReview(decisoes: ReadonlyArray<{ origem: string; texto: string }> | undefined): string[] {
+  const valem = (decisoes ?? []).filter((d) => !ehNenhumaDecisao(d.origem))
+  if (!valem.length) return []
+  return [
+    '',
+    `**Decisões do time que valem nesta atividade** (${valem.length}):`,
+    ...valem.map((d) => `- ${d.origem} ${d.texto}`),
+    '',
+    'Confira o diff contra cada uma. Código que contraria uma decisão do time é achado que bloqueia.'
+  ]
+}
 
 /** A linha do cartão da SPEC quando ela veio pronta do Jean (`/exec-spec`) e a plataforma a leu sem a PO: ele sabe que o texto é o dele. */
 export const LINHA_DA_SPEC_PRONTA_NO_CARTAO = 'A SPEC veio pronta do Jean (/exec-spec) e foi lida pela plataforma, sem a PO reescrever: o texto abaixo é o dele, só reorganizado nos campos do cartão.'
@@ -617,6 +722,7 @@ export async function aprovarSpec(g: GanchosDosGates, args: ArgsAprovarSpec): Pr
         fora: semNada(fora),
         criterios: criteriosDaSpec,
         decisoes: semNada(decisoes),
+        ...(doEscrever?.spec.decisoesDoTime?.length ? { decisoesDoTime: doEscrever.spec.decisoesDoTime } : {}),
         // 14/11 (ponto 6): o que a plataforma VIU a PO ler no legado (ler_legado) entra na lista sozinho — o Jean aprova sabendo se o
         // comportamento de hoje foi olhado, sem a PO precisar declarar.
         lido: [
@@ -649,6 +755,7 @@ export async function aprovarSpec(g: GanchosDosGates, args: ArgsAprovarSpec): Pr
       // M1b: do que o `escrever_spec` gravou entram as decisões estruturadas, a origem e o hash do SPEC.md gerado (o ok regrava o spec.json com eles).
       if (doEscrever && specJson?.ok) {
         if (doEscrever.spec.decidiSozinha.length) specJson.valor.spec.decidiSozinha = doEscrever.spec.decidiSozinha
+        if (doEscrever.spec.decisoesDoTime?.length) specJson.valor.spec.decisoesDoTime = doEscrever.spec.decisoesDoTime
         specJson.valor.spec.origem = 'escrever_spec'
         if (doEscrever.spec.specMd) specJson.valor.spec.specMd = doEscrever.spec.specMd
       }
@@ -688,6 +795,12 @@ export async function aprovarSpec(g: GanchosDosGates, args: ArgsAprovarSpec): Pr
         if (perguntas.length) specJson.valor.spec.perguntasParaArquiteta = perguntas
         // 15/11 (avaliação de 14/11, item H1): era `=` e apagava o aviso da experiência acima; os dois avisos seguem juntos.
         avisoDosCriterios += textoDoAvisoDeCriterios(avisosDeCriteriosTecnicos(criteriosDaSpec))
+      }
+      // 21/12: o card tem decisão do time em vigor (regra ou escopo) e a SPEC não a cita nem diz que nenhuma vale: recusa ANTES de acordar o Jean.
+      // Sem `card/<N>.decisoes.json` (atividade sem card, card não lido, SPEC de passagem) não há guarda: a decisão só vale se a plataforma a registrou.
+      if (daPO && !veioPronta) {
+        const exigidas = decisoesQueExigemCitacao(a.pasta)
+        if (exigidas.length && !(doEscrever?.spec.decisoesDoTime?.length)) recusas.push(textoDaRecusaDeDecisoesNaoCitadas(exigidas, arquivoComTodasAsDecisoes(a.pasta)))
       }
       if (recusas.length) {
         const mensagem = juntarProblemas('neste pedido', recusas)

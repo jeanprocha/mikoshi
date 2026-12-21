@@ -1,0 +1,18 @@
+# A vistoria semanal da documentação (21/12/2026): confere TODAS as páginas da base de conhecimento (`docs/.IA`) de cada projeto com a
+# chave `documentacaoPorPassada` contra o código, por lotes, e publica as correções num commit do git da documentação. A passada comum só
+# olha o que a mudança tocou; a página que ninguém cita apodrece calada, e é essa que a vistoria pega. Quem dispara é
+# `mikoshi-vistoria-da-documentacao.timer` (domingo 04:00, Brasília). Um projeto por vez; teto de custo por projeto (`--teto-usd`, padrão 40).
+# Para ver o que ele faria sem abrir sessão nenhuma: node ~/mikoshi-ponte/vistoria-da-documentacao.mjs (sem `--aplicar` é ensaio).
+#
+# Este arquivo é a referência; o implantador da ponte NÃO o copia (só o `.mjs`). Instalar, na VPS:
+#   cp ponte/mikoshi-vistoria-da-documentacao.service ponte/mikoshi-vistoria-da-documentacao.timer ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now mikoshi-vistoria-da-documentacao.timer
+[Unit]
+Description=Mikoshi — vistoria semanal da documentação (todas as páginas contra o código)
+
+[Service]
+Type=oneshot
+# Pelo bash de login, como as unidades `claude-remoto-*`: o mesmo PATH de um terminal (o `node` vem dele).
+ExecStart=/bin/bash -lc 'exec node /home/jean/mikoshi-ponte/vistoria-da-documentacao.mjs --aplicar'
+# Cada projeto leva de minutos a algumas horas (lotes de 10 páginas, até 12 min o escritor e 8 o conferente); o teto de custo para antes disso.
+TimeoutStartSec=6h

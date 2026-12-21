@@ -750,6 +750,8 @@ export type DadosDoSpecJson = {
   /** Bloco 4 (itens 14 e 15), só na perna da PO: o texto da seção "Experiência" e as "Perguntas para a Arquiteta" do SPEC.md. */
   experiencia?: string
   perguntasParaArquiteta?: string[]
+  /** 21/12: as decisões do time que a PO citou na SPEC (`escrever_spec`); só ela as tem. */
+  decisoesDoTime?: Array<{ origem: string; texto: string }>
   aprovadaEm: string
 }
 
@@ -806,6 +808,7 @@ export function montarSpecJson(
         decidiSozinha: d.decisoes.map(decisaoEstruturada),
         ...(d.experiencia?.trim() ? { experiencia: d.experiencia } : {}),
         ...(d.perguntasParaArquiteta?.length ? { perguntasParaArquiteta: d.perguntasParaArquiteta } : {}),
+        ...(d.decisoesDoTime?.length ? { decisoesDoTime: d.decisoesDoTime } : {}),
         aprovadaEm: d.aprovadaEm
       }
     }

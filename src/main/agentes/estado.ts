@@ -149,6 +149,12 @@ export type SpecJson = {
   /** Item 14: o "como" que a PO deixou para a Arquiteta decidir (seção "Perguntas para a Arquiteta" do `SPEC.md`), em vez de decidi-lo. */
   perguntasParaArquiteta?: string[]
   /**
+   * 21/12: as decisões do time (registradas nos comentários do card do Azure) que valem para esta atividade, citadas pela PO com a origem
+   * `(decisão de <nome>, card <número>, DD/MM/AAAA)`. A fase do plano que existe por causa de uma delas cita a origem, e o review final confere
+   * o diff contra cada uma. `origem: "nenhuma"` (um item só) diz que nenhuma decisão do card se aplica, e `texto` diz por quê.
+   */
+  decisoesDoTime?: { origem: string; texto: string }[]
+  /**
    * 15/11 (avaliação de 14/11, foco 1.1): `escrever_spec` grava o spec.json ANTES do ok e gera o SPEC.md dele. `origem` marca isso, e o
    * `aprovar_spec` passa a conferir pelo JSON em vez de reler o SPEC.md por regex. `specMd` guarda o tamanho e o hash do texto gerado: uma
    * edição manual do SPEC.md depois muda o prefixo, e a ferramenta avisa. Antes do ok, `aprovadaEm` é só a hora da escrita.
@@ -246,6 +252,13 @@ export function validarSpec(x: unknown): Resultado<SpecJson> {
   // Campos opcionais do bloco 4: spec.json gravado antes deles continua válido; presente com o tipo errado é erro.
   if (x.experiencia !== undefined && typeof x.experiencia !== 'string') return falha(`${a}: "experiencia" precisa ser o texto da seção Experiência`)
   if (x.perguntasParaArquiteta !== undefined && !ehListaDeTexto(x.perguntasParaArquiteta)) return falha(`${a}: "perguntasParaArquiteta" precisa ser uma lista de textos`)
+  let decisoesDoTime: SpecJson['decisoesDoTime']
+  if (x.decisoesDoTime !== undefined) {
+    if (!Array.isArray(x.decisoesDoTime) || x.decisoesDoTime.some((d) => !ehObjeto(d) || !ehTexto(d.origem) || !ehTexto(d.texto))) {
+      return falha(`${a}: "decisoesDoTime" precisa ser uma lista de { origem, texto }`)
+    }
+    decisoesDoTime = x.decisoesDoTime.map((d) => ({ origem: (d as { origem: string }).origem, texto: (d as { texto: string }).texto }))
+  }
   let specMd: SpecJson['specMd']
   if (x.origem !== undefined) {
     if (x.origem !== 'escrever_spec') return falha(`${a}: "origem" só pode ser "escrever_spec"`)
@@ -263,6 +276,7 @@ export function validarSpec(x: unknown): Resultado<SpecJson> {
     decidiSozinha: decidi,
     ...(typeof x.experiencia === 'string' && x.experiencia.trim() ? { experiencia: x.experiencia } : {}),
     ...(Array.isArray(x.perguntasParaArquiteta) && x.perguntasParaArquiteta.length ? { perguntasParaArquiteta: x.perguntasParaArquiteta as string[] } : {}),
+    ...(decisoesDoTime?.length ? { decisoesDoTime } : {}),
     ...(specMd ? { origem: 'escrever_spec' as const, specMd } : {}),
     aprovadaEm: x.aprovadaEm
   })

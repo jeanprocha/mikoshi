@@ -287,7 +287,7 @@ import {
 import { aprovarPlano, avisoDaFaseDeAmbienteQueAbreCaminho, definirFases, esquemaAprovarPlano, esquemaDefinirFases, linhaDeAgoraComAmbienteEmCurso, recusaDeFaseDeCodigoComAmbienteEmCurso } from './agentes/ferramentas-plano'
 import { blocoDosCriteriosSemProvaExecutada } from './agentes/prova-executada'
 import { devGrandeEmSonnetLigado, faseGrande } from './agentes/atravessa-o-sistema'
-import { aprovarSpec, DESCRICAO_ESCREVER_SPEC, ESQUEMA_ESCREVER_SPEC, escreverSpecEstruturada, esquemaAprovarSpec } from './agentes/ferramentas-spec'
+import { aprovarSpec, blocoDasDecisoesDoTimeNoReview, DESCRICAO_ESCREVER_SPEC, ESQUEMA_ESCREVER_SPEC, escreverSpecEstruturada, esquemaAprovarSpec } from './agentes/ferramentas-spec'
 import type { CamposDosGates, GanchosDosGates } from './agentes/contexto-dos-gates'
 import {
   acrescentarAoPlanoJson,
@@ -1260,6 +1260,8 @@ export type SpecDoGate = {
   /** `provaPor` (G.29) só quando a Arquiteta o declarou em `aprovar_spec`: a plataforma põe o selo tela/API/código ao lado do critério. */
   criterios: { id: string; texto: string; provaPor?: 'tela' | 'api' | 'codigo' }[]
   decisoes: string[]
+  /** 21/12: as decisões do time (do card) que a PO citou na SPEC: o Jean vê quais valem aqui antes de aprovar. Ausente quando ela não citou. */
+  decisoesDoTime?: { origem: string; texto: string }[]
   lido: string[]
   naoVerificado: string[]
   /** Item 4 da reavaliação (2026-10-25): a declaração de contrato, só em desenvolvimento num projeto com vários repositórios. */
@@ -1282,6 +1284,7 @@ export function textoDaSpecNoGate(spec: SpecDoGate): string {
     `**Fora do escopo:**\n${lista(spec.fora, '- nada')}`,
     `**Como saber que ficou certo:**\n${spec.criterios.map((c) => `- ${c.id}: ${c.texto}`).join('\n')}`,
     ...(spec.contrato ? [`**Contrato e consumidores nos outros repositórios:**\n${textoDoContrato(spec.contrato)}`] : []),
+    ...(spec.decisoesDoTime?.length ? [`**Decisões do time que valem aqui:**\n${spec.decisoesDoTime.map((d) => `- ${d.origem} ${d.texto}`).join('\n')}`] : []),
     '---',
     `**O que eu decidi por conta própria:**\n${lista(spec.decisoes, 'nada')}`,
     // Item 15 da PENDENCIAS-V2: a prosa também leva as perguntas do gate (quem lê pelo log, sem o cartão, sabe o que foi perguntado).
@@ -1537,7 +1540,7 @@ export type OpcoesArquiteta = {
    * até a VPS: uma ponte anterior a esta etapa não passa a função, e a única
    * consequência é não haver recado — nada quebra.
    */
-  recadoPendente?: () => string | null
+  recadoPendente?: () => string | { texto: string; autor?: string | null } | null
   /**
    * 17/11 (noite): as regras dos repositórios que o Jean salvou na ficha DEPOIS de esta sessão nascer (a ponte as relê do arquivo que a
    * web grava e as aplica a `projeto.repositorios`, no lugar). Devolve a frase que conta ao agente o que mudou, ou `null`. Consultada a
@@ -10390,8 +10393,14 @@ export function criarFerramentasArquiteta(
       }
     }
     let recado: string | null = null
+    // 21/12: a passada de documentação grava `autor: "plataforma"` no recado; ela não se passa pelo Jean. Ponte antiga devolve só o texto.
+    let autorDoRecado: string | null = null
     try {
-      recado = opts.recadoPendente?.() ?? null
+      const bruto = opts.recadoPendente?.() ?? null
+      if (bruto && typeof bruto === 'object') {
+        recado = String(bruto.texto ?? '').trim() || null
+        autorDoRecado = typeof bruto.autor === 'string' && bruto.autor ? bruto.autor : null
+      } else recado = bruto
     } catch {
       // Recado é extra: nenhuma falha de leitura dele pode derrubar o
       // resultado de uma ferramenta que já rodou.
@@ -10403,10 +10412,10 @@ export function criarFerramentasArquiteta(
         // Anexado ao resultado, não emitido como evento: ela não "recebe
         // mensagens" — ela lê o retorno da ferramenta que acabou de chamar, e
         // é por isso que isto chega sem interromper nada.
-        ultimo.text = `${ultimo.text}\n\n---\n\n📩 **Recado do Jean, chegado agora:** ${recado}`
+        ultimo.text = `${ultimo.text}\n\n---\n\n${autorDoRecado === 'plataforma' ? '📢 **Aviso da plataforma, chegado agora:**' : '📩 **Recado do Jean, chegado agora:**'} ${recado}`
         // A entrega vira evento para o espelho poder mostrar que o recado chegou —
         // sem isso, o Jean escreve e nunca sabe se ela leu.
-        opts.emitir({ event: 'recado-entregue', texto: recado })
+        opts.emitir({ event: 'recado-entregue', texto: recado, ...(autorDoRecado ? { autor: autorDoRecado } : {}) })
       }
     }
 
@@ -14447,6 +14456,11 @@ ${resp.resultado}`
                 '',
                 'Diga, por critério (um "Cn" por linha), se está ATENDIDO e por qual evidência (arquivo:linha, comando rodado, ou "não consegui verificar" — nunca aprovação por omissão).'
               )
+            }
+            // 21/12: as decisões do time que a PO citou na SPEC (`decisoesDoTime` do spec.json): o diff é conferido contra cada uma.
+            if (tipo === 'final') {
+              const specDoReview = lerSpec(a.pasta)
+              if (specDoReview.ok && specDoReview.valor) partes.push(...blocoDasDecisoesDoTimeNoReview(specDoReview.valor.decisoesDoTime))
             }
             // G.27 §3 (item 1) — a mesma frase do pedido de `criarRevisorDeFundo`.
             partes.push('', FRASE_NIVEIS_DE_ACHADO)

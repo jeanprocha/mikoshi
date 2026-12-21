@@ -318,6 +318,33 @@ export function pedirAoAmbientePelaVps(pedido, opcoes = {}) {
 
 const ehTexto = (v) => typeof v === 'string'
 
+const ehObjetoSimples = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
+const curtoDoEstado = (t, n) => String(t ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
+/** 21/12: o estado da passada de documentação como a abertura da PO o usa (vem na linha de `card-pela-vps.mjs`). A passada ainda não existe (ou não responde): ninguém espera nada dela. */
+export const DOCUMENTACAO_AUSENTE = Object.freeze({ ligada: false, emDia: true, rodando: false, pendentes: [] })
+
+
+/**
+ * O estado da documentação na forma que a abertura usa, sem confiar no que veio. Qualquer coisa que não seja `{ ligada: boolean, ... }` é
+ * "sem passada" (a função que a outra frente exporta pode ainda ter outra forma, ou faltar).
+ */
+export function normalizarEstadoDaDocumentacao(e) {
+  if (!ehObjetoSimples(e) || typeof e.ligada !== 'boolean') return { ...DOCUMENTACAO_AUSENTE, pendentes: [] }
+  const pendentes = (Array.isArray(e.pendentes) ? e.pendentes : [])
+    .filter(ehObjetoSimples)
+    .slice(0, 50)
+    .map((p) => ({
+      origem: curtoDoEstado(p.origem, 40),
+      ...(p.slug !== undefined && p.slug !== null ? { slug: curtoDoEstado(p.slug, 120) } : {}),
+      ...(p.card !== undefined && p.card !== null ? { card: curtoDoEstado(p.card, 12) } : {}),
+      ...(p.titulo !== undefined && p.titulo !== null ? { titulo: curtoDoEstado(p.titulo, 160) } : {}),
+      desde: curtoDoEstado(p.desde, 40)
+    }))
+  return { ligada: e.ligada, emDia: e.emDia !== false, rodando: e.rodando === true, pendentes }
+}
+
+
+
 /** A leitura que a CLI devolveu, na forma de `lerCardPelaWeb` (a mesma que o passo do fecho espera), sem confiar no que veio. `arquivo` é o do retrato na instância. */
 function leituraNormalizada(l, card, arquivo) {
   return {
@@ -400,7 +427,9 @@ export function lerCardPelaVps({ slug, casa = homedir(), pedir = pedirAoAmbiente
           return semAcessoPelaVps(`não consegui gravar o retrato do card na instância: ${e instanceof Error ? e.message : String(e)}`)
         }
       }
-      return leituraNormalizada(o.leitura, numero, retrato)
+      // 21/12: o estado da documentação do projeto vem na mesma linha (a instância não alcança a VPS para consultá-lo): quem abre a PO decide a espera por ele.
+      const documentacao = normalizarEstadoDaDocumentacao(o.documentacao)
+      return { ...leituraNormalizada(o.leitura, numero, retrato), documentacao }
     } catch (err) {
       return semAcessoPelaVps(`erro inesperado: ${err instanceof Error ? err.message : String(err)}`)
     }

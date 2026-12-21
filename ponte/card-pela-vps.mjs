@@ -11,8 +11,11 @@
 //   node card-pela-vps.mjs ler --projeto <apelido> --card <N> --saida <pasta absoluta>
 // Grava `<saida>/<N>.md` (o retrato) e `<saida>/anexos/*` (as imagens e anexos do card). O retrato cita os anexos pelo caminho ABSOLUTO da VPS;
 // aqui o prefixo da pasta de anexos vira o marcador `@PASTA_DO_CARD@/anexos`, e quem recebe põe o caminho real da pasta onde a cópia caiu.
+// Também classifica os comentários do card (o registro de decisões do time, `decisoes-do-time.mjs`; falhar não impede a leitura) e grava
+// `<saida>/<N>.decisoes.json`, que desce junto com o retrato: a PO da atividade abre sabendo o que o time decidiu ali (21/12/2026).
 // Saída:
-//   { ok: true, leitura: { card, titulo, lidoEm, comentarios, comentariosDeOutros, anexos, leitura } }   (sem `arquivo`: o caminho é da VPS)
+//   { ok: true, leitura: { card, titulo, lidoEm, comentarios, comentariosDeOutros, anexos, leitura }, documentacao: { ligada, emDia, rodando, pendentes } }
+//   (sem `arquivo`: o caminho é da VPS; `documentacao` é o estado da passada de documentação do projeto, que a instância não alcança)
 //   { ok: true, recusa: { codigo, mensagem } }    a web recusou (projeto sem Azure, card desconhecido, Azure fora, web fora do ar...)
 //   { ok: false, saida: <motivo> }                nem rodou (argumento torto, retrato fora de `~/tasks/<apelido>`, falha de cópia)
 // NENHUMA chave nem token sai no stdout nem no stderr (o stderr fica vazio).
@@ -23,6 +26,7 @@ import { homedir } from 'node:os'
 import { isAbsolute, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { lerCardPelaWeb } from './mcp-web.mjs'
+import { classificarEListarDecisoes, gravarDecisoesDoCard, lerEstadoDaDocumentacao, TETO_DA_CLASSIFICACAO_MS } from './card-na-abertura.mjs'
 
 /** O texto que ocupa o lugar da pasta de anexos da VPS dentro do retrato copiado (o mesmo que `ambiente-por-procuracao.mjs` troca de volta). */
 export const MARCADOR_DA_PASTA_DO_CARD = '@PASTA_DO_CARD@'
@@ -40,11 +44,15 @@ const curto = (t, n) => semChave(t).replace(/\s+/g, ' ').trim().slice(0, n)
 
 const dentroDe = (pai, filho) => filho === pai || filho.startsWith(pai.endsWith(sep) ? pai : pai + sep)
 
+/** O que a CLI gasta no total: o canal que a chama (`TIMEOUT_DO_CARD_MS`) mata aos 300 s, então a classificação só usa o que sobra de 270 s. */
+const ORCAMENTO_DA_CLI_MS = 270_000
+
 /**
- * Lê o card pela web, copia o retrato e os anexos para `saida` e devolve o objeto que a CLI imprime. Nunca lança.
- * `lerCard` (a web), `casa` e `agora` só a suíte troca.
+ * Lê o card pela web, copia o retrato e os anexos para `saida`, classifica o card e devolve o objeto que a CLI imprime. Nunca lança.
+ * `lerCard` (a web), `casa`, `classificar` (`null` = não classifica) e `estadoDaDocumentacao` só a suíte troca.
  */
-export async function lerCardParaPasta({ apelido, card, saida, casa = homedir(), lerCard }) {
+export async function lerCardParaPasta({ apelido, card, saida, casa = homedir(), lerCard, classificar = classificarEListarDecisoes, estadoDaDocumentacao = lerEstadoDaDocumentacao }) {
+  const inicio = Date.now()
   const nao = (motivo) => ({ ok: false, saida: curto(motivo, 400) })
   if (typeof apelido !== 'string' || !APELIDO_VALIDO.test(apelido)) return nao('o apelido do projeto é inválido')
   if (typeof card !== 'string' || !CARD_VALIDO.test(card)) return nao('o número do card tem de ter de 3 a 9 dígitos')
@@ -125,6 +133,24 @@ export async function lerCardParaPasta({ apelido, card, saida, casa = homedir(),
     return nao(`não consegui copiar o card para a pasta de saída (${e instanceof Error ? e.message : String(e)})`)
   }
 
+  // As decisões do time do card: o que o registro já tinha mais o que a classificação acrescenta agora. Nunca impede a leitura: sem o arquivo, a
+  // PO abre dizendo que a lista não pôde ser feita, e a guarda do `aprovar_spec` não existe sem ele.
+  if (classificar) {
+    try {
+      const teto = Math.min(TETO_DA_CLASSIFICACAO_MS, Math.max(15_000, ORCAMENTO_DA_CLI_MS - (Date.now() - inicio)))
+      const c = await classificar({ home: casa, apelido, card, textoDoRetrato: retrato, tetoMs: teto })
+      gravarDecisoesDoCard(saida, card, c.decisoes, { classificacao: c.classificacao })
+    } catch {
+      // sem o arquivo de decisões: o resto da leitura vale
+    }
+  }
+  let documentacao = null
+  try {
+    documentacao = await estadoDaDocumentacao(casa, apelido)
+  } catch {
+    documentacao = null
+  }
+
   const naoLidos = Array.isArray(r.anexos?.naoLidos) ? r.anexos.naoLidos.slice(0, 200).map((x) => ({ nome: curto(x?.nome, 200), motivo: curto(x?.motivo, 200) })) : []
   return {
     ok: true,
@@ -136,7 +162,8 @@ export async function lerCardParaPasta({ apelido, card, saida, casa = homedir(),
       comentariosDeOutros: Number(r.comentariosDeOutros) || 0,
       anexos: { lidos: Number(r.anexos?.lidos) || 0, naoLidos },
       leitura: r.leitura === 'incompleta' ? 'incompleta' : 'completa'
-    }
+    },
+    ...(documentacao ? { documentacao } : {})
   }
 }
 
@@ -159,7 +186,8 @@ async function main() {
   const a = subcomando === 'ler' ? argumentos(resto, ['projeto', 'card', 'saida']) : null
   let resultado
   let codigo = null
-  if (a) resultado = await lerCardParaPasta({ apelido: a.projeto, card: a.card, saida: a.saida })
+  // `MIKOSHI_CARD_CLASSIFICAR=nao` só existe para a suíte: sem ele a CLI chama o modelo de verdade (a chave do Claude Code da VPS).
+  if (a) resultado = await lerCardParaPasta({ apelido: a.projeto, card: a.card, saida: a.saida, ...(process.env.MIKOSHI_CARD_CLASSIFICAR === 'nao' ? { classificar: null } : {}) })
   else {
     resultado = { ok: false, saida: 'uso: card-pela-vps.mjs ler --projeto <apelido> --card <N> --saida <pasta absoluta>' }
     codigo = 2

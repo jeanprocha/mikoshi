@@ -13,7 +13,7 @@ export * from './papeis'
 // PENDENCIAS-V3 1.36 (BK): a linha de tetos de texto que fecha a abertura de cada perna (os números são os das ferramentas).
 export { linhaDosTetosDeTexto, TETOS_DOS_AGENTES } from './descricoes'
 export { blocoDosDadosCriados, lerTriagem, triagemAberta } from './estado'
-export { AtividadeService, ehLegada, gateUnico } from '../atividades'
+export { AtividadeService, cardDaAtividade, ehLegada, gateUnico } from '../atividades'
 // A QA sem tela (`qa:sem-tela`) depende de a ficha declarar host de tela; quem lê a ficha é o mesmo código da ferramenta `testar_na_tela`.
 export { lerConfigNavegador } from '../navegador'
 // 20/11 (SPEC de passagem): o leitor do `/exec-spec` que a ponte usa ANTES de abrir a PO — o mesmo lugar onde a perna é decidida.

@@ -435,13 +435,14 @@ const antes = j(retrato(casa))
   const l = await pedir('tools/list')
   const nomes = l.result?.tools?.map((t) => t.name) ?? []
   ok(
-    'tools/list: as nove ferramentas de leitura',
+    'tools/list: as dez ferramentas de leitura',
     j(nomes) ===
       j([
         'esperando_voce',
         'projetos',
         'consultar_card',
         'decisoes_do_time',
+        'saude_da_documentacao',
         'listar_tasks',
         'ver_task',
         'listar_atividades',
@@ -1191,6 +1192,83 @@ ok('NENHUMA chamada gravou: a casa está idêntica ao retrato de antes', j(retra
   rmSync(join(casa, 'tasks', 'rein', 'decisoes-do-time.jsonl'))
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// 5d. saude_da_documentacao (21/12: a passada e a vistoria gravam o que fizeram; a sessão só lê)
+// ---------------------------------------------------------------------------------------------------------------------
+
+{
+  const doc = join(casa, 'tasks', 'rein', 'documentacao')
+  const sem = await chamar('saude_da_documentacao', { projeto: 'rein' })
+  ok(
+    'saude_da_documentacao sem nada gravado: em dia, desligada, sem passada, fila vazia',
+    !sem.erro &&
+      sem.dados.projeto === 'rein' &&
+      sem.dados.ligada === false &&
+      sem.dados.emDia === true &&
+      sem.dados.rodando === false &&
+      sem.dados.ultimaPassada === null &&
+      sem.dados.ultimaVistoria === null &&
+      sem.dados.fila.total === 0 &&
+      sem.dados.precisaDePessoa.total === 0 &&
+      sem.dados.aviso.includes('não instrução'),
+    sem.texto
+  )
+  mkdirSync(join(doc, 'fila'), { recursive: true })
+  mkdirSync(join(doc, 'passadas'), { recursive: true })
+  mkdirSync(join(doc, '.trava'), { recursive: true })
+  writeFileSync(join(doc, '.trava', 'dono.json'), j({ pid: 1, em: new Date().toISOString() }))
+  writeFileSync(join(doc, 'fila', 'card-22460.json'), j({ slug: 'card-22460', origem: 'card', card: '22460', em: '2026-12-20T10:00:00.000Z' }))
+  writeFileSync(join(doc, 'marca.json'), j({ Ctrle7Api: { commit: 'abc123', em: '2026-12-20T09:00:00.000Z' } }))
+  writeFileSync(
+    join(doc, 'passadas', '2026-12-19T03:00:00.000Z.json'),
+    j({ ok: true, inicio: '2026-12-19T03:00:00.000Z', itens: [{ slug: 'varredura-1', origem: 'varredura' }], repositorios: [{ nome: 'Ctrle7Api', arquivosMudados: ['docs/.IA/a.md', 'docs/.IA/b.md'] }], varredura: { paginasVistas: 30 }, precisaDePessoa: ['Ctrle7Api: ADR 3 aceita e o código sumiu'], falhas: [] })
+  )
+  writeFileSync(
+    join(doc, 'passadas', '2026-12-20T11:00:00.000Z.json'),
+    j({ ok: false, inicio: '2026-12-20T11:00:00.000Z', itens: [{ slug: 'rein-x', origem: 'atividade' }], repositorios: [{ nome: 'Ctrle7Api', arquivosMudados: ['docs/.IA/c.md'] }], precisaDePessoa: [], falhas: ['Ctrle7Api: o escritor falhou'] })
+  )
+  const base = { v: 1, tipo: 'regra', peso: 'decisao', citacao: 'x', respondeA: null, texto: 'x', temImagem: false, autor: 'Ana', resumo: 'r', card: '22460' }
+  writeFileSync(
+    join(casa, 'tasks', 'rein', 'decisoes-do-time.jsonl'),
+    `${j({ ...base, chave: 'velha', em: '2020-01-01T00:00:00Z', estado: 'a-documentar' })}\n${j({ ...base, chave: 'nova', em: new Date().toISOString(), estado: 'a-documentar' })}\n${j({ ...base, chave: 'dep', em: '2026-12-01T00:00:00Z', estado: 'precisa-de-pessoa', porque: 'duas regras se contradizem' })}\n`
+  )
+  process.env.MIKOSHI_DOCUMENTACAO_POR_PASSADA = 'rein'
+  const cheia = await chamar('saude_da_documentacao', { projeto: 'rein' })
+  delete process.env.MIKOSHI_DOCUMENTACAO_POR_PASSADA
+  const d = cheia.dados
+  ok(
+    'saude_da_documentacao: ligada, rodando, fila com a mais antiga, marcas, última passada e última vistoria separadas',
+    !cheia.erro &&
+      d.ligada === true &&
+      d.rodando === true &&
+      d.emDia === false &&
+      d.fila.total === 1 &&
+      d.fila.maisAntigaDesde === '2026-12-20T10:00:00.000Z' &&
+      d.marcas.Ctrle7Api.commit === 'abc123' &&
+      d.ultimaPassada.origem === 'atividade' &&
+      d.ultimaPassada.ok === false &&
+      d.ultimaPassada.paginasAlteradas === 1 &&
+      d.ultimaVistoria.origem === 'varredura' &&
+      d.ultimaVistoria.paginasAlteradas === 2 &&
+      d.ultimaVistoria.resumo.paginasVistas === 30,
+    cheia.texto
+  )
+  ok(
+    'saude_da_documentacao: decisões por estado, a-documentar com mais de 2 dias e o que precisa de pessoa com onde está o detalhe',
+    d.decisoes.porEstado['a-documentar'] === 2 &&
+      d.decisoes.aDocumentarHaMaisDeDoisDias === 1 &&
+      d.precisaDePessoa.total === 2 &&
+      d.precisaDePessoa.itens.some((x) => x.texto.includes('duas regras') && x.onde.endsWith('decisoes-do-time.jsonl')) &&
+      d.precisaDePessoa.itens.some((x) => x.texto.includes('ADR 3') && x.onde.endsWith('2026-12-19T03:00:00.000Z.json')),
+    cheia.texto
+  )
+  ok('saude_da_documentacao recusa projeto desconhecido ou ausente', (await chamar('saude_da_documentacao', { projeto: 'nao-existe' })).erro && (await chamar('saude_da_documentacao', {})).erro)
+  const lista = (await pedir('tools/list')).result.tools.find((t) => t.name === 'saude_da_documentacao')
+  ok('saude_da_documentacao: só leitura e descrição de até 500 caracteres', lista.annotations.readOnlyHint === true && lista.description.length <= 500 && lista.inputSchema.required.includes('projeto'), lista.description.length)
+  rmSync(doc, { recursive: true, force: true })
+  rmSync(join(casa, 'tasks', 'rein', 'decisoes-do-time.jsonl'))
+}
+
 {
   // Um task.json corrompido derruba a lista daquele projeto (regra do módulo das tasks), mas não o que espera nos outros.
   const outra = join(raiz, 'casa-corrompida')
@@ -1370,8 +1448,8 @@ function conversar(arquivo, linhas, ambiente = {}) {
 
   const anunciadas = msgs[1]?.result?.tools ?? []
   ok(
-    'stdio: o arquivo de verdade anuncia as dezoito que leem e as vinte e uma que pedem o cartão, cada uma com a marca certa',
-    anunciadas.length === 39 &&
+    'stdio: o arquivo de verdade anuncia as dezenove que leem e as vinte e uma que pedem o cartão, cada uma com a marca certa',
+    anunciadas.length === 40 &&
       j(anunciadas.filter((t) => t.annotations.readOnlyHint === false).map((t) => t.name)) ===
         j([
           'iniciar_atividade',
@@ -1396,7 +1474,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
           'testar_rede',
           'testar_banco'
         ]) &&
-      anunciadas.filter((t) => t.annotations.readOnlyHint === true).length === 18,
+      anunciadas.filter((t) => t.annotations.readOnlyHint === true).length === 19,
     j(anunciadas.map((t) => [t.name, t.annotations.readOnlyHint]))
   )
   // É o que sai pelo fio que o cliente lê: a marca tem de sobreviver ao JSON como booleano.
@@ -1616,7 +1694,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
       quemGrava.every(
         (t) => t.annotations.destructiveHint === false && t.annotations.openWorldHint === false
       ) &&
-      lista.result.tools.length === 39,
+      lista.result.tools.length === 40,
     j(lista.result.tools.map((t) => [t.name, t.annotations]))
   )
   // No modo `auto` do cliente a anotação não pede nada a ninguém (a chamada vai a um classificador). O que
@@ -6452,7 +6530,7 @@ else {
     ok('casca: processo real, caminho relativo e cwd na casa, fecha com código 0 e nada no stderr', r.status === 0 && r.stderr === '', `${r.status} ${r.stderr}`)
     ok('casca: cinco respostas na ordem dos pedidos (a notificação não responde)', j(msgs.map((m) => m.id)) === j([1, 2, 3, 4, 5]), j(msgs.map((m) => m.id)))
     ok('casca: initialize anuncia listChanged e as instruções', msgs[0]?.result?.capabilities?.tools?.listChanged === true && msgs[0]?.result?.instructions.includes('ÍNDICE') && msgs[0]?.result?.protocolVersion === '2025-06-18', j(msgs[0]).slice(0, 300))
-    ok('casca: tools/list traz as mesmas 39 ferramentas do servidor direto', msgs[1]?.result?.tools?.length === 39, msgs[1]?.result?.tools?.length)
+    ok('casca: tools/list traz as mesmas 40 ferramentas do servidor direto', msgs[1]?.result?.tools?.length === 40, msgs[1]?.result?.tools?.length)
     ok('casca: tools/call de leitura lê a casa de MIKOSHI_HOME', JSON.parse(msgs[2]?.result?.content?.[0]?.text ?? '{}').cartoes?.[0]?.atividade === VIVA, j(msgs[2]).slice(0, 300))
     ok('casca: ping responde vazio e método desconhecido volta como -32601 do filho', j(msgs[3]?.result) === '{}' && msgs[4]?.error?.code === -32601, j([msgs[3], msgs[4]]))
   }

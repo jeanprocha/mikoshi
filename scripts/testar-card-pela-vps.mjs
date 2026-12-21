@@ -46,7 +46,7 @@ const PORTA = servidor.address().port
 /** Roda a CLI de verdade (processo à parte, HOME de mentira) e devolve `{ codigo, stdout, stderr, linha }`. */
 function rodar(args, { porta = PORTA, env = {} } = {}) {
   return new Promise((resolver) => {
-    const filho = spawn(process.execPath, [CLI, ...args], { env: { PATH: process.env.PATH, HOME: casa, MIKOSHI_PORTA: String(porta), MIKOSHI_ACAO_BASE: '/nao-deve-contar', ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
+    const filho = spawn(process.execPath, [CLI, ...args], { env: { PATH: process.env.PATH, HOME: casa, MIKOSHI_PORTA: String(porta), MIKOSHI_ACAO_BASE: '/nao-deve-contar', MIKOSHI_CARD_CLASSIFICAR: 'nao', ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
     const o = []
     const e = []
     filho.stdout.on('data', (x) => o.push(x))
@@ -220,6 +220,45 @@ console.log('\n(4) importar não roda nada')
   // a função com a web trocada (dependência injetável): nunca lança
   const r = await modulo.lerCardParaPasta({ apelido: APELIDO, card: '22460', saida: join(casa, 'espera-inj'), casa, lerCard: async () => { throw new Error('rede caiu') } })
   ok('`lerCard` que lança vira `{ ok: false, saida }`', r.ok === false && /rede caiu/.test(r.saida), JSON.stringify(r))
+}
+
+console.log('\n(5) as decisões do time e o estado da documentação (21/12)')
+{
+  const apelido5 = 'decisoes'
+  const tasks5 = join(casa, 'tasks', apelido5)
+  mkdirSync(join(tasks5, 'referencia-do-azure'), { recursive: true })
+  const retrato5 = join(tasks5, 'referencia-do-azure', '50500.md')
+  writeFileSync(retrato5, '# Card 50500\n\nSem comentários novos.\n')
+  const entrada = (chave, extra) => ({ v: 1, comentario: chave, card: '50500', autor: 'Ana Lima', em: '2026-12-03T15:00:00.000Z', texto: 't', temImagem: false, chave, item: 1, tipo: 'regra', peso: 'decisao', resumo: `resumo ${chave}`, citacao: 'c', respondeA: null, estado: 'a-documentar', ...extra })
+  writeFileSync(join(tasks5, 'decisoes-do-time.jsonl'), [entrada('k1', {}), entrada('k2', { tipo: 'escopo', estado: 'sem-efeito' }), entrada('k3', { tipo: 'conversa', peso: 'nenhum', estado: 'sem-efeito' })].map((l) => `${JSON.stringify(l)}\n`).join(''))
+  respostaDaWeb = () => ({ status: 200, corpo: corpoOk({ card: 50500, arquivo: retrato5 }) })
+
+  // a CLI de verdade com a classificação ligada: o registro já tem os comentários lidos (nenhum comentário novo no retrato) e nenhuma chamada de modelo acontece
+  const saida = join(casa, 'espera-dec')
+  const r = await rodar(['ler', '--projeto', apelido5, '--card', '50500', '--saida', saida], { env: { MIKOSHI_CARD_CLASSIFICAR: '' } })
+  ok('a CLI grava `<N>.decisoes.json` ao lado do retrato (desce junto com ele)', r.linha?.ok === true && existsSync(join(saida, '50500.decisoes.json')), `${r.stdout} ${Object.keys(arvore(saida)).join()}`)
+  const o = JSON.parse(readFileSync(join(saida, '50500.decisoes.json'), 'utf8'))
+  ok('com as decisões do card (inclusive a sem efeito, para o leitor filtrar), cada uma com chave, origem, tipo, peso, resumo, citação, respondeA e estado', o.card === 50500 && o.decisoes.length === 2 && o.decisoes[0].chave === 'k1' && o.decisoes[0].origem === '(decisão de Ana Lima, card 50500, 03/12/2026)' && o.decisoes[0].tipo === 'regra' && o.decisoes[0].peso === 'decisao' && o.decisoes[0].resumo === 'resumo k1' && o.decisoes[0].estado === 'a-documentar' && 'citacao' in o.decisoes[0] && 'respondeA' in o.decisoes[0] && o.decisoes[1].estado === 'sem-efeito', JSON.stringify(o))
+  ok('a linha de sucesso traz `documentacao` ao lado de `leitura` (sem a passada de documentação: ligada false, em dia)', r.linha.documentacao && r.linha.documentacao.ligada === false && r.linha.documentacao.emDia === true && Array.isArray(r.linha.documentacao.pendentes), JSON.stringify(r.linha.documentacao))
+  const mdd = existsSync(join(saida, '50500.decisoes.md')) ? readFileSync(join(saida, '50500.decisoes.md'), 'utf8') : ''
+  ok('a CLI grava também `<N>.decisoes.md` com as decisões em vigor, a citação e o aviso de terceiros (sem a sem-efeito)', mdd.includes('escrito por terceiros') && mdd.includes('## Decisões em vigor (1)') && mdd.includes('resumo k1') && mdd.includes('citação: "c"') && !mdd.includes('resumo k2'), mdd)
+  ok('o retrato e os anexos continuam saindo (os arquivos de decisões são os únicos a mais)', Object.keys(arvore(saida)).sort().join() === '50500.decisoes.json,50500.decisoes.md,50500.md', Object.keys(arvore(saida)).join())
+
+  // a função com dublês: classificação, estado da documentação e falhas
+  const modulo = await import(`${pathToFileURL(CLI).href}?decisoes`)
+  const chamadas = []
+  const s2 = join(casa, 'espera-dec2')
+  const r2 = await modulo.lerCardParaPasta({
+    apelido: apelido5, card: '50500', saida: s2, casa, lerCard: async () => corpoOk({ card: 50500, arquivo: retrato5 }),
+    classificar: async (a) => { chamadas.push(a); return { decisoes: [{ chave: 'x', origem: '(decisão de Zé, card 50500, 01/12/2026)', tipo: 'escopo', peso: 'decisao', resumo: 'só o Lab', citacao: '', respondeA: null, estado: 'a-documentar' }], classificacao: { ok: true, novas: 1 } } },
+    estadoDaDocumentacao: async () => ({ ligada: true, emDia: false, rodando: true, pendentes: [{ origem: 'card', card: '50500', desde: '2026-12-21T01:00:00Z' }] })
+  })
+  const o2 = JSON.parse(readFileSync(join(s2, '50500.decisoes.json'), 'utf8'))
+  ok('o retrato original (com os caminhos da VPS) vai ao classificador, com o teto de 120 s no máximo', chamadas.length === 1 && chamadas[0].apelido === apelido5 && chamadas[0].card === '50500' && chamadas[0].textoDoRetrato.includes('Sem comentários novos') && chamadas[0].tetoMs <= 120_000 && chamadas[0].tetoMs >= 15_000, JSON.stringify(chamadas[0]))
+  ok('o que o classificador devolveu é o que vai ao arquivo, e a documentação atrasada passa inteira na linha', o2.decisoes.length === 1 && o2.decisoes[0].resumo === 'só o Lab' && r2.documentacao.ligada === true && r2.documentacao.emDia === false && r2.documentacao.pendentes[0].card === '50500', JSON.stringify(r2))
+  const s3 = join(casa, 'espera-dec3')
+  const r3 = await modulo.lerCardParaPasta({ apelido: apelido5, card: '50500', saida: s3, casa, lerCard: async () => corpoOk({ card: 50500, arquivo: retrato5 }), classificar: async () => { throw new Error('o modelo caiu') }, estadoDaDocumentacao: async () => { throw new Error('sem passada') } })
+  ok('classificador que lança e estado da documentação que lança NÃO derrubam a leitura: o retrato sai, sem arquivo de decisões e sem `documentacao`', r3.ok === true && existsSync(join(s3, '50500.md')) && !existsSync(join(s3, '50500.decisoes.json')) && r3.documentacao === undefined, JSON.stringify(r3))
 }
 
 servidor.close()

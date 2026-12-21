@@ -146,15 +146,22 @@ export function commitar({ home, apelido, repositorio, pastaIA, mensagem }) {
 
 /**
  * O que a documentação mudou desde `rev` (padrão: o último commit), em diff unificado, incluindo o que é novo. Marca os arquivos novos
- * no índice (`add -A`) para o `diff` os ver: o índice do git da documentação é só nosso. Texto vazio quando nada mudou.
+ * no índice (`add -A`) para o `diff` os ver: o índice do git da documentação é só nosso. Texto vazio quando nada mudou. `arquivos` (relativos
+ * à `.IA`) restringe o diff a eles: a vistoria confere um lote de cada vez e o conferente não deve reler o que o lote anterior já passou.
  */
-export function diffDesde({ home, apelido, repositorio, pastaIA, rev = 'HEAD' }) {
+export function diffDesde({ home, apelido, repositorio, pastaIA, rev = 'HEAD', arquivos }) {
   const ctx = contexto({ home, apelido, repositorio, pastaIA })
   git(ctx, ['add', '-A'])
+  const caminhos = Array.isArray(arquivos)
+    ? arquivos.map(String).filter((a) => a && !a.split('/').includes('..'))
+    : null
+  // Lista vazia pedida = nada a mostrar (sem caminhos o git devolveria o diff inteiro).
+  if (caminhos && !caminhos.length) return ''
+  const so = caminhos ? ['--', ...caminhos] : []
   // Sem nenhum commit o `diff --cached` já compara com a árvore vazia.
   if (!cabeca({ home, apelido, repositorio, pastaIA }))
-    return git(ctx, ['diff', '--cached', '--no-color'])
-  return git(ctx, ['diff', '--cached', '--no-color', rev])
+    return git(ctx, ['diff', '--cached', '--no-color', ...so])
+  return git(ctx, ['diff', '--cached', '--no-color', rev, ...so])
 }
 
 /** Os caminhos que mudaram desde o último commit (relativos à `.IA`), com `A` (novo), `M` (mudou) ou `D` (apagado). */

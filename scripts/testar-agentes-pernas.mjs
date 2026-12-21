@@ -692,6 +692,30 @@ try {
     conferir('...com o papel gravado na casca (agente po, sessão da PO)', fechada.agente === 'po' && fechada.sessoes?.po === 'sess-1', JSON.stringify([fechada.agente, fechada.sessoes]))
   }
 
+  // 21/12: o card do Azure e as decisões do time chegam à PO na abertura (passo da plataforma antes do primeiro turno; nunca impede a sessão).
+  limpar()
+  {
+    const slug = 'teste-card-na-abertura'
+    const pasta = join(home, 'atividades', slug)
+    mkdirSync(pasta, { recursive: true })
+    writeFileSync(join(pasta, 'atividade.json'), JSON.stringify({ apelido: 'teste', slug, titulo: 'Arquivar tarefas', estado: 'recebida', card: 100200, fases: [], pasta }))
+    // Sem web de verdade neste teste: a leitura do card recusa (web-fora) e a sessão abre do mesmo jeito, com a frase do motivo.
+    const r = await rodar(ponte, { pedido: 'arquivar tarefas', roteiro: [{ texto: 'Entendi o pedido.' }] })
+    const p = r.pernas[0]
+    conferir('card que não pôde ser lido: a PO abre, e a abertura diz que o card 100200 não pôde ser lido agora e por quê', agenteDe(r.eventos).join() === 'po:inicio' && p.prompt.includes('## O card desta atividade') && p.prompt.includes('O card 100200 não pôde ser lido agora: ') , p.prompt.slice(-900))
+    conferir('...com o evento card-na-abertura (ok false, o card e o motivo)', r.eventos.some((e) => e.event === 'card-na-abertura' && e.ok === false && e.card === 100200 && typeof e.motivo === 'string' && e.motivo.length > 0), JSON.stringify(r.eventos.filter((e) => e.event === 'card-na-abertura')))
+    conferir('...e o bloco vai no prompt de abertura, não no system prompt', !p.systemPrompt.includes('O card desta atividade'))
+    limpar()
+    const pasta2 = join(home, 'atividades', 'teste-sem-card')
+    mkdirSync(pasta2, { recursive: true })
+    writeFileSync(join(pasta2, 'atividade.json'), JSON.stringify({ apelido: 'teste', slug: 'teste-sem-card', titulo: 'Arquivar tarefas', estado: 'recebida', fases: [], pasta: pasta2 }))
+    const sem = await rodar(ponte, { pedido: 'arquivar tarefas', roteiro: [{ texto: 'Entendi.' }] })
+    conferir('atividade sem card: nenhum bloco do card e nenhum evento', !sem.pernas[0].prompt.includes('O card desta atividade') && !sem.eventos.some((e) => e.event === 'card-na-abertura'))
+    limpar()
+    const semAtividade = await rodar(ponte, { pedido: 'quero uma lista de itens' })
+    conferir('sem atividade (a PO ainda vai abri-la): nada do card na abertura', !semAtividade.pernas[0].prompt.includes('O card desta atividade'))
+  }
+
   // =========================================================================
   console.log('\n(9) Sessão nova por atividade volta à PO')
   // =========================================================================
@@ -2130,7 +2154,7 @@ try {
         {
           antes: (perna) => {
             gravarPedido()
-            consumidoPelaQa = perna.capt.criarOpts?.recadoPendente?.() ?? null
+            consumidoPelaQa = perna.capt.criarOpts?.recadoPendente?.()?.texto ?? null
           },
           texto: 'Encerrando o turno sem chamar mais nada.'
         },
@@ -2195,13 +2219,31 @@ try {
         {
           antes: (perna) => {
             writeFileSync(join(sessoes, 'arq-teste.recado.json'), JSON.stringify({ texto: 'use a empresa 3', em: new Date().toISOString() }))
-            recebido = perna.capt.criarOpts?.recadoPendente?.() ?? null
+            recebido = perna.capt.criarOpts?.recadoPendente?.()?.texto ?? null
           },
           texto: ''
         }
       ]
     })
     conferir('recado comum com a vez na QA: ela o recebe e ele sai do disco', recebido === 'use a empresa 3' && !existsSync(join(sessoes, 'arq-teste.recado.json')), String(recebido))
+    // 21/12: a passada de documentação grava `autor: "plataforma"`; a ponte devolve o autor junto do texto (sem autor, o recado é do Jean como sempre).
+    let comAutor = null
+    let semAutor = null
+    await rodar(ponte, {
+      roteiro: [
+        {
+          antes: (perna) => {
+            writeFileSync(join(sessoes, 'arq-teste.recado.json'), JSON.stringify({ texto: 'docs/api.md mudou', autor: 'plataforma', em: new Date().toISOString() }))
+            comAutor = perna.capt.criarOpts?.recadoPendente?.() ?? null
+            writeFileSync(join(sessoes, 'arq-teste.recado.json'), JSON.stringify({ texto: 'use a empresa 3', em: new Date().toISOString() }))
+            semAutor = perna.capt.criarOpts?.recadoPendente?.() ?? null
+          },
+          texto: ''
+        }
+      ]
+    })
+    conferir('recado com `autor: "plataforma"`: a ponte devolve o texto E o autor, e o consome', comAutor?.texto === 'docs/api.md mudou' && comAutor?.autor === 'plataforma', JSON.stringify(comAutor))
+    conferir('recado sem autor: o texto e `autor: null` (o rótulo é "Recado do Jean")', semAutor?.texto === 'use a empresa 3' && semAutor?.autor === null, JSON.stringify(semAutor))
   }
   {
     const { nomeSemPrefixoNoResultado, cutucadaDoPrefixo, ehPedidoDeCancelamento, ordemDoCancelamento, linhaDasFerramentasDaPerna } = ponte

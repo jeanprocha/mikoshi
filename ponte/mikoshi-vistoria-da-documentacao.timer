@@ -1,0 +1,14 @@
+# Dispara `mikoshi-vistoria-da-documentacao.service` uma vez por semana, no domingo às 04:00 de Brasília. Referência; instalar junto com o
+# `.service` (veja o cabeçalho dele): systemctl --user enable --now mikoshi-vistoria-da-documentacao.timer
+# Ver: systemctl --user list-timers  e  journalctl --user -u mikoshi-vistoria-da-documentacao
+[Unit]
+Description=Mikoshi — vistoria da documentação, todo domingo às 04:00
+
+[Timer]
+OnCalendar=Sun *-*-* 04:00:00 America/Sao_Paulo
+# Se a máquina estava desligada na hora marcada, roda ao voltar.
+Persistent=true
+Unit=mikoshi-vistoria-da-documentacao.service
+
+[Install]
+WantedBy=timers.target

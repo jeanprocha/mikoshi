@@ -44,6 +44,7 @@ import { executorDe } from './chave-da-sessao.mjs'
 import { iniciarDocumentador } from './documentador.mjs'
 import { documentacaoPorPassada, enfileirarEDispararPassada } from './passada-de-documentacao.mjs'
 import { lerCardPelaWeb } from './mcp-web.mjs'
+import { abreComCardNaAbertura, blocoDoCardNaAbertura, passoDoCardNaAbertura } from './card-na-abertura.mjs'
 import { lerCardPelaVps } from './ambiente-por-procuracao.mjs'
 // G.28 E8/E6 (docs/G28-EVOLUCAO-DO-FLUXO-DA-ARQUITETA.md §3/§6) — o índice
 // consultável sobre o log e o juiz de trajetória, os dois em segundo plano,
@@ -269,7 +270,8 @@ export function moldeDaSpecParaAPo() {
     '"SPEC — Objetivo" (o que muda para quem usa); "SPEC — Escopo" (dentro / fora); "SPEC — Decidi sozinha" (só produto — nada de estado, campo, coluna, tabela, arquivo ou função); ' +
     '"SPEC — Como saber que ficou certo" (C1, C2… uma por linha, "quando X, Y deve acontecer"); "SPEC — Experiência" (fluxo numerado, os textos que a pessoa lê entre aspas, o que muda em cada tela e um cenário "Cn: quando … então …" por critério de tela/API); ' +
     `"SPEC — Perguntas para a Arquiteta" (um item por linha: o como, que é dela). O discovery (o que existe hoje, medidas, caminhos) NÃO vai na SPEC: seção à parte "Discovery — o que existe hoje"${discovery}. ` +
-    'Massa de teste citada no pedido (uma OS, um id) vira "a confirmar pela QA", não critério fixo. Com critério de tela/API, olhe a experiência antes de `aprovar_spec`: ao menos um `ver_tela` ou um `chamar_api` GET.'
+    'Massa de teste citada no pedido (uma OS, um id) vira "a confirmar pela QA", não critério fixo. Com critério de tela/API, olhe a experiência antes de `aprovar_spec`: ao menos um `ver_tela` ou um `chamar_api` GET. ' +
+    'Com card: as decisões do time que valem aqui vão em `decisoesDoTime` do escrever_spec (seção "Decisões do time que valem aqui" do SPEC.md), com a origem como a abertura as lista.'
   )
 }
 /**
@@ -4433,7 +4435,8 @@ function recadoPendente() {
   } catch {
     // pior caso: o mesmo recado chega duas vezes — chato, não perigoso
   }
-  return t || null
+  // 21/12: a passada de documentação grava `autor: "plataforma"`; a entrega diz que o aviso é da plataforma, não do Jean. Sem `autor` (o recado de sempre): só o texto.
+  return t ? { texto: t, autor: typeof r?.autor === 'string' && r.autor.trim() ? r.autor.trim().slice(0, 40) : null } : null
 }
 
 /**
@@ -5597,6 +5600,10 @@ export async function main({
     )
   }
 
+  // 21/12: a MESMA leitura do card serve ao fecho da atividade (`concluir_atividade`) e à abertura da PO (`passoDoCardNaAbertura`, mais abaixo).
+  const lerCardDaPonte = process.env.MIKOSHI_EXECUTOR
+    ? lerCardPelaVps({ casa: home, slug: (apelidoDoPedido) => atividadeViva(home, apelidoDoPedido)?.slug })
+    : lerCardPelaWeb({ casa: home })
   const servidor = criar({
     home,
     base: BASE,
@@ -5623,9 +5630,7 @@ export async function main({
     // 21/12: a leitura do card do Azure no fecho da atividade. Na VPS a ponte chama a web local; dentro da instância (MIKOSHI_EXECUTOR) não há web nem
     // arquivo da VPS: o pedido vai pelo canal do ambiente (função `card`), o executor lê na VPS e devolve o retrato em `atividades/<slug>/card/`.
     // O slug se resolve na hora da leitura (a ponte nasce antes de a atividade existir): na instância só há uma atividade viva.
-    lerCard: process.env.MIKOSHI_EXECUTOR
-      ? lerCardPelaVps({ casa: home, slug: (apelidoDoPedido) => atividadeViva(home, apelidoDoPedido)?.slug })
-      : lerCardPelaWeb({ casa: home }),
+    lerCard: lerCardDaPonte,
     recadoPendente,
     fichaMudou,
     // G.24 A5: ver o comentário de `copiarSessaoParaAtividade`, acima.
@@ -5902,6 +5907,40 @@ export async function main({
   /** Item D7: as ferramentas da perna (nomes curtos, as da ficha com o prefixo próprio) para a linha do fecho de toda abertura. */
   const ferramentasDaPerna = (perna) => permitidasDaPerna({ agentes, perna, planoAcessos }).map((n) => n.replace(/^mcp__arquiteta__/, ''))
 
+  /** 21/12: o que o passo da abertura achou do card e da documentação (`passoDoCardNaAbertura`); só a PO nova do lançamento o recebe. */
+  let cardNaAbertura = null
+  /**
+   * O passo da abertura da PO: lê o card da atividade que a web criou (a casca `recebida`, com o `card`) pelo MESMO leitor do fecho, deixa o retrato e as
+   * decisões do time em `<pasta da atividade>/card/` e espera a documentação ficar em dia. Atividade sem casca (a PO ainda vai abri-la) ou sem card
+   * não lê nada: só a espera da documentação vale (na instância, que só vê o estado pela leitura do card, nem ela). Nunca lança.
+   */
+  const abrirComOCard = async () => {
+    try {
+      const viva = projeto?.apelido ? atividadeViva(home, projeto.apelido) : null
+      const ficha = viva?.pasta ? lerJsonSeguro(join(viva.pasta, 'atividade.json')) : null
+      let card = null
+      if (ficha) {
+        try {
+          card = agentes?.cardDaAtividade ? (agentes.cardDaAtividade(ficha)?.card ?? null) : Number.isInteger(ficha.card) && ficha.card > 0 ? ficha.card : null
+        } catch {
+          card = null
+        }
+      }
+      const r = await passoDoCardNaAbertura({
+        home,
+        apelido: projeto?.apelido,
+        pasta: viva?.pasta ?? null,
+        card: viva?.pasta ? card : null,
+        lerCard: lerCardDaPonte,
+        naInstancia: !!process.env.MIKOSHI_EXECUTOR,
+        emitir: enviar
+      })
+      return { ...r, pasta: viva?.pasta ?? null }
+    } catch (err) {
+      enviar({ event: 'card-na-abertura', ok: false, motivo: String(err?.message || err).slice(0, 300) })
+      return null
+    }
+  }
   const promptDaPernaNova = (perna, { lancamento = false, anterior = null } = {}) => {
     const literal = pedidoDoGate(home, projeto?.apelido, mensagemDoJean)?.texto ?? ''
     // Item 3: o plano traz o material inline, e o índice da `.IA` vem de cada repositório do projeto (ou da pasta, se for de um só).
@@ -5918,7 +5957,9 @@ export async function main({
     })
     // 14/11 (ponto 6): o legado hoje (parâmetros lidos e fatos de ambiente) na abertura da PO e da Arquiteta do plano.
     const assumirNaAbertura = perna.papel === 'po' && lancamento ? blocoDeAssumirNaAbertura(process.env.MIKOSHI_ASSUMIR_SLUG) : ''
-    return comOCaderno(comOQueAcompanhou(`${abertura}${blocoDoLegadoNaAbertura(perna, home, projeto?.apelido)}${assumirNaAbertura}`, { lancamento, literal }), perna)
+    // 21/12: o card do Azure e as decisões do time (e, se a documentação estava atrasada, o aviso) vão no bloco de abertura, não no system prompt.
+    const cardNaAberturaDaPo = perna.papel === 'po' && lancamento ? blocoDoCardNaAbertura(cardNaAbertura, cardNaAbertura?.pasta ?? perna.pasta) : ''
+    return comOCaderno(comOQueAcompanhou(`${abertura}${blocoDoLegadoNaAbertura(perna, home, projeto?.apelido)}${assumirNaAbertura}${cardNaAberturaDaPo}`, { lancamento, literal }), perna)
   }
   /** Avaliação de 30/10 (triagem): a sessão NOVA da triagem leva as decisões do gate do plano (jsonl) e os complementos do Jean nos cartões. */
   const extrasDaAberturaDaTriagem = (perna) => {
@@ -6135,7 +6176,11 @@ ${lancado}` : abertura
   if (!pernaPendente.legado) {
     const d = escolherSessao(pernaPendente, { lancamento: true })
     if (d.mesmaPerna) motivoDaPerna = 'retomada'
-    else promptCorrente = promptDaSessao(pernaPendente, d, { lancamento: true })
+    else {
+      // 21/12: o card e as decisões do time chegam à PO ANTES do primeiro turno (e a abertura espera a documentação ficar em dia). Nunca impede a sessão.
+      if (abreComCardNaAbertura({ perna: pernaPendente, d, modo, lancamento: true })) cardNaAbertura = await abrirComOCard()
+      promptCorrente = promptDaSessao(pernaPendente, d, { lancamento: true })
+    }
   }
   /** Item 19: `true` entre abrir uma perna (`aplicarPerna`) e o `init` dela, que é quando o id da sessão existe e o prompt se grava. */
   let pernaRecemAberta = false
