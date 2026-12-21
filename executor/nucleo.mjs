@@ -1637,6 +1637,74 @@ export function decidirPush({
 }
 export const motivoDeNaoPublicar = (p) => decidirPush(p).motivo
 
+/**
+ * O que fazer com a branch quando alguém commitou nela FORA da instância (a pessoa resolveu um conflito à mão e atualizou o clone da
+ * VPS e/ou o remoto). `pontas` traz as duas pontas de fora que o executor conhece, cada uma já comparada com `sha` (a ponta da
+ * instância): `{ sha, relacao }` com relacao `igual` | `a-frente` (a de fora descende da instância: avanço rápido) | `atras` (a
+ * instância já tem tudo) | `divergiu` (cada lado tem commit que o outro não tem). `entre` é a relação do remoto com o clone da VPS
+ * quando as duas existem e diferem (só ela diz qual das duas à frente é a mais nova).
+ * Devolve `{ decisao: 'igual' | 'atras' | 'frente' | 'divergiu', para?, de?, divergentes? }`:
+ *  - igual/atras: o caminho de sempre (nada de fora a levar);
+ *  - frente: `para` é o sha para onde avançar a instância e `de` qual ponta é ('remoto' ou 'vps');
+ *  - divergiu: `divergentes` são os nomes das pontas que a instância não alcança por avanço rápido. Duas pontas à frente que não
+ *    descendem uma da outra também são divergência (não há uma ponta de fora única para avançar).
+ */
+export function decidirPontaDeFora({ pontas = {}, entre = null } = {}) {
+  const dadas = Object.entries(pontas).filter(([, p]) => p && p.sha)
+  const divergentes = dadas.filter(([, p]) => p.relacao === 'divergiu').map(([n]) => n)
+  if (divergentes.length) return { decisao: 'divergiu', divergentes }
+  const aFrente = dadas.filter(([, p]) => p.relacao === 'a-frente')
+  if (aFrente.length === 2 && aFrente[0][1].sha !== aFrente[1][1].sha) {
+    // `entre` é a relação do remoto com a VPS: a-frente = o remoto é o mais novo; atras = a VPS é.
+    if (entre === 'a-frente') return { decisao: 'frente', de: 'remoto', para: pontas.remoto.sha }
+    if (entre === 'atras') return { decisao: 'frente', de: 'vps', para: pontas.vps.sha }
+    return { decisao: 'divergiu', divergentes: aFrente.map(([n]) => n) }
+  }
+  if (aFrente.length) return { decisao: 'frente', de: aFrente[0][0], para: aFrente[0][1].sha }
+  if (dadas.length && dadas.every(([, p]) => p.relacao === 'igual')) return { decisao: 'igual' }
+  return { decisao: 'atras' }
+}
+
+const nCommits = (n) => `${n} commit${n === 1 ? '' : 's'}`
+const listaDeCommits = (commits, total) =>
+  [
+    ...commits.map((c) => `  ${c}`),
+    ...(total > commits.length ? [`  ... e mais ${total - commits.length}`] : [])
+  ].join('\n')
+
+/** A recusa que acompanha o avanço da instância: nada foi publicado e a Arquiteta é quem confere e chama de novo. */
+export function recusaPorCommitsDeFora({
+  branch,
+  sha,
+  para,
+  commits = [],
+  total = commits.length
+}) {
+  return [
+    `a branch ${branch} recebeu ${nCommits(total)} feito${total === 1 ? '' : 's'} fora desta atividade (por exemplo, um conflito resolvido à mão pelo dono):`,
+    listaDeCommits(commits, total),
+    `A instância foi atualizada para ${para.slice(0, 8)} (estava em ${sha.slice(0, 8)}); nada foi publicado. Confira o que entrou (git log ${sha.slice(0, 8)}..${para.slice(0, 8)}) e chame o push de novo. O pedido de merge deve citar esses commits.`
+  ].join('\n')
+}
+
+/** A recusa quando a instância e o de fora andaram cada um para um lado: uma fase precisa juntar antes de publicar. */
+export function recusaPorDivergencia({ branch, sha, pontas = [] }) {
+  const partes = pontas.map((p) =>
+    [
+      `${p.nome === 'remoto' ? 'o remoto (origin)' : 'o clone da VPS (que o origin não tem)'} está em ${p.sha}; commits de fora que a instância não tem (${p.total ?? p.commits.length}):`,
+      listaDeCommits(p.commits, p.total ?? p.commits.length)
+    ].join('\n')
+  )
+  const juntar = pontas.map((p) =>
+    p.nome === 'remoto' ? `git merge origin/${branch}` : `git merge ${p.sha}`
+  )
+  return [
+    `a branch ${branch} divergiu: a instância está em ${sha} e houve commit feito fora da instância que ela não tem.`,
+    ...partes,
+    `Nada foi publicado. Uma fase precisa juntar o que veio de fora (${juntar.join(' e ')}), resolvendo os conflitos, e só depois chame o push de novo.`
+  ].join('\n')
+}
+
 /** O ok do cartão de merge vale por 30 min a partir da hora em que o executor o viu. */
 export const aprovacaoVale = (aprov, agoraMs) =>
   !!aprov &&

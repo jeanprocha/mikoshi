@@ -1699,7 +1699,8 @@ async function main() {
     const r = spawnSync(
       'git',
       ['-C', repo, 'bundle', 'create', '-', ...refs, ...excluir.map((x) => `^${x}`)],
-      { maxBuffer: 1 << 30 }
+      // LC_ALL=C: o código 3 (pacote vazio) sai de um regex na mensagem do git, que fala a língua do host ("Recusando criar pacote vazio").
+      { maxBuffer: 1 << 30, env: { ...process.env, LC_ALL: 'C' } }
     )
     if (r.status !== 0) {
       const erro = String(r.stderr ?? '')

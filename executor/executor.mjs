@@ -54,6 +54,9 @@ import {
   aprovacaoVale,
   interpretarGit,
   decidirPush,
+  decidirPontaDeFora,
+  recusaPorCommitsDeFora,
+  recusaPorDivergencia,
   citaBranch,
   validarPedidoDeAmbiente,
   resultadoDeAmbienteValido,
@@ -2819,6 +2822,147 @@ export class Executor {
       ? { ok: true }
       : { ok: false, nota: `a instância não recebeu as refs: ${motivoCurto(ap.erro)}` }
   }
+  /**
+   * Põe na instância um commit que só o clone da VPS tem (não está em `refs/remotes/origin`, que é o que `levarRemotasParaInstancia`
+   * leva): o bundle sai por uma ref temporária de ação, que quem chama apaga nos dois lados quando termina.
+   */
+  async levarCommitDaVpsParaInstancia(s, rel, sha, temp) {
+    await this.vpsOp('definir-refs', { repo: rel, apelido: s.apelido, refs: { [temp]: sha } })
+    const i = await this.instS(s, 'git-refs', { repo: rel })
+    const conhecidos = [
+      ...new Set([...Object.values(i.heads ?? {}), ...Object.values(i.remotas ?? {})])
+    ]
+    const b = await this.vpsOp(
+      'bundle-refs',
+      { repo: rel, apelido: s.apelido, refs: [temp] },
+      { entrada: Buffer.from(conhecidos.join('\n')), aceita: [0, 3], comCodigo: true }
+    )
+    // Código 3: o bundle ficaria vazio porque a instância já tem tudo; não há o que aplicar.
+    if (b.codigo === 3) return { ok: true }
+    const ap = await this.instS(
+      s,
+      'aplicar-bundle',
+      { repo: rel, mapa: [{ de: temp, para: temp }] },
+      { entrada: b.saida }
+    )
+    return ap.ok ? { ok: true } : { ok: false, nota: motivoCurto(ap.erro) }
+  }
+  /**
+   * Antes de publicar uma branch, confere se alguém commitou nela FORA da instância (as pontas de fora: `refs/remotes/origin/<branch>`
+   * do clone da VPS, depois de um `fetch` só dela, e a `refs/heads/<branch>` do clone). Devolve `{}` quando não há nada de fora a
+   * levar (igual, atrás, ou só o que esta própria atividade já entregou/publicou antes: o caminho de sempre) ou `{ recusa }` com o
+   * texto para a Arquiteta: avanço rápido (a instância já foi atualizada; nada publicado), divergência ou impedimento do avanço.
+   * Sem conseguir conferir o remoto (rede, credencial), recusa em vez de publicar no escuro, como o `ls-remote` de antes.
+   */
+  async conferirPontaDeFora(s, R, branch, sha, { ausenteNoRemoto = false, p } = {}) {
+    const rel = R.rel
+    const r = s.refs[rel]
+    if (!ausenteNoRemoto) {
+      const f = await this.remoto(
+        s,
+        rel,
+        ['fetch', '-q', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`],
+        p.timeoutMs
+      )
+      // Branch que o remoto não tem (nunca publicada, ou apagada) não é falha: só não há ponta de fora no remoto.
+      if (!f.ok && !/couldn't find remote ref/i.test(String(f.saida)))
+        return {
+          recusa: `não deu para conferir no remoto se ${branch} recebeu commit de fora da instância (${motivoCurto(f.saida)}): nada foi publicado`
+        }
+    }
+    const v = await this.vpsOp('git-refs', { repo: rel, apelido: s.apelido })
+    // O que esta atividade mesma já entregou, publicou ou herdou ao nascer não é "de fora": segue o caminho de sempre.
+    const proprios = new Set(
+      [
+        s.publicadas?.[rel]?.[branch],
+        r.devolvido?.[branch],
+        r.inicial?.[branch],
+        r.remotasIniciais?.[branch]
+      ].filter(Boolean)
+    )
+    const candidatas = {}
+    const remoto = v.remotas?.[branch]
+    const daVps = v.heads?.[branch]
+    if (remoto) candidatas.remoto = remoto
+    // O clone da VPS no mesmo commit do remoto é a mesma ponta: uma só entra na conta.
+    if (daVps && daVps !== remoto) candidatas.vps = daVps
+    for (const [n, x] of Object.entries(candidatas))
+      if (x === sha || proprios.has(x)) delete candidatas[n]
+    if (!Object.keys(candidatas).length) return {}
+
+    const temp = `refs/mikoshi/acao/ponta-${sha.slice(0, 12)}`
+    let comTemp = false
+    try {
+      if (candidatas.remoto) {
+        const sync = await this.levarRemotasParaInstancia(s, rel)
+        if (!sync.ok) return { recusa: `${sync.nota}: nada foi publicado` }
+      }
+      const comparar = () =>
+        this.instS(s, 'comparar-commits', { repo: rel, sha, pontas: candidatas })
+      let c = await comparar()
+      if (candidatas.vps && !c.vps?.existe) {
+        comTemp = true
+        const lv = await this.levarCommitDaVpsParaInstancia(s, rel, candidatas.vps, temp)
+        if (!lv.ok)
+          return {
+            recusa: `o commit ${candidatas.vps.slice(0, 8)} do clone da VPS não chegou à instância (${lv.nota}): nada foi publicado`
+          }
+        c = await comparar()
+      }
+      for (const n of Object.keys(candidatas))
+        if (!c[n]?.existe)
+          return {
+            recusa: `o commit ${candidatas[n].slice(0, 8)} (${n === 'remoto' ? 'do remoto' : 'do clone da VPS'}) não chegou à instância: nada foi publicado`
+          }
+      const pontas = Object.fromEntries(
+        Object.entries(candidatas).map(([n, x]) => [n, { sha: x, relacao: c[n].relacao }])
+      )
+      const d = decidirPontaDeFora({ pontas, entre: c.entre ?? null })
+      if (d.decisao === 'divergiu') {
+        this.log(`${s.chave}: ${rel}: ${branch} divergiu do que foi feito fora da instância`)
+        return {
+          recusa: recusaPorDivergencia({
+            branch,
+            sha,
+            pontas: d.divergentes.map((n) => ({
+              nome: n,
+              sha: candidatas[n],
+              commits: c[n].commits ?? [],
+              total: c[n].total
+            }))
+          })
+        }
+      }
+      if (d.decisao !== 'frente') return {}
+      const av = await this.instS(s, 'avancar-branch', { repo: rel, branch, para: d.para })
+      if (!av.ok) return { recusa: `${av.erro}: nada foi publicado e a instância não mudou` }
+      this.log(
+        `${s.chave}: ${rel}: ${branch} avançou ${sha.slice(0, 8)} -> ${d.para.slice(0, 8)} (${av.total} commit(s) feito(s) fora da instância)`
+      )
+      return {
+        recusa: recusaPorCommitsDeFora({
+          branch,
+          sha,
+          para: d.para,
+          commits: av.commits,
+          total: av.total
+        })
+      }
+    } finally {
+      if (comTemp) {
+        await this.vpsOp('definir-refs', {
+          repo: rel,
+          apelido: s.apelido,
+          refs: { [temp]: null }
+        }).catch((e) =>
+          this.logErro(s.chave, `${s.chave}: ref ${temp} não saiu da VPS: ${e.message}`)
+        )
+        await this.instS(s, 'definir-refs', { repo: rel, refs: { [temp]: null } }).catch((e) =>
+          this.logErro(s.chave, `${s.chave}: ref ${temp} não saiu da instância: ${e.message}`)
+        )
+      }
+    }
+  }
   async gitDaAcao(s, R, p, f, ir) {
     const rel = R.rel
     const r = s.refs[rel]
@@ -2841,6 +2985,8 @@ export class Executor {
         pedidoCita: citaBranch(s.textoDoPedido, branch)
       }
       let dec = decidirPush(dados)
+      // O `ls-remote` abaixo já provou que a branch ainda não existe no remoto: aí não há commit de fora a buscar no `origin`.
+      let ausenteNoRemoto = false
       // A VPS pode não ter conhecido a branch quando a instância nasceu e ela já existir no remoto: confere ANTES do primeiro push
       // (só se ainda era "nascida na atividade" pelas listas). Sem conseguir conferir, não publica.
       if (
@@ -2858,12 +3004,18 @@ export class Executor {
           .split('\n')
           .some((x) => x.trim().split(/\s+/)[1] === `refs/heads/${branch}`)
         dec = decidirPush({ ...dados, noRemoto })
+        ausenteNoRemoto = !noRemoto
       }
       if (dec.motivo) return recusa(dec.motivo)
       // Preexistente liberada pelo pedido: o registro do push diz isso, e depois de publicada ela é marcada à parte (nunca se apaga).
       if (dec.porCitacao) p.nota = 'branch que já existia, liberada porque o pedido a cita'
       const sha = ir.repos[rel]?.heads?.[branch]
       if (!sha) return recusa(`a branch ${branch} não existe na instância`)
+      // Alguém pode ter commitado nesta branch FORA da instância (um conflito resolvido à mão, já no clone da VPS e/ou no remoto): a
+      // devolução abaixo exige que a VPS fique no mesmo commit da instância e recusava, sem saída. Aqui se descobre e, se for avanço
+      // rápido, a instância acompanha (sem publicar nesta chamada: a Arquiteta precisa ver o que entrou).
+      const fora = await this.conferirPontaDeFora(s, R, branch, sha, { ausenteNoRemoto, p })
+      if (fora.recusa) return recusa(fora.recusa)
       // A branch da VPS tem de estar no mesmo sha da instância antes do push: é a devolução de código de sempre.
       await this.devolverCodigo(s, ir, rel)
       const v = await this.vpsOp('git-refs', { repo: rel, apelido: s.apelido })

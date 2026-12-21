@@ -450,6 +450,88 @@ function commitsQueExistem(repo, shas) {
   )
 }
 
+/** `de` é ancestral de `para` (ou igual)? */
+function ehAncestral(repo, de, para) {
+  return spawnSync('git', ['-C', repo, 'merge-base', '--is-ancestor', de, para]).status === 0
+}
+/** Os commits de `ate` que `de` não tem: até 10 linhas "sha curto autor: assunto" (uma linha, sem controle) e o total. */
+function commitsEntre(repo, de, ate) {
+  const linhas = (
+    git(repo, ['log', '--max-count=10', '--format=%h %an: %s', `${de}..${ate}`]) ?? ''
+  )
+    .split('\n')
+    .filter(Boolean)
+    // eslint-disable-next-line no-control-regex
+    .map((l) => l.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 160))
+  const total = Number(git(repo, ['rev-list', '--count', `${de}..${ate}`])) || linhas.length
+  return { commits: linhas, total }
+}
+
+/** O avanço rápido da branch da instância (ver a operação `avancar-branch`). Nunca lança por causa do git: devolve `{ ok, erro, commits, total }`. */
+function avancarBranch(repo, branch, para) {
+  const ref = `refs/heads/${branch}`
+  const falha = (erro) => ({ ok: false, erro, commits: [] })
+  const atual = git(repo, ['rev-parse', '-q', '--verify', ref])
+  if (!atual) return falha(`a branch ${branch} não existe na instância`)
+  if (!commitsQueExistem(repo, [para]).length)
+    return falha(`a instância não tem o commit ${para.slice(0, 8)}`)
+  if (atual === para) return { ok: true, commits: [], total: 0 }
+  if (!ehAncestral(repo, atual, para))
+    return falha(
+      `a ponta atual da branch (${atual.slice(0, 8)}) não é ancestral de ${para.slice(0, 8)}: não é avanço rápido`
+    )
+  const { commits, total } = commitsEntre(repo, atual, para)
+  const emUso = git(repo, ['symbolic-ref', '--short', '-q', 'HEAD']) === branch
+  if (emUso) {
+    // Sem o `git()` do arquivo: ele apara a saída, e o espaço do começo da primeira linha (" M arquivo") faz parte do formato.
+    const sujos = String(
+      spawnSync('git', ['-C', repo, 'status', '--porcelain', '--untracked-files=no'], {
+        encoding: 'utf8'
+      }).stdout ?? ''
+    )
+      .split('\n')
+      .filter(Boolean)
+    if (sujos.length)
+      return falha(
+        `a branch ${branch} está em uso e a árvore de trabalho tem mudança em arquivo rastreado (${sujos
+          .slice(0, 5)
+          .map((l) => l.slice(3))
+          .join(
+            ', '
+          )}${sujos.length > 5 ? ', ...' : ''}): commite ou descarte antes de levar o commit de fora`
+      )
+    const m = spawnSync('git', ['-C', repo, 'merge', '--ff-only', '-q', para], {
+      encoding: 'utf8'
+    })
+    if (m.status !== 0)
+      return falha(
+        `o merge --ff-only não passou: ${
+          String(m.stderr || m.stdout)
+            .trim()
+            .split('\n')
+            .slice(-1)[0]
+        }`
+      )
+  } else {
+    // Outra árvore de trabalho (`git worktree`) com a branch em uso: mexer na ref deixaria os arquivos dela fora de lugar.
+    const outra = (git(repo, ['worktree', 'list', '--porcelain']) ?? '')
+      .split('\n\n')
+      .find((bloco) => bloco.split('\n').includes(`branch ${ref}`))
+    if (outra)
+      return falha(
+        `a branch ${branch} está em uso em outra árvore de trabalho (${outra.split('\n')[0].replace(/^worktree /, '')})`
+      )
+    const u = spawnSync('git', ['-C', repo, 'update-ref', ref, para, atual], {
+      encoding: 'utf8'
+    })
+    if (u.status !== 0)
+      return falha(
+        `a branch mudou durante a troca: ${String(u.stderr).trim().split('\n').slice(-1)[0]}`
+      )
+  }
+  return { ok: true, commits, total }
+}
+
 try {
   if (operacao === 'retrato') {
     const chave = seguro(a.chave, 'chave')
@@ -625,7 +707,8 @@ try {
     const r = spawnSync(
       'git',
       ['-C', repo, 'bundle', 'create', '-', ...refs, ...excluir.map((x) => `^${x}`)],
-      { maxBuffer: 1 << 30 }
+      // LC_ALL=C: o código 3 (pacote vazio) sai de um regex na mensagem do git, que fala a língua do host ("Recusando criar pacote vazio").
+      { maxBuffer: 1 << 30, env: { ...process.env, LC_ALL: 'C' } }
     )
     if (r.status !== 0) {
       const erro = String(r.stderr ?? '')
@@ -693,6 +776,51 @@ try {
       spawnSync('git', ['-C', repo, 'config', `branch.${b}.merge`, `refs/heads/${b}`])
     }
     saida({ ok: erros.length === 0, erros })
+  } else if (operacao === 'comparar-commits') {
+    // Só leitura: como cada ponta de FORA da instância (a do remoto e a do clone da VPS, que o executor já trouxe para cá) se põe diante
+    // do `sha` da branch da instância. `a-frente` = a de fora descende dele (avanço rápido), `atras` = ele já a contém, `divergiu` = cada
+    // lado tem commit que o outro não tem. `commits` são os de fora que a instância não tem (`sha..ponta`, até 10, mais o total).
+    const repo = repoDaAcao(a.repo)
+    if (!SHA40.test(a.sha)) throw new Error('sha inválido')
+    const nomes = Object.keys(a.pontas ?? {})
+    if (nomes.some((n) => n !== 'remoto' && n !== 'vps')) throw new Error('ponta inválida')
+    const pontas = {}
+    for (const n of nomes) {
+      const ponta = a.pontas[n]
+      if (ponta == null) continue
+      if (!SHA40.test(ponta)) throw new Error('sha inválido')
+      pontas[n] = ponta
+    }
+    const existem = commitsQueExistem(repo, [...Object.values(pontas)])
+    const relacaoDe = (de, para) =>
+      de === para
+        ? 'igual'
+        : ehAncestral(repo, de, para)
+          ? 'a-frente'
+          : ehAncestral(repo, para, de)
+            ? 'atras'
+            : 'divergiu'
+    const r = {}
+    for (const [n, ponta] of Object.entries(pontas)) {
+      if (!existem.includes(ponta)) {
+        r[n] = { existe: false }
+        continue
+      }
+      r[n] = { existe: true, relacao: relacaoDe(a.sha, ponta), ...commitsEntre(repo, a.sha, ponta) }
+    }
+    r.entre =
+      pontas.remoto && pontas.vps && existem.includes(pontas.remoto) && existem.includes(pontas.vps)
+        ? relacaoDe(pontas.vps, pontas.remoto)
+        : null
+    saida(r)
+  } else if (operacao === 'avancar-branch') {
+    // Leva a branch da instância para `para` SÓ por avanço rápido (o commit feito fora da instância, já trazido por bundle). Nada de
+    // `reset`/`--force`: a ponta atual tem de ser ancestral de `para`, senão não mexe. A branch em uso (HEAD) exige a árvore de trabalho
+    // sem mudança em arquivo rastreado (o `merge --ff-only` reescreve os arquivos); a que não está em uso vira um `update-ref` com o
+    // valor antigo (se a Arquiteta commitar nela no meio, a troca não acontece). Branch em uso por OUTRA árvore de trabalho não se mexe.
+    const repo = repoDaAcao(a.repo)
+    if (!refOk(a.branch) || !SHA40.test(a.para)) throw new Error('branch ou sha inválido')
+    saida(avancarBranch(repo, a.branch, a.para))
   } else if (operacao === 'acao-gravar') {
     // O resultado do pedido (atômico), e só DEPOIS o `.acao.json` some: a ponte espera o resultado, não o sumiço do pedido. O pedido
     // só é apagado se ainda for o MESMO id (um novo pedido que a ponte já tenha escrito não pode ser perdido).

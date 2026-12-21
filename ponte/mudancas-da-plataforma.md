@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-21 09:38
+Se alguém commitou na branch da atividade fora da instância (conflito resolvido à mão, clone da VPS ou remoto à frente), o `git push -u` traz o commit, avança a branch da instância, lista o que entrou e recusa sem publicar: confira e chame de novo, e cite esses commits no pedido de merge. Divergiu ou árvore suja: a recusa diz o que fazer. Não peça mais a ninguém para atualizar clone.
+
 ## 2026-12-21 04:59
 A PO abre já com o card do Azure e as decisões do time (e espera a documentação ficar em dia, até 15 min) e as cita na SPEC em `decisoesDoTime`; sem citar nenhuma, `aprovar_spec` recusa. A fase do plano que existe por causa de uma decisão cita a origem, e o review final confere o diff contra elas. Aviso de documentação chega como "Aviso da plataforma", não do Jean.
 

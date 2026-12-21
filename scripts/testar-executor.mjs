@@ -50,6 +50,9 @@ import {
   limitarTimeout,
   motivoDeNaoPublicar,
   decidirPush,
+  decidirPontaDeFora,
+  recusaPorCommitsDeFora,
+  recusaPorDivergencia,
   citaBranch,
   validarPedidoDeAmbiente,
   resultadoDeAmbienteValido,
@@ -4695,6 +4698,302 @@ await caso(
   }
 )
 
+/** Alguém commita na branch FORA da instância, a partir da ponta que o `origin` tem, e publica. Devolve o sha. */
+function foraCommitaNaBranch(ctx, repo, branch, arquivo) {
+  const dir = mkdtempSync(join(ctx.m.raiz, `fora-${repo}-`))
+  execFileSync('git', ['clone', '-q', ctx.m.repos[repo].bare, dir])
+  gitIn(dir, 'checkout', '-q', '-b', 'trabalho', `origin/${branch}`)
+  writeFileSync(join(dir, arquivo), `feito fora ${arquivo}\n`)
+  gitIn(dir, 'add', arquivo)
+  gitIn(
+    dir,
+    '-c',
+    'user.name=Dono',
+    '-c',
+    'user.email=dono@x',
+    'commit',
+    '-q',
+    '-m',
+    `resolve ${arquivo}`
+  )
+  gitIn(dir, 'push', '-q', 'origin', `HEAD:refs/heads/${branch}`)
+  return gitIn(dir, 'rev-parse', 'HEAD')
+}
+/** O dono atualiza o clone da VPS (a ponta do remoto e a branch local), como no dia em que isto aconteceu. */
+function vpsAcompanha(ctx, repo, branch, sha) {
+  const dir = ctx.m.repos[repo].dir
+  gitIn(dir, 'fetch', '-q', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`)
+  gitIn(dir, 'update-ref', `refs/heads/${branch}`, sha)
+}
+/** Mais um commit da própria atividade numa branch que a instância já tem (volta para a base). */
+function maisUmNaInstancia(ctx, repo, branch, arquivo) {
+  const d = repoInst(ctx, repo)
+  const base = REPOS_MULTI.find((r) => r.nome === repo).base
+  gitIn(d, 'checkout', '-q', branch)
+  writeFileSync(join(d, arquivo), `${arquivo}\n`)
+  gitIn(d, 'add', arquivo)
+  gitIn(d, 'commit', '-q', '-m', `da atividade: ${arquivo}`)
+  const sha = gitIn(d, 'rev-parse', 'HEAD')
+  gitIn(d, 'checkout', '-q', base)
+  return sha
+}
+
+await caso(
+  'git a pedido: commit feito fora da instância (clone da VPS e remoto à frente): o push traz o commit, avança a branch da instância, avisa e NÃO publica; na chamada seguinte tudo no mesmo commit e publica',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      const iA = repoInst(ctx, 'A')
+      const B = 'mikoshi/fora/ambos'
+      const dirVps = ctx.m.repos.A.dir
+      const sha0 = commitNaInstancia(ctx, 'A', B)
+      let r = await pedir(ctx, 'A', ['push', '-u', 'origin', B])
+      igual(r.ok, true, r.saida)
+      const X = foraCommitaNaBranch(ctx, 'A', B, 'conflito.txt')
+      vpsAcompanha(ctx, 'A', B, X)
+      assert.notEqual(X, sha0)
+      r = await pedir(ctx, 'A', ['push', '-u', 'origin', B])
+      igual(r.ok, false)
+      assert.match(r.saida, /recebeu 1 commit feito fora desta atividade/)
+      assert.match(r.saida, /resolve conflito\.txt/)
+      assert.ok(r.saida.includes(X.slice(0, 8)) && r.saida.includes(sha0.slice(0, 8)))
+      assert.match(r.saida, /nada foi publicado/)
+      igual(gitIn(iA, 'rev-parse', B), X, 'a instância acompanhou')
+      igual(
+        gitIn(ctx.m.repos.A.bare, 'rev-parse', `refs/heads/${B}`),
+        X,
+        'o origin segue como estava'
+      )
+      igual(sessaoAt(ctx, SLUG_A).publicadas['projetos/laboratorio/A'][B], sha0, 'não publicou')
+      igual(refsTemporarias(iA), '', 'sem ref temporária na instância')
+      igual(refsTemporarias(dirVps), '', 'nem na VPS')
+      // a mesma chamada de novo: instância, VPS e remoto no mesmo commit, e o push passa
+      r = await pedir(ctx, 'A', ['push', '-u', 'origin', B])
+      igual(r.ok, true, r.saida)
+      igual(sessaoAt(ctx, SLUG_A).publicadas['projetos/laboratorio/A'][B], X)
+      // e a atividade segue: um commit dela em cima do de fora publica por avanço rápido
+      const Y = maisUmNaInstancia(ctx, 'A', B, 'depois.txt')
+      r = await pedir(ctx, 'A', ['push', '-u', 'origin', B])
+      igual(r.ok, true, r.saida)
+      igual(gitIn(ctx.m.repos.A.bare, 'rev-parse', `refs/heads/${B}`), Y)
+      igual(gitIn(dirVps, 'rev-parse', `refs/heads/${B}`), Y)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'git a pedido: só o remoto à frente (o clone da VPS atrás): o push avança a instância e avisa; na chamada seguinte a devolução leva a VPS ao mesmo commit e publica',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      const iA = repoInst(ctx, 'A')
+      const B = 'mikoshi/fora/remoto'
+      const dirVps = ctx.m.repos.A.dir
+      const sha0 = commitNaInstancia(ctx, 'A', B)
+      let r = await pedir(ctx, 'A', ['push', '-u', 'origin', B])
+      igual(r.ok, true, r.saida)
+      const X = foraCommitaNaBranch(ctx, 'A', B, 'so-remoto.txt')
+      igual(gitIn(dirVps, 'rev-parse', `refs/heads/${B}`), sha0, 'a VPS ficou atrás')
+      r = await pedir(ctx, 'A', ['push', '-u', 'origin', B])
+      igual(r.ok, false)
+      assert.match(r.saida, /recebeu 1 commit feito fora desta atividade/)
+      igual(gitIn(iA, 'rev-parse', B), X)
+      igual(gitIn(dirVps, 'rev-parse', `refs/heads/${B}`), sha0, 'a VPS só anda na devolução')
+      igual(gitIn(iA, 'rev-parse', `refs/remotes/origin/${B}`), X, 'a ponta do remoto na instância')
+      r = await pedir(ctx, 'A', ['push', '-u', 'origin', B])
+      igual(r.ok, true, r.saida)
+      igual(gitIn(dirVps, 'rev-parse', `refs/heads/${B}`), X, 'a devolução levou a VPS ao commit')
+      igual(gitIn(ctx.m.repos.A.bare, 'rev-parse', `refs/heads/${B}`), X)
+      igual(sessaoAt(ctx, SLUG_A).publicadas['projetos/laboratorio/A'][B], X)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'git a pedido: commit só no clone da VPS (o origin não o tem): vai para a instância por ref temporária (que some) e o push seguinte o publica',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      const iA = repoInst(ctx, 'A')
+      const B = 'mikoshi/fora/so-vps'
+      const dirVps = ctx.m.repos.A.dir
+      const sha0 = commitNaInstancia(ctx, 'A', B)
+      let r = await pedir(ctx, 'A', ['push', '-u', 'origin', B])
+      igual(r.ok, true, r.saida)
+      // um commit-filho feito direto no clone da VPS, sem push
+      const X = gitIn(
+        dirVps,
+        '-c',
+        'user.name=Dono',
+        '-c',
+        'user.email=dono@x',
+        'commit-tree',
+        `${sha0}^{tree}`,
+        '-p',
+        sha0,
+        '-m',
+        'na VPS'
+      )
+      gitIn(dirVps, 'update-ref', `refs/heads/${B}`, X)
+      r = await pedir(ctx, 'A', ['push', '-u', 'origin', B])
+      igual(r.ok, false)
+      assert.match(r.saida, /recebeu 1 commit feito fora desta atividade/)
+      assert.match(r.saida, /na VPS/)
+      igual(gitIn(iA, 'rev-parse', B), X)
+      igual(refsTemporarias(iA), '')
+      igual(refsTemporarias(dirVps), '')
+      igual(gitIn(ctx.m.repos.A.bare, 'rev-parse', `refs/heads/${B}`), sha0, 'o origin não mudou')
+      r = await pedir(ctx, 'A', ['push', '-u', 'origin', B])
+      igual(r.ok, true, r.saida)
+      igual(gitIn(ctx.m.repos.A.bare, 'rev-parse', `refs/heads/${B}`), X)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'git a pedido: a branch divergiu do que foi feito fora: recusa com os dois shas e os commits de fora, a ponta do remoto chega à instância e nada muda; o avanço direto de quem não é ancestral é recusado',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      const iA = repoInst(ctx, 'A')
+      const B = 'mikoshi/fora/divergiu'
+      const sha0 = commitNaInstancia(ctx, 'A', B)
+      let r = await pedir(ctx, 'A', ['push', '-u', 'origin', B])
+      igual(r.ok, true, r.saida)
+      const X = foraCommitaNaBranch(ctx, 'A', B, 'de-fora.txt')
+      const Y = maisUmNaInstancia(ctx, 'A', B, 'da-atividade.txt')
+      r = await pedir(ctx, 'A', ['push', '-u', 'origin', B])
+      igual(r.ok, false)
+      assert.match(r.saida, /divergiu/)
+      assert.ok(r.saida.includes(X) && r.saida.includes(Y), r.saida)
+      assert.match(r.saida, /resolve de-fora\.txt/)
+      assert.match(r.saida, new RegExp(`git merge origin/${B}`))
+      assert.match(r.saida, /Nada foi publicado/)
+      igual(gitIn(iA, 'rev-parse', B), Y, 'a branch da instância não anda')
+      igual(gitIn(iA, 'rev-parse', `refs/remotes/origin/${B}`), X, 'a ponta do remoto chegou')
+      igual(gitIn(ctx.m.repos.A.bare, 'rev-parse', `refs/heads/${B}`), X)
+      igual(sessaoAt(ctx, SLUG_A).publicadas['projetos/laboratorio/A'][B], sha0)
+      // a operação da instância nunca avança o que não é avanço rápido, e confere a entrada
+      const s = sessaoAt(ctx, SLUG_A)
+      const rel = 'projetos/laboratorio/A'
+      const av = await ctx.exe.instS(s, 'avancar-branch', { repo: rel, branch: B, para: X })
+      igual(av.ok, false)
+      assert.match(av.erro, /não é avanço rápido/)
+      igual(gitIn(iA, 'rev-parse', B), Y)
+      await assert.rejects(
+        ctx.exe.instS(s, 'avancar-branch', { repo: rel, branch: B, para: 'HEAD' }),
+        /inválido|código/
+      )
+      // juntar (o que a fase faz) e chamar de novo: agora publica
+      gitIn(iA, 'checkout', '-q', B)
+      gitIn(
+        iA,
+        '-c',
+        'user.name=A',
+        '-c',
+        'user.email=a@x',
+        'merge',
+        '-q',
+        '--no-edit',
+        `origin/${B}`
+      )
+      const Z = gitIn(iA, 'rev-parse', 'HEAD')
+      gitIn(iA, 'checkout', '-q', '6.6.1')
+      r = await pedir(ctx, 'A', ['push', '-u', 'origin', B])
+      igual(r.ok, true, r.saida)
+      igual(gitIn(ctx.m.repos.A.bare, 'rev-parse', `refs/heads/${B}`), Z)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'git a pedido: árvore suja na branch em uso: recusa com o motivo exato e sem mexer; limpa, o avanço é por merge --ff-only e a árvore acompanha',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      const iA = repoInst(ctx, 'A')
+      const B = 'mikoshi/fora/suja'
+      const sha0 = commitNaInstancia(ctx, 'A', B)
+      let r = await pedir(ctx, 'A', ['push', '-u', 'origin', B])
+      igual(r.ok, true, r.saida)
+      const X = foraCommitaNaBranch(ctx, 'A', B, 'de-fora.txt')
+      // a Arquiteta está na branch, com arquivo rastreado mudado
+      gitIn(iA, 'checkout', '-q', B)
+      const arq = `${B.replace(/\//g, '_')}.txt`
+      writeFileSync(join(iA, arq), 'mudei e não commitei\n')
+      r = await pedir(ctx, 'A', ['push', '-u', 'origin', B])
+      igual(r.ok, false)
+      assert.match(r.saida, /árvore de trabalho tem mudança em arquivo rastreado/)
+      assert.ok(r.saida.includes(arq), r.saida)
+      assert.match(r.saida, /a instância não mudou/)
+      igual(gitIn(iA, 'rev-parse', B), sha0)
+      igual(readFileSync(join(iA, arq), 'utf8'), 'mudei e não commitei\n')
+      igual(gitIn(ctx.m.repos.A.bare, 'rev-parse', `refs/heads/${B}`), X)
+      // arquivo NÃO rastreado não impede
+      gitIn(iA, 'checkout', '-q', '--', arq)
+      writeFileSync(join(iA, 'solto.txt'), 'não rastreado\n')
+      r = await pedir(ctx, 'A', ['push', '-u', 'origin', B])
+      igual(r.ok, false)
+      assert.match(r.saida, /recebeu 1 commit feito fora desta atividade/)
+      igual(gitIn(iA, 'rev-parse', 'HEAD'), X)
+      igual(gitIn(iA, 'rev-parse', B), X)
+      assert.ok(existsSync(join(iA, 'de-fora.txt')), 'a árvore de trabalho acompanhou')
+      igual(gitIn(iA, 'status', '--porcelain', '--untracked-files=no'), '')
+      gitIn(iA, 'checkout', '-q', '6.6.1')
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'git a pedido: sem conseguir conferir o remoto (fetch falha por outro motivo que branch ausente): recusa e não publica; branch que o remoto não tem segue o caminho de sempre',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      const B = 'mikoshi/fora/rede'
+      const dirVps = ctx.m.repos.A.dir
+      const sha0 = commitNaInstancia(ctx, 'A', B)
+      let r = await pedir(ctx, 'A', ['push', '-u', 'origin', B])
+      igual(r.ok, true, r.saida)
+      const url = gitIn(dirVps, 'remote', 'get-url', 'origin')
+      gitIn(dirVps, 'remote', 'set-url', 'origin', join(ctx.m.raiz, 'nao-existe.git'))
+      const Y = maisUmNaInstancia(ctx, 'A', B, 'rede.txt')
+      r = await pedir(ctx, 'A', ['push', '-u', 'origin', B])
+      igual(r.ok, false)
+      assert.match(r.saida, /não deu para conferir no remoto/)
+      assert.match(r.saida, /nada foi publicado/)
+      igual(gitIn(ctx.m.repos.A.bare, 'rev-parse', `refs/heads/${B}`), sha0)
+      gitIn(dirVps, 'remote', 'set-url', 'origin', url)
+      r = await pedir(ctx, 'A', ['push', '-u', 'origin', B])
+      igual(r.ok, true, r.saida)
+      igual(gitIn(ctx.m.repos.A.bare, 'rev-parse', `refs/heads/${B}`), Y)
+      // branch publicada e depois apagada no remoto: o fetch diz "não achei a ref" e isso NÃO é falha
+      gitIn(ctx.m.repos.A.bare, 'update-ref', '-d', `refs/heads/${B}`)
+      const Z = maisUmNaInstancia(ctx, 'A', B, 'rede2.txt')
+      r = await pedir(ctx, 'A', ['push', '-u', 'origin', B])
+      igual(r.ok, true, r.saida)
+      igual(gitIn(ctx.m.repos.A.bare, 'rev-parse', `refs/heads/${B}`), Z)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
 await caso(
   'git a pedido: push na base só com o ok do Jean visto pelo executor (pergunta gate-merge e resposta aprovada no espelho); sem ok, outra base, ok vencido, ok falso ou de outra origem: recusado e o origin não muda',
   async () => {
@@ -6633,6 +6932,71 @@ await caso(
     assert.match(decidirPush({ ...p, branch: 'b', pedidoCita: true }).motivo, /base/)
     assert.match(decidirPush({ ...p, branch: 'HEAD', pedidoCita: true }).motivo, /HEAD/)
     igual(decidirPush({ ...p, branch: 'legado', publicadas: { legado: 'x' } }).motivo, null)
+  }
+)
+
+await caso(
+  'commit feito fora da instância núcleo: decidirPontaDeFora separa igual, atrás, à frente e divergiu; as recusas dizem o que fazer',
+  () => {
+    const X = 'a'.repeat(40)
+    const Y = 'b'.repeat(40)
+    const p = (relacao, sha = X) => ({ sha, relacao })
+    igual(decidirPontaDeFora({ pontas: {} }), { decisao: 'atras' }, 'sem ponta de fora')
+    igual(decidirPontaDeFora({ pontas: { remoto: p('igual') } }), { decisao: 'igual' })
+    igual(decidirPontaDeFora({ pontas: { remoto: p('atras'), vps: p('igual', Y) } }), {
+      decisao: 'atras'
+    })
+    igual(decidirPontaDeFora({ pontas: { remoto: p('a-frente') } }), {
+      decisao: 'frente',
+      de: 'remoto',
+      para: X
+    })
+    // só o clone da VPS à frente, e o remoto atrás: avança até o da VPS
+    igual(decidirPontaDeFora({ pontas: { remoto: p('atras', Y), vps: p('a-frente') } }), {
+      decisao: 'frente',
+      de: 'vps',
+      para: X
+    })
+    // as duas à frente: vale a mais nova, e sem relação entre elas é divergência
+    const duas = { remoto: p('a-frente', X), vps: p('a-frente', Y) }
+    igual(decidirPontaDeFora({ pontas: duas, entre: 'a-frente' }).para, X)
+    igual(decidirPontaDeFora({ pontas: duas, entre: 'atras' }).para, Y)
+    igual(decidirPontaDeFora({ pontas: duas, entre: 'divergiu' }), {
+      decisao: 'divergiu',
+      divergentes: ['remoto', 'vps']
+    })
+    igual(decidirPontaDeFora({ pontas: duas }).decisao, 'divergiu')
+    // divergir numa delas basta
+    igual(decidirPontaDeFora({ pontas: { remoto: p('divergiu'), vps: p('a-frente', Y) } }), {
+      decisao: 'divergiu',
+      divergentes: ['remoto']
+    })
+    const t = recusaPorCommitsDeFora({
+      branch: 'mikoshi/x',
+      sha: Y,
+      para: X,
+      commits: ['abc1234 Dono: resolve o conflito'],
+      total: 1
+    })
+    assert.match(t, /recebeu 1 commit feito fora desta atividade/)
+    assert.match(t, /abc1234 Dono: resolve o conflito/)
+    assert.ok(t.includes(X.slice(0, 8)) && t.includes(Y.slice(0, 8)))
+    assert.match(t, /nada foi publicado/)
+    assert.match(t, /chame o push de novo/)
+    assert.match(t, /pedido de merge deve citar/)
+    assert.match(
+      recusaPorCommitsDeFora({ branch: 'b', sha: Y, para: X, commits: ['1 a: b'], total: 12 }),
+      /recebeu 12 commits feitos[\s\S]*\.\.\. e mais 11/
+    )
+    const d = recusaPorDivergencia({
+      branch: 'mikoshi/x',
+      sha: Y,
+      pontas: [{ nome: 'remoto', sha: X, commits: ['abc1234 Dono: outro'], total: 1 }]
+    })
+    assert.ok(d.includes(X) && d.includes(Y))
+    assert.match(d, /divergiu/)
+    assert.match(d, /git merge origin\/mikoshi\/x/)
+    assert.match(d, /Nada foi publicado/)
   }
 )
 
