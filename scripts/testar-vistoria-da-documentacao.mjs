@@ -1961,6 +1961,78 @@ await verificar(
   }
 )
 
+await verificar(
+  '(26b) o ensaio das pendentes roda UMA passada só e não grava nada (registro, git da documentação, marca, saúde, fila, passadas); `--so` com `--pendentes` é recusado',
+  async () => {
+    const entradas = Array.from({ length: 90 }, (_, i) => dec(300 + i))
+    const c = montarParaConciliar()
+    const pasta = mkdtempSync(join(tmpdir(), 'pendentes-ensaio-'))
+    try {
+      const registro = registroVivo(entradas)
+      // O registro de verdade é um arquivo de acréscimo: o sentinela mostra que o ensaio nem o abre para escrita.
+      const arquivoDoRegistro = join(c.home, 'tasks', APELIDO, 'decisoes-do-time.jsonl')
+      mkdirSync(join(c.home, 'tasks', APELIDO), { recursive: true })
+      writeFileSync(arquivoDoRegistro, '{"v":1,"evento":"sentinela"}\n', 'utf8')
+      const registroAntes = readFileSync(arquivoDoRegistro)
+      const gitAntes = JSON.stringify(c.repos.map((r) => commitsDaDoc(c, r)))
+      const vistos = []
+      const r = await P.rodarPendentes({
+        home: c.home,
+        apelido: APELIDO,
+        agora: AGORA,
+        decisoes: registro,
+        ensaio: { pasta },
+        rodarSessao: async (a) =>
+          a.papel === 'escritor' ? escritorDeDecisoes({ vistos })(a) : conferenteDaVistoria()(a)
+      })
+      assert(
+        r.ok && r.passadas === 1 && /ensaio: uma passada só/.test(r.motivoDaParada),
+        JSON.stringify(r)
+      )
+      assert(
+        registro.marcados.length === 0 && entradas.every((e) => e.estado === 'a-documentar'),
+        'o ensaio marcou decisão'
+      )
+      assert(readFileSync(arquivoDoRegistro).equals(registroAntes), 'o registro mudou')
+      assert(
+        JSON.stringify(c.repos.map((x) => commitsDaDoc(c, x))) === gitAntes,
+        'o git da documentação mudou'
+      )
+      for (const nome of ['marca.json', 'saude.json', 'fila', 'passadas', '.trava'])
+        assert(!existsSync(join(c.doc, nome)), `o ensaio criou ${nome}`)
+      assert(
+        vistos.length > 0 && vistos.every((v) => v.chaves.length <= 40),
+        'a passada pegou mais de 40 decisões'
+      )
+      assert(
+        readFileSync(join(pasta, 'documentacao.diff'), 'utf8').includes('Regra c'),
+        'sem o diff do ensaio'
+      )
+      assert(JSON.parse(readFileSync(join(pasta, 'resumo.json'), 'utf8')).ensaio === true, 'sem resumo')
+    } finally {
+      rmSync(pasta, { recursive: true, force: true })
+      c.limpar()
+    }
+    const cli = spawnSync(
+      process.execPath,
+      [
+        join(process.cwd(), 'ponte/passada-de-documentacao.mjs'),
+        'rodar',
+        '--projeto',
+        'p',
+        '--pendentes',
+        '--so',
+        'Repo'
+      ],
+      { encoding: 'utf8' }
+    )
+    assert(
+      cli.status === 2 && /--so não vale com --pendentes/.test(cli.stdout + cli.stderr),
+      `${cli.status} ${cli.stdout}${cli.stderr}`
+    )
+  }
+)
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Decisão substituída: a base já reflete uma decisão MAIS NOVA sobre o mesmo ponto
 // ---------------------------------------------------------------------------------------------------------------------

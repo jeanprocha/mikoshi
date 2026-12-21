@@ -3290,6 +3290,8 @@ function lerArgumentos(argv) {
   if (o.tetoUsd !== undefined && !(Number(o.tetoUsd) > 0))
     return { erro: '--teto-usd: diga um valor em dólares maior que zero' }
   if (o.pendentes && comando !== 'rodar') return { erro: '--pendentes só vale com `rodar`' }
+  // O laço das pendentes escolhe as decisões pela fila do registro e pelas pistas: `--so` seria ignorado calado.
+  if (o.pendentes && o.so !== undefined) return { erro: '--so não vale com --pendentes' }
   if (comando === 'enfileirar' && !o.atividade && !o.card)
     return { erro: 'enfileirar: diga --atividade <slug> ou --card <N>' }
   return o
@@ -3814,13 +3816,19 @@ export async function rodarPendentes({ home, apelido, agora, tetoUsd, ...resto }
           break
         }
         saida.restantes = dec.pendentes(home, apelido).length
+        // No ensaio o registro não muda, então o laço repetiria as mesmas decisões até o teto de custo: uma passada só.
+        if (resto.ensaio) {
+          saida.motivoDaParada = 'ensaio: uma passada só, nada foi gravado'
+          break
+        }
         // A passada que já era a última deixa o laço no próximo giro pela primeira condição.
       }
       if (!saida.motivoDaParada) saida.motivoDaParada = 'limite de 60 passadas'
     } finally {
       trava.soltar()
     }
-    gravarSaude({ home, apelido, agora, decisoes: resto.decisoes })
+    // Ensaio não grava nada no projeto, nem a saúde.
+    if (!resto.ensaio) gravarSaude({ home, apelido, agora, decisoes: resto.decisoes })
   } catch (e) {
     saida.ok = false
     saida.motivoDaParada = msg(e)
@@ -3853,7 +3861,12 @@ async function principal() {
       ...(o.ensaio ? { ensaio: { pasta: resolve(o.ensaio) } } : {})
     })
   else if (o.comando === 'rodar' && o.pendentes)
-    r = await rodarPendentes({ home: o.home, apelido: o.apelido, tetoUsd: o.tetoUsd })
+    r = await rodarPendentes({
+      home: o.home,
+      apelido: o.apelido,
+      tetoUsd: o.tetoUsd,
+      ...(o.ensaio ? { ensaio: { pasta: resolve(o.ensaio) } } : {})
+    })
   else if (o.comando === 'varredura')
     r = await vistoria({
       home: o.home,

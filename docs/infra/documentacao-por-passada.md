@@ -40,7 +40,8 @@ chave vale nas duas pistas.
 | Pedir a passada de um card ou de uma atividade | `node passada-de-documentacao.mjs enfileirar --projeto <apelido> --card <N>` (ou `--atividade <slug>`) e depois `rodar` |
 
 `conciliar`, `varredura` e `rodar` aceitam `--ensaio <pasta>`: trabalham numa cópia da documentação, não commitam, não
-movem marca e não mexem no registro. O diff e o resumo ficam na pasta. Todos têm `--teto-usd`.
+movem marca e não mexem no registro. O diff e o resumo ficam na pasta. Com `--pendentes` o ensaio roda uma passada só (o registro não
+muda, então o laço repetiria as mesmas decisões), e `--so` não vale com `--pendentes`. Todos têm `--teto-usd`.
 
 Pela conversa do Claude Code: `decisoes_do_time` e `saude_da_documentacao` (leitura).
 
