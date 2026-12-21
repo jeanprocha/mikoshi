@@ -488,5 +488,43 @@ console.log('\n[12] o modelo de verdade: opções da sessão (SDK trocado por um
   ok(falha.erro && falha.custoUsd === 0.03, 'sessão que termina mal volta com `erro` e o custo')
 }
 
+console.log('\n[13] `aguarda-implementacao` e o estado do card')
+{
+  const home = novoHome()
+  const pasta = join(home, 'tasks', 'rein')
+  const retrato = (n, titulo, estado, mudouEm = '2026-12-10T10:00:00Z') =>
+    `# ${n} — ${titulo}\n\nRetrato do card.\n\n- Estado: ${estado}\n- Tipo: Task\n- Mudou em: ${mudouEm}\n\n## Descrição\n\nx\n`
+  writeFileSync(join(pasta, 'referencia-do-azure', '40001.md'), retrato(40001, 'Totais na tela', 'Done'), 'utf8')
+  writeFileSync(join(pasta, 'referencia-do-azure', '40002.md'), retrato(40002, 'Frete', 'new'), 'utf8')
+  mkdirSync(join(pasta, '40003'), { recursive: true })
+  writeFileSync(join(pasta, '40003', 'azure.md'), retrato(40003, 'Antigo', 'In Progress'), 'utf8')
+  writeFileSync(join(pasta, 'referencia-do-azure', '40004.md'), retrato(40004, 'Fechado', 'RESOLVED'), 'utf8')
+  writeFileSync(join(pasta, 'referencia-do-azure', '40005.md'), retrato(40005, 'Closed', 'closed'), 'utf8')
+  writeFileSync(join(pasta, 'referencia-do-azure', '40006.md'), '# 40006 — Sem estado\n\n## Descrição\n\nx\n', 'utf8')
+  const e1 = D.estadoDoCard(home, 'rein', '40001')
+  ok(e1.concluido === true && e1.situacao === 'concluido' && e1.estado === 'Done' && e1.titulo === 'Totais na tela' && e1.mudouEm === '2026-12-10T10:00:00Z', 'Done é concluído, com título e "Mudou em"', j(e1))
+  ok(D.estadoDoCard(home, 'rein', '40002').concluido === false && D.estadoDoCard(home, 'rein', '40002').situacao === 'aberto', 'New (qualquer caixa) não é concluído')
+  ok(D.estadoDoCard(home, 'rein', '#40003').situacao === 'aberto' && D.estadoDoCard(home, 'rein', '40003').estado === 'In Progress', 'In Progress, e o retrato da pasta antiga `<N>/azure.md`')
+  ok(D.estadoDoCard(home, 'rein', '40004').concluido && D.estadoDoCard(home, 'rein', '40005').concluido, 'Resolved e Closed, sem diferenciar a caixa')
+  const sem = D.estadoDoCard(home, 'rein', '49999')
+  ok(sem.situacao === 'desconhecido' && sem.concluido === false && sem.estado === null, 'sem retrato: desconhecido', j(sem))
+  ok(D.estadoDoCard(home, 'rein', '40006').situacao === 'desconhecido' && D.estadoDoCard(null, 'rein', '40001').situacao === 'desconhecido' && D.estadoDoCard(home, 'rein', '../x').situacao === 'desconhecido', 'sem a linha de estado, home torta e card inválido: desconhecido, sem lançar')
+  ok(D.ESTADOS.includes('aguarda-implementacao'), 'o estado novo existe')
+  // Registro: duas decisões, uma marcada como aguardando.
+  const linha = (o) => `${JSON.stringify(o)}\n`
+  const base = { v: 1, tipo: 'regra', peso: 'decisao', citacao: 'x', respondeA: null, porque: null, temImagem: false, texto: 'x', autor: 'Ana', resumo: 'r', estado: 'a-documentar' }
+  writeFileSync(
+    registro(home),
+    linha({ ...base, chave: '40002|2026-12-01T10:00:00Z|ana', card: '40002', em: '2026-12-01T10:00:00Z' }) +
+      linha({ ...base, chave: '40001|2026-12-02T10:00:00Z|ana', card: '40001', em: '2026-12-02T10:00:00Z' })
+  )
+  const r1 = D.marcar({ home, apelido: 'rein', chave: '40002|2026-12-01T10:00:00Z|ana', estado: 'aguarda-implementacao', destino: 'card 40002', porque: 'o card não foi entregue', agora })
+  ok(r1.ok, 'marcar aceita o estado novo', j(r1))
+  ok(D.pendentes(home, 'rein').length === 1 && D.pendentes(home, 'rein')[0].card === '40001', '`pendentes()` não devolve as que aguardam')
+  ok(D.aguardandoImplementacao(home, 'rein').length === 1 && D.aguardandoImplementacao(home, 'rein', '40002').length === 1 && D.aguardandoImplementacao(home, 'rein', '40001').length === 0, '`aguardandoImplementacao` com e sem card')
+  const rel = D.relatorio(home, 'rein')
+  ok(rel.includes('- aguarda-implementacao: 1') && rel.includes('## Aguardam implementação') && rel.includes('→ card 40002'), 'o relatório mostra as que aguardam', rel)
+}
+
 console.log(falhas === 0 ? '\nTudo certo.' : `\n${falhas} FALHA(S).`)
 process.exit(falhas === 0 ? 0 : 1)

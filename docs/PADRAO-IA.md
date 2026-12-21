@@ -81,7 +81,7 @@ figura fiscal e quem responde pelo assunto decidiu ler da calculadora.
 - a chave (card, autor e data) e o texto como foi lido pela primeira vez;
 - a classificação: regra, escopo, processo, pedido de ajuste, aprovação ou conversa;
 - o destino: página e linha, task, ou decisão em vigor;
-- o estado: a documentar, documentada, sem efeito (com o porquê em uma linha), substituída por outra.
+- o estado: a documentar, documentada, aguarda implementação (decidida, de card ainda não concluído, e ainda fora do código), sem efeito (com o porquê em uma linha), substituída por outra.
 
 O registro é o que permite afirmar que nada se perdeu. O retrato do card não serve para isso: é reescrito a cada leitura.
 
@@ -327,6 +327,9 @@ documentação: o executor escreve código, testes e comentários, e relata no f
 **Regras.**
 - Página que cita código alterado recebe um "confere" ou uma correção. Nunca silêncio.
 - Commit de outra equipe só corrige o que ele tornou falso. Não vira página nova.
+- **Antes de dizer que o código contraria uma decisão,** a passada procura em todos os repositórios do projeto e olha o estado do card. Decisão de card ainda não concluído que
+  não está no código é trabalho por vir: fica "aguarda implementação", não entra na base e volta à passada quando o card for entregue. Só é divergência a decisão de card
+  concluído que não está em nenhum repositório. Essa vai a uma pessoa, com o que o código faz e o que foi procurado.
 - Atividade nossa com código sempre passa pelo escritor: pode haver regra nova que nenhuma página cita ainda. Commit de outra equipe que não toca nenhuma página, sem decisão nova e
   sem nota, faz a marca andar sem abrir sessão de modelo.
 - Regra nova ou mudada sempre entra na base da verdade. "Nada a documentar" é a resposta padrão só para a base de conhecimento: na maioria das atividades, o código e os

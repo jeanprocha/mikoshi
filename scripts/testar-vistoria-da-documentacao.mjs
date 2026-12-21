@@ -2738,5 +2738,508 @@ await verificar(
   }
 )
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Decisão de card ainda não entregue, código em outro repositório e o estado do card no pedido
+// ---------------------------------------------------------------------------------------------------------------------
+
+const retratoDoCard = (c, n, titulo, estado) => {
+  const pasta = join(c.home, 'tasks', APELIDO, 'referencia-do-azure')
+  mkdirSync(pasta, { recursive: true })
+  writeFileSync(
+    join(pasta, `${n}.md`),
+    `# ${n} — ${titulo}\n\nRetrato.\n\n- Estado: ${estado}\n- Tipo: Task\n- Mudou em: 2026-12-10T10:00:00Z\n\n## Descrição\n\nx\n`,
+    'utf8'
+  )
+}
+/** Escritor que responde por repositório (`mapa[nome]` = decisões que ele devolve) e, se pedido, escreve algo na `.IA` dele. */
+const escritorPorRepo =
+  (mapa, { vistos = [], escreve = {}, precisa = {} } = {}) =>
+  (a) => {
+    if (a.prompt.startsWith('# Correção')) return { resultado: bloco({}), custoUsd: 0.5 }
+    const nome = a.cwd.endsWith('/A') ? 'A' : 'B'
+    vistos.push({
+      nome,
+      prompt: a.prompt,
+      existiamAsOutras: [...a.prompt.matchAll(/^- (\w+): `([^`]+)`/gm)].map((m) => [
+        m[1],
+        existsSync(m[2])
+      ])
+    })
+    escreve[nome]?.(a)
+    return {
+      resultado: bloco({
+        paginas: escreve[nome]
+          ? [
+              {
+                arquivo: 'docs/.IA/verdade/prazo.md',
+                oQueMudou: 'regra',
+                porQue: 'decisão',
+                origem: 'card'
+              }
+            ]
+          : [],
+        decisoes: mapa[nome] ?? [],
+        conferidas: [],
+        precisaDePessoa: precisa[nome] ?? []
+      }),
+      custoUsd: 0.5
+    }
+  }
+const pistaPara = (c, repo, chaves) => {
+  mkdirSync(c.doc, { recursive: true })
+  writeFileSync(
+    join(c.doc, 'conciliacao.json'),
+    JSON.stringify({
+      em: 'x',
+      resultados: Object.fromEntries(
+        chaves.map((k) => [
+          k,
+          { situacao: 'falta', repositorio: repo, arquivo: 'verdade/prazo.md', trecho: null }
+        ])
+      )
+    }),
+    'utf8'
+  )
+}
+
+await verificar(
+  '(37) o pedido traz o estado do card, o escopo do card e o código dos outros repositórios (worktrees que existem na hora e somem no fim); a guarda deixa ler as dos outros e recusa o clone',
+  async () => {
+    const c = montarParaConciliar()
+    try {
+      retratoDoCard(c, 290, 'Totais na tela', 'Active')
+      pistaPara(c, 'A', ['c290-ana-1'])
+      const escopo = {
+        ...dec(290),
+        chave: 'c290-esc-1',
+        tipo: 'escopo',
+        estado: 'sem-efeito',
+        resumo: 'O relatório vai para o card 291',
+        citacao: 'Isso foi para o card 291.'
+      }
+      const registro = registroComDatas([dec(290), escopo])
+      const vistos = []
+      const { resumo, conferentes } = await rodarPendente(c, {
+        decisoes: registro,
+        escritor: escritorPorRepo(
+          {
+            A: [
+              {
+                chave: 'c290-ana-1',
+                estado: 'aguarda-implementacao',
+                destino: 'card 290',
+                porque: 'card aberto'
+              }
+            ]
+          },
+          { vistos }
+        ),
+        conferente: conferenteDeDecisoes()
+      })
+      assert(resumo.ok, JSON.stringify([resumo.falhas, resumo.avisos]))
+      const deA = vistos.find((v) => v.nome === 'A')
+      assert(
+        deA.prompt.includes('card 290 — Totais na tela: estado Active (NÃO concluído)'),
+        deA.prompt.slice(-1500)
+      )
+      assert(
+        deA.prompt.includes('## O que o time disse sobre o escopo deste card') &&
+          deA.prompt.includes('O relatório vai para o card 291') &&
+          deA.prompt.includes('Isso foi para o card 291.'),
+        'sem o escopo do card'
+      )
+      assert(
+        deA.prompt.includes('## Código dos outros repositórios do projeto (só leitura)') &&
+          /- B: `[^`]+codigo-B`/.test(deA.prompt) &&
+          !/- A: `/.test(deA.prompt),
+        'sem as worktrees dos outros'
+      )
+      // B não tinha trabalho (a decisão tem pista só para A) e mesmo assim a worktree dele foi aberta para A ler.
+      assert(
+        !vistos.some((v) => v.nome === 'B') &&
+          deA.existiamAsOutras.length === 1 &&
+          deA.existiamAsOutras[0][1] === true,
+        JSON.stringify(deA.existiamAsOutras)
+      )
+      const caminhoB = /- B: `([^`]+)`/.exec(deA.prompt)[1]
+      assert(!existsSync(caminhoB), 'a worktree devia ter sido removida no fim')
+      assert(
+        conferentes[0].prompt.includes('## Decisões que aguardam implementação') &&
+          conferentes[0].prompt.includes('estado Active (não concluído)'),
+        conferentes[0].prompt.slice(-700)
+      )
+      // A guarda: o clone é recusado; a worktree do outro repositório, não.
+      const guarda = P.guardaDeLeitura({
+        raizesProibidas: [c.repos[0].clone],
+        prefixoIA: 'docs/.IA',
+        cwdDaSessao: c.repos[0].clone
+      })
+      assert(
+        guarda('Read', { file_path: join(c.repos[0].clone, 'src', 'rota.ts') }).permitido === false,
+        'o clone devia ser recusado'
+      )
+      assert(
+        guarda('Read', { file_path: join(caminhoB, 'src', 'rota.ts') }).permitido === true &&
+          guarda('Grep', { path: caminhoB, pattern: 'x' }).permitido === true,
+        'a worktree do outro devia ser permitida'
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(38) os caminhos da regra: outro repositório (na mesma passada e na seguinte), card aberto, card concluído e estado desconhecido',
+  async () => {
+    // (a) outro-repositorio, ainda nesta passada: A manda para B, B (processado depois) recebe e documenta.
+    let c = montarParaConciliar()
+    try {
+      const entradas = [dec(291)]
+      const registro = registroComDatas(entradas)
+      const vistos = []
+      const { resumo, conferentes } = await rodarPendente(c, {
+        decisoes: registro,
+        escritor: escritorPorRepo(
+          {
+            A: [
+              {
+                chave: 'c291-ana-1',
+                estado: 'outro-repositorio',
+                destino: 'B',
+                porque: 'o código está em B'
+              }
+            ],
+            B: [
+              {
+                chave: 'c291-ana-1',
+                estado: 'documentada',
+                destino: 'docs/.IA/verdade/prazo.md (card 291)',
+                porque: 'ok'
+              }
+            ]
+          },
+          {
+            vistos,
+            escreve: {
+              B: (a) =>
+                appendFileSync(
+                  join(a.cwd, 'docs/.IA/verdade/prazo.md'),
+                  'Regra (decisão de Ana, card 291, 15/12/2026).\n'
+                )
+            }
+          }
+        ),
+        conferente: conferenteDeDecisoes()
+      })
+      assert(
+        resumo.ok &&
+          !resumo.precisaDePessoa.length &&
+          !resumo.avisos.some((x) => /sem resposta/.test(x)),
+        JSON.stringify([resumo.falhas, resumo.avisos, resumo.precisaDePessoa])
+      )
+      assert(
+        vistos.some((v) => v.nome === 'B' && v.prompt.includes('chave `c291-ana-1`')),
+        'B devia ter recebido a decisão na mesma passada'
+      )
+      assert(
+        entradas[0].estado === 'documentada' && entradas[0].destino === 'B:verdade/prazo.md',
+        JSON.stringify(entradas[0])
+      )
+      assert(
+        conferentes.some(
+          (x) =>
+            x.prompt.includes(
+              '## Decisões que o escritor diz estarem no código de OUTRO repositório'
+            ) && /worktree `[^`]+codigo-B`/.test(x.prompt)
+        ),
+        'o conferente de A devia receber a worktree de B'
+      )
+    } finally {
+      c.limpar()
+    }
+    // (a') outro-repositorio na passada SEGUINTE: B manda para A, que já foi tratado; a pista é gravada e A recebe na próxima.
+    c = montarParaConciliar()
+    try {
+      pistaPara(c, 'B', ['c292-ana-1'])
+      const entradas = [dec(292)]
+      const registro = registroComDatas(entradas)
+      const vistos = []
+      const r1 = await rodarPendente(c, {
+        decisoes: registro,
+        escritor: escritorPorRepo(
+          {
+            B: [
+              {
+                chave: 'c292-ana-1',
+                estado: 'outro-repositorio',
+                destino: 'A',
+                porque: 'está em A'
+              }
+            ]
+          },
+          { vistos }
+        ),
+        conferente: conferenteDeDecisoes()
+      })
+      assert(
+        r1.resumo.ok &&
+          !r1.resumo.precisaDePessoa.length &&
+          entradas[0].estado === 'a-documentar' &&
+          r1.resumo.reroteadas['c292-ana-1'] === 'A',
+        JSON.stringify([r1.resumo.reroteadas, entradas[0].estado, r1.resumo.avisos])
+      )
+      assert(
+        JSON.parse(readFileSync(join(c.doc, 'conciliacao.json'), 'utf8')).resultados['c292-ana-1']
+          .repositorio === 'A',
+        'a pista nova não foi gravada'
+      )
+      const vistos2 = []
+      const r2 = await rodarPendente(c, {
+        decisoes: registro,
+        escritor: escritorPorRepo(
+          {
+            A: [
+              {
+                chave: 'c292-ana-1',
+                estado: 'aguarda-implementacao',
+                destino: 'card 292',
+                porque: 'x'
+              }
+            ]
+          },
+          { vistos: vistos2 }
+        ),
+        conferente: conferenteDeDecisoes()
+      })
+      assert(
+        vistos2.length === 1 && vistos2[0].nome === 'A' && r2.resumo.ok,
+        `a segunda passada devia abrir só A: ${vistos2.map((v) => v.nome)}`
+      )
+    } finally {
+      c.limpar()
+    }
+    // (b) card aberto: aguarda-implementacao, sem tocar a base e sem "precisa de pessoa".
+    c = montarParaConciliar()
+    try {
+      retratoDoCard(c, 293, 'Frete', 'New')
+      pistaPara(c, 'A', ['c293-ana-1'])
+      const entradas = [dec(293)]
+      const antes = readFileSync(join(c.repos[0].ia, 'verdade', 'frete.md'), 'utf8')
+      const registro = registroComDatas(entradas)
+      const { resumo } = await rodarPendente(c, {
+        decisoes: registro,
+        escritor: escritorPorRepo({
+          A: [
+            {
+              chave: 'c293-ana-1',
+              estado: 'aguarda-implementacao',
+              destino: 'qualquer coisa',
+              porque: 'card novo'
+            }
+          ]
+        }),
+        conferente: conferenteDeDecisoes()
+      })
+      assert(
+        entradas[0].estado === 'aguarda-implementacao' && entradas[0].destino === 'card 293',
+        JSON.stringify(entradas[0])
+      )
+      assert(
+        !resumo.precisaDePessoa.length &&
+          resumo.ok &&
+          resumo.decisoes['aguarda-implementacao'] === 1 &&
+          resumo.aguardandoImplementacao.total === 1 &&
+          !resumo.aguardandoImplementacao.comCardConcluido.length,
+        JSON.stringify([resumo.decisoes, resumo.aguardandoImplementacao])
+      )
+      assert(
+        readFileSync(join(c.repos[0].ia, 'verdade', 'frete.md'), 'utf8') === antes,
+        'a base mudou'
+      )
+      assert(!D_pendentes(registro).length, 'pendentes devia estar vazio')
+    } finally {
+      c.limpar()
+    }
+    // (c) card concluído: divergência, vai para pessoa com o que o código faz. (d) sem retrato: o pedido manda tratar como concluído.
+    for (const [n, estado] of [
+      [294, 'Done'],
+      [295, null]
+    ]) {
+      c = montarParaConciliar()
+      try {
+        if (estado) retratoDoCard(c, n, 'Totais', estado)
+        pistaPara(c, 'A', [`c${n}-ana-1`])
+        const entradas = [dec(n)]
+        const vistos = []
+        const { resumo } = await rodarPendente(c, {
+          decisoes: registroComDatas(entradas),
+          escritor: escritorPorRepo(
+            { A: [{ chave: `c${n}-ana-1`, estado: 'precisa-de-pessoa', porque: 'divergência' }] },
+            {
+              vistos,
+              precisa: {
+                A: [
+                  `card ${n}: decisão (decisão de Ana, card ${n}, 15/12/2026) "Só vale acima de R$ 100"; o código cobra sempre (src/rota.ts); procurei "frete" em A e em B`
+                ]
+              }
+            }
+          ),
+          conferente: conferenteDeDecisoes()
+        })
+        assert(
+          vistos[0].prompt.includes(
+            estado ? `estado ${estado} (concluído)` : '(sem retrato: trate como concluído)'
+          ),
+          vistos[0].prompt.slice(-900)
+        )
+        assert(
+          entradas[0].estado === 'precisa-de-pessoa' &&
+            resumo.precisaDePessoa.length === 1 &&
+            /procurei/.test(resumo.precisaDePessoa[0]),
+          JSON.stringify([entradas[0], resumo.precisaDePessoa])
+        )
+      } finally {
+        c.limpar()
+      }
+    }
+    // O conferente que não confirma: card concluído com "aguarda" e repositório sem o código vão para pessoa.
+    c = montarParaConciliar()
+    try {
+      retratoDoCard(c, 296, 'Totais', 'Done')
+      pistaPara(c, 'A', ['c296-ana-1', 'c297-ana-1'])
+      const entradas = [dec(296), dec(297)]
+      const { resumo } = await rodarPendente(c, {
+        decisoes: registroComDatas(entradas),
+        escritor: escritorPorRepo({
+          A: [
+            {
+              chave: 'c296-ana-1',
+              estado: 'aguarda-implementacao',
+              destino: 'card 296',
+              porque: 'x'
+            },
+            { chave: 'c297-ana-1', estado: 'outro-repositorio', destino: 'B', porque: 'x' }
+          ]
+        }),
+        conferente: conferenteDeDecisoes(() => false)
+      })
+      assert(
+        entradas.every((e) => e.estado === 'precisa-de-pessoa') &&
+          resumo.precisaDePessoa.length === 2 &&
+          resumo.precisaDePessoa.some((x) => /a espera da implementação de c296/.test(x)) &&
+          resumo.precisaDePessoa.some((x) => /o código no outro repositório de c297/.test(x)),
+        JSON.stringify([entradas.map((e) => e.estado), resumo.precisaDePessoa])
+      )
+      assert(!resumo.reroteadas, 'a decisão não confirmada não é reroteada')
+    } finally {
+      c.limpar()
+    }
+  }
+)
+function D_pendentes(registro) {
+  return registro.pendentes()
+}
+
+await verificar(
+  '(39) volta ao trabalho: a fila traz o card (a decisão que aguardava volta ao lote) e a vistoria traz as de card concluído',
+  async () => {
+    const c = montarParaConciliar()
+    try {
+      retratoDoCard(c, 298, 'Entregue', 'Done')
+      retratoDoCard(c, 299, 'Aberto', 'Active')
+      const aguarda = (n) => ({ ...dec(n), estado: 'aguarda-implementacao', destino: `card ${n}` })
+      const registro = registroComDatas([aguarda(298), aguarda(299)])
+      assert(registro.pendentes().length === 0, 'as que aguardam não são pendentes')
+      // A fila traz o card 98: só as dele voltam.
+      const vistos = []
+      await varrer(c, {
+        item: { slug: 'card-98', origem: 'card', card: '298', em: AGORA().toISOString() },
+        decisoes: registro,
+        escritor: escritorPorRepo({}, { vistos }),
+        conferente: conferenteDeDecisoes()
+      })
+      assert(
+        vistos.length > 0 &&
+          vistos.every(
+            (v) =>
+              v.prompt.includes('chave `c298-ana-1`') && !v.prompt.includes('chave `c299-ana-1`')
+          ),
+        `volta ao lote: ${vistos.map((v) => v.prompt.includes('c298-ana-1'))}`
+      )
+      // A vistoria: só a de card concluído (298).
+      const v2 = []
+      await varrer(c, {
+        decisoes: registro,
+        escritor: (a) => {
+          v2.push(a.prompt)
+          return escritorDaVistoria()(a)
+        },
+        conferente: conferenteDaVistoria()
+      })
+      assert(
+        v2.some((x) => x.includes('chave `c298-ana-1`')) &&
+          !v2.some((x) => x.includes('chave `c299-ana-1`')),
+        'a vistoria devia trazer só a do card concluído'
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(40) a saúde conta as `aguarda-implementacao` e lista à parte as de card concluído',
+  () => {
+    const c = montarParaConciliar()
+    try {
+      retratoDoCard(c, 298, 'Entregue', 'Closed')
+      retratoDoCard(c, 299, 'Aberto', 'In Progress')
+      const registro = registroDe([
+        { ...dec(298), estado: 'aguarda-implementacao' },
+        { ...dec(299), estado: 'aguarda-implementacao' },
+        dec(100)
+      ])
+      const s = P.saudeDaDocumentacao(c.home, APELIDO, {
+        agora: AGORA,
+        lerRegistro: registro.lerRegistro
+      })
+      const a = s.decisoes.aguardandoImplementacao
+      assert(
+        s.decisoes.porEstado['aguarda-implementacao'] === 2 &&
+          a.total === 2 &&
+          a.comCardConcluido.length === 1 &&
+          a.comCardConcluido[0].card === '298' &&
+          a.comCardConcluido[0].titulo === 'Entregue' &&
+          a.comCardConcluido[0].estado === 'Closed',
+        JSON.stringify(s.decisoes)
+      )
+      assert(
+        P.aguardandoDoRegistro(c.home, APELIDO, {
+          lerRegistro: () => {
+            throw new Error('x')
+          }
+        }).total === 0,
+        'nunca lança'
+      )
+      // O papel traz a regra e o JSON aceita os dois estados novos.
+      const papel = P.PAPEL_DO_ESCRITOR('A', 'docs/.IA')
+      assert(
+        papel.includes('15. Antes de dizer que uma decisão NÃO está no código') &&
+          papel.includes('`outro-repositorio`, com `destino` igual ao nome dele') &&
+          papel.includes('`aguarda-implementacao`, com o card em `destino`') &&
+          papel.includes('"aguarda-implementacao" | "outro-repositorio"'),
+        'regra 15 no papel'
+      )
+      assert(
+        P.PAPEL_DO_CONFERENTE('A', 'docs/.IA').includes('7. Decisões que AGUARDAM IMPLEMENTAÇÃO'),
+        'regra do conferente'
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
 console.log(falhou ? `\n${falhou} falha(s)` : '\nTodos os cenários passaram.')
 process.exit(falhou ? 1 : 0)

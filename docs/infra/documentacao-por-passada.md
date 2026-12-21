@@ -65,6 +65,9 @@ unidades estão em `ponte/`; a instalação é manual e está no cabeçalho do `
 
 ## O que só uma pessoa resolve
 
+Decisão de card ainda não concluído que não está no código não vem para cá: fica "aguarda implementação" no registro e
+volta à passada quando o card for entregue. A saúde lista à parte as que aguardam com o card já concluído.
+
 A passada nunca decide sozinha o que não consegue provar. Esses casos ficam no resumo da passada (`passadas/`), em
 `saude.json` e numa pendência do projeto por passada. São, em geral: decisão que substitui outra sem data clara, regra
 que não está no código e não tem decisão, e ponto confirmado no card sem dizer o quê.

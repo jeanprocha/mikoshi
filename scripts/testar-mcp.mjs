@@ -1192,6 +1192,22 @@ ok('NENHUMA chamada gravou: a casa está idêntica ao retrato de antes', j(retra
   rmSync(join(casa, 'tasks', 'rein', 'decisoes-do-time.jsonl'))
 }
 
+{
+  // 22/12: decisão de card ainda não entregue fica `aguarda-implementacao`: a ferramenta a filtra e a conta à parte.
+  const linha = (o) => `${JSON.stringify(o)}\n`
+  const base = { v: 1, tipo: 'regra', peso: 'decisao', citacao: 'x', respondeA: null, porque: null, texto: 'x', temImagem: false, autor: 'Ana', resumo: 'Totais só com valor.' }
+  writeFileSync(
+    join(casa, 'tasks', 'rein', 'decisoes-do-time.jsonl'),
+    linha({ ...base, chave: '22470|2026-12-01T10:00:00Z|ana', card: '22470', em: '2026-12-01T10:00:00Z', estado: 'a-documentar' }) +
+      linha({ v: 1, evento: 'estado', chave: '22470|2026-12-01T10:00:00Z|ana', estado: 'aguarda-implementacao', destino: 'card 22470', porque: 'card aberto', em: '2026-12-02T10:00:00Z' })
+  )
+  const aguarda = await chamar('decisoes_do_time', { projeto: 'rein', estado: 'aguarda-implementacao' })
+  ok('decisoes_do_time: filtra `aguarda-implementacao`, mostra o destino e conta no total por estado', !aguarda.erro && aguarda.dados.decisoes.length === 1 && aguarda.dados.decisoes[0].destino === 'card 22470' && aguarda.dados.totais.porEstado['aguarda-implementacao'] === 1, aguarda.texto)
+  const lista = (await pedir('tools/list')).result.tools.find((t) => t.name === 'decisoes_do_time')
+  ok('decisoes_do_time: o enum do estado traz o estado novo', lista.inputSchema.properties.estado.enum.includes('aguarda-implementacao'), j(lista.inputSchema.properties.estado))
+  rmSync(join(casa, 'tasks', 'rein', 'decisoes-do-time.jsonl'))
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // 5d. saude_da_documentacao (21/12: a passada e a vistoria gravam o que fizeram; a sessão só lê)
 // ---------------------------------------------------------------------------------------------------------------------

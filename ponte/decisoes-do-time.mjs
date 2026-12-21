@@ -35,7 +35,9 @@ export const TENTATIVAS = 2
 
 export const TIPOS = ['regra', 'escopo', 'processo', 'pedido-de-ajuste', 'aprovacao', 'material', 'conversa']
 export const PESOS = ['decisao', 'proposta', 'nenhum']
-export const ESTADOS = ['a-documentar', 'documentada', 'sem-efeito', 'proposta', 'substituida', 'precisa-de-pessoa']
+// `aguarda-implementacao` (22/12): decisão válida de um card AINDA NÃO concluído, que ainda não está no código. Não é falha, não é pendência de pessoa e não entra
+// na base (a base diz o que o sistema faz hoje); volta ao trabalho quando o card é entregue.
+export const ESTADOS = ['a-documentar', 'documentada', 'sem-efeito', 'proposta', 'substituida', 'precisa-de-pessoa', 'aguarda-implementacao']
 /** Os tipos que, com peso de decisão, viram trabalho de documentação. */
 const TIPOS_DE_DECISAO = ['regra', 'escopo', 'processo']
 
@@ -314,6 +316,41 @@ export function pendentes(home, apelido) {
   return [...lerRegistro(home, apelido).values()].filter((e) => e.estado === 'a-documentar').sort(porData)
 }
 
+/** As decisões que esperam o card ser implementado (do card dado, ou de todos), as mais antigas primeiro. NÃO entram em `pendentes()`. */
+export function aguardandoImplementacao(home, apelido, card) {
+  return [...lerRegistro(home, apelido).values()]
+    .filter((e) => e.estado === 'aguarda-implementacao' && (card === undefined || card === null || e.card === String(card)))
+    .sort(porData)
+}
+
+const ESTADOS_CONCLUIDOS = ['done', 'closed', 'resolved']
+
+/**
+ * O estado de um card, lido do retrato em disco (`referencia-do-azure/<N>.md` ou `<N>/azure.md`): título, a linha `- Estado:` e a `- Mudou em:`.
+ * `concluido` só é verdadeiro para Done, Closed e Resolved (sem diferenciar caixa); qualquer outro estado (New, Active, In Progress...) é não
+ * concluído. Sem retrato, `situacao: 'desconhecido'` (e `concluido: false`: quem decide o que fazer com isso é a regra do escritor). Nunca lança.
+ * `{ card, titulo, estado, mudouEm, concluido, situacao: 'concluido' | 'aberto' | 'desconhecido' }`.
+ */
+export function estadoDoCard(home, apelido, card) {
+  const n = String(card ?? '').replace(/^#/, '')
+  const vazio = { card: n, titulo: '', estado: null, mudouEm: null, concluido: false, situacao: 'desconhecido' }
+  try {
+    if (!CARD_VALIDO.test(n)) return vazio
+    const pasta = pastaDoProjeto(home, apelido)
+    const arquivo = [join(pasta, 'referencia-do-azure', `${n}.md`), join(pasta, n, 'azure.md')].find((c) => existsSync(c))
+    if (!arquivo) return vazio
+    const t = readFileSync(arquivo, 'utf8').replace(/\r\n/g, '\n')
+    const titulo = (/^# \d+ — (.*)$/m.exec(t)?.[1] ?? '').trim()
+    const estado = (/^- Estado:\s*(.+?)\s*$/m.exec(t)?.[1] ?? '').trim() || null
+    const mudouEm = (/^- Mudou em:\s*(.+?)\s*$/m.exec(t)?.[1] ?? '').trim() || null
+    if (!estado) return { ...vazio, titulo, mudouEm }
+    const concluido = ESTADOS_CONCLUIDOS.includes(estado.toLowerCase())
+    return { card: n, titulo, estado, mudouEm, concluido, situacao: concluido ? 'concluido' : 'aberto' }
+  } catch {
+    return vazio
+  }
+}
+
 /**
  * Acrescenta o EVENTO de mudança de estado. Chave desconhecida ou estado inválido é erro DEVOLVIDO: quem marca é a documentação, no fim
  * de uma atividade, e uma exceção ali derrubaria o fecho por causa de um erro de digitação.
@@ -345,6 +382,11 @@ export function relatorio(home, apelido) {
   const decisoes = todas.filter(ehDecisao)
   const linhasDeTotal = (obj) => (Object.keys(obj).length ? Object.entries(obj).sort().map(([k, n]) => `- ${k}: ${n}`) : ['- (nenhum)'])
   const saida = [`# Decisões do time — ${apelido}`, '', `Comentários registrados: ${todas.length}. Decisões (regra, escopo ou processo, e o que não foi classificado): ${decisoes.length}.`, '', '## Por estado', '', ...linhasDeTotal(contar(todas, 'estado')), '', '## Por tipo', '', ...linhasDeTotal(contar(todas, 'tipo'))]
+  const aguardam = todas.filter((e) => e.estado === 'aguarda-implementacao')
+  if (aguardam.length) {
+    saida.push('', '## Aguardam implementação (card ainda não concluído)', '')
+    for (const e of aguardam) saida.push(`- ${origemDaDecisao(e)} ${e.resumo ?? ''}${e.destino ? ` → ${e.destino}` : ''}`)
+  }
   const cards = [...new Set(decisoes.map((e) => e.card))].sort((a, b) => Number(a) - Number(b))
   for (const card of cards) {
     saida.push('', `## Card ${card}`, '')
