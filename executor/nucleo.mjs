@@ -811,7 +811,7 @@ export const AMBIENTE = {
   TEXTO_MAXIMO_BYTES: 120_000,
   /** A saída que a função devolve à instância (a do git é 64 KB; leitura de banco precisa de mais). */
   SAIDA_MAXIMA: 256 * 1024,
-  FUNCOES: ['sql', 'comando', 'escrita', 'tela', 'envio', 'dados-de-teste', 'ler-legado', 'plano'],
+  FUNCOES: ['sql', 'comando', 'escrita', 'tela', 'card', 'envio', 'dados-de-teste', 'ler-legado', 'plano'],
   /** As funções que só rodam com o ok do dono (cartão) ou, sem cartão, pela prova que a ficha da VPS reconhece. O plano tem três autorizações (ver `formaDoPlano`). */
   FUNCOES_COM_CARTAO: ['escrita', 'envio', 'dados-de-teste', 'plano'],
   /** A pasta de espera do envio (cópia da instância para a VPS): tetos conferidos ANTES de qualquer byte seguir para o servidor. */
@@ -832,7 +832,9 @@ export const AMBIENTE = {
   ROTA_MAXIMA: 300,
   /** A prova de tela: lista de passos de 1 a 40 (o mesmo teto de `testar_na_tela`), e o nome da pasta do resultado dentro de `provas/`. */
   TELA_PASSOS_MAXIMO: 40,
-  TELA_NOME_DA_PASTA: /^tela-\d{8}-\d{6}(-\d{1,2})?$/
+  TELA_NOME_DA_PASTA: /^tela-\d{8}-\d{6}(-\d{1,2})?$/,
+  /** O número de um card do Azure DevOps: de 3 a 9 dígitos (o mesmo que a CLI e o auxiliar da VPS aceitam). */
+  CARD_NUMERO: /^[0-9]{3,9}$/
 }
 export const AMBIENTE_NOME_OK = /^[\p{L}\p{N}_.-]{1,60}$/u
 // O slug de uma atividade em caminho de pasta: letras, números, ponto, "_" e "-", sem "..": o mesmo que o auxiliar da VPS aceita.
@@ -852,7 +854,7 @@ export function validarPedidoDeAmbiente(p, apelido, slug = null) {
   if (p.tipo !== 'ambiente') return nao('tipo de pedido não aceito neste canal (só "ambiente")')
   if (!AMBIENTE.FUNCOES.includes(p.funcao))
     return nao(
-      'a função tem de ser "sql", "comando", "escrita", "tela", "envio", "dados-de-teste", "ler-legado" ou "plano"'
+      'a função tem de ser "sql", "comando", "escrita", "tela", "card", "envio", "dados-de-teste", "ler-legado" ou "plano"'
     )
   if (
     typeof p.pasta !== 'string' ||
@@ -922,6 +924,34 @@ export function validarPedidoDeAmbiente(p, apelido, slug = null) {
       )
     tela = { destino: p.destino, passos: semPassos ? 0 : o.passos.length }
   }
+  // A leitura do card: o texto é `{ "card": N }` e nada mais; o destino é a pasta `card` DESTA atividade (e só ela). Sem cartão, que o `FUNCOES_COM_CARTAO`
+  // já recusa acima: ler o card é leitura da web local da VPS, sem ok de ninguém.
+  let card = {}
+  if (p.funcao === 'card') {
+    if (p.ambiente !== 'card') return nao('a leitura do card usa o ambiente "card"')
+    if (
+      typeof slug !== 'string' ||
+      !NOME_DE_SLUG_OK.test(slug) ||
+      p.destino !== `atividades/${slug}/card`
+    )
+      return nao('o destino tem de ser atividades/<esta atividade>/card')
+    let o = null
+    try {
+      o = JSON.parse(p.texto)
+    } catch {
+      // não é JSON
+    }
+    if (
+      o == null ||
+      typeof o !== 'object' ||
+      Array.isArray(o) ||
+      Object.keys(o).length !== 1 ||
+      !Number.isInteger(o.card) ||
+      !AMBIENTE.CARD_NUMERO.test(String(o.card))
+    )
+      return nao('o texto da leitura do card tem de ser um JSON { "card": número de 3 a 9 dígitos }')
+    card = { destino: p.destino, card: o.card }
+  }
   let forma = {}
   if (
     p.funcao === 'envio' ||
@@ -957,6 +987,7 @@ export function validarPedidoDeAmbiente(p, apelido, slug = null) {
     ),
     cartao: typeof p.cartao === 'string' ? p.cartao : null,
     ...tela,
+    ...card,
     ...forma
   }
 }

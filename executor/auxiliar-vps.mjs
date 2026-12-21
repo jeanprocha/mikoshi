@@ -654,6 +654,105 @@ function rodarTela(a, texto) {
   saida({ ok: true, resultado, arquivos: lista.arquivos, bytes: lista.bytes })
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// A LEITURA DO CARD DO AZURE a pedido de uma instância (21/12/2026): a web e o retrato moram na VPS. Roda o `card-pela-vps.mjs`, que
+// chama a web local e grava o retrato e os anexos numa ÁREA DE ESPERA só desta chamada (a mesma ideia da prova de tela, outra pasta,
+// para uma limpeza nunca levar a da outra); o executor a copia para a instância e a apaga.
+// ---------------------------------------------------------------------------------------------------------------------
+const CARD_ESPERA = ['.cache', 'mikoshi-executor', 'card']
+const esperaDoCard = (chave, id) =>
+  join(HOME, ...CARD_ESPERA, seguro(chave, 'chave'), ...(id == null ? [] : [idDeTela(id)]))
+const CARD_TOTAL_MAXIMO = 200 * 1024 * 1024
+const CARD_ARQUIVOS_MAXIMO = 2000
+function rodarCard(a, texto) {
+  const apelido = apelidoDe(a.apelido)
+  seguro(a.slug, 'slug')
+  const chave = seguro(a.chave, 'chave')
+  const id = idDeTela(a.id)
+  const falha = (motivo) => saida({ ok: false, saida: motivo })
+  // O número do card vem do TEXTO que a instância escreveu: nada além de `{ "card": N }` com 3 a 9 dígitos passa.
+  let card = null
+  try {
+    const o = JSON.parse(texto)
+    if (ehObjeto(o) && Object.keys(o).length === 1 && Number.isInteger(o.card) && /^[0-9]{3,9}$/.test(String(o.card)))
+      card = String(o.card)
+  } catch {
+    // não é JSON
+  }
+  if (card === null) {
+    falha('a forma do pedido de leitura do card não é aceita')
+    return
+  }
+  const script = join(PONTE, 'card-pela-vps.mjs')
+  if (!existsSync(script)) {
+    falha('a ponte da VPS ainda não sabe ler o card a pedido')
+    return
+  }
+  const espera = esperaDoCard(chave, id)
+  rmSync(espera, { recursive: true, force: true }) // resto de uma chamada com o mesmo id que caiu no meio
+  mkdirSync(espera, { recursive: true, mode: 0o700 })
+  for (let d = espera; d !== join(HOME, '.cache'); d = dirname(d)) chmodSync(d, 0o700)
+  const teto = Math.min(600_000, Math.max(5_000, Number(a.timeoutMs) || 300_000))
+  const r = spawnSync(process.execPath, [script, 'ler', '--projeto', apelido, '--card', card, '--saida', espera], {
+    encoding: 'utf8',
+    timeout: teto,
+    killSignal: 'SIGKILL',
+    maxBuffer: 4 << 20,
+    stdio: ['ignore', 'pipe', 'ignore'],
+    env: ambienteLimpoDaTela()
+  })
+  if (r.error?.code === 'ETIMEDOUT') {
+    falha(`tempo esgotado (${teto / 1000} s)`)
+    return
+  }
+  // Saída 0 (leu ou a web recusou) ou 1 (nem rodou) com a linha de JSON é RESULTADO; outro código, ou lixo, é falha de transporte.
+  let linha = ''
+  let o = null
+  try {
+    const linhas = String(r.stdout ?? '')
+      .split('\n')
+      .filter((l) => l.trim())
+    linha = linhas[linhas.length - 1]
+    o = JSON.parse(linha)
+  } catch {
+    // ilegível
+  }
+  if ((r.status !== 0 && r.status !== 1) || r.error || !ehObjeto(o) || typeof o.ok !== 'boolean') {
+    falha(
+      r.error
+        ? 'o card-pela-vps.mjs não pôde rodar'
+        : `o card-pela-vps.mjs não devolveu um resultado legível (código ${r.status})`
+    )
+    return
+  }
+  // A linha inteira vai como `saida` (a instância a interpreta); só as máscaras do núcleo e do auxiliar passam por ela.
+  const resultado = { ok: o.ok, saida: semCredencial(linha).slice(0, 256 * 1024) }
+  // Só quem leu volta com arquivos; recusa da web e falha não têm o que copiar.
+  if (!o.ok || !ehObjeto(o.leitura)) {
+    saida({ ok: true, resultado, arquivos: [], bytes: 0 })
+    return
+  }
+  const lista = caminharFiltrado(espera, { protegidos: [], maxBytes: CARD_TOTAL_MAXIMO })
+  if (lista.estourou) {
+    falha(`os arquivos do card passam de ${CARD_TOTAL_MAXIMO / (1024 * 1024)} MB: nada voltou`)
+    return
+  }
+  if (lista.fora.tamanho > 0) {
+    falha(`o card tem arquivo acima de ${ARQUIVO_MAXIMO / (1024 * 1024)} MB: nada voltou`)
+    return
+  }
+  if (lista.arquivos.length > CARD_ARQUIVOS_MAXIMO) {
+    falha(`o card tem mais de ${CARD_ARQUIVOS_MAXIMO} arquivos: nada voltou`)
+    return
+  }
+  // O retrato é o que importa: sem ele a cópia não serve de nada.
+  if (!lista.arquivos.includes(`${card}.md`)) {
+    falha('o card-pela-vps.mjs não deixou o retrato na área de espera')
+    return
+  }
+  saida({ ok: true, resultado, arquivos: lista.arquivos, bytes: lista.bytes })
+}
+
 const sha1 = (dados) => createHash('sha1').update(dados).digest('hex')
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -1997,11 +2096,18 @@ async function main() {
     // `~/.cache/mikoshi-executor/tela/`.
     rmSync(esperaDaTela(a.chave, a.id ?? null), { recursive: true, force: true })
     saida({ ok: true })
+  } else if (operacao === 'card-ler') {
+    rodarCard(a, lerTudoDoStdin().toString('utf8'))
+  } else if (operacao === 'card-apagar-espera') {
+    // A área de espera de UMA chamada (`id`) ou, sem `id`, de todas as da sessão: só se apaga debaixo de `~/.cache/mikoshi-executor/card/`.
+    rmSync(esperaDoCard(a.chave, a.id ?? null), { recursive: true, force: true })
+    saida({ ok: true })
   } else if (operacao === 'tela-fechar') {
     // O fim de uma atividade: apaga as áreas de espera da sessão e, com `slug`, manda o `tela-pela-vps.mjs` apagar as sessões de login
     // dela (que moram na VPS). Script ausente = ponte da VPS ainda sem a prova de tela: nada a limpar, e não é falha.
     rmSync(esperaDaTela(a.chave, null), { recursive: true, force: true })
     rmSync(esperaDoEnvio(a.chave, null), { recursive: true, force: true }) // as do envio moram ao lado: o mesmo fim de atividade
+    rmSync(esperaDoCard(a.chave, null), { recursive: true, force: true }) // e as da leitura do card
     if (a.slug == null) {
       saida({ ok: true, script: 'sem-slug' })
       return

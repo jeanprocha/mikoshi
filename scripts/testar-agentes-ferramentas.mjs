@@ -4831,6 +4831,29 @@ L.limpar()
   ok('(15/12) com a nota: o documentador lê o cabeçalho, as notas e a nota da verdade, cada uma no seu lugar', D.lerParaDocumentar(comNota)?.repositorios?.[0]?.nome === 'Ctrle' && partes.notas === '## Notas da Arquiteta\n\nCtrle: a armadilha do total.' && partes.daVerdade === 'Base da verdade do Ctrle. Vale registrar: o total líquido soma só produto.', JSON.stringify(partes))
 }
 
+// 21/12: o card do Azure no para-documentar.md. A seção legível vem ANTES das notas (o documentador pega o que está entre as notas e o json), o
+// campo `card` entra no json, e quem lê o arquivo (lerParaDocumentar, notas, nota da verdade) continua achando cada coisa onde estava.
+{
+  const D = await import(pathToFileURL(join(process.cwd(), 'ponte', 'documentador.mjs')).href)
+  const base = { slug: 's', titulo: 'T', data: '2026-12-21T00:00:00.000Z', repositorios: [{ nome: 'Ctrle', pasta: '/x/Ctrle', base: '6.6.1' }], fases: [{ numero: 1, nome: 'F', estado: 'ok', repositorio: 'Ctrle', arquivosTocados: ['a.php'] }], notas: 'Ctrle: a armadilha do total.', notaDaVerdade: 'Base da verdade: o total líquido soma só produto.' }
+  const lido = { situacao: 'lido', numero: 22460, titulo: 'Desconto só para PJ', lidoEm: '2026-12-21T10:00:00.000Z', arquivo: '/web/cards/22460/retrato.md', copia: 'observacoes/card-22460.md', comentarios: 5, comentariosDeOutros: 3, anexos: { lidos: 2, naoLidos: [{ nome: 'a.zip', motivo: 'zip' }] }, leitura: 'completa' }
+  const sem = fechamento.textoParaDocumentar(base)
+  ok('(21/12) sem a leitura do card o arquivo sai como sempre (sem seção e sem campo)', !sem.includes('## Card do Azure') && D.lerParaDocumentar(sem)?.card === undefined)
+  const t = fechamento.textoParaDocumentar({ ...base, card: lido })
+  const cab = D.lerParaDocumentar(t)
+  ok('(21/12) card lido: o campo `card` do json leva número, título, retrato, cópia, contagens e leitura', cab?.card?.numero === 22460 && cab.card.titulo === 'Desconto só para PJ' && cab.card.arquivo === '/web/cards/22460/retrato.md' && cab.card.copia === 'observacoes/card-22460.md' && cab.card.comentarios === 5 && cab.card.comentariosDeOutros === 3 && cab.card.anexos.lidos === 2 && cab.card.leitura === 'completa' && cab.card.lidoEm === lido.lidoEm, JSON.stringify(cab?.card))
+  ok('(21/12) e o cabeçalho de antes segue certo (repositórios e fases)', cab?.repositorios?.[0]?.nome === 'Ctrle' && cab.fases?.[0]?.arquivosTocados?.[0] === 'a.php')
+  ok('(21/12) a seção `## Card do Azure` vem ANTES das notas da Arquiteta', t.indexOf('## Card do Azure') > 0 && t.indexOf('## Card do Azure') < t.indexOf('## Notas da Arquiteta'))
+  const notasLidas = t.slice(t.indexOf('## Notas da Arquiteta'), t.indexOf('```json')).trim()
+  const partes = D.separarNotaDaVerdade(notasLidas)
+  ok('(21/12) as notas e a nota da verdade lidas como o documentador as lê NÃO levam o card', !notasLidas.includes('Card do Azure') && !notasLidas.includes('22460') && partes.notas === '## Notas da Arquiteta\n\nCtrle: a armadilha do total.' && partes.daVerdade === 'Base da verdade: o total líquido soma só produto.', JSON.stringify(partes))
+  const ausente = fechamento.textoParaDocumentar({ ...base, card: { situacao: 'ausente', numero: 22460, motivo: 'não consegui ler o card 22460: fora', seguiuSemCard: true } })
+  const cabAusente = D.lerParaDocumentar(ausente)
+  ok('(21/12) seguiu sem o card: o json leva `ausente` e a marca da escolha, e a seção diz que as decisões não foram lidas', cabAusente?.card?.ausente === 'não consegui ler o card 22460: fora' && cabAusente.card.semCardPorEscolha === true && /NÃO foram lidas/.test(ausente), JSON.stringify(cabAusente?.card))
+  const semCard = D.lerParaDocumentar(fechamento.textoParaDocumentar({ ...base, card: { situacao: 'ausente', motivo: 'sem card do Azure nesta atividade' } }))
+  ok('(21/12) sem card: `{ ausente }` e nada de marca de escolha', semCard?.card?.ausente === 'sem card do Azure nesta atividade' && semCard.card.semCardPorEscolha === undefined)
+}
+
 // 18/12: assumir_atividade sob executor. A instância roda UMA atividade e o canal leva o slug dela: só a registrada que a abertura
 // trouxe (MIKOSHI_ASSUMIR_SLUG) pode ser assumida; as outras recusam ANTES de qualquer efeito. Sem MIKOSHI_EXECUTOR nada muda.
 {

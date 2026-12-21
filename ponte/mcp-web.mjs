@@ -96,3 +96,46 @@ export function criarChamadaAWeb({ casa, fetchFn, chaveDaConversa }) {
     }
   }
 }
+
+/**
+ * A leitura do card do Azure no fim da atividade (21/12): `POST /api/projetos/<apelido>/tasks-azure/cards/<id>/ler`. Devolve a forma que o
+ * passo do fecho (`src/main/agentes/cardDoFecho.ts`) espera, sem nunca lançar: `{ ok: true, ...campos do contrato }` ou
+ * `{ ok: false, codigo, mensagem }`. A web recusa com `{ erro, mensagem }` (`azure-desconectado`, `sem-itens`, `card-desconhecido`,
+ * `azure-recusou`, `azure-fora`, `leitura-incompleta-transitoria`); o que não vier assim (sem chave, web fora do ar) vira `web-fora`/`erro-da-web`
+ * e o passo trata como falha, que pergunta ao Jean. A leitura demora (comentários e anexos): espera de 3 minutos.
+ */
+export function lerCardPelaWeb({ casa, fetchFn, chaveDaConversa }) {
+  const chamarAWeb = criarChamadaAWeb({ casa, fetchFn, chaveDaConversa })
+  return async function lerCard(apelido, card) {
+    let r
+    try {
+      r = await chamarAWeb(`/api/projetos/${encodeURIComponent(apelido)}/tasks-azure/cards/${encodeURIComponent(card)}/ler`, {}, {
+        oQue: 'ler o card do Azure',
+        comoConferir: 'a leitura do card não grava nada: repetir é seguro',
+        esperaMs: 180_000
+      })
+    } catch (e) {
+      return { ok: false, codigo: 'web-fora', mensagem: String(e?.message ?? e).slice(0, 400) }
+    }
+    const corpo = r.corpo
+    if (r.ok && corpo?.ok === true) {
+      return {
+        ok: true,
+        card: Number(corpo.card ?? card),
+        titulo: ehTexto(corpo.titulo) ? corpo.titulo : '',
+        lidoEm: ehTexto(corpo.lidoEm) ? corpo.lidoEm : new Date().toISOString(),
+        arquivo: ehTexto(corpo.arquivo) ? corpo.arquivo : '',
+        comentarios: Number(corpo.comentarios) || 0,
+        comentariosDeOutros: Number(corpo.comentariosDeOutros) || 0,
+        anexos: {
+          lidos: Number(corpo.anexos?.lidos) || 0,
+          naoLidos: Array.isArray(corpo.anexos?.naoLidos)
+            ? corpo.anexos.naoLidos.filter((x) => x && ehTexto(x.nome)).map((x) => ({ nome: x.nome, motivo: ehTexto(x.motivo) ? x.motivo : '' }))
+            : []
+        },
+        leitura: corpo.leitura === 'incompleta' ? 'incompleta' : 'completa'
+      }
+    }
+    return { ok: false, codigo: ehTexto(corpo?.erro) && corpo.erro ? corpo.erro : `erro-da-web-${r.status}`, mensagem: r.mensagem }
+  }
+}

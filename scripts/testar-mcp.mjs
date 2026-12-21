@@ -1865,6 +1865,48 @@ function conversar(arquivo, linhas, ambiente = {}) {
       !i1.texto.includes(CHAVE_DA_CONVERSA),
     i1.texto
   )
+  // 21/12: o parâmetro `card` de iniciar_atividade (o número do card do Azure da atividade). Opcional; vai no corpo do POST; inválido é erro claro
+  // e nada chega à web. A descrição o manda procurar no chat e nunca inventar.
+  {
+    const def = E.ferramentasDeEscrita({ casa: casa, ...depsDaWeb }).find((f) => f.name === 'iniciar_atividade')
+    const campo = def.inputSchema.properties.card
+    ok(
+      'iniciar_atividade: o parâmetro `card` existe, é opcional e a descrição manda procurar no chat e nunca inventar (3 frases, curta)',
+      !!campo && !def.inputSchema.required.includes('card') && /número do card do Azure/.test(campo.description) && /Procure-o no chat/.test(campo.description) && /nunca invente/.test(campo.description) && /nome da sessão/.test(campo.description) && campo.description.split('. ').length <= 3 && campo.description.length < 300,
+      j(campo)
+    )
+    for (const [valor, esperado] of [[22460, 22460], ['22460', 22460], [' #22460 ', 22460], [123, 123]]) {
+      const r = await gravar('iniciar_atividade', { projeto: 'rein', pedido: PEDIDO_DA_ATIVIDADE, card: valor })
+      const corpo = JSON.parse(web.chamadas.at(-1).init.body)
+      ok(`iniciar_atividade com card ${j(valor)}: o corpo do POST leva card ${esperado} (número) e o pedido de sempre`, !r.erro && corpo.card === esperado && corpo.pedido === PEDIDO_DA_ATIVIDADE && corpo.semConversa === true && r.dados?.card === esperado, `${j(corpo)} ${r.texto}`)
+    }
+    const depois = web.chamadas.length
+    for (const invalido of ['abc', '12', '1234567890', 12.5, true, '22460 e 22461', -5]) {
+      const r = await gravar('iniciar_atividade', { projeto: 'rein', pedido: PEDIDO_DA_ATIVIDADE, card: invalido })
+      ok(`iniciar_atividade com card inválido ${j(invalido)}: erro claro, nada aberto e nada chegou à web`, r.erro && /`card` inválido/.test(r.texto) && /Nada foi aberto/.test(r.texto) && web.chamadas.length === depois, r.texto)
+    }
+    // a leitura do card no fecho: a rota, a chave e a forma devolvida
+    const W = await import(pathToFileURL(resolve('ponte/mcp-web.mjs')).href)
+    const respostas = []
+    const lerCard = W.lerCardPelaWeb({ casa, fetchFn: async (url, init) => { web.chamadas.push({ url, init }); return respostas.shift()() }, chaveDaConversa: () => web.chave })
+    respostas.push(() => new Response(j({ ok: true, card: 22460, titulo: 'Desconto', lidoEm: 'agora', arquivo: '/web/cards/22460/retrato.md', comentarios: 4, comentariosDeOutros: 2, anexos: { lidos: 1, naoLidos: [{ nome: 'a.zip', motivo: 'zip' }] }, leitura: 'incompleta' }), { status: 200 }))
+    const lido = await lerCard('rein', 22460)
+    const chamada = web.chamadas.at(-1)
+    ok('lerCardPelaWeb: POST em tasks-azure/cards/<id>/ler com a chave e o corpo {}', chamada.url === 'http://127.0.0.1:47840/api/projetos/rein/tasks-azure/cards/22460/ler' && chamada.init.method === 'POST' && chamada.init.headers['x-mikoshi-chave'] === CHAVE_DA_CONVERSA && chamada.init.body === '{}', j(chamada))
+    ok('lerCardPelaWeb: o sucesso sai na forma do contrato', lido.ok === true && lido.card === 22460 && lido.arquivo === '/web/cards/22460/retrato.md' && lido.comentariosDeOutros === 2 && lido.anexos.lidos === 1 && lido.anexos.naoLidos[0].nome === 'a.zip' && lido.leitura === 'incompleta', j(lido))
+    for (const [nome, resposta, codigo] of [
+      ['recusa da web', () => new Response(j({ erro: 'card-desconhecido', mensagem: 'não existe' }), { status: 404 }), 'card-desconhecido'],
+      ['leitura passageira', () => new Response(j({ erro: 'leitura-incompleta-transitoria', mensagem: 'faltou' }), { status: 503 }), 'leitura-incompleta-transitoria'],
+      ['web sem JSON', () => new Response('<html>', { status: 502 }), 'erro-da-web-502'],
+      ['web fora do ar', () => { throw new TypeError(`fetch failed ${CHAVE_DA_CONVERSA}`) }, 'web-fora']
+    ]) {
+      respostas.push(resposta)
+      const r = await lerCard('rein', 22460)
+      ok(`lerCardPelaWeb com ${nome}: { ok: false, codigo: ${codigo} } sem lançar e sem a chave no texto`, r.ok === false && r.codigo === codigo && typeof r.mensagem === 'string' && !r.mensagem.includes(CHAVE_DA_CONVERSA), j(r))
+    }
+    const semChave = await W.lerCardPelaWeb({ casa, fetchFn: async () => { throw new Error('não podia chamar') }, chaveDaConversa: () => null })('rein', 22460)
+    ok('lerCardPelaWeb sem a chave da conversa: { ok: false } com o comando do Jean, sem chamar a web', semChave.ok === false && /chave\.ts conversa/.test(semChave.mensagem), j(semChave))
+  }
   const casosDaWeb = [
     [
       'a Arquiteta ocupada no projeto',

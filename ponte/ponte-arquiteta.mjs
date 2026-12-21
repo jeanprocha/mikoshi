@@ -42,6 +42,8 @@ import { executorDe } from './chave-da-sessao.mjs'
 // FLUXO-V3 F5 (docs/FLUXO-V3.md §4) — o documentador de fundo: a `.IA` de cada repositório tocado, escrita e commitada DEPOIS do
 // merge, no mesmo molde do historiador (fila de um por vez, erro nunca derruba esta ponte, `fechar()` antes do `processo-fim`).
 import { iniciarDocumentador } from './documentador.mjs'
+import { lerCardPelaWeb } from './mcp-web.mjs'
+import { lerCardPelaVps } from './ambiente-por-procuracao.mjs'
 // G.28 E8/E6 (docs/G28-EVOLUCAO-DO-FLUXO-DA-ARQUITETA.md §3/§6) — o índice
 // consultável sobre o log e o juiz de trajetória, os dois em segundo plano,
 // no MESMO molde do historiador acima (erro nunca derruba esta ponte).
@@ -5567,6 +5569,12 @@ export async function main({
     emitir: enviar,
     perguntar,
     avisar,
+    // 21/12: a leitura do card do Azure no fecho da atividade. Na VPS a ponte chama a web local; dentro da instância (MIKOSHI_EXECUTOR) não há web nem
+    // arquivo da VPS: o pedido vai pelo canal do ambiente (função `card`), o executor lê na VPS e devolve o retrato em `atividades/<slug>/card/`.
+    // O slug se resolve na hora da leitura (a ponte nasce antes de a atividade existir): na instância só há uma atividade viva.
+    lerCard: process.env.MIKOSHI_EXECUTOR
+      ? lerCardPelaVps({ casa: home, slug: (apelidoDoPedido) => atividadeViva(home, apelidoDoPedido)?.slug })
+      : lerCardPelaWeb({ casa: home }),
     recadoPendente,
     fichaMudou,
     // G.24 A5: ver o comentário de `copiarSessaoParaAtividade`, acima.

@@ -2155,14 +2155,18 @@ export class Executor {
         ? `plano ${v.ambiente} ${v.pasta} (${nPassos('comando')} comando(s), ${nPassos('enviar')} envio(s), autorização ${v.plano.autorizacao})`
         : v.funcao === 'tela'
           ? `tela ${v.pasta} (${v.passos} passo(s), texto de ${v.texto.length} caracteres)`
-          : v.funcao === 'envio'
-            ? `envio ${v.ambiente} ${v.pasta} (${v.cartao ? 'com cartão' : 'sem cartão'})`
-            : v.funcao === 'dados-de-teste'
-              ? `dados-de-teste ${v.operacao} ${v.ambiente} ${v.pasta} (${v.cartao ? 'com cartão' : 'sem cartão'})`
-              : v.funcao === 'ler-legado'
-                ? `ler-legado ${v.ambiente} ${v.pasta} (${v.rotas.length} rota(s))`
-                : `${v.funcao} ${v.ambiente} ${v.pasta} (texto de ${v.texto.length} caracteres${cartaoNoLog})`
+          : v.funcao === 'card'
+            ? // só o número do card (e depois a contagem do que voltou): nunca título, comentário nem nome de anexo
+              `card ${v.card}`
+            : v.funcao === 'envio'
+              ? `envio ${v.ambiente} ${v.pasta} (${v.cartao ? 'com cartão' : 'sem cartão'})`
+              : v.funcao === 'dados-de-teste'
+                ? `dados-de-teste ${v.operacao} ${v.ambiente} ${v.pasta} (${v.cartao ? 'com cartão' : 'sem cartão'})`
+                : v.funcao === 'ler-legado'
+                  ? `ler-legado ${v.ambiente} ${v.pasta} (${v.rotas.length} rota(s))`
+                  : `${v.funcao} ${v.ambiente} ${v.pasta} (texto de ${v.texto.length} caracteres${cartaoNoLog})`
     if (v.funcao === 'tela') return this.atenderTela(s, v, entrega, quem, ini)
+    if (v.funcao === 'card') return this.atenderCard(s, v, entrega, quem, ini)
     if (v.funcao === 'envio') return this.atenderEnvio(s, v, entrega, quem, ini)
     if (v.funcao === 'plano') return this.atenderPlano(s, v, entrega, quem, ini)
     // A escrita e os dados de teste COM cartão só rodam se o executor viu o ok do dono (ver `decidirEscrita`); o ok é de uso único e
@@ -2321,7 +2325,7 @@ export class Executor {
    * histórico (tar da VPS para o tar da instância). A lista vem da VPS e é conferida de novo aqui (nada de `..`, de caminho absoluto
    * ou de NUL). Qualquer falha lança, depois de esvaziar o que a cópia pela metade deixou na pasta de destino.
    */
-  async trazerPastaDaTela(s, v, x) {
+  async trazerPastaDaTela(s, v, x, area = 'tela') {
     const arquivos = x.arquivos
     if (
       !Array.isArray(arquivos) ||
@@ -2336,19 +2340,25 @@ export class Executor {
           a.split('/').some((p) => !p || p === '.' || p === '..')
       )
     )
-      throw new Error('a VPS devolveu a lista de arquivos da prova fora da forma')
+      throw new Error(
+        area === 'card'
+          ? 'a VPS devolveu a lista de arquivos do card fora da forma'
+          : 'a VPS devolveu a lista de arquivos da prova fora da forma'
+      )
     const bytes = Number.isFinite(x.bytes) ? x.bytes : 0
     if (!arquivos.length) return { arquivos: 0, bytes: 0 }
     const R = this.raizVpsSh
     const H = this.homeDe(s.instancia)
     const destino = `${H}/${v.destino}` // `v.destino` já foi conferido contra o slug da sessão (validarPedidoDeAmbiente)
-    const espera = `${R}/.cache/mikoshi-executor/tela/${chaveVpsDe(s)}/${v.id}`
+    const espera = `${R}/.cache/mikoshi-executor/${area}/${chaveVpsDe(s)}/${v.id}`
+    // O card é uma pasta só dele: uma leitura anterior (o dono mandou "tentar de novo") não pode deixar anexo velho misturado com os novos.
+    const preparo = area === 'card' ? `mkdir -p "${destino}" && find "${destino}" -mindepth 1 -delete` : `mkdir -p "${destino}"`
     const c = await canalizar(
       () => this.vps.spawnar(`tar -c -C "${espera}" --null -T -`),
       () =>
         this.instancia.spawnarNa(
           s.instancia,
-          `mkdir -p "${destino}" && tar -x --no-same-owner -C "${destino}"`
+          `${preparo} && tar -x --no-same-owner -C "${destino}"`
         ),
       { entradaOrigem: Buffer.from(arquivos.join('\0')) }
     )
@@ -2358,10 +2368,59 @@ export class Executor {
         { timeoutMs: 60_000 }
       )
       throw new Error(
-        `a pasta da prova não voltou para a instância (vps ${c.origem.codigo}, instância ${c.destino.codigo})`
+        `${area === 'card' ? 'a pasta do card' : 'a pasta da prova'} não voltou para a instância (vps ${c.origem.codigo}, instância ${c.destino.codigo})`
       )
     }
     return { arquivos: arquivos.length, bytes }
+  }
+  /**
+   * A leitura do card do Azure a pedido da instância (no fim da atividade): a VPS roda o `card-pela-vps.mjs` (a web e o retrato moram lá) e
+   * deixa o retrato e os anexos numa área de espera só desta chamada; se a CLI leu, o CONTEÚDO dela é copiado para `<casa>/atividades/<slug>/card`
+   * e SÓ DEPOIS a resposta é gravada. A resposta leva em `resultado.saida` a linha de JSON que a CLI imprimiu (a instância a interpreta: leitura,
+   * recusa da web ou falha). A área de espera é apagada ao fim, com a cópia boa ou ruim. Nunca lança: falha vira `ok: false`.
+   */
+  async atenderCard(s, v, entrega, quem, ini) {
+    const chave = chaveVpsDe(s)
+    let r
+    let volta = null
+    try {
+      const x = await this.vpsOp(
+        'card-ler',
+        { apelido: s.apelido, slug: s.slug, chave, id: v.id, timeoutMs: v.timeoutMs },
+        { entrada: Buffer.from(v.texto, 'utf8'), timeoutMs: v.timeoutMs + 30_000 }
+      )
+      const resultado = x.ok === true ? resultadoDeAmbienteValido(x.resultado) : null
+      if (!resultado)
+        r = {
+          ok: false,
+          saida:
+            x.ok === true
+              ? 'a VPS devolveu um resultado fora da forma'
+              : motivoCurto(semCredencial(x.saida))
+        }
+      else if (!resultado.ok) r = { ok: true, resultado }
+      else {
+        volta = await this.trazerPastaDaTela(s, v, x, 'card')
+        r = { ok: true, resultado }
+      }
+    } catch (e) {
+      volta = null
+      r = { ok: false, saida: `o executor não conseguiu: ${motivoCurto(semCredencial(e.message))}` }
+    } finally {
+      // Sempre: a área de espera tem o retrato e os anexos do card (texto de terceiros) e não pode ficar na VPS.
+      await this.vpsOp('card-apagar-espera', { chave, id: v.id }).catch((e) =>
+        this.logErro(
+          s.chave,
+          `${s.chave}: área de espera da leitura do card não foi apagada: ${e.message}`
+        )
+      )
+    }
+    // Só o número do card e a quantidade/tamanho do que voltou: nunca título, comentário nem nome de arquivo.
+    const estado = !r.ok ? `falhou (${r.saida})` : r.resultado.ok ? 'ok' : 'recusado pela guarda'
+    const mb = volta
+      ? `, ${volta.arquivos} arquivo(s) e ${(volta.bytes / (1024 * 1024)).toFixed(1)} MB voltaram`
+      : ''
+    await entrega(r, `ambiente a pedido ${quem}: ${estado}${mb} em ${Date.now() - ini} ms`)
   }
   /**
    * No fim da atividade (fechada ou cancelada: as duas passam pela destruição da instância): as sessões de login da prova de tela

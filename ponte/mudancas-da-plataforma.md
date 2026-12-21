@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-21 02:20
+No fecho a plataforma lê o card do Azure da atividade antes da documentação; se a leitura falhar, um cartão vai ao Jean e a atividade espera. As decisões do time no card o agente de documentação lê direto: `para_documentar` leva só o que é seu.
+
 ## 2026-12-19 11:42
 Repositório marcado como base que anda sozinha (recebe commits de fora, como o Core): se a base andou e o git junta sem conflito, o cartão de merge mostra o merge commit e ele sai no ok do Jean. Com conflito, o `concluir_atividade` recusa com os arquivos: abra uma fase nesse repositório e junte `origin/<base>`, que já está atualizada.
 

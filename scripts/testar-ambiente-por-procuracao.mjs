@@ -17,6 +17,9 @@
  * (13) lote B4: o PLANO de publicação por procuração (builds na instância, pedido `plano`, cartão com `acao`, a CLI `plano` e `plano-sem-cartao` da VPS);
  *      o fluxo inteiro da ferramenta (cartão, builds, VPS de mentira) está em `scripts/testar-publicacao-instancia.mjs`.
  *
+ * (14) a leitura do card do Azure (função `card`, 21/12/2026): o pedido do canal, `lerCardPelaVps` (marcador trocado, `arquivo` absoluto, recusa da web com o
+ *      mesmo código, transporte falho como `sem-acesso-pela-vps`) e as recusas locais. A CLI da VPS: `scripts/testar-card-pela-vps.mjs`; o executor: `testar-executor.mjs`.
+ *
  * Usa os bundles de `ponte/` (`npm test` os refaz antes; rodando só esta suíte, gere-os antes com `npm run build:ponte`).
  */
 import { buildSync } from 'esbuild'
@@ -1403,6 +1406,105 @@ console.log('\n(13) B4: o plano de publicação por procuração (pedido, cartã
     const f = ambientes.recusaNaInstancia('x', { MIKOSHI_ACAO_BASE: BASE })
     return f.includes('publicação por plano (publicar_no_ambiente') && f.includes('os builds rodam aqui') && f.includes('Continua fora só o preview') && !/Continuam fora: a publicação por plano/.test(f)
   })())
+}
+
+console.log('\n(14) a leitura do card pela VPS (função `card`): o pedido, `lerCardPelaVps` e as recusas')
+{
+  const { lerCardPelaVps, TIMEOUT_DO_CARD_MS, MARCADOR_DA_PASTA_DO_CARD, CODIGO_SEM_ACESSO_PELA_VPS } = cliente
+  const cardCli = await import(pathToFileURL(join(process.cwd(), 'ponte', 'card-pela-vps.mjs')).href)
+  const SLUG = 'ajusta-desconto-2612'
+  const PASTA_DO_CARD = join(casa, 'atividades', SLUG, 'card')
+  const RETRATO = join(PASTA_DO_CARD, '22460.md')
+  const leituraDaCli = { card: 22460, titulo: 'Ajusta o desconto', lidoEm: '2026-12-21T10:00:00.000Z', comentarios: 3, comentariosDeOutros: 2, anexos: { lidos: 1, naoLidos: [{ nome: 'demo.mp4', motivo: 'vídeo' }] }, leitura: 'completa' }
+  const TEXTO_DO_RETRATO = `# Card 22460\n\nVeja [imagem: ${MARCADOR_DA_PASTA_DO_CARD}/anexos/1111-tela.png]\n\n## Imagens e anexos (1)\n\n- ${MARCADOR_DA_PASTA_DO_CARD}/anexos/1111-tela.png — lido\n`
+  // O executor de mentira de uma leitura boa: faz o que o de verdade faz (copia o retrato para o destino ANTES de responder) e devolve a linha da CLI.
+  const comRetrato = (linha, { retrato = TEXTO_DO_RETRATO } = {}) => (pedido) => {
+    if (retrato !== null) {
+      mkdirSync(join(casa, pedido.destino, 'anexos'), { recursive: true })
+      writeFileSync(join(casa, pedido.destino, '22460.md'), retrato)
+      writeFileSync(join(casa, pedido.destino, 'anexos', '1111-tela.png'), 'PNG')
+    }
+    return { ok: true, resultado: { ok: linha.ok === true, saida: JSON.stringify(linha), truncado: false, duracaoMs: 9 } }
+  }
+  const ler = (opcoes = {}) => lerCardPelaVps({ casa, slug: SLUG, ambiente: AMBIENTE, passoMs: 20, esperaMs: 5000, ...opcoes })
+  ok('o marcador e o prazo do canal são os mesmos da CLI da VPS e do contrato', MARCADOR_DA_PASTA_DO_CARD === cardCli.MARCADOR_DA_PASTA_DO_CARD && TIMEOUT_DO_CARD_MS === 300_000)
+
+  limpar()
+  rmSync(join(casa, 'atividades'), { recursive: true, force: true })
+  let ex = executorDeMentira(comRetrato({ ok: true, leitura: leituraDaCli }))
+  let r = await ler()('reforma', 22460)
+  await ex.parar()
+  const p = ex.vistos[0]
+  ok('o pedido: função "card", ambiente "card", texto { card }, pasta do projeto, destino RELATIVO `atividades/<slug>/card`, 300 s, sem cartão', JSON.stringify(Object.keys(p)) === JSON.stringify(['id', 'em', 'tipo', 'funcao', 'pasta', 'ambiente', 'texto', 'timeoutMs', 'destino']) && p.funcao === 'card' && p.ambiente === 'card' && p.texto === '{"card":22460}' && p.pasta === 'projetos/reforma' && p.destino === `atividades/${SLUG}/card` && p.timeoutMs === 300_000, JSON.stringify(p))
+  ok('sucesso: a mesma forma de `lerCardPelaWeb` (campos do contrato) e `arquivo` é o retrato ABSOLUTO na instância', r.ok === true && r.card === 22460 && r.titulo === 'Ajusta o desconto' && r.lidoEm === leituraDaCli.lidoEm && r.arquivo === RETRATO && r.comentarios === 3 && r.comentariosDeOutros === 2 && r.anexos.lidos === 1 && r.anexos.naoLidos[0].nome === 'demo.mp4' && r.leitura === 'completa', JSON.stringify(r))
+  const lido = readFileSync(RETRATO, 'utf8')
+  ok('o marcador virou o caminho absoluto da pasta `card` (as imagens citadas existem lá) e não sobra marcador', !lido.includes(MARCADOR_DA_PASTA_DO_CARD) && lido.includes(`[imagem: ${PASTA_DO_CARD}/anexos/1111-tela.png]`) && existsSync(join(PASTA_DO_CARD, 'anexos', '1111-tela.png')), lido)
+  ok('nenhum temporário nem pedido sobra, e o retrato fica em modo 600', readdirSync(PASTA_DO_CARD).every((n) => !n.includes('.tmp-')) && !existsSync(PEDIDO) && !existsSync(RESPOSTA) && (statSync(RETRATO).mode & 0o777) === 0o600)
+
+  // `slug` como função (a ponte nasce antes de a atividade existir): recebe o apelido
+  limpar()
+  const vistoSlug = []
+  ex = executorDeMentira(comRetrato({ ok: true, leitura: { ...leituraDaCli, leitura: 'incompleta' } }))
+  r = await ler({ slug: (a) => (vistoSlug.push(a), SLUG) })('reforma', 22460)
+  await ex.parar()
+  ok('`slug` pode ser uma função do apelido; leitura incompleta passa como incompleta', r.ok === true && r.leitura === 'incompleta' && vistoSlug.join() === 'reforma', JSON.stringify(r))
+
+  // a web recusou: o MESMO código
+  for (const codigo of ['azure-desconectado', 'sem-itens', 'card-desconhecido', 'azure-fora', 'web-fora', 'leitura-incompleta-transitoria']) {
+    limpar()
+    ex = executorDeMentira(comRetrato({ ok: true, recusa: { codigo, mensagem: `recusa ${codigo}` } }, { retrato: null }))
+    r = await ler()('reforma', 22460)
+    await ex.parar()
+    ok(`recusa da web "${codigo}": { ok: false } com o MESMO código e a mensagem`, r.ok === false && r.codigo === codigo && r.mensagem === `recusa ${codigo}`, JSON.stringify(r))
+  }
+
+  // transporte: nada disso é recusa da web
+  const transporte = async (nome, resposta, opcoes = {}, conferir = () => true) => {
+    limpar()
+    rmSync(PASTA_DO_CARD, { recursive: true, force: true })
+    const e = resposta === null ? null : executorDeMentira(resposta)
+    const t = await ler(opcoes)('reforma', 22460)
+    await e?.parar()
+    ok(nome, t.ok === false && t.codigo === CODIGO_SEM_ACESSO_PELA_VPS && typeof t.mensagem === 'string' && t.mensagem.length > 5 && conferir(t), JSON.stringify(t))
+  }
+  await transporte('o executor recusou o pedido: "sem-acesso-pela-vps" com o motivo', () => ({ ok: false, saida: 'a ponte da VPS ainda não sabe ler o card a pedido' }), {}, (t) => t.mensagem.includes('ainda não sabe ler o card'))
+  await transporte('a CLI disse que nem rodou (`{ ok: false, saida }`): o motivo dela, sem o JSON em volta', () => ({ ok: true, resultado: { ok: false, saida: JSON.stringify({ ok: false, saida: 'o retrato do card não está em tasks/<apelido> desta VPS' }), truncado: false, duracaoMs: 1 } }), {}, (t) => t.mensagem === 'o retrato do card não está em tasks/<apelido> desta VPS')
+  await transporte('sem resposta no prazo: transporte', null, { esperaMs: 300 }, (t) => /sem resposta em/.test(t.mensagem))
+  await transporte('a linha da CLI ilegível: transporte', () => ({ ok: true, resultado: { ok: true, saida: 'isto não é json', truncado: false, duracaoMs: 1 } }))
+  await transporte('o retrato não chegou à instância (a cópia falhou sem erro): transporte', comRetrato({ ok: true, leitura: leituraDaCli }, { retrato: null }), {}, (t) => /não chegou/.test(t.mensagem))
+  await transporte('leitura sem o objeto `leitura` nem `recusa`: transporte', () => ({ ok: true, resultado: { ok: true, saida: JSON.stringify({ ok: true }), truncado: false, duracaoMs: 1 } }))
+
+  // validações locais, ANTES de gravar qualquer pedido
+  const rejeita = async (nome, chamar, parte) => {
+    limpar()
+    const t = await chamar()
+    ok(nome, t.ok === false && (t.codigo === CODIGO_SEM_ACESSO_PELA_VPS || String(t.saida ?? '').startsWith(PREFIXO_SEM_ACESSO_PELA_VPS)) && !existsSync(PEDIDO) && String(t.mensagem ?? t.saida).includes(parte), JSON.stringify(t))
+  }
+  await rejeita('card com poucos dígitos, texto ou negativo: nada é gravado', () => ler()('reforma', 12), 'número do card')
+  await rejeita('apelido com "/" ou ".." não vira pasta: nada é gravado', () => ler()('../x', 22460), 'apelido')
+  await rejeita('sem slug da atividade: nada é gravado', () => ler({ slug: () => undefined })('reforma', 22460), 'não achei a atividade')
+  await rejeita('slug com ".." não sai da pasta de atividades: nada é gravado', () => ler({ slug: '..' })('reforma', 22460), 'não achei a atividade')
+  for (const [nome, extra, parte] of [
+    ['destino fora de atividades/<slug>/card (provas/)', { destino: join(casa, 'atividades', SLUG, 'provas', 'tela-20261219-101500') }, 'destino do card'],
+    ['destino sem pasta', { destino: undefined }, 'destino do card'],
+    ['destino fora da casa', { destino: '/tmp/card' }, 'destino do card'],
+    ['destino com subpasta de card', { destino: join(PASTA_DO_CARD, 'x') }, 'destino do card'],
+    ['texto que não é { card }', { texto: '{"card":22460,"outro":1}' }, 'JSON'],
+    ['texto com card de 2 dígitos', { texto: '{"card":12}' }, 'JSON'],
+    ['texto com card em texto', { texto: '{"card":"22460"}' }, 'JSON'],
+    ['com cartão', { cartao: '123' }, 'cartão']
+  ]) {
+    limpar()
+    const t = await pedirAoAmbientePelaVps({ funcao: 'card', pastaProjeto: PASTA, nomeAmbiente: 'card', texto: '{"card":22460}', destino: PASTA_DO_CARD, ...extra }, { ambiente: AMBIENTE, casa, passoMs: 20, esperaMs: 300 })
+    ok(`pedido cru recusado antes de gravar: ${nome}`, t.ok === false && t.saida.startsWith(PREFIXO_SEM_ACESSO_PELA_VPS) && t.saida.includes(parte) && !existsSync(PEDIDO), JSON.stringify(t))
+  }
+  // sem a variável da instância: a leitura nunca grava canal torto
+  limpar()
+  r = await lerCardPelaVps({ casa, slug: SLUG, ambiente: {} })('reforma', 22460)
+  ok('sem MIKOSHI_ACAO_BASE: sem-acesso-pela-vps e nada gravado', r.ok === false && r.codigo === CODIGO_SEM_ACESSO_PELA_VPS && !existsSync(PEDIDO), JSON.stringify(r))
+  // `pedir` que lança: nunca lança para fora
+  r = await lerCardPelaVps({ casa, slug: SLUG, pedir: () => { throw new Error('quebrou por dentro') } })('reforma', 22460)
+  ok('nunca lança: erro inesperado vira sem-acesso-pela-vps', r.ok === false && r.codigo === CODIGO_SEM_ACESSO_PELA_VPS && /quebrou por dentro/.test(r.mensagem), JSON.stringify(r))
 }
 
 rmSync(casa, { recursive: true, force: true })

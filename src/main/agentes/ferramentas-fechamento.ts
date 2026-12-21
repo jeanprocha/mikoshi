@@ -22,6 +22,7 @@ import {
   marcarDestinoDoAchado,
   NIVEIS_DE_ACHADO,
   type Pendencia, linhasDoPedidoRecebido } from './estado'
+import { cardParaOJson, secaoDoCard, type EstadoDoCard } from './cardDoFecho'
 import { TETOS_DOS_AGENTES } from './descricoes'
 import { ehDaBaseDeConhecimento, ehDocumentacaoDeFase, problemaDosArquivosDeDocumentacao, TETOS_DA_DOCUMENTACAO, type BaseDaDocumentacao } from './documentacao'
 import type { ContextoDeAgentes, Resposta } from './ferramentas-techlead'
@@ -1034,6 +1035,12 @@ export function textoParaDocumentar(dados: {
   notas?: string
   /** O campo `documentacao` de concluir_atividade, já sem o "nada" (`notaParaABaseDaVerdade`). Vai em seção própria, depois das notas. */
   notaDaVerdade?: string
+  /**
+   * O resultado da leitura do card do Azure no fecho (`agentes/cardDoFecho.ts`; ausente = a leitura nem rodou). Vira o campo `card` do bloco
+   * JSON e a seção `## Card do Azure`, ANTES das notas: `notasDoParaDocumentar` (`ponte/documentador.mjs`) pega tudo entre as notas e o JSON, e o
+   * card não é nota da Arquiteta.
+   */
+  card?: EstadoDoCard | null
 }): string {
   const fasesOk = dados.fases.filter((f) => f.estado === 'ok').map((f) => ({ numero: f.numero, nome: f.nome, ...(f.repositorio ? { repositorio: f.repositorio } : {}), arquivosTocados: [...(f.arquivosTocados ?? [])] }))
   const mecanico = {
@@ -1041,7 +1048,8 @@ export function textoParaDocumentar(dados: {
     titulo: dados.titulo,
     data: dados.data,
     repositorios: dados.repositorios.map((r) => ({ nome: r.nome, pasta: r.pasta, ...(r.base ? { base: r.base } : {}), ...(r.somenteLeitura ? { somenteLeitura: true } : {}), ...(r.escritaSoEm?.length ? { escritaSoEm: [...r.escritaSoEm] } : {}) })),
-    fases: fasesOk
+    fases: fasesOk,
+    ...(dados.card ? { card: cardParaOJson(dados.card) } : {})
   }
   const notas = (dados.notas ?? '').trim()
   return [
@@ -1061,6 +1069,7 @@ export function textoParaDocumentar(dados: {
       ? fasesOk.map((f) => `- ${f.numero}. ${f.nome}${f.repositorio ? ` (${f.repositorio})` : ''}: ${f.arquivosTocados.length ? f.arquivosTocados.map((x) => `\`${x}\``).join(', ') : '(sem arquivos medidos)'}`)
       : ['- (nenhuma fase ok)']),
     '',
+    ...(dados.card ? [secaoDoCard(dados.card)] : []),
     '## Notas da Arquiteta',
     '',
     notas || '(a Arquiteta não deixou notas)',

@@ -84,6 +84,7 @@ import {
   TIMEOUT_DO_PLANO_MS,
   TIMEOUT_DA_ESCRITA_MS,
   TIMEOUT_DA_TELA_MS,
+  lerCardPelaVps,
   pedirAoAmbientePelaVps
 } from '../ponte/ambiente-por-procuracao.mjs'
 import { caminhoDaTrava, inicioDoProcesso, tomarTrava, travaExiste } from '../executor/trava.mjs'
@@ -10094,6 +10095,354 @@ await caso(
       assert.notEqual(sessaoAt(dois, SLUG_A)?.fase, 'ativa')
     } finally {
       await limpar(dois)
+    }
+  }
+)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A LEITURA DO CARD DO AZURE pelo canal do ambiente (21/12/2026, função `card`, o molde da tela): a VPS roda o `card-pela-vps.mjs`, que deixa o
+// retrato e os anexos numa área de espera; o executor copia o CONTEÚDO para `atividades/<slug>/card` da instância e só então responde. O dublê da CLI
+// grava o que recebeu (argumentos, modo da área de espera, variáveis que o filho NÃO pode herdar) e escreve na espera conforme o modo.
+// ---------------------------------------------------------------------------------------------------------------------
+const CARD_FALSO = `
+import { appendFileSync, closeSync, ftruncateSync, mkdirSync, openSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+const aqui = dirname(fileURLToPath(import.meta.url))
+const modo = readFileSync(aqui + '/card-modo.txt', 'utf8').trim()
+const args = process.argv.slice(2)
+const valor = (nome) => args[args.indexOf(nome) + 1]
+const espera = valor('--saida')
+const card = valor('--card')
+appendFileSync(aqui + '/card-chamadas.jsonl', JSON.stringify({ args, espera, modoDaEspera: statSync(espera).mode & 0o777, acaoBase: process.env.MIKOSHI_ACAO_BASE ?? null, executor: process.env.MIKOSHI_EXECUTOR ?? null }) + '\\n')
+if (modo === 'cai') process.exit(2)
+if (modo === 'lixo') { console.log('isto não é json'); process.exit(0) }
+if (modo === 'recusa') { console.log(JSON.stringify({ ok: true, recusa: { codigo: 'azure-desconectado', mensagem: 'o projeto não usa o Azure' } })); process.exit(0) }
+if (modo === 'naorodou') { console.log(JSON.stringify({ ok: false, saida: 'o retrato do card não está em tasks/<apelido> desta VPS' })); process.exit(1) }
+const grande = (nome, mb) => { const fd = openSync(espera + '/anexos/' + nome, 'w'); ftruncateSync(fd, mb * 1024 * 1024); closeSync(fd) }
+mkdirSync(espera + '/anexos', { recursive: true })
+if (modo !== 'semretrato') writeFileSync(espera + '/' + card + '.md', '# Card ' + card + '\\n\\nVeja [imagem: @PASTA_DO_CARD@/anexos/tela.png]\\n')
+if (modo === 'grande') { for (let i = 0; i < 4; i++) grande('g' + i + '.bin', 60) }
+else if (modo === 'umgrande') grande('um.bin', 65)
+else {
+  writeFileSync(espera + '/anexos/tela.png', Buffer.from(Array.from({ length: 4096 }, (_, i) => (i * 7) % 256)))
+  writeFileSync(espera + '/anexos/laudo.pdf', Buffer.from(Array.from({ length: 3000 }, (_, i) => (i * 13 + 5) % 256)))
+  writeFileSync(espera + '/anexos/.env', 'SEGREDO=1')
+  writeFileSync(espera + '/anexos/chave.pem', 'x')
+  symlinkSync('/etc/hostname', espera + '/anexos/ligacao')
+}
+console.log('ruído antes: só a ÚLTIMA linha vale')
+console.log(JSON.stringify({ ok: true, leitura: { card: Number(card), titulo: 'TITULO-SECRETO-DO-CARD', lidoEm: '2026-12-21T10:00:00.000Z', comentarios: 2, comentariosDeOutros: 1, anexos: { lidos: 2, naoLidos: [] }, leitura: 'completa' } }))
+`
+const PNG_DO_CARD = Buffer.from(Array.from({ length: 4096 }, (_, i) => (i * 7) % 256))
+const PDF_DO_CARD = Buffer.from(Array.from({ length: 3000 }, (_, i) => (i * 13 + 5) % 256))
+function plantarCard(ctx, modo = 'ok') {
+  const ponte = join(ctx.m.vpsHome, 'mikoshi-ponte')
+  writeFileSync(join(ponte, 'card-pela-vps.mjs'), CARD_FALSO)
+  writeFileSync(join(ponte, 'card-modo.txt'), modo)
+}
+const modoDoCard = (ctx, modo) =>
+  writeFileSync(join(ctx.m.vpsHome, 'mikoshi-ponte', 'card-modo.txt'), modo)
+const chamadasDoCard = (ctx) => {
+  const arq = join(ctx.m.vpsHome, 'mikoshi-ponte', 'card-chamadas.jsonl')
+  return existsSync(arq)
+    ? readFileSync(arq, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => JSON.parse(l))
+    : []
+}
+const esperaDoCardNaVps = (ctx, ...p) =>
+  join(ctx.m.vpsHome, '.cache', 'mikoshi-executor', 'card', ...p)
+const DESTINO_DO_CARD = `atividades/${SLUG_A}/card`
+const pedirCard = (ctx, campos = {}) =>
+  pedirAmb(ctx, SLUG_A, {
+    funcao: 'card',
+    ambiente: 'card',
+    pasta: 'projetos/laboratorio',
+    texto: JSON.stringify({ card: 22460 }),
+    destino: DESTINO_DO_CARD,
+    timeoutMs: 300_000,
+    ...campos
+  })
+const opsDeCard = (ctx, op = 'card-ler') => ctx.d.ops.filter((o) => o.op === op).length
+
+await caso(
+  'card núcleo: ambiente "card", texto EXATO { card } de 3 a 9 dígitos, destino atividades/<esta atividade>/card e nada mais; sem cartão',
+  () => {
+    const bom = {
+      id: 'card-12345678',
+      tipo: 'ambiente',
+      funcao: 'card',
+      pasta: 'projetos/laboratorio',
+      ambiente: 'card',
+      texto: '{"card":22460}',
+      destino: DESTINO_DO_CARD,
+      timeoutMs: 300_000
+    }
+    const v = validarPedidoDeAmbiente(bom, 'laboratorio', SLUG_A)
+    assert.ok(v.ok, v.motivo)
+    igual([v.funcao, v.destino, v.card, v.timeoutMs], ['card', DESTINO_DO_CARD, 22460, 300_000])
+    for (const n of [123, 999999999])
+      assert.ok(validarPedidoDeAmbiente({ ...bom, texto: JSON.stringify({ card: n }) }, 'laboratorio', SLUG_A).ok)
+    const no = (campos, motivo, s = SLUG_A) => {
+      const r = validarPedidoDeAmbiente({ ...bom, ...campos }, 'laboratorio', s)
+      igual(r.ok, false, JSON.stringify(campos).slice(0, 120))
+      assert.match(r.motivo, motivo)
+      igual(r.id, bom.id)
+    }
+    for (const destino of [
+      'atividades/outra-atividade/card',
+      `atividades/${SLUG_A}/provas/tela-20261219-101500`,
+      `atividades/${SLUG_A}/card/x`,
+      `atividades/${SLUG_A}/card/`,
+      `atividades/${SLUG_A}/../outra/card`,
+      `/atividades/${SLUG_A}/card`,
+      `${DESTINO_DO_CARD}\n`,
+      undefined,
+      7
+    ])
+      no({ destino }, /destino/)
+    no({}, /destino/, null) // sessão sem slug
+    no({ ambiente: 'homolog' }, /ambiente "card"/)
+    no({ cartao: '123' }, /levam cartão/)
+    no({ pasta: 'projetos/outro' }, /pasta/)
+    for (const texto of [
+      'isto não é json',
+      '[]',
+      '{}',
+      '{"card":12}',
+      '{"card":1234567890}',
+      '{"card":"22460"}',
+      '{"card":22460.5}',
+      '{"card":-22460}',
+      '{"card":22460,"outro":1}',
+      '{"card":null}'
+    ])
+      no({ texto }, /JSON/)
+  }
+)
+
+await caso(
+  'card: o pedido chega ao card-pela-vps.mjs com os argumentos exatos e uma área de espera fora de atividades/ (modo 700); retrato e anexos voltam byte a byte para a pasta da instância (que antes é esvaziada) e link, .env e chave.pem não; a resposta só vem depois da cópia e leva a linha da CLI; a área some; o filho não herda as variáveis da instância; o registro leva só o número e as contagens',
+  async () => {
+    const ctx = iniciarMulti()
+    const antes = [process.env.MIKOSHI_ACAO_BASE, process.env.MIKOSHI_EXECUTOR]
+    try {
+      await lancarMulti(ctx)
+      plantarCard(ctx)
+      process.env.MIKOSHI_ACAO_BASE = '/nao-deve-passar'
+      process.env.MIKOSHI_EXECUTOR = 'notebook'
+      const destino = join(casaDoA(ctx), DESTINO_DO_CARD)
+      mkdirSync(join(destino, 'anexos'), { recursive: true })
+      writeFileSync(join(destino, 'velho.txt'), 'de uma leitura anterior')
+      writeFileSync(join(destino, 'anexos', 'velho.png'), 'de uma leitura anterior')
+      const id = pedirCard(ctx)
+      const r = await respostaDeAmb(ctx, SLUG_A, id)
+      igual(r.ok, true, JSON.stringify(r))
+      const arv = arvoreDe(destino)
+      igual(Object.keys(arv).sort(), ['22460.md', 'anexos/laudo.pdf', 'anexos/tela.png'])
+      assert.ok(arv['anexos/tela.png'].equals(PNG_DO_CARD), 'o PNG byte a byte')
+      assert.ok(arv['anexos/laudo.pdf'].equals(PDF_DO_CARD), 'o PDF byte a byte')
+      assert.match(arv['22460.md'].toString(), /@PASTA_DO_CARD@\/anexos\/tela\.png/)
+      igual(r.resultado.ok, true)
+      const linha = JSON.parse(r.resultado.saida)
+      igual([linha.ok, linha.leitura.card, linha.leitura.titulo, linha.leitura.comentarios], [true, 22460, 'TITULO-SECRETO-DO-CARD', 2])
+      const c = chamadasDoCard(ctx)
+      igual(c.length, 1)
+      igual(c[0].args.slice(0, 5), ['ler', '--projeto', 'laboratorio', '--card', '22460'])
+      igual(c[0].args[5], '--saida')
+      assert.match(c[0].espera, new RegExp(`/\\.cache/mikoshi-executor/card/at-${SLUG_A}/${id}$`), c[0].espera)
+      for (const proibido of ['/atividades/', '/sessoes/', '/projetos/'])
+        assert.ok(!c[0].espera.includes(proibido), `${proibido} em ${c[0].espera}`)
+      igual(c[0].modoDaEspera, 0o700)
+      igual([c[0].acaoBase, c[0].executor], [null, null], 'o filho não herda as variáveis')
+      assert.ok(!existsSync(esperaDoCardNaVps(ctx, `at-${SLUG_A}`, id)), 'a área de espera foi apagada')
+      igual(opsDeCard(ctx, 'card-apagar-espera'), 1)
+      const registro = ctx.logs.find((l) => /ambiente a pedido card /.test(l))
+      assert.match(registro, /card 22460: ok, 3 arquivo\(s\) e 0\.0 MB voltaram em \d+ ms/)
+      semAmbienteNoRegistro(ctx, ['TITULO-SECRETO-DO-CARD'])
+      for (const nome of ['tela.png', 'laudo.pdf'])
+        assert.ok(!ctx.logs.join('\n').includes(nome), `${nome} no registro`)
+    } finally {
+      for (const [k, v] of [
+        ['MIKOSHI_ACAO_BASE', antes[0]],
+        ['MIKOSHI_EXECUTOR', antes[1]]
+      ])
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'card: pedido recusado na validação (destino de outra atividade ou fora de card/, texto que não é { card }, card de 2 ou 10 dígitos, ambiente errado, com cartão) não chama a VPS',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarCard(ctx)
+      const ruins = [
+        { destino: 'atividades/outra-atividade/card' },
+        { destino: `atividades/${SLUG_A}/provas/tela-20261219-101500` },
+        { destino: `atividades/${SLUG_A}/card/../../x` },
+        { texto: 'isto não é json' },
+        { texto: '{"card":22460,"url":"http://x"}' },
+        { texto: '{"card":12}' },
+        { texto: '{"card":1234567890}' },
+        { ambiente: 'homolog' },
+        { cartao: '123' }
+      ]
+      for (const campos of ruins) {
+        const id = pedirCard(ctx, campos)
+        const r = await respostaDeAmb(ctx, SLUG_A, id)
+        igual(r.ok, false, JSON.stringify(campos).slice(0, 100))
+        assert.ok(r.saida.length > 0 && r.saida.length <= 300)
+      }
+      igual(opsDeCard(ctx), 0, 'a VPS nunca foi chamada')
+      igual(chamadasDoCard(ctx), [])
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'card: recusa da web (`{ ok: true, recusa }`) volta como resultado e nada é copiado; CLI que nem rodou (saída 1), total acima de 200 MB, arquivo acima de 64 MB, retrato ausente, saída 2, lixo e script ausente viram falha com o motivo e nada é copiado; em todos a área de espera some',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      const destino = join(casaDoA(ctx), DESTINO_DO_CARD)
+      mkdirSync(destino, { recursive: true })
+      const sobras = () => {
+        const d = esperaDoCardNaVps(ctx, `at-${SLUG_A}`)
+        return existsSync(d) ? readdirSync(d) : []
+      }
+      const pedir = async () => respostaDeAmb(ctx, SLUG_A, pedirCard(ctx))
+      // script ausente: a ponte antiga
+      let r = await pedir()
+      igual(r.ok, false)
+      assert.match(r.saida, /a ponte da VPS ainda não sabe ler o card a pedido/)
+      igual(sobras(), [])
+      // a web recusou: resultado, sem cópia
+      plantarCard(ctx, 'recusa')
+      r = await pedir()
+      igual([r.ok, r.resultado.ok], [true, true])
+      igual(JSON.parse(r.resultado.saida).recusa.codigo, 'azure-desconectado')
+      igual(arvoreDe(destino), {}, 'nada copiado')
+      igual(sobras(), [])
+      // a CLI nem rodou (saída 1): resultado com ok:false, sem cópia
+      modoDoCard(ctx, 'naorodou')
+      r = await pedir()
+      igual([r.ok, r.resultado.ok], [true, false])
+      assert.match(JSON.parse(r.resultado.saida).saida, /retrato do card não está em tasks/)
+      igual(arvoreDe(destino), {})
+      igual(sobras(), [])
+      modoDoCard(ctx, 'grande')
+      r = await pedir()
+      igual(r.ok, false)
+      assert.match(r.saida, /passam de 200 MB: nada voltou/)
+      igual(arvoreDe(destino), {})
+      igual(sobras(), [])
+      modoDoCard(ctx, 'umgrande')
+      r = await pedir()
+      igual(r.ok, false)
+      assert.match(r.saida, /arquivo acima de 64 MB: nada voltou/)
+      igual(arvoreDe(destino), {})
+      igual(sobras(), [])
+      modoDoCard(ctx, 'semretrato')
+      r = await pedir()
+      igual(r.ok, false)
+      assert.match(r.saida, /não deixou o retrato na área de espera/)
+      igual(arvoreDe(destino), {})
+      modoDoCard(ctx, 'cai')
+      r = await pedir()
+      igual(r.ok, false)
+      assert.match(r.saida, /não devolveu um resultado legível \(código 2\)/)
+      modoDoCard(ctx, 'lixo')
+      r = await pedir()
+      igual(r.ok, false)
+      assert.match(r.saida, /não devolveu um resultado legível \(código 0\)/)
+      igual(sobras(), [])
+      igual(opsDeCard(ctx, 'card-apagar-espera'), 8)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'card fim da atividade: o fechamento apaga as áreas de espera do card da sessão (tela-fechar), mesmo sem o script da tela na VPS',
+  async () => {
+    const ctx = iniciarAt({ slugs: [SLUG_A] })
+    try {
+      pedirAt(ctx.m, SLUG_A)
+      await ate(ctx, () => existsSync(vpsAt(ctx.m, SLUG_A, 'pergunta.json')), 'o cartão')
+      const velha = esperaDoCardNaVps(ctx, chaveAt(SLUG_A), 'amb-velho-0001')
+      mkdirSync(velha, { recursive: true })
+      writeFileSync(join(velha, '22460.md'), 'texto de terceiros')
+      responderAt(ctx.m, SLUG_A, 'ok')
+      await ate(ctx, destruida(ctx, SLUG_A), 'a instância destruída')
+      assert.ok(!existsSync(esperaDoCardNaVps(ctx, chaveAt(SLUG_A))), 'as áreas de espera do card sumiram')
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+/** Roda o `lerCardPelaVps` de verdade (a função que a ponte de dentro da instância usa) enquanto o executor atende pelos ciclos. */
+async function cardPeloCliente(ctx, card = 22460, opcoes = {}) {
+  const casa = casaDoA(ctx)
+  let fim = false
+  const p = lerCardPelaVps({
+    slug: SLUG_A,
+    casa,
+    ambiente: { MIKOSHI_ACAO_BASE: join(sessoesDa(ctx, SLUG_A), CHAVE) },
+    timeoutMs: 20_000,
+    esperaMs: 30_000,
+    passoMs: 20,
+    ...opcoes
+  })('laboratorio', card).finally(() => (fim = true))
+  await ate(ctx, () => fim, 'o lerCardPelaVps receber a resposta')
+  return p
+}
+
+await caso(
+  'cruzado card: `lerCardPelaVps` de verdade contra o executor de verdade: leitura na forma de `lerCardPelaWeb`, retrato com o marcador trocado pelo caminho da instância, anexos byte a byte, canal limpo; recusa da web com o mesmo código; CLI que nem rodou e ponte antiga viram `sem-acesso-pela-vps`',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      const casa = casaDoA(ctx)
+      const pasta = join(casa, DESTINO_DO_CARD)
+      // ponte antiga primeiro (sem o script)
+      let r = await cardPeloCliente(ctx)
+      igual([r.ok, r.codigo], [false, 'sem-acesso-pela-vps'])
+      assert.match(r.mensagem, /ainda não sabe ler o card/)
+      plantarCard(ctx)
+      r = await cardPeloCliente(ctx)
+      igual(r.ok, true, JSON.stringify(r))
+      igual([r.card, r.titulo, r.comentarios, r.comentariosDeOutros, r.leitura], [22460, 'TITULO-SECRETO-DO-CARD', 2, 1, 'completa'])
+      igual(r.arquivo, join(pasta, '22460.md'))
+      igual(r.anexos, { lidos: 2, naoLidos: [] })
+      const texto = readFileSync(r.arquivo, 'utf8')
+      assert.ok(texto.includes(`[imagem: ${pasta}/anexos/tela.png]`) && !texto.includes('@PASTA_DO_CARD@'), texto)
+      assert.ok(readFileSync(join(pasta, 'anexos', 'tela.png')).equals(PNG_DO_CARD), 'a imagem que o retrato cita existe e é a mesma')
+      igual(restosDoCanal(ctx), [])
+      igual(opsDeCard(ctx, 'card-ler'), 2)
+      modoDoCard(ctx, 'recusa')
+      r = await cardPeloCliente(ctx)
+      igual([r.ok, r.codigo, r.mensagem], [false, 'azure-desconectado', 'o projeto não usa o Azure'])
+      modoDoCard(ctx, 'naorodou')
+      r = await cardPeloCliente(ctx)
+      igual([r.ok, r.codigo], [false, 'sem-acesso-pela-vps'])
+      assert.match(r.mensagem, /retrato do card não está em tasks/)
+      igual(restosDoCanal(ctx), [])
+      assert.ok(!existsSync(esperaDoCardNaVps(ctx, chaveAt(SLUG_A), '')) || readdirSync(esperaDoCardNaVps(ctx, chaveAt(SLUG_A))).length === 0)
+    } finally {
+      await limpar(ctx)
     }
   }
 )

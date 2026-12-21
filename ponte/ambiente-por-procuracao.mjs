@@ -8,8 +8,8 @@
 // Canal PRÓPRIO, separado do do git (`src/main/gitPorProcuracao.ts`): o do git espera de forma síncrona (`Atomics.wait`) e um pedido de ambiente
 // pendente seria atropelado pelo `.acao.json` do git. O contrato (o lado do executor foi escrito em cima deste texto; não mude sem mudar lá):
 //  - pedido, atômico (temporário no mesmo diretório + rename, modo 600), em `${BASE}.acao-amb.json`:
-//    `{ id, em, tipo: 'ambiente', funcao: 'sql' | 'comando' | 'escrita' | 'tela' | 'envio' | 'dados-de-teste' | 'ler-legado' | 'plano', pasta: 'projetos/<apelido>[/<repositório>]'
-//       (relativa à casa, com '/'), ambiente, texto, timeoutMs, destino? (só a `tela`), cartao? }`; no máximo 60 KB;
+//    `{ id, em, tipo: 'ambiente', funcao: 'sql' | 'comando' | 'escrita' | 'tela' | 'card' | 'envio' | 'dados-de-teste' | 'ler-legado' | 'plano', pasta: 'projetos/<apelido>[/<repositório>]'
+//       (relativa à casa, com '/'), ambiente, texto, timeoutMs, destino? (só a `tela` e o `card`), cartao? }`; no máximo 60 KB;
 //  - `escrita` (lote B3a): COM `cartao` (o id do cartão de pergunta em que o dono deu o Executar), o executor confere aquele cartão (uso único: viu
 //    sair da instância, viu a resposta chegar da VPS, e o texto lido contém o comando); SEM `cartao`, a VPS só roda se o comando for "prova sem
 //    cartão" pela ficha DELA; senão responde `ok: true` com `resultado.ok: false` e `saida` começando por `recusado: `. A instância não é
@@ -38,6 +38,12 @@
 //    Arquiteta pediu: hosts, login e sessão a VPS monta sozinha) e `destino` é a pasta `atividades/<slug>/provas/tela-<hora>` DESTA instância, relativa à
 //    casa. O executor roda `ponte/tela-pela-vps.mjs rodar` na VPS com a saída numa área de espera, copia o CONTEÚDO dela para `destino` e só então grava a
 //    resposta (`resultado`: `{ ok, saida, truncado, duracaoMs }`, como o roteador imprime). `timeoutMs` é 300 s: 120 s de prova + 90 s de VPN + 60 s de cópia;
+//  - `card` (21/12/2026, a leitura do card do Azure no fim da atividade; o molde é o da `tela`): `texto` é o JSON em texto de `{ "card": N }` (3 a 9 dígitos) e
+//    `destino` é a pasta `atividades/<slug>/card` DESTA instância, relativa à casa (e só ela); o `ambiente` é `card`, sem `cartao` (ler não pede ok). O executor
+//    roda `ponte/card-pela-vps.mjs ler` na VPS com a saída numa área de espera, copia o CONTEÚDO dela (`<N>.md` e `anexos/`) para `destino` e só então grava a
+//    resposta. `resultado.saida` é a linha de JSON que a CLI imprimiu: `{ ok: true, leitura }`, `{ ok: true, recusa: { codigo, mensagem } }` (a web recusou)
+//    ou `{ ok: false, saida }` (nem rodou). No retrato copiado o prefixo da pasta de anexos da VPS vem como `@PASTA_DO_CARD@/anexos`; `lerCardPelaVps`, abaixo,
+//    troca o marcador pelo caminho real. `timeoutMs` é 300 s: 180 s de leitura na web + a cópia;
 //  - resposta, gravada pelo executor, em `${BASE}.acao-amb-resultado.json`:
 //    `{ id, ok, resultado: { ok, saida, truncado, duracaoMs } (só com ok true), saida (o motivo, com ok false), em }`.
 //    `ok` é "a função RODOU na VPS e devolveu resultado" (o `resultado.ok` pode ser false: consulta recusada pela guarda, comando que falhou).
@@ -51,7 +57,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 export const VARIAVEL_DA_ACAO = 'MIKOSHI_ACAO_BASE'
 /** O mesmo texto de `PREFIXO_SEM_ACESSO_PELA_VPS` em `src/main/instanciaDoExecutor.ts` (a suíte confere). */
@@ -59,7 +65,7 @@ export const PREFIXO_SEM_ACESSO_PELA_VPS = 'sem acesso ao ambiente pela VPS'
 export const TIMEOUT_PADRAO_MS = 240_000
 /** A escrita tem 300 s de comando na VPS e a VPN pode subir antes: a espera da ponte tem de passar disso (mais a `FOLGA_DO_EXECUTOR_MS`). */
 export const TIMEOUT_DA_ESCRITA_MS = 420_000
-const FUNCOES = new Set(['sql', 'comando', 'escrita', 'tela', 'envio', 'dados-de-teste', 'ler-legado', 'plano'])
+const FUNCOES = new Set(['sql', 'comando', 'escrita', 'tela', 'card', 'envio', 'dados-de-teste', 'ler-legado', 'plano'])
 /** O plano inteiro numa chamada: passos (cada um com teto de 300 s de ssh), VPN, reload, limpeza e conferências. 30 min; a espera da ponte soma a folga do executor. */
 export const TIMEOUT_DO_PLANO_MS = 1_800_000
 /** As três formas de autorizar um plano: o cartão do dono, o ok do plano da atividade ou o ok do merge (os dois últimos sem cartão). */
@@ -78,6 +84,14 @@ const RE_ORIGEM_DO_ENVIO = /^(?:projetos\/[A-Za-z0-9_][A-Za-z0-9._-]*\/[A-Za-z0-
 export const TIMEOUT_DA_TELA_MS = 300_000
 /** Onde a pasta da prova pode cair na instância: `atividades/<slug>/provas/<pasta>` (a `provas/tela-<hora>` que `criarPastaDeTela` cria). */
 const RE_DESTINO_DA_TELA = /^atividades\/[^/]+\/provas\/[^/]+$/
+/** A leitura do card: até 180 s de web (comentários e anexos) + a cópia do retrato e dos anexos de volta à instância. */
+export const TIMEOUT_DO_CARD_MS = 300_000
+/** Onde a pasta do card cai na instância: só `atividades/<slug>/card`. */
+const RE_DESTINO_DO_CARD = /^atividades\/[^/]+\/card$/
+/** O texto que, no retrato vindo da VPS, ocupa o lugar da pasta do card (o mesmo de `MARCADOR_DA_PASTA_DO_CARD` em `card-pela-vps.mjs`; a suíte confere). */
+export const MARCADOR_DA_PASTA_DO_CARD = '@PASTA_DO_CARD@'
+/** O código da leitura que falhou por transporte (executor fora, tempo, recusa do canal): não é uma recusa da web. */
+export const CODIGO_SEM_ACESSO_PELA_VPS = 'sem-acesso-pela-vps'
 /** O ciclo do executor e o transporte (rsync/ssh) levam tempo além do teto da própria função; a folga evita desistir com a VPS ainda rodando. */
 export const FOLGA_DO_EXECUTOR_MS = 60_000
 export const PASSO_MS = 250
@@ -205,12 +219,31 @@ async function umPedido({ funcao, pastaProjeto, nomeAmbiente, texto, cartao, des
     const motivo = motivoDoTextoDoPlano(texto, cartao)
     if (motivo) return semAcesso(motivo, inicio)
   }
+  if (funcao === 'card') {
+    let corpoDoCard = null
+    try {
+      corpoDoCard = JSON.parse(String(texto ?? ''))
+    } catch {
+      // não é JSON
+    }
+    if (!corpoDoCard || typeof corpoDoCard !== 'object' || Array.isArray(corpoDoCard) || Object.keys(corpoDoCard).length !== 1 || !Number.isInteger(corpoDoCard.card) || !/^[0-9]{3,9}$/.test(String(corpoDoCard.card))) {
+      return semAcesso('o texto do pedido é um JSON { "card": número de 3 a 9 dígitos } (card)', inicio)
+    }
+    if (cartao !== undefined) return semAcesso('a leitura do card não leva cartão (card)', inicio)
+  }
   // A pasta onde o executor põe as capturas (só a `tela`): dentro de `provas/` de uma atividade desta instância, nunca fora da casa nem em outro lugar dela.
   let destinoRelativo
   if (funcao === 'tela') {
     destinoRelativo = typeof destino === 'string' && destino ? pastaRelativaACasa(destino, casa) : null
     if (destinoRelativo === null || !RE_DESTINO_DA_TELA.test(destinoRelativo) || destinoRelativo.split('/').includes('..')) {
       return semAcesso(`a pasta de destino da prova (${String(destino)}) precisa ficar em atividades/<slug>/provas/ da casa desta instância (tela)`, inicio)
+    }
+  }
+  // A pasta onde o executor põe o retrato e os anexos do card (só o `card`): `atividades/<slug>/card` desta casa, nada além.
+  if (funcao === 'card') {
+    destinoRelativo = typeof destino === 'string' && destino ? pastaRelativaACasa(destino, casa) : null
+    if (destinoRelativo === null || !RE_DESTINO_DO_CARD.test(destinoRelativo) || destinoRelativo.split('/').includes('..')) {
+      return semAcesso(`a pasta de destino do card (${String(destino)}) precisa ser atividades/<slug>/card da casa desta instância (card)`, inicio)
     }
   }
   const caminhoPedido = `${base}.acao-amb.json`
@@ -266,14 +299,14 @@ async function umPedido({ funcao, pastaProjeto, nomeAmbiente, texto, cartao, des
 }
 
 /**
- * Pede `funcao` (`sql`, `comando`, `escrita`/`envio`/`dados-de-teste` com o `cartao` opcional, `ler-legado` ou `tela` com o `destino`) à VPS e devolve `{ ok, saida, truncado, duracaoMs }`. Nunca lança. Sem a variável no ambiente devolve
+ * Pede `funcao` (`sql`, `comando`, `escrita`/`envio`/`dados-de-teste` com o `cartao` opcional, `ler-legado`, `tela` ou `card` com o `destino`) à VPS e devolve `{ ok, saida, truncado, duracaoMs }`. Nunca lança. Sem a variável no ambiente devolve
  * recusa e não grava nada (quem chama só a chama sob a instância; a guarda aqui é para o erro de uso não virar um canal torto).
  * `opcoes` é só do teste: `ambiente`, `casa`, `timeoutMs`, `esperaMs` (no lugar de `timeoutMs + 60 s`), `passoMs`.
  */
 export function pedirAoAmbientePelaVps(pedido, opcoes = {}) {
   const base = (opcoes.ambiente ?? process.env)[VARIAVEL_DA_ACAO]
   if (!base) return Promise.resolve(semAcesso(`o pedido ao ambiente pela VPS precisa da variável ${VARIAVEL_DA_ACAO}`, Date.now()))
-  const porFuncao = { plano: TIMEOUT_DO_PLANO_MS, escrita: TIMEOUT_DA_ESCRITA_MS, tela: TIMEOUT_DA_TELA_MS, envio: TIMEOUT_DO_ENVIO_MS, 'dados-de-teste': TIMEOUT_DOS_DADOS_DE_TESTE_MS, 'ler-legado': TIMEOUT_DO_LEGADO_MS }
+  const porFuncao = { plano: TIMEOUT_DO_PLANO_MS, escrita: TIMEOUT_DA_ESCRITA_MS, tela: TIMEOUT_DA_TELA_MS, card: TIMEOUT_DO_CARD_MS, envio: TIMEOUT_DO_ENVIO_MS, 'dados-de-teste': TIMEOUT_DOS_DADOS_DE_TESTE_MS, 'ler-legado': TIMEOUT_DO_LEGADO_MS }
   const timeoutMs = opcoes.timeoutMs ?? porFuncao[pedido?.funcao] ?? TIMEOUT_PADRAO_MS
   const config = { base, casa: opcoes.casa ?? homedir(), timeoutMs, esperaMs: opcoes.esperaMs ?? timeoutMs + FOLGA_DO_EXECUTOR_MS, passoMs: opcoes.passoMs ?? PASSO_MS }
   const anterior = filas.get(base) ?? Promise.resolve()
@@ -281,4 +314,95 @@ export function pedirAoAmbientePelaVps(pedido, opcoes = {}) {
   // A fila segue mesmo se esta chamada falhar (o `catch` acima já devolve resultado, nunca rejeita).
   filas.set(base, minha)
   return minha
+}
+
+const ehTexto = (v) => typeof v === 'string'
+
+/** A leitura que a CLI devolveu, na forma de `lerCardPelaWeb` (a mesma que o passo do fecho espera), sem confiar no que veio. `arquivo` é o do retrato na instância. */
+function leituraNormalizada(l, card, arquivo) {
+  return {
+    ok: true,
+    card: Number(l.card) || card,
+    titulo: ehTexto(l.titulo) ? l.titulo : '',
+    lidoEm: ehTexto(l.lidoEm) ? l.lidoEm : new Date().toISOString(),
+    arquivo,
+    comentarios: Number(l.comentarios) || 0,
+    comentariosDeOutros: Number(l.comentariosDeOutros) || 0,
+    anexos: {
+      lidos: Number(l.anexos?.lidos) || 0,
+      naoLidos: Array.isArray(l.anexos?.naoLidos) ? l.anexos.naoLidos.filter((x) => x && ehTexto(x.nome)).map((x) => ({ nome: x.nome, motivo: ehTexto(x.motivo) ? x.motivo : '' })) : []
+    },
+    leitura: l.leitura === 'incompleta' ? 'incompleta' : 'completa'
+  }
+}
+
+/**
+ * A leitura do card do Azure pedida à VPS (21/12/2026): devolve `async (apelido, card) => LeituraDoCard`, na MESMA forma de `lerCardPelaWeb` (ponte/mcp-web.mjs),
+ * para o passo do fecho (`src/main/agentes/cardDoFecho.ts`) não perceber em que pista roda. Nunca lança.
+ *  - sucesso: o retrato fica em `<casa>/atividades/<slug>/card/<N>.md`, com o marcador da pasta de anexos trocado pelo caminho absoluto da pasta `card` desta
+ *    instância; `arquivo` é o caminho absoluto desse retrato. O retrato volta para a VPS junto com a pasta da atividade, e o agente de documentação o lê de lá;
+ *  - a web recusou: `{ ok: false, codigo, mensagem }` com o MESMO código da recusa (o passo trata `azure-desconectado` e `sem-itens` como "projeto sem Azure");
+ *  - transporte (executor fora, tempo, recusa do canal, retrato que não chegou): `{ ok: false, codigo: 'sem-acesso-pela-vps', mensagem }`.
+ * `slug` é o texto ou uma função `(apelido) => slug` (a ponte nasce antes da atividade). `pedir`, `casa` e as opções do canal (`ambiente`, `esperaMs`, `passoMs`,
+ * `timeoutMs`) só a suíte troca.
+ */
+export function lerCardPelaVps({ slug, casa = homedir(), pedir = pedirAoAmbientePelaVps, ...opcoesDoCanal } = {}) {
+  return async function lerCard(apelido, card) {
+    const semAcessoPelaVps = (motivo) => ({ ok: false, codigo: CODIGO_SEM_ACESSO_PELA_VPS, mensagem: String(motivo || 'a VPS não respondeu').replace(/\s+/g, ' ').trim().slice(0, 400) })
+    try {
+      const nome = typeof slug === 'function' ? slug(apelido) : slug
+      if (!ehTexto(apelido) || !/^[a-z0-9][a-z0-9-]{0,40}$/.test(apelido)) return semAcessoPelaVps('o apelido do projeto é inválido')
+      if (!ehTexto(nome) || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$/.test(nome) || nome.includes('..')) return semAcessoPelaVps('não achei a atividade desta instância para guardar o card')
+      const numero = Number(card)
+      if (!Number.isInteger(numero) || !/^[0-9]{3,9}$/.test(String(numero))) return semAcessoPelaVps('o número do card é inválido')
+      const pasta = join(casa, 'atividades', nome, 'card')
+      const r = await pedir({ funcao: 'card', pastaProjeto: join(casa, 'projetos', apelido), nomeAmbiente: 'card', texto: JSON.stringify({ card: numero }), destino: pasta }, { casa, ...opcoesDoCanal })
+      let o = null
+      if (r?.ok === true) {
+        try {
+          o = JSON.parse(String(r.saida ?? ''))
+        } catch {
+          // linha ilegível: falha de transporte, abaixo
+        }
+      }
+      if (!r || r.ok !== true || !o || typeof o !== 'object') {
+        // `resultado.ok` falso: ou o canal recusou (o prefixo de sempre) ou a CLI disse que nem rodou (`{ ok: false, saida }`).
+        let motivo = String(r?.saida ?? '')
+        try {
+          const falha = JSON.parse(motivo)
+          if (ehTexto(falha?.saida)) motivo = falha.saida
+        } catch {
+          // já é o texto do motivo
+        }
+        return semAcessoPelaVps(motivo || 'a VPS devolveu uma resposta ilegível')
+      }
+      if (o.ok === true && o.recusa && typeof o.recusa === 'object') {
+        return { ok: false, codigo: ehTexto(o.recusa.codigo) && o.recusa.codigo ? o.recusa.codigo.slice(0, 80) : 'erro-da-web', mensagem: ehTexto(o.recusa.mensagem) ? o.recusa.mensagem.slice(0, 400) : 'a web recusou a leitura do card' }
+      }
+      if (o.ok !== true || !o.leitura || typeof o.leitura !== 'object') return semAcessoPelaVps(ehTexto(o.saida) ? o.saida : 'a VPS não leu o card')
+      // O retrato chegou ANTES da resposta (o executor copia e só então responde): se não está aqui, a cópia falhou sem o executor perceber.
+      const retrato = join(pasta, `${numero}.md`)
+      let texto
+      try {
+        texto = readFileSync(retrato, 'utf8')
+      } catch {
+        return semAcessoPelaVps('o retrato do card não chegou à instância')
+      }
+      const novo = texto.split(MARCADOR_DA_PASTA_DO_CARD).join(pasta)
+      if (novo !== texto) {
+        // Atômico no mesmo diretório: o agente de documentação nunca lê o retrato pela metade.
+        const temporario = `${retrato}.tmp-${randomUUID()}`
+        try {
+          writeFileSync(temporario, novo, { encoding: 'utf8', mode: 0o600 })
+          renameSync(temporario, retrato)
+        } catch (e) {
+          apagar(temporario)
+          return semAcessoPelaVps(`não consegui gravar o retrato do card na instância: ${e instanceof Error ? e.message : String(e)}`)
+        }
+      }
+      return leituraNormalizada(o.leitura, numero, retrato)
+    } catch (err) {
+      return semAcessoPelaVps(`erro inesperado: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
 }

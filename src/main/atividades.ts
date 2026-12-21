@@ -811,6 +811,31 @@ export function indiceDoAchadoAberto(abertos: readonly AchadoDoFinal[], referenc
   return abertos.findIndex((x, j) => livre(j) && (x.texto.toLowerCase().includes(ref.toLowerCase()) || ondeDoAchado(x).toLowerCase().includes(ref.toLowerCase())))
 }
 
+/** Número de card plausível: de 3 a 9 dígitos (o mesmo piso de `CITACAO_COM_PALAVRA_RE` em `ponte/tasks.mjs`). */
+export function cardValido(n: unknown): n is number {
+  return typeof n === 'number' && Number.isInteger(n) && n >= 100 && n <= 999_999_999
+}
+
+// Mesmo espírito de `CITACAO_COM_PALAVRA_RE` e `CITACAO_COM_CERCA_RE` (`ponte/tasks.mjs`), mas só de 5 dígitos para cima: o card sai do TÍTULO sem
+// ninguém ter dito que é card, e "tarefa 12" é numeração de lista. Depois da palavra vale a lista ("tasks 22460 e 22461"): com mais de um número
+// o título é ambíguo e nada se adivinha.
+const CARD_NO_TITULO_COM_PALAVRA_RE = /\b(?:tasks?|tarefas?|cards?)\s*#?\s*(\d{5,9}(?:\s*(?:,|\/|\be\b|\bou\b)\s*#?\d{5,9})*)(?!\d)/gi
+const CARD_NO_TITULO_COM_CERCA_RE = /(?<![\w#])#(\d{5,9})(?!\d)/g
+
+/**
+ * O card do Azure da atividade e de onde ele veio: o campo `card` (a conversa o passou ao abrir) ou, na falta dele, o único número de card
+ * citado no título. Dois números diferentes no título, ou nenhum: `null` (a plataforma não adivinha qual é o card). Pura.
+ */
+export function cardDaAtividade(a: Pick<Atividade, 'card' | 'titulo'>): { card: number; origem: 'campo' | 'titulo' } | null {
+  if (cardValido(a.card)) return { card: a.card, origem: 'campo' }
+  const ids = new Set<number>()
+  const titulo = typeof a.titulo === 'string' ? a.titulo : ''
+  for (const re of [CARD_NO_TITULO_COM_PALAVRA_RE, CARD_NO_TITULO_COM_CERCA_RE]) {
+    for (const m of titulo.matchAll(re)) for (const n of m[1]!.match(/\d{5,9}/g) ?? []) ids.add(Number(n))
+  }
+  return ids.size === 1 ? { card: [...ids][0]!, origem: 'titulo' } : null
+}
+
 export type Atividade = {
   apelido: string
   slug: string
@@ -946,6 +971,13 @@ export type Atividade = {
    * `mikoshi/<slug>`, e o Jean decidiu que nenhum nome de branch cita a plataforma).
    */
   branchPedida?: string
+  /**
+   * O card do Azure DevOps desta atividade (21/12, decisão do dono: toda atividade é de um card). Vem na casca que a web cria
+   * (`atividade.json` em `recebida`, do `card` que a conversa passou em `iniciar_atividade`) e `assumirRecebida` o preserva. No fim da
+   * atividade a plataforma lê o card (`concluir_atividade`, passo do card) e o agente de documentação o usa. Ausente: `cardDaAtividade` ainda
+   * procura um número de card no título.
+   */
+  card?: number
   /**
    * A branch DE FATO criada a partir da BASE do `ambiente` — só existe
    * depois de `aprovar_plano` aprovado, e só quando `ambiente` foi dado (ver

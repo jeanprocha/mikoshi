@@ -106,6 +106,20 @@ function provaDoPedido(prova, nada) {
 const PROVA_DESCRICAO =
   '`true` quando a atividade é uma prova no ambiente de teste do cliente (teste de tela ou de dados no ambiente dele, como "Teste no teste04 da task N"); desenvolvimento e documentação omitem. Não é escolha de pista: é a natureza da atividade, e a plataforma decide onde roda. Não pergunte ao Jean.'
 
+/**
+ * O `card` de `iniciar_atividade` (21/12): número do card do Azure, 3 a 9 dígitos, como número ou texto numérico. Ausente fica ausente; qualquer outra coisa
+ * é erro claro (um card errado leva a plataforma a ler outro card no fim da atividade).
+ */
+export function cardDoPedido(card, nada) {
+  if (card === undefined || card === null || card === '') return undefined
+  const texto = typeof card === 'number' ? (Number.isInteger(card) ? String(card) : '') : typeof card === 'string' ? card.trim().replace(/^#/, '') : ''
+  if (!/^\d{3,9}$/.test(texto)) throw new Error(`\`card\` inválido (${JSON.stringify(card)}): é o número do card do Azure (de 3 a 9 dígitos) ou fica de fora. ${nada}`)
+  return Number(texto)
+}
+
+const CARD_DESCRICAO =
+  'O número do card do Azure desta atividade. Procure-o no chat: o que o Jean disse ao abrir a sessão, o nome da sessão, o que foi conversado. Passe quando houver; quando não houver, deixe de fora e nunca invente.'
+
 /** Onde a web abriu, para a sessão contar ao Jean: a `pista` devolvida e, quando não é a pedida, por quê. */
 function frasePista(corpo) {
   if (corpo.pista !== 'vps' && corpo.pista !== 'instancia') return ''
@@ -260,6 +274,7 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
               'Normalmente OMITA: a plataforma escolhe a pista. "vps" só quando a atividade precisa de preview (a instância ainda o recusa); "instancia" só quando o Jean pedir de propósito. Nunca pergunte ao Jean onde rodar. Em projeto sem executor é ignorado.'
           },
           prova: { type: 'boolean', description: PROVA_DESCRICAO },
+          card: { anyOf: [{ type: 'integer' }, { type: 'string' }], description: CARD_DESCRICAO },
           confirmar_outro_projeto: {
             type: 'boolean',
             description:
@@ -269,7 +284,7 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
         required: ['projeto', 'pedido'],
         additionalProperties: false
       },
-      async executar({ projeto, pedido, onde, prova, confirmar_outro_projeto: outroProjeto } = {}) {
+      async executar({ projeto, pedido, onde, prova, card, confirmar_outro_projeto: outroProjeto } = {}) {
         const apelido = exigirProjeto(casa, projeto)
         if (!ehTexto(pedido) || !pedido.trim()) throw new Error('pedido: não pode ficar vazio')
         const texto = pedido.trim()
@@ -293,11 +308,12 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
           )
         const ondeAbrir = ondeDoPedido(!!executorDe(casa, apelido), onde, 'Nada foi aberto.')
         const provaAbrir = provaDoPedido(prova, 'Nada foi aberto.')
+        const cardAbrir = cardDoPedido(card, 'Nada foi aberto.')
         // `semConversa` (05/12, decisão do Jean): a atividade aberta pela conversa nasce SEM o chat da atividade na web. Quem lê o
         // cartão, recomenda e mostra é esta sessão; o chat seria a segunda avaliação, com custo por atividade.
         const { ok, corpo, mensagem } = await chamarAWeb(
           `/api/projetos/${apelido}/atividades`,
-          { pedido: texto, semConversa: true, ...(ondeAbrir ? { onde: ondeAbrir } : {}), ...(provaAbrir ? { prova: true } : {}) },
+          { pedido: texto, semConversa: true, ...(ondeAbrir ? { onde: ondeAbrir } : {}), ...(provaAbrir ? { prova: true } : {}), ...(cardAbrir ? { card: cardAbrir } : {}) },
           {
             oQue: 'abrir atividade',
             comoConferir: 'veja com listar_atividades se a atividade nasceu'
@@ -320,6 +336,7 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
           titulo: texto.split('\n')[0].slice(0, 120),
           pista: corpo.pista === 'vps' || corpo.pista === 'instancia' ? corpo.pista : undefined,
           pistaPor: ehTexto(corpo.pistaPor) ? corpo.pistaPor : undefined,
+          card: cardAbrir,
           autor: 'jean',
           via: VIA,
           oQueAconteceAgora:

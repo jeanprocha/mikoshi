@@ -178,6 +178,7 @@ import {
   TETOS_DOS_AGENTES
 } from './agentes/descricoes'
 import { ehDocumentacao as ehDocumentacaoDoAgente, ehDocumentacaoDeFase, modeloDaDocumentacao, mudancaDeCodigoDesdeOFinal, recusaDeFasesSoDeDocumentacao, type BaseDaDocumentacao } from './agentes/documentacao'
+import { passoDoCardNoFecho, lerEstadoDoCard, type LeituraDoCard } from './agentes/cardDoFecho'
 import { blocoDoAvisoDaDocumentacaoDaVerdade, executarSemLancar, foraDoTextoDaSpec, linhaDaDocumentacaoDaVerdade, registrarPendenciaSeAUltimaPassadaFalhou, registrarPendenciasDaDocumentacaoSemBranch, repositorioDaVerdade, rodarDocumentacaoDaVerdade, type RepositorioParaAVerdade } from './agentes/documentacaoDaVerdade'
 import {
   BLOCO_DE_IMPASSE_DO_DEV,
@@ -1519,6 +1520,12 @@ export type OpcoesArquiteta = {
    * grava o `<chave>.aviso.json`. Não espera nada — avisar não é perguntar.
    */
   avisar: (a: Aviso) => void
+  /**
+   * 21/12: lê o card do Azure da atividade na hora (a ponte chama a web: `POST /api/projetos/<apelido>/tasks-azure/cards/<id>/ler`). Usado só
+   * em `concluir_atividade`, antes da documentação. Na instância do executor a ponte a troca pelo canal do ambiente (`lerCardPelaVps`, função `card`). Ausente
+   * (testes, simulação): o passo não roda e registra que a leitura do card não está disponível nesta pista.
+   */
+  lerCard?: (apelido: string, card: number) => Promise<LeituraDoCard>
   /**
    * O RECADO do Jean para uma atividade EM CURSO (item 4).
    *
@@ -5257,6 +5264,7 @@ async function passoDaDocumentacaoDaVerdadeInterno(opts: OpcoesArquiteta, ativid
       paraDocumentar: notas.paraDocumentar,
       documentacao: notas.documentacao,
       ditado: documentacaoDitada(a.pasta),
+      card: cardParaAVerdade(a.pasta),
       achadosDeDocumento: (a.achadosDoFinal ?? []).filter((x) => !x.resolvido && !!x.arquivo && ehDocumentacaoDoAgente(x.arquivo)).map((x) => `${ondeDoAchado(x)}: ${x.texto.replace(/\s+/g, ' ').slice(0, 300)}`),
       repositorios,
       branches: Object.fromEntries(repositorios.flatMap((r) => (branchDe(a, r.nome) ? [[r.nome, branchDe(a, r.nome)!]] : [])))
@@ -5298,6 +5306,12 @@ async function passoDaDocumentacaoDaVerdadeInterno(opts: OpcoesArquiteta, ativid
     atividades.registrar('Documentação da base da verdade', resultado.estado === 'falhou' ? `Falhou, sem bloquear: ${resultado.falha}` : resultado.estado === 'escrito' ? `O agente de documentação escreveu ${resultado.escritos.join(', ')} (commit ${resultado.commit?.slice(0, 9) ?? '?'}).` : `Nada a mudar: ${resultado.nada}`)
   }
   return linhaDaDocumentacaoDaVerdade(resultado)
+}
+
+/** O card que o passo do fecho leu, na forma que o pedido da base da verdade usa (`null` quando não houve leitura ou o card ficou de fora). */
+function cardParaAVerdade(pasta: string): { numero: number; arquivo: string } | null {
+  const e = lerEstadoDoCard(pasta)
+  return e?.situacao === 'lido' ? { numero: e.numero, arquivo: e.arquivo } : null
 }
 
 /** Os números de fase que já têm um snapshot `fases/fase-<N>.diff` gravado, em ordem crescente. */
@@ -8922,7 +8936,7 @@ function gravarParaDocumentar(opts: OpcoesArquiteta, a: Atividade, paraDocumenta
     mkdirSync(join(a.pasta, 'observacoes'), { recursive: true })
     writeFileSync(
       join(a.pasta, 'observacoes', ARQUIVO_PARA_DOCUMENTAR),
-      textoParaDocumentar({ slug: a.slug, titulo: a.titulo, data: new Date().toISOString(), repositorios: reposParaDocumentar, fases: a.fases, notas, notaDaVerdade: notaParaABaseDaVerdade(documentacao) }),
+      textoParaDocumentar({ slug: a.slug, titulo: a.titulo, data: new Date().toISOString(), repositorios: reposParaDocumentar, fases: a.fases, notas, notaDaVerdade: notaParaABaseDaVerdade(documentacao), card: lerEstadoDoCard(a.pasta) }),
       'utf8'
     )
     opts.emitir({ event: 'para-documentar', slug: a.slug, repositorios: reposParaDocumentar.filter((r) => !r.somenteLeitura).map((r) => r.nome), caracteres: notas.length })
@@ -16287,6 +16301,21 @@ ${resp.resultado}`
             const barata = recusaBarataAntesDeGastar(opts, atividades, a, sem_producao_motivo)
             if (barata) return erro(barata)
           }
+          // 21/12 (decisão do dono): toda atividade é de um card do Azure. A plataforma o lê AGORA, antes da documentação, e a leitura que falha deixa a
+          // atividade travada esperando o dono (cartão), em vez de documentar sem o card. Rodada de teste (dublê) não lê card.
+          let blocoDoCard = ''
+          if (a && a.agente && !a.teste) {
+            const card = await passoDoCardNoFecho({
+              apelido: opts.projeto.apelido,
+              pasta: a.pasta,
+              atividade: atividades.obterAtiva() ?? a,
+              ...(opts.lerCard ? { lerCard: opts.lerCard } : {}),
+              perguntar: (p) => opts.perguntar(p),
+              registrar: (titulo, texto) => atividades.registrar(titulo, texto)
+            })
+            if (!card.ok) return erro(card.mensagem)
+            blocoDoCard = card.linha
+          }
           let blocoDaDocumentacaoDaVerdade = ''
           if (a && a.agente && mergeComGate(opts)) {
             // 20/11: sem merge = o `sem_producao_motivo` desta chamada, ou o pedido que diz que o merge não acontece (e que o Jean não desfez depois de comentar a conclusão).
@@ -16512,7 +16541,7 @@ ${resp.resultado}`
           }
           // O resumo termina com ambiente/branch/base (quando há) e o roteiro
           // de deploy — sempre TEXTO, nunca executado (Fase 6 do G.8.8a).
-          const extra = `${a ? infoAmbiente(opts, a) : ''}${publicacao}${blocoDaDocumentacaoDaVerdade}\n\n${lerRoteiroDeploy(opts.projeto.pasta)}`
+          const extra = `${a ? infoAmbiente(opts, a) : ''}${publicacao}${blocoDoCard}${blocoDaDocumentacaoDaVerdade}\n\n${lerRoteiroDeploy(opts.projeto.pasta)}`
           // G.25 §8 alavanca 5: aceito-com-aviso — "nao_confirmado" veio
           // vazio e a ferramenta gravou "nada" sozinha; dito aqui, não
           // escondido, para não virar um "tudo confirmado" que ninguém
