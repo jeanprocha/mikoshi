@@ -55,6 +55,7 @@ import {
 } from './documentador.mjs'
 import {
   conferirMudancas,
+  corpoDaAdrMudou,
   criarIndiceDeCaminhos,
   lerArquivosRastreados,
   pastasDeQuemCita
@@ -511,6 +512,52 @@ export function diffParaOEscritor({
   return { texto: `${cabeca}${partes.join('\n')}\n`, cortado: true }
 }
 
+/**
+ * O destino que o escritor deu a uma decisão, normalizado para o caminho RELATIVO À `.IA` (`verdade/x.md`, `ARMADILHAS.md`), ou `null` se vazio.
+ * Aceita o que o modelo escreve de fato: parêntese no fim (`x.md (card 22619)`), crases, âncora (`#...`), prefixo `<repositório>:` ou
+ * `<repositório>/`, e caminho relativo à raiz do repositório (`docs/.IA/...`, `.IA/...`) ou à `.IA`. Pura. (Não confere que o arquivo existe.)
+ */
+/** `docs/.IA/x.md` -> `x.md` (o registro guarda o destino relativo à `.IA`). */
+const caminhoDaIA = (rel, prefixoIA) =>
+  String(rel).startsWith(`${prefixoIA}/`) ? String(rel).slice(prefixoIA.length + 1) : String(rel)
+
+export function normalizarDestino(bruto, { repositorio, prefixoIA }) {
+  let t = String(bruto ?? '')
+    .trim()
+    .replace(/\\/g, '/')
+  while (/\s*\([^()]*\)\s*$/.test(t)) t = t.replace(/\s*\([^()]*\)\s*$/, '')
+  t = t
+    .replace(/^`+|`+$/g, '')
+    .replace(/#.*$/, '')
+    .trim()
+    .replace(/^\.\//, '')
+  if (!t) return null
+  if (repositorio) {
+    if (t.startsWith(`${repositorio}:`)) t = t.slice(repositorio.length + 1)
+    else if (t.startsWith(`${repositorio}/`)) t = t.slice(repositorio.length + 1)
+    t = t.replace(/^\.\//, '')
+  }
+  for (const pre of [prefixoIA, 'docs/.IA', '.IA'])
+    if (t === pre) return null
+    else if (t.startsWith(`${pre}/`)) return t.slice(pre.length + 1) || null
+  return t
+}
+
+/**
+ * O texto de uma ADR depois de a plataforma DESFAZER a edição do corpo: volta o texto de `antes`, e a mudança das linhas `Status:` (a única
+ * permitida) fica, quando `depois` tem o mesmo número delas. Pura.
+ */
+export function restaurarCorpoDaAdr({ antes, depois }) {
+  const ehStatus = (l) => /^\s*status\s*:/i.test(l)
+  const novas = String(depois ?? '')
+    .split('\n')
+    .filter(ehStatus)
+  const linhas = String(antes ?? '').split('\n')
+  if (novas.length !== linhas.filter(ehStatus).length) return String(antes ?? '')
+  let i = 0
+  return linhas.map((l) => (ehStatus(l) ? novas[i++] : l)).join('\n')
+}
+
 /** Resolve o caminho citado pelo conferente ou pelo escritor para o caminho relativo ao repositório (`docs/.IA/x.md`), ou `null`. */
 export function relativoAoRepositorio(bruto, { cwd, prefixoIA }) {
   const t = String(bruto ?? '')
@@ -848,13 +895,17 @@ export function promptDoEscritor({
   ].join('\n')
 }
 
-export function promptDeCorrecao({ problemas, que }) {
+export function promptDeCorrecao({ problemas, que, restauradas = [] }) {
   return [
     `# Correção (${que})`,
     '',
     'A conferência recusou o que você escreveu. Corrija SÓ isto, nos arquivos citados, e termine com o mesmo bloco JSON (só o que mudou desta vez):',
     '',
     ...problemas.map((p) => `- ${p}`),
+    ...restauradas.map(
+      (a) =>
+        `- A plataforma restaurou ${a} ao texto de antes (ADR aceita não tem o corpo editado); se a decisão foi substituída, mude só a linha Status. Isso não é pendência para pessoa.`
+    ),
     '',
     'Se um item não tem como ser corrigido, desfaça a afirmação em vez de mantê-la.'
   ].join('\n')
@@ -1158,6 +1209,8 @@ export async function executarPassada(ctx, itens) {
     custoUsd: 0,
     avisos: [],
     precisaDePessoa: [],
+    // O que o conferente reprovou (afirmação `nao-confere`, decisão `fiel: false`), com o fim de cada uma: até 40.
+    reprovacoesDoConferente: [],
     falhas: []
   }
   const temporarios = []
@@ -1815,7 +1868,14 @@ async function documentarRepositorio(ctx, p) {
     for (const x of Array.isArray(o.paginas) ? o.paginas : [])
       if (x && x.arquivo) relatorio.paginas.push(x)
     for (const x of Array.isArray(o.decisoes) ? o.decisoes : [])
-      if (x && x.chave) relatorio.decisoes.set(x.chave, x)
+      if (x && x.chave) {
+        // O destino chega do modelo como quiser (parêntese no fim, sem prefixo da `.IA`, com o nome do repositório): vira caminho da `.IA`.
+        const rel =
+          x.estado !== 'substituida' && x.destino
+            ? normalizarDestino(x.destino, { repositorio: r.nome, prefixoIA })
+            : null
+        relatorio.decisoes.set(x.chave, rel ? { ...x, destino: `${prefixoIA}/${rel}` } : x)
+      }
     for (const x of Array.isArray(o.conferidas) ? o.conferidas : [])
       if (x && x.arquivo) relatorio.conferidas.push(x)
     for (const x of Array.isArray(o.precisaDePessoa) ? o.precisaDePessoa : [])
@@ -1882,6 +1942,8 @@ async function documentarRepositorio(ctx, p) {
   const jaConferidas = new Set()
   let inicioConferidas = 0
   let reprovadas = 0
+  let loteDetalhes = []
+  let corrigiuNoLote = false
 
   // ---- 8. Conferência mecânica (uma rodada de correção).
   const idx = criarIndiceDeCaminhos({ repositorio: worktree })
@@ -1955,7 +2017,9 @@ async function documentarRepositorio(ctx, p) {
     documentadas().filter((d) =>
       arquivos.includes(relativoAoRepositorio(d.destino, { cwd, prefixoIA }))
     )
+  const desfeitos = new Set()
   const reprovar = (arquivos, porque) => {
+    arquivos.forEach((a) => desfeitos.add(a))
     desfazer(arquivos)
     for (const d of decisoesDosArquivos(arquivos))
       relatorio.decisoes.set(d.chave, { ...d, estado: 'precisa-de-pessoa', porque })
@@ -2039,6 +2103,29 @@ async function documentarRepositorio(ctx, p) {
       })
       relatorio.precisaDePessoa.push(motivo)
     }
+    loteDetalhes.push(
+      ...ruins.map((a) => ({
+        tipo: 'afirmacao',
+        rodada,
+        arquivo: a.arquivo ?? null,
+        trecho: curto(a.trecho, 200),
+        porque: curto(a.porque, 240)
+      })),
+      ...infieis.map((d) => ({
+        tipo: 'decisao',
+        rodada,
+        chave: d.chave,
+        arquivo: d.destino ?? null,
+        porque: curto(veredictosDecisao.get(d.chave)?.porque ?? 'sem veredito', 240)
+      })),
+      ...semConfirmar.map((d) => ({
+        tipo: 'substituicao',
+        rodada,
+        chave: d.chave,
+        arquivo: null,
+        porque: curto(veredictosDecisao.get(d.chave)?.porque ?? 'sem veredito', 240)
+      }))
+    )
     const arquivos = new Set()
     for (const a of ruins) {
       const rel = relativoAoRepositorio(a.arquivo, { cwd, prefixoIA })
@@ -2069,12 +2156,75 @@ async function documentarRepositorio(ctx, p) {
   }
 
   /**
+   * No fim do lote, o que cada reprovação do conferente virou: `corrigida` (a segunda rodada passou), `arquivo-desfeito` (o arquivo voltou ao
+   * que era), `foi-para-pessoa` (substituição não confirmada) ou `sem-correcao` (nada mudou na correção). Vai para o item e para o resumo (até 40).
+   */
+  const fecharDetalhes = (loteCaiu = false) => {
+    for (const d of loteDetalhes) {
+      const rel = d.arquivo ? relativoAoRepositorio(d.arquivo, { cwd, prefixoIA }) : null
+      d.situacao = loteCaiu
+        ? 'lote-caiu'
+        : d.tipo === 'substituicao'
+          ? 'foi-para-pessoa'
+          : rel && desfeitos.has(rel)
+            ? 'arquivo-desfeito'
+            : d.rodada === 1 && corrigiuNoLote
+              ? 'corrigida'
+              : 'sem-correcao'
+      item.reprovacoesDoConferente ??= []
+      if (item.reprovacoesDoConferente.length < 40) item.reprovacoesDoConferente.push(d)
+      if (resumo.reprovacoesDoConferente.length < 40)
+        resumo.reprovacoesDoConferente.push({ repositorio: r.nome, ...d })
+    }
+    loteDetalhes = []
+  }
+
+  /**
+   * ADR aceita não tem o corpo editado: se a sessão mexeu, a PLATAFORMA devolve o texto de antes (o escritor não o tem e "restauraria de memória"),
+   * deixando só a mudança das linhas `Status:`. Devolve os arquivos restaurados.
+   */
+  const restaurarAdrs = (lista) => {
+    const feitas = []
+    for (const rel of lista) {
+      const ehAdr = [`${prefixoIA}/decisoes/`, `${prefixoIA}/verdade/decisoes/`].some((d) =>
+        rel.toLowerCase().startsWith(d.toLowerCase())
+      )
+      const antes = fotoAntes.get(rel)?.texto
+      if (!ehAdr || antes == null) continue
+      let depois
+      try {
+        depois = readFileSync(join(cwd, rel), 'utf8')
+      } catch {
+        continue
+      }
+      if (!corpoDaAdrMudou({ antes, depois })) continue
+      writeFileSync(join(cwd, rel), restaurarCorpoDaAdr({ antes, depois }), 'utf8')
+      feitas.push(rel)
+    }
+    return feitas
+  }
+  let restauradasAgora = []
+  /** `medir()` e, em seguida, a restauração das ADRs; devolve o `medir()` depois de restaurar. */
+  const medirTudo = () => {
+    let m = medir()
+    restauradasAgora = restaurarAdrs(m.mudados)
+    if (restauradasAgora.length) {
+      item.adrsRestauradas = [...new Set([...(item.adrsRestauradas ?? []), ...restauradasAgora])]
+      m = medir()
+    }
+    return m
+  }
+
+  /**
    * UM lote: escritor, conferência mecânica, conferente e as correções. Devolve `{}` quando o lote passou (ou nada tinha a publicar) e
    * `{ erro }` quando ele caiu: o que ele gravou já foi desfeito e o que o escritor disse (decisões, páginas) sai do relatório.
    */
   const rodarUmLote = async (promptDoLote) => {
     fotoAntes = fotoDaIA(cwd, prefixoIA)
     inicioConferidas = relatorio.conferidas.length
+    loteDetalhes = []
+    corrigiuNoLote = false
+    desfeitos.clear()
     const antes = {
       paginas: relatorio.paginas.length,
       conferidas: relatorio.conferidas.length,
@@ -2090,6 +2240,7 @@ async function documentarRepositorio(ctx, p) {
       for (const [k, v] of antes.decisoes) relatorio.decisoes.set(k, v)
       item.naoDaParaConferir.length = antes.naoDaParaConferir
       mudados = []
+      fecharDetalhes(true)
       return { erro }
     }
     const rodadaDoEscritor = await escrever(promptDoLote)
@@ -2102,15 +2253,17 @@ async function documentarRepositorio(ctx, p) {
       resumo.avisos.push(
         `${r.nome}: o escritor terminou sem o bloco JSON: as decisões dele não valem e as páginas saem pelo que mudou de fato`
       )
-    mudados = medir().mudados
+    mudados = medirTudo().mudados
 
     let problemas = mecanicos()
     if (problemas.length) {
       item.problemasMecanicos = [...(item.problemasMecanicos ?? []), ...problemas]
-      const c1 = await escrever(promptDeCorrecao({ problemas, que: 'conferência mecânica' }))
+      const c1 = await escrever(
+        promptDeCorrecao({ problemas, que: 'conferência mecânica', restauradas: restauradasAgora })
+      )
       if (c1.erro) resumo.avisos.push(`${r.nome}: a correção mecânica falhou: ${c1.erro}`)
       else juntar(c1.resultado)
-      mudados = medir().mudados
+      mudados = medirTudo().mudados
       problemas = mecanicos()
       if (problemas.length)
         reprovar(
@@ -2134,13 +2287,14 @@ async function documentarRepositorio(ctx, p) {
         const c2 = await escrever(
           promptDeCorrecao({
             problemas: v.porque,
-            que: 'o conferente achou o que o código não sustenta'
+            que: 'o conferente achou o que o código não sustenta',
+            restauradas: restauradasAgora
           })
         )
         if (c2.erro)
           resumo.avisos.push(`${r.nome}: a correção pedida pelo conferente falhou: ${c2.erro}`)
         else juntar(c2.resultado)
-        mudados = medir().mudados
+        mudados = medirTudo().mudados
         const tocados = mudouEntre(antesDaCorrecao, fotoDaIA(cwd, prefixoIA))
         const mec = mecanicos()
         if (mec.length)
@@ -2160,6 +2314,7 @@ async function documentarRepositorio(ctx, p) {
           relatorio.precisaDePessoa.push(...v.porque)
           item.estado = 'precisa-de-pessoa'
         } else {
+          corrigiuNoLote = true
           const v2 = await rodarConferente(2, emQuestao)
           if (v2.erro || v2.porque.length) {
             const arquivos = v2.erro ? emQuestao : v2.arquivos.length ? v2.arquivos : emQuestao
@@ -2174,6 +2329,7 @@ async function documentarRepositorio(ctx, p) {
       }
     }
 
+    fecharDetalhes()
     return {}
   }
 
@@ -2271,7 +2427,7 @@ async function documentarRepositorio(ctx, p) {
       destino: d.destino
         ? d.estado === 'substituida'
           ? curto(d.destino, 300)
-          : `${r.nome}/${relativoAoRepositorio(d.destino, { cwd, prefixoIA }) ?? d.destino}`
+          : `${r.nome}:${caminhoDaIA(relativoAoRepositorio(d.destino, { cwd, prefixoIA }) ?? d.destino, prefixoIA)}`
         : null,
       porque: curto(d.porque, 300)
     }))
@@ -2549,6 +2705,8 @@ export async function rodarCorredor({ home, apelido, agora, ...resto }) {
       } finally {
         trava.soltar()
       }
+      // A saúde só vale gravada DEPOIS de soltar a trava: antes, o arquivo ficava com `rodando: true` para sempre.
+      gravarSaude({ home, apelido, agora, decisoes: resto.decisoes })
       if (!lerFila(home, apelido).length) break
     }
   } catch (e) {
@@ -2568,6 +2726,18 @@ const resumoCurto = (r) => ({
   ...(r.varredura ? { varredura: r.varredura } : {}),
   ...(r.avisoAAtividades ? { avisou: r.avisoAAtividades.avisadas } : {})
 })
+
+/** Regrava `saude.json` (nunca lança). Quem chama já soltou a trava, senão o arquivo diria `rodando: true`. `decisoes`: o registro injetado, se houver. */
+export function gravarSaude({ home, apelido, agora, decisoes }) {
+  try {
+    gravarJson(
+      join(pastaDaDocumentacao(home, apelido), 'saude.json'),
+      saudeDaDocumentacao(home, apelido, { agora, lerRegistro: decisoes?.lerRegistro })
+    )
+  } catch {
+    /* a saúde é só um retrato: não derruba o corredor */
+  }
+}
 
 /** Dispara o corredor num processo SOLTO (a ponte pode sair sem matá-lo). `spawnFn` só a suíte troca. */
 export function dispararCorredor({ home, apelido, spawnFn = spawn }) {
@@ -3253,7 +3423,7 @@ export async function conciliar({
             apelido,
             chave,
             estado: 'documentada',
-            destino: `${r.repositorio}:${r.arquivo}`,
+            destino: `${r.repositorio}:${caminhoDaIA(r.arquivo, paginasPorRepo.get(r.repositorio)?.prefixoIA ?? 'docs/.IA')}`,
             porque: `conciliação: a base já diz isso${r.temOrigem ? ', com a origem na linha' : ', mas sem a origem na linha'}`,
             agora: t
           })
@@ -3417,6 +3587,7 @@ export async function rodarPendentes({ home, apelido, agora, tetoUsd, ...resto }
     } finally {
       trava.soltar()
     }
+    gravarSaude({ home, apelido, agora, decisoes: resto.decisoes })
   } catch (e) {
     saida.ok = false
     saida.motivoDaParada = msg(e)

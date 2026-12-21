@@ -864,7 +864,7 @@ await verificar(
       const por = Object.fromEntries(registro.marcados.map((m) => [m.chave, m]))
       assert(
         por['c4321-ana-1'].estado === 'documentada' &&
-          por['c4321-ana-1'].destino === 'Repo/docs/.IA/verdade/api.md',
+          por['c4321-ana-1'].destino === 'Repo:verdade/api.md',
         JSON.stringify(registro.marcados)
       )
       assert(por['c4321-bia-1'].estado === 'sem-efeito', JSON.stringify(registro.marcados))

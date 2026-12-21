@@ -1368,12 +1368,12 @@ await verificar(
       const por = Object.fromEntries(entradas.map((e) => [e.chave, e]))
       assert(
         por['c1111-ana-1'].estado === 'documentada' &&
-          por['c1111-ana-1'].destino === 'A:docs/.IA/verdade/frete.md',
+          por['c1111-ana-1'].destino === 'A:verdade/frete.md',
         JSON.stringify(por['c1111-ana-1'])
       )
       assert(
         por['c2-ana-1'].estado === 'documentada' &&
-          por['c2-ana-1'].destino === 'B:docs/.IA/verdade/prazo.md',
+          por['c2-ana-1'].destino === 'B:verdade/prazo.md',
         JSON.stringify(por['c2-ana-1'])
       )
       assert(por['c5-ana-1'].estado === 'sem-efeito', 'fora-da-base')
@@ -2395,6 +2395,345 @@ await verificar(
       )
     } finally {
       c.limpar()
+    }
+  }
+)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Os quatro defeitos da primeira rodada real
+// ---------------------------------------------------------------------------------------------------------------------
+
+await verificar(
+  '(33) destino da decisão: parêntese no fim, prefixo do repositório e caminho relativo à raiz ou à .IA viram `<repo>:<caminho da .IA>`, e a conferência passa',
+  async () => {
+    const n = (b, o = { repositorio: 'Repo', prefixoIA: 'docs/.IA' }) => P.normalizarDestino(b, o)
+    assert(
+      n('docs/.IA/ARMADILHAS.md (card 22619)') === 'ARMADILHAS.md',
+      n('docs/.IA/ARMADILHAS.md (card 22619)')
+    )
+    assert(
+      n('verdade/produto/ibs-cbs-no-movimento.md (card 22678)') ===
+        'verdade/produto/ibs-cbs-no-movimento.md',
+      'relativo à .IA com parêntese'
+    )
+    assert(
+      n('Repo:docs/.IA/verdade/x.md') === 'verdade/x.md' &&
+        n('Repo/verdade/x.md') === 'verdade/x.md' &&
+        n('./.IA/x.md') === 'x.md',
+      'prefixos'
+    )
+    assert(
+      n('`verdade/x.md#secao` (card 1) (outro)') === 'verdade/x.md' &&
+        n('') === null &&
+        n('docs/.IA') === null &&
+        n(null) === null,
+      'crases, âncora e vazios'
+    )
+    assert(
+      n('.IA/x.md', { repositorio: 'R', prefixoIA: '.IA' }) === 'x.md' &&
+        n('docs\\.IA\\x.md') === 'x.md',
+      'a outra .IA e as barras'
+    )
+    const c = montarParaConciliar()
+    try {
+      writeFileSync(join(c.repos[1].ia, 'ARMADILHAS.md'), '# Armadilhas\n', 'utf8')
+      mkdirSync(c.doc, { recursive: true })
+      const pistas = Object.fromEntries(
+        ['c71-ana-1', 'c72-ana-1', 'c73-ana-1'].map((k) => [
+          k,
+          { situacao: 'falta', repositorio: 'B', arquivo: 'verdade/api.md' }
+        ])
+      )
+      writeFileSync(
+        join(c.doc, 'conciliacao.json'),
+        JSON.stringify({ em: 'x', resultados: pistas }),
+        'utf8'
+      )
+      const entradas = [
+        doDia(71, 'Ana', '2026-12-10T15:00:00.000Z'),
+        doDia(72, 'Ana', '2026-12-10T16:00:00.000Z'),
+        doDia(73, 'Ana', '2026-12-10T17:00:00.000Z')
+      ]
+      const registro = registroComDatas(entradas)
+      const linha = (arq, n) =>
+        appendFileSync(arq, `Regra ${n} (decisão de Ana, card ${n}, 10/12/2026).\n`)
+      const { resumo } = await rodarPendente(c, {
+        decisoes: registro,
+        escritor: escritorResponde(
+          [
+            {
+              chave: 'c71-ana-1',
+              estado: 'documentada',
+              destino: 'docs/.IA/ARMADILHAS.md (card 71)',
+              porque: 'ok'
+            },
+            {
+              chave: 'c72-ana-1',
+              estado: 'documentada',
+              destino: 'verdade/prazo.md (card 72)',
+              porque: 'ok'
+            },
+            { chave: 'c73-ana-1', estado: 'documentada', destino: 'B:verdade/api.md', porque: 'ok' }
+          ],
+          {
+            escreve: (a) => {
+              linha(join(a.cwd, 'docs/.IA/ARMADILHAS.md'), 71)
+              linha(join(a.cwd, 'docs/.IA/verdade/prazo.md'), 72)
+              linha(join(a.cwd, 'docs/.IA/verdade/api.md'), 73)
+            }
+          }
+        ),
+        conferente: conferenteDeDecisoes()
+      })
+      assert(
+        resumo.ok && !resumo.precisaDePessoa.length,
+        JSON.stringify([resumo.falhas, resumo.precisaDePessoa])
+      )
+      const destinos = Object.fromEntries(
+        entradas.map((e) => [e.chave, e.estado + ' ' + e.destino])
+      )
+      assert(
+        destinos['c71-ana-1'] === 'documentada B:ARMADILHAS.md' &&
+          destinos['c72-ana-1'] === 'documentada B:verdade/prazo.md' &&
+          destinos['c73-ana-1'] === 'documentada B:verdade/api.md',
+        JSON.stringify(destinos)
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(34) ADR aceita com o corpo alterado: a plataforma restaura NA HORA (mantendo só o Status) e a correção avisa o escritor, sem item de pessoa',
+  async () => {
+    const ADR = '# ADR 1\n\nStatus: aceita\n\nO corpo original da decisão.\n'
+    const c = montarParaConciliar({
+      extraB: (b) => {
+        mkdirSync(join(b.ia, 'decisoes'), { recursive: true })
+        writeFileSync(join(b.ia, 'decisoes', 'adr-1.md'), ADR, 'utf8')
+      }
+    })
+    try {
+      mkdirSync(c.doc, { recursive: true })
+      writeFileSync(
+        join(c.doc, 'conciliacao.json'),
+        JSON.stringify({
+          em: 'x',
+          resultados: {
+            'c80-ana-1': { situacao: 'falta', repositorio: 'B', arquivo: 'verdade/api.md' }
+          }
+        }),
+        'utf8'
+      )
+      const entradas = [doDia(80, 'Ana', '2026-12-10T15:00:00.000Z')]
+      const sessoesEscritor = []
+      const escritor = (a) => {
+        sessoesEscritor.push(a.prompt)
+        if (a.prompt.startsWith('# Correção')) {
+          // Na correção o escritor desfaz o ponteiro quebrado que ele mesmo pôs.
+          writeFileSync(
+            join(a.cwd, 'docs/.IA/verdade/prazo.md'),
+            '# Prazo\n\nOs prazos estão em dia.\n',
+            'utf8'
+          )
+          return { resultado: bloco({}), custoUsd: 0.5 }
+        }
+        writeFileSync(
+          join(a.cwd, 'docs/.IA/decisoes/adr-1.md'),
+          '# ADR 1\n\nStatus: substituída\n\nReescrevi o corpo de memória.\nDecidido por: Ana\n',
+          'utf8'
+        )
+        writeFileSync(
+          join(a.cwd, 'docs/.IA/verdade/prazo.md'),
+          '# Prazo\n\nVeja `docs/.IA/verdade/nao-existe-mesmo.md` para os prazos.\n',
+          'utf8'
+        )
+        return {
+          resultado: bloco({
+            paginas: [],
+            decisoes: [{ chave: 'c80-ana-1', estado: 'sem-efeito', porque: 'x' }],
+            conferidas: [],
+            precisaDePessoa: []
+          }),
+          custoUsd: 0.5
+        }
+      }
+      const { resumo, escritores } = await rodarPendente(c, {
+        decisoes: registroComDatas(entradas),
+        escritor,
+        conferente: conferenteDeDecisoes()
+      })
+      const adr = readFileSync(join(c.repos[1].ia, 'decisoes', 'adr-1.md'), 'utf8')
+      assert(
+        adr === '# ADR 1\n\nStatus: substituída\n\nO corpo original da decisão.\n',
+        JSON.stringify(adr)
+      )
+      assert(
+        resumo.repositorios.find((x) => x.nome === 'B').adrsRestauradas?.[0] ===
+          'docs/.IA/decisoes/adr-1.md',
+        JSON.stringify(resumo.repositorios)
+      )
+      assert(
+        !resumo.precisaDePessoa.length && !resumo.falhas.length,
+        JSON.stringify([resumo.precisaDePessoa, resumo.falhas])
+      )
+      const correcao = escritores.find((e) => e.prompt.startsWith('# Correção'))
+      assert(
+        correcao &&
+          correcao.prompt.includes('A plataforma restaurou docs/.IA/decisoes/adr-1.md') &&
+          correcao.prompt.includes('mude só a linha Status') &&
+          !/ADR.*corpo.*Desfaça/.test(correcao.prompt),
+        correcao?.prompt
+      )
+      assert(
+        !sessoesEscritor.some(
+          (x) => /precisa de pessoa/i.test(x) && /adr-1/.test(x) && !x.includes('restaurou')
+        ),
+        'pediu ao escritor para desfazer a ADR'
+      )
+    } finally {
+      c.limpar()
+    }
+    assert(
+      P.restaurarCorpoDaAdr({
+        antes: 'Status: aceita\ncorpo\n',
+        depois: 'Status: substituída\ncorpo novo\n'
+      }) === 'Status: substituída\ncorpo\n' &&
+        P.restaurarCorpoDaAdr({
+          antes: 'Status: aceita\ncorpo\n',
+          depois: 'sem status\ncorpo novo\n'
+        }) === 'Status: aceita\ncorpo\n',
+      'restaurarCorpoDaAdr'
+    )
+  }
+)
+
+await verificar(
+  '(35) `saude.json` é gravado DEPOIS de soltar a trava: no fim do corredor, da vistoria e do laço das pendentes',
+  async () => {
+    const c = montar({ repos: [{ nome: 'Repo', paginas: 2, grande: false }] })
+    try {
+      const lerSaude = () => JSON.parse(readFileSync(join(c.doc, 'saude.json'), 'utf8'))
+      let durante = null
+      const sessoes = async (a) => {
+        // Com a passada em curso, a saúde montada na hora diz `rodando`.
+        durante = P.saudeDaDocumentacao(c.home, APELIDO, { agora: AGORA }).rodando
+        return a.papel === 'escritor' ? escritorDaVistoria()(a) : conferenteDaVistoria()(a)
+      }
+      await P.vistoria({
+        home: c.home,
+        apelido: APELIDO,
+        agora: AGORA,
+        decisoes: registroDe(),
+        rodarSessao: sessoes
+      })
+      assert(durante === true, 'a trava devia estar de pé durante a passada')
+      assert(
+        lerSaude().rodando === false &&
+          lerSaude().emDia === true &&
+          !existsSync(join(c.doc, '.trava')),
+        JSON.stringify(lerSaude()).slice(0, 300)
+      )
+      // O mesmo no laço das pendentes.
+      const entradas = [dec(300)]
+      await P.rodarPendentes({
+        home: c.home,
+        apelido: APELIDO,
+        agora: AGORA,
+        decisoes: registroVivo(entradas),
+        rodarSessao: async (a) =>
+          a.papel === 'escritor' ? escritorDeDecisoes()(a) : conferenteDaVistoria()(a)
+      })
+      assert(lerSaude().rodando === false && lerSaude().emDia === true, 'laço das pendentes')
+      // E no corredor comum.
+      P.enfileirar({ home: c.home, apelido: APELIDO, card: '999', agora: AGORA })
+      await P.rodarCorredor({
+        home: c.home,
+        apelido: APELIDO,
+        agora: AGORA,
+        decisoes: registroDe(),
+        rodarSessao: async () => ({ resultado: '', custoUsd: 0 })
+      })
+      assert(
+        lerSaude().rodando === false && lerSaude().fila.total === 0,
+        JSON.stringify(lerSaude().fila)
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(36) o resumo guarda o que o conferente reprovou (arquivo, trecho, porquê) e o fim de cada uma: corrigida ou arquivo desfeito',
+  async () => {
+    // Reprovada na 1ª rodada e aprovada na 2ª: corrigida.
+    const c = montar({ repos: [{ nome: 'A', paginas: 2, grande: false }] })
+    try {
+      const { resumo } = await varrer(c, {
+        conferente: conferenteDaVistoria({ reprova: (n) => n === 1 })
+      })
+      const x = resumo.reprovacoesDoConferente
+      assert(
+        x.length === 1 &&
+          x[0].repositorio === 'A' &&
+          x[0].tipo === 'afirmacao' &&
+          x[0].rodada === 1,
+        JSON.stringify(x)
+      )
+      assert(
+        x[0].arquivo.startsWith('docs/.IA/') &&
+          x[0].trecho === 'x' &&
+          x[0].porque === 'o código diz outra coisa' &&
+          x[0].situacao === 'corrigida',
+        JSON.stringify(x[0])
+      )
+      assert(
+        resumo.varredura.afirmacoesReprovadas === 1 &&
+          resumo.repositorios[0].reprovacoesDoConferente.length === 1,
+        'contagem e item'
+      )
+      assert(
+        JSON.parse(readFileSync(join(c.doc, 'passadas', `${resumo.inicio}.json`), 'utf8'))
+          .reprovacoesDoConferente.length === 1,
+        'não foi para o disco'
+      )
+    } finally {
+      c.limpar()
+    }
+    // Reprovada nas duas rodadas: o arquivo volta ao que era.
+    const d = montar({ repos: [{ nome: 'A', paginas: 2, grande: false }] })
+    try {
+      const sempreRuim = (a) => {
+        const rel = arquivoDoDiffDoPedido(a.prompt)
+        return {
+          resultado: bloco({
+            afirmacoes: [
+              {
+                arquivo: rel ? `docs/.IA/${rel}` : 'docs/.IA/README.md',
+                trecho: 'o frete é grátis',
+                veredito: 'nao-confere',
+                porque: 'o código cobra'
+              }
+            ],
+            decisoes: []
+          }),
+          custoUsd: 0.5
+        }
+      }
+      const { resumo } = await varrer(d, { conferente: sempreRuim })
+      const x = resumo.reprovacoesDoConferente
+      assert(
+        x.length === 2 &&
+          x.every((e) => e.situacao === 'arquivo-desfeito' && e.trecho === 'o frete é grátis') &&
+          x[0].rodada === 1 &&
+          x[1].rodada === 2,
+        JSON.stringify(x)
+      )
+      assert(resumo.precisaDePessoa.length === 1, JSON.stringify(resumo.precisaDePessoa))
+    } finally {
+      d.limpar()
     }
   }
 )
