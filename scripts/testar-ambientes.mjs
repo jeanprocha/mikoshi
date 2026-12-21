@@ -491,7 +491,7 @@ try {
       } else if (script.includes('FAKESSH_LENTO')) {
         setTimeout(() => { process.stdout.write('nunca deveria sair\\n'); process.exit(0) }, 5000)
       } else if (script.includes('FAKESSH_GRANDE')) {
-        process.stdout.write('L'.repeat(300000)); process.exit(0)
+        process.stdout.write('L'.repeat(300000), () => process.exit(0))
       } else if (script.includes('FAKESSH_FALHA')) {
         process.stderr.write('falha simulada do dublê\\n'); process.exit(3)
       } else {

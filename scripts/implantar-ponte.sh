@@ -8,7 +8,7 @@
 #
 # O que vai: os bundles gerados aqui (`build:ponte:*` do package.json, por `npx esbuild`), os `ponte/*.mjs` e `ponte/*.sh` soltos,
 # `ponte/metodologia.md` (a SEMENTE — e o VIVO `/home/jean/metodologia.md`, que é o que a Arquiteta lê: lição do g29ae, 30/10),
-# `ponte/mudancas-da-plataforma.md`, `ponte/chat-ferramentas.md` (o que o chat tem para trabalhar; o prompt dele aponta para lá),
+# `docs/PADRAO-IA.md` (→ `PADRAO-IA.md`, lido pela passada de documentação), `ponte/mudancas-da-plataforma.md`, `ponte/chat-ferramentas.md` (o que o chat tem para trabalhar; o prompt dele aponta para lá),
 # `scripts/medir-atividade.mjs` e `docs/referencias/*` (→ `referencias/`). O que NUNCA vai:
 # `LEIA-ME-MESA.md` e `persona.md` (vivos da VPS que não se tocam sem ok).
 #
@@ -75,6 +75,8 @@ for f in ponte/*.mjs ponte/*.sh ponte/metodologia.md ponte/mudancas-da-plataform
   case "$(basename "$f")" in LEIA-ME-MESA.md|persona.md|conversa.mjs|conversa.bundle.mjs|conversa.sh|mesa.bundle.mjs) continue ;; esac
   LISTA+=("$f:$(basename "$f")")
 done
+# 21/12: a passada de documentação entrega este texto inteiro como system prompt do escritor e do conferente, lendo-o ao lado do módulo.
+[ -f docs/PADRAO-IA.md ] && LISTA+=("docs/PADRAO-IA.md:PADRAO-IA.md")
 [ -f scripts/medir-atividade.mjs ] && LISTA+=("scripts/medir-atividade.mjs:medir-atividade.mjs")
 [ -f scripts/teste-regua.mjs ] && LISTA+=("scripts/teste-regua.mjs:teste-regua.mjs")
 # 02/11: as referências são pastas (docs/referencias/<ref>/pedido.md, gabarito*.json, inicio.json) — o laço antigo só via

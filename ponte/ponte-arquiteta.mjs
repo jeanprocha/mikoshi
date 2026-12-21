@@ -42,6 +42,7 @@ import { executorDe } from './chave-da-sessao.mjs'
 // FLUXO-V3 F5 (docs/FLUXO-V3.md §4) — o documentador de fundo: a `.IA` de cada repositório tocado, escrita e commitada DEPOIS do
 // merge, no mesmo molde do historiador (fila de um por vez, erro nunca derruba esta ponte, `fechar()` antes do `processo-fim`).
 import { iniciarDocumentador } from './documentador.mjs'
+import { documentacaoPorPassada, enfileirarEDispararPassada } from './passada-de-documentacao.mjs'
 import { lerCardPelaWeb } from './mcp-web.mjs'
 import { lerCardPelaVps } from './ambiente-por-procuracao.mjs'
 // G.28 E8/E6 (docs/G28-EVOLUCAO-DO-FLUXO-DA-ARQUITETA.md §3/§6) — o índice
@@ -900,6 +901,50 @@ export function criarOuvinteDoDocumentador(documentador, home) {
     if (nome !== 'concluir_atividade' || msg.ok !== true) return
     documentador.aoConcluir({ home, slug: slugAtividade })
   }
+}
+
+/**
+ * 21/12 — o ouvinte que dispara a PASSADA DE DOCUMENTAÇÃO (`ponte/passada-de-documentacao.mjs`) quando `concluir_atividade` termina sem erro, nos
+ * projetos que ligaram a chave `documentacaoPorPassada`. Mesmo gatilho do documentador de fundo (o `ferramenta-resultado` com `ok`), mas aqui a
+ * ponte só ENFILEIRA e solta um corredor num processo à parte: a passada roda depois que esta ponte já saiu, sem segurar a entrega. Pura, como os
+ * outros ouvintes: `disparar({ home, apelido, slug })` é injetado (em produção, `enfileirarEDispararPassada`) e nunca lança.
+ *
+ * @param {(dados: { home: string, apelido: string, slug: string }) => unknown} disparar
+ */
+export function criarOuvinteDaPassada(disparar, home, apelido) {
+  let slugAtividade = null
+  return (msg) => {
+    if (msg.event === 'atividade' && typeof msg.resumo?.slug === 'string') {
+      slugAtividade = msg.resumo.slug
+      return
+    }
+    if (msg.event !== 'ferramenta-resultado') return
+    const nome = String(msg.nome ?? '').replace(/^mcp__.*?__/, '')
+    if (nome !== 'concluir_atividade' || msg.ok !== true || !slugAtividade) return
+    try {
+      disparar({ home, apelido, slug: slugAtividade })
+    } catch {
+      /* enfileirar é rastro: nunca derruba a conclusão */
+    }
+  }
+}
+
+/**
+ * 21/12 — quem faz o documentador de fundo. Com a chave da passada ligada ele é o INERTE, na VPS e dentro da instância: a passada de
+ * documentação é o único fluxo que escreve a base, e dois escritores no mesmo projeto se pisariam. Injetado (teste) ou modo consulta vencem.
+ */
+export function escolherDocumentador({ injetado, modo, semFundo, passadaLigada, criar }) {
+  if (injetado !== undefined) return injetado
+  if (modo === 'consulta') return null
+  return semFundo || passadaLigada ? DOCUMENTADOR_INERTE : criar()
+}
+
+/**
+ * 21/12 — o ouvinte da passada, ou `null`. Só a pista da VPS dispara: dentro da instância (`MIKOSHI_EXECUTOR`) nada é disparado, porque o
+ * pós-fechamento (`ponte/pos-fechamento.mjs`) enfileira quando a pasta da atividade volta à VPS.
+ */
+export function ouvinteDaPassadaSeLigada({ passadaLigada, executor, semFundo, apelido, home, disparar }) {
+  return passadaLigada && !executor && !semFundo && apelido ? criarOuvinteDaPassada(disparar, home, apelido) : null
 }
 
 /**
@@ -5137,6 +5182,8 @@ export async function main({
   juiz: juizInjetado,
   // FLUXO-V3 F5: o documentador de fundo, injetável como o historiador (a simulação sem modelo passa `null`).
   documentador: documentadorInjetado,
+  // 21/12: quem enfileira a passada de documentação (injetável para a suíte; em produção, o de `passada-de-documentacao.mjs`).
+  disparadorDaPassada: disparadorDaPassadaInjetado,
   // G30 §3: a marca de teste do pedido (`{ referencia, desde?, ate?, ritmoDoDubleMs?, rodada? }`); `null` = atividade de verdade.
   teste = null,
   sair = (codigo) => process.exit(codigo),
@@ -5333,28 +5380,29 @@ export async function main({
    * acessos (G.22): `autonomo` (REIN) commita e publica a `.IA` na base; `jean` (DKT) deixa o diff como pendência — e sem
    * ficha vale `jean`, o degrau seguro. Quem o dispara é `criarOuvinteDoDocumentador`, no `ouvinteGeral` abaixo.
    */
-  const documentador =
-    documentadorInjetado !== undefined
-      ? documentadorInjetado
-      : modo === 'consulta'
-        ? null
-        : process.env.MIKOSHI_SEM_FUNDO === '1'
-          ? DOCUMENTADOR_INERTE
-          : iniciarDocumentador({
-              home,
-              emitir: enviar,
-              deploy: deployDoDocumentador(estadoFicha),
-              // 20/11: o custo do documentador cai DEPOIS do `custo-final` e nunca entrava no custo gravado da atividade (US$ 7,46 em 17 a 20/11).
-              // Soma no `atividade.json` já arquivado, pelo slug de origem da passada, com o papel `documentador` (a conta por papel mostra o fundo
-              // à parte da Arquiteta). `atividadesSvc` e `registrar` nascem abaixo: só são lidos quando uma passada termina, bem depois.
-              somarCusto: ({ slug, usd }) => {
-                let somado = null
-                registrar((svc) => {
-                  somado = svc?.somarCustoNaArquivada?.(slug, 'documentador', usd) ?? null
-                })
-                return somado
-              }
-            })
+  const passadaLigada = modo !== 'consulta' && documentacaoPorPassada(home, projeto?.apelido, projeto?.pasta)
+  const documentador = escolherDocumentador({
+    injetado: documentadorInjetado,
+    modo,
+    semFundo: process.env.MIKOSHI_SEM_FUNDO === '1',
+    passadaLigada,
+    criar: () =>
+      iniciarDocumentador({
+        home,
+        emitir: enviar,
+        deploy: deployDoDocumentador(estadoFicha),
+        // 20/11: o custo do documentador cai DEPOIS do `custo-final` e nunca entrava no custo gravado da atividade (US$ 7,46 em 17 a 20/11).
+        // Soma no `atividade.json` já arquivado, pelo slug de origem da passada, com o papel `documentador` (a conta por papel mostra o fundo
+        // à parte da Arquiteta). `atividadesSvc` e `registrar` nascem abaixo: só são lidos quando uma passada termina, bem depois.
+        somarCusto: ({ slug, usd }) => {
+          let somado = null
+          registrar((svc) => {
+            somado = svc?.somarCustoNaArquivada?.(slug, 'documentador', usd) ?? null
+          })
+          return somado
+        }
+      })
+  })
 
   /**
    * G.28 E8 — o ÍNDICE (`ponte/indice.mjs`), aberto uma vez por processo
@@ -5406,7 +5454,9 @@ export async function main({
   // `.catch()` própria — o juiz é a exceção: `criarOuvinteDoJuiz` só
   // DETECTA (G.25 §11), quem dispara é `main()`, depois da cauda (ver perto
   // de `acrescentarCaudaDaSessao()`, mais abaixo).
-  if (historiador || juiz || documentador) {
+  // 21/12: só a pista da VPS dispara a passada; dentro da instância (`MIKOSHI_EXECUTOR`) nada é disparado, o pós-fechamento faz isso na VPS.
+  const ouvintePassada = ouvinteDaPassadaSeLigada({ passadaLigada, executor: !!process.env.MIKOSHI_EXECUTOR, semFundo: process.env.MIKOSHI_SEM_FUNDO === '1', apelido: projeto?.apelido, home, disparar: disparadorDaPassadaInjetado ?? enfileirarEDispararPassada })
+  if (historiador || juiz || documentador || ouvintePassada) {
     const ouvinteHistoriador = historiador ? criarOuvinteDoHistoriador(historiador, home) : null
     ouvinteJuiz = juiz ? criarOuvinteDoJuiz(home) : null
     // FLUXO-V3 F5: o documentador de fundo entra na mesma composição, no próprio fechamento (um não derruba o outro).
@@ -5415,6 +5465,7 @@ export async function main({
       if (ouvinteHistoriador) ouvinteHistoriador(msg)
       if (ouvinteJuiz) ouvinteJuiz(msg)
       if (ouvinteDocumentador) ouvinteDocumentador(msg)
+      if (ouvintePassada) ouvintePassada(msg)
     }
   }
 

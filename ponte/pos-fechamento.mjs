@@ -8,7 +8,9 @@
 //   1. as pendências (`pendencias.json`) viram sobras registradas, pela mesma regra e a mesma marca do documentador;
 //   2. as lições (`observacoes/licoes.md`) entram na fila da régua (`<raiz>/regua/licoes/<apelido>.md`) sem repetir;
 //   3. o recado ao projeto é entregue se o projeto tem chat (o mesmo código do documentador, com a mesma marca de entrega);
-//   4. `observacoes/ia-em-conflito.md` (o executor a cria quando não consegue devolver um arquivo de documentação) vira UMA pendência.
+//   4. `observacoes/ia-em-conflito.md` (o executor a cria quando não consegue devolver um arquivo de documentação) vira UMA pendência;
+//   5. nos projetos com a chave `documentacaoPorPassada`: a atividade entra na fila da PASSADA DE DOCUMENTAÇÃO e o corredor dela é disparado solto
+//      (`ponte/passada-de-documentacao.mjs`); este passo só enfileira e volta na hora, porque o teto do pós-fechamento é de 180 s.
 // Idempotente: cada passo tem a sua marca ou confere o que já existe, então rodar duas vezes não duplica nada. Nunca lança: o erro
 // vira `{ ok: false, erro }` e a saída é diferente de zero. Imprime UMA linha JSON.
 //
@@ -53,7 +55,7 @@ export function arquivosEmConflito(texto) {
 /**
  * `raiz` é a casa da plataforma (o `~` da VPS); `subirChat` e `agora` só o teste troca. Devolve o objeto do contrato; nunca lança.
  */
-export async function posFechamento({ raiz, slug, subirChat, agora = () => new Date() }) {
+export async function posFechamento({ raiz, slug, subirChat, agora = () => new Date(), dispararPassada = null }) {
   const saida = { ok: false, registradas: [], licoes: 0, recado: false }
   try {
     if (typeof slug !== 'string' || !SLUG_DE_ATIVIDADE.test(slug))
@@ -155,6 +157,27 @@ export async function posFechamento({ raiz, slug, subirChat, agora = () => new D
     // Sobras que o ramo "sem chat" do recado registrou (não deveriam sobrar aqui: o passo 1 já as registrou e deixou a marca).
     for (const id of evento?.pendenciasRegistradas ?? [])
       if (!saida.registradas.includes(id)) saida.registradas.push(id)
+
+    // 5) a passada de documentação. A marca na pasta da atividade faz a segunda rodada não enfileirar de novo (e nunca disparar duas vezes).
+    // Rodada de teste não documenta nada (a mesma regra do documentador de fundo).
+    if (!ativ.teste) {
+      try {
+        const passada = await import(new URL('./passada-de-documentacao.mjs', import.meta.url).href)
+        const marcaDaPassada = join(pasta, 'observacoes', 'passada-enfileirada.json')
+        if (passada.documentacaoPorPassada(raiz, apelido, null) && !existsSync(marcaDaPassada)) {
+          const disparar = dispararPassada ?? passada.enfileirarEDispararPassada
+          const r = disparar({ home: raiz, apelido, slug, agora })
+          saida.passada = { enfileirada: !!r?.enfileirado, disparou: !!r?.disparou }
+          if (r?.ok === false) erros.push(`a passada de documentação não foi enfileirada: ${r.erro ?? '?'}`)
+          else {
+            mkdirSync(join(pasta, 'observacoes'), { recursive: true })
+            writeFileSync(marcaDaPassada, `${JSON.stringify({ em: agora().toISOString(), enfileirada: !!r?.enfileirado, disparou: !!r?.disparou })}\n`, 'utf8')
+          }
+        }
+      } catch (e) {
+        erros.push(`a passada de documentação falhou ao enfileirar: ${String(e?.message || e).slice(0, 200)}`)
+      }
+    }
 
     return erros.length ? { ...saida, ok: false, erro: erros.join(' | ') } : { ...saida, ok: true }
   } catch (err) {

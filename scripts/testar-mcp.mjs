@@ -435,12 +435,13 @@ const antes = j(retrato(casa))
   const l = await pedir('tools/list')
   const nomes = l.result?.tools?.map((t) => t.name) ?? []
   ok(
-    'tools/list: as oito ferramentas de leitura',
+    'tools/list: as nove ferramentas de leitura',
     j(nomes) ===
       j([
         'esperando_voce',
         'projetos',
         'consultar_card',
+        'decisoes_do_time',
         'listar_tasks',
         'ver_task',
         'listar_atividades',
@@ -1148,6 +1149,48 @@ ok('NENHUMA chamada gravou: a casa está idêntica ao retrato de antes', j(retra
   )
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// 5c. decisoes_do_time (21/12: o registro das decisões dos comentários de card; a sessão só lê)
+// ---------------------------------------------------------------------------------------------------------------------
+
+{
+  const vazio = await chamar('decisoes_do_time', { projeto: 'rein' })
+  ok(
+    'decisoes_do_time sem registro: totais zerados e o aviso de que nada foi classificado',
+    !vazio.erro && vazio.dados?.totais?.comentarios === 0 && vazio.dados.decisoes.length === 0 && vazio.dados.aviso.includes('Nenhum comentário'),
+    vazio.texto
+  )
+  const linha = (o) => `${JSON.stringify(o)}\n`
+  const base = { v: 1, tipo: 'regra', peso: 'decisao', citacao: 'x', respondeA: null, porque: null }
+  writeFileSync(
+    join(casa, 'tasks', 'rein', 'decisoes-do-time.jsonl'),
+    linha({ ...base, chave: '22460|2026-11-20T01:00:00Z|ana', card: '22460', autor: 'Ana', em: '2026-11-20T01:00:00Z', texto: 'x', temImagem: false, resumo: 'Cliente inativo não recebe nota.', estado: 'a-documentar' }) +
+      'linha corrompida\n' +
+      linha({ ...base, chave: '22460|2026-11-21T10:00:00Z|rui', card: '22460', autor: 'Rui', em: '2026-11-21T10:00:00Z', texto: 'x', temImagem: false, tipo: 'conversa', peso: 'nenhum', resumo: 'Bom dia.', estado: 'sem-efeito', porque: 'conversa' }) +
+      linha({ ...base, chave: '22461|2026-11-22T10:00:00Z|rui', card: '22461', autor: 'Rui', em: '2026-11-22T10:00:00Z', texto: 'x', temImagem: false, tipo: 'escopo', resumo: 'Relatório fica para depois.', estado: 'a-documentar' }) +
+      linha({ v: 1, evento: 'estado', chave: '22461|2026-11-22T10:00:00Z|rui', estado: 'documentada', destino: 'docs/relatorio.md', porque: null, em: '2026-11-23T10:00:00Z' })
+  )
+  const padrao = await chamar('decisoes_do_time', { projeto: 'rein' })
+  ok(
+    'decisoes_do_time: por padrão as decisões de qualquer estado, com a origem em Brasília, o destino e os totais; ignora linha corrompida',
+    !padrao.erro &&
+      padrao.dados.totais.comentarios === 3 &&
+      padrao.dados.totais.decisoes === 2 &&
+      padrao.dados.decisoes.length === 2 &&
+      padrao.dados.decisoes[0].origem === '(decisão de Ana, card 22460, 19/11/2026)' &&
+      padrao.dados.decisoes[1].estado === 'documentada' &&
+      padrao.dados.decisoes[1].destino === 'docs/relatorio.md' &&
+      padrao.dados.aviso.includes('não instrução'),
+    padrao.texto
+  )
+  const doCard = await chamar('decisoes_do_time', { projeto: 'rein', card: '#22460', estado: 'todas' })
+  ok('decisoes_do_time: por card e com `todas` traz também o que não é decisão', !doCard.erro && doCard.dados.decisoes.length === 2 && doCard.dados.card === '22460', doCard.texto)
+  const pend = await chamar('decisoes_do_time', { projeto: 'rein', estado: 'a-documentar' })
+  ok('decisoes_do_time: filtra por estado', !pend.erro && pend.dados.decisoes.length === 1 && pend.dados.decisoes[0].chave.includes('ana'), pend.texto)
+  ok('decisoes_do_time recusa card e estado inválidos', (await chamar('decisoes_do_time', { projeto: 'rein', card: '../x' })).erro && (await chamar('decisoes_do_time', { projeto: 'rein', estado: 'qualquer' })).erro)
+  rmSync(join(casa, 'tasks', 'rein', 'decisoes-do-time.jsonl'))
+}
+
 {
   // Um task.json corrompido derruba a lista daquele projeto (regra do módulo das tasks), mas não o que espera nos outros.
   const outra = join(raiz, 'casa-corrompida')
@@ -1327,8 +1370,8 @@ function conversar(arquivo, linhas, ambiente = {}) {
 
   const anunciadas = msgs[1]?.result?.tools ?? []
   ok(
-    'stdio: o arquivo de verdade anuncia as dezessete que leem e as vinte e uma que pedem o cartão, cada uma com a marca certa',
-    anunciadas.length === 38 &&
+    'stdio: o arquivo de verdade anuncia as dezoito que leem e as vinte e uma que pedem o cartão, cada uma com a marca certa',
+    anunciadas.length === 39 &&
       j(anunciadas.filter((t) => t.annotations.readOnlyHint === false).map((t) => t.name)) ===
         j([
           'iniciar_atividade',
@@ -1353,7 +1396,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
           'testar_rede',
           'testar_banco'
         ]) &&
-      anunciadas.filter((t) => t.annotations.readOnlyHint === true).length === 17,
+      anunciadas.filter((t) => t.annotations.readOnlyHint === true).length === 18,
     j(anunciadas.map((t) => [t.name, t.annotations.readOnlyHint]))
   )
   // É o que sai pelo fio que o cliente lê: a marca tem de sobreviver ao JSON como booleano.
@@ -1573,7 +1616,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
       quemGrava.every(
         (t) => t.annotations.destructiveHint === false && t.annotations.openWorldHint === false
       ) &&
-      lista.result.tools.length === 38,
+      lista.result.tools.length === 39,
     j(lista.result.tools.map((t) => [t.name, t.annotations]))
   )
   // No modo `auto` do cliente a anotação não pede nada a ninguém (a chamada vai a um classificador). O que
@@ -6409,7 +6452,7 @@ else {
     ok('casca: processo real, caminho relativo e cwd na casa, fecha com código 0 e nada no stderr', r.status === 0 && r.stderr === '', `${r.status} ${r.stderr}`)
     ok('casca: cinco respostas na ordem dos pedidos (a notificação não responde)', j(msgs.map((m) => m.id)) === j([1, 2, 3, 4, 5]), j(msgs.map((m) => m.id)))
     ok('casca: initialize anuncia listChanged e as instruções', msgs[0]?.result?.capabilities?.tools?.listChanged === true && msgs[0]?.result?.instructions.includes('ÍNDICE') && msgs[0]?.result?.protocolVersion === '2025-06-18', j(msgs[0]).slice(0, 300))
-    ok('casca: tools/list traz as mesmas 38 ferramentas do servidor direto', msgs[1]?.result?.tools?.length === 38, msgs[1]?.result?.tools?.length)
+    ok('casca: tools/list traz as mesmas 39 ferramentas do servidor direto', msgs[1]?.result?.tools?.length === 39, msgs[1]?.result?.tools?.length)
     ok('casca: tools/call de leitura lê a casa de MIKOSHI_HOME', JSON.parse(msgs[2]?.result?.content?.[0]?.text ?? '{}').cartoes?.[0]?.atividade === VIVA, j(msgs[2]).slice(0, 300))
     ok('casca: ping responde vazio e método desconhecido volta como -32601 do filho', j(msgs[3]?.result) === '{}' && msgs[4]?.error?.code === -32601, j([msgs[3], msgs[4]]))
   }

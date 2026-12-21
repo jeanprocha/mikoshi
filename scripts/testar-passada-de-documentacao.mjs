@@ -1,0 +1,1998 @@
+#!/usr/bin/env node
+/**
+ * TESTE SECO da PASSADA DE DOCUMENTAÇÃO — `ponte/passada-de-documentacao.mjs` (+ os dois disparos: o ouvinte da ponte e o passo do pós-fechamento).
+ *
+ * Sem rede e sem modelo: o escritor e o conferente são dublês (`rodarSessao`) que escrevem na `cwd` que recebem, como o Sonnet faria com Edit. O git é
+ * de verdade (repositório temporário com `origin` bare, a `.IA` FORA do git do repositório, como na VPS), porque o contrato É publicar num git separado.
+ * O registro de decisões também é um dublê injetado (o módulo real tem a suíte dele, `test:decisoes-do-time`).
+ *
+ * Rode com `node scripts/testar-passada-de-documentacao.mjs`.
+ */
+import { execFileSync, spawnSync } from 'node:child_process'
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const url = (p) => pathToFileURL(join(process.cwd(), p)).href
+const P = await import(url('ponte/passada-de-documentacao.mjs'))
+const G = await import(url('ponte/documentacao-git.mjs'))
+const { criarOuvinteDaPassada, escolherDocumentador, ouvinteDaPassadaSeLigada } = await import(
+  `${url('ponte/ponte-arquiteta.mjs')}?passada=1`
+)
+const { posFechamento } = await import(url('ponte/pos-fechamento.mjs'))
+
+let falhou = 0
+async function verificar(nome, fn) {
+  try {
+    await fn()
+    console.log(`OK   - ${nome}`)
+  } catch (err) {
+    falhou++
+    console.log(`ERRO - ${nome}\n       ${err.stack ?? err.message}`)
+  }
+}
+const assert = (c, m) => {
+  if (!c) throw new Error(m)
+}
+const g = (cwd, args) =>
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+    cwd,
+    stdio: 'pipe',
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }
+  })
+    .toString()
+    .trim()
+const bloco = (o) => `\`\`\`json\n${JSON.stringify(o)}\n\`\`\``
+const AGORA = () => new Date('2026-12-21T12:00:00.000Z')
+const APELIDO = 'proj'
+const SLUG = 'proj-2026-12-20-busca-de-peca'
+
+const CODIGO_V1 = 'export function buscarPecaPorCodigo(codigo) {\n  return codigo\n}\n'
+const CODIGO_V2 =
+  'export function buscarPecaPorCodigo(codigo, filial) {\n  return `${filial}:${codigo}`\n}\n'
+const PAGINA =
+  'Status: vigente\n\n# API\n\nA rota vive em `src/rota.ts` e usa a função buscarPecaPorCodigo.\n'
+
+/** Um repositório git com `origin` bare, o código e a `.IA` fora do git (`.git/info/exclude`), como na VPS. */
+function criarRepo(raiz, nome, { iaNoGit = false, base = 'develop' } = {}) {
+  const remoto = join(raiz, `${nome}-origin.git`)
+  mkdirSync(remoto)
+  g(remoto, ['init', '-q', '--bare'])
+  const clone = join(raiz, nome)
+  mkdirSync(join(clone, 'src'), { recursive: true })
+  mkdirSync(join(clone, 'docs', '.IA', 'verdade'), { recursive: true })
+  g(clone, ['init', '-q', '-b', base])
+  writeFileSync(join(clone, 'src', 'rota.ts'), CODIGO_V1, 'utf8')
+  writeFileSync(join(clone, 'docs', '.IA', 'README.md'), '# .IA\n\n- verdade/api.md\n', 'utf8')
+  writeFileSync(join(clone, 'docs', '.IA', 'verdade', 'api.md'), PAGINA, 'utf8')
+  if (!iaNoGit) appendFileSync(join(clone, '.git', 'info', 'exclude'), 'docs/.IA/\n')
+  g(clone, ['add', '.'])
+  g(clone, ['commit', '-q', '-m', 'base'])
+  g(clone, ['remote', 'add', 'origin', remoto])
+  g(clone, ['push', '-q', '-u', 'origin', base])
+  return { nome, clone, remoto, base }
+}
+const empurrar = (repo, arquivos, mensagem = 'mudança') => {
+  for (const [rel, texto] of Object.entries(arquivos)) {
+    mkdirSync(join(repo.clone, rel, '..'), { recursive: true })
+    writeFileSync(join(repo.clone, rel), texto, 'utf8')
+  }
+  g(repo.clone, ['add', '.'])
+  g(repo.clone, ['commit', '-q', '-m', mensagem])
+  g(repo.clone, ['push', '-q', 'origin', repo.base])
+  return g(repo.clone, ['rev-parse', 'HEAD'])
+}
+
+/** O cenário: `home` com a atividade arquivada (`para-documentar.md` com o bloco json) e os repositórios. */
+function montar({
+  repos = ['Repo'],
+  notas = '',
+  iaNoGit = [],
+  titulo = 'Busca de peça',
+  teste = false
+} = {}) {
+  const raiz = mkdtempSync(join(tmpdir(), 'passada-teste-'))
+  const home = join(raiz, 'home')
+  mkdirSync(home, { recursive: true })
+  const lista = repos.map((n) => criarRepo(raiz, n, { iaNoGit: iaNoGit.includes(n) }))
+  const pasta = join(home, 'backlog', SLUG)
+  mkdirSync(join(pasta, 'observacoes'), { recursive: true })
+  writeFileSync(
+    join(pasta, 'atividade.json'),
+    JSON.stringify({ slug: SLUG, titulo, ...(teste ? { teste: true } : {}) }),
+    'utf8'
+  )
+  const cab = {
+    slug: SLUG,
+    titulo,
+    repositorios: lista.map((r) => ({ nome: r.nome, pasta: r.clone, base: r.base }))
+  }
+  writeFileSync(
+    join(pasta, 'observacoes', 'para-documentar.md'),
+    `# Para documentar — ${titulo}\n\n## Notas da Arquiteta\n\n${notas}\n\n\`\`\`json\n${JSON.stringify(cab, null, 2)}\n\`\`\`\n`,
+    'utf8'
+  )
+  const repo = lista[0]
+  const doc = join(home, 'tasks', APELIDO, 'documentacao')
+  const ia = join(repo.clone, 'docs', '.IA')
+  return {
+    raiz,
+    home,
+    repos: lista,
+    repo,
+    pasta,
+    doc,
+    ia,
+    limpar: () => rmSync(raiz, { recursive: true, force: true })
+  }
+}
+const lerMarca = (c) => JSON.parse(readFileSync(join(c.doc, 'marca.json'), 'utf8'))
+const gravarMarca = (c, repo, commit) => {
+  mkdirSync(c.doc, { recursive: true })
+  writeFileSync(
+    join(c.doc, 'marca.json'),
+    JSON.stringify({ [repo.nome]: { commit, em: '2026-12-01T00:00:00.000Z' } }),
+    'utf8'
+  )
+}
+const commitsDaDoc = (c, repo = c.repo) =>
+  G.historico({
+    home: c.home,
+    apelido: APELIDO,
+    repositorio: repo.nome,
+    pastaIA: join(repo.clone, 'docs', '.IA')
+  })
+
+/** O registro de decisões de mentira: o que a passada usa dele, com `marcar` gravando o que recebeu. */
+function registroDe(entradas = []) {
+  const marcados = []
+  const classificados = []
+  return {
+    marcados,
+    classificados,
+    classificarCard: async (a) => {
+      classificados.push(a.card)
+      return { ok: true, novas: 0, porTipo: {}, custoUsd: 0, falhas: 0 }
+    },
+    pendentes: () => entradas.filter((e) => e.estado === 'a-documentar'),
+    decisoesDoCard: (h, a, card) => entradas.filter((e) => e.card === String(card)),
+    origemDaDecisao: (e) => `(decisão de ${e.autor}, card ${e.card}, 15/12/2026)`,
+    marcar: (a) => {
+      marcados.push(a)
+      return { ok: true }
+    },
+    lerRegistro: () => new Map(entradas.map((e) => [e.chave, e]))
+  }
+}
+const decisaoDe = (chave = 'c4321-ana-1', card = '4321') => ({
+  chave,
+  card,
+  autor: 'Ana',
+  em: '2026-12-15T10:00:00.000Z',
+  texto: 'Só vale para pedidos acima de R$ 100.',
+  tipo: 'regra',
+  peso: 'decisao',
+  resumo: 'O frete grátis só vale acima de R$ 100',
+  citacao: 'Só vale para pedidos acima de R$ 100.',
+  respondeA: null,
+  estado: 'a-documentar'
+})
+
+/** Roda UMA passada com sessões de mentira. `escritor(a, n)` e `conferente(a, n)` devolvem o texto final (ou `{ resultado, custoUsd }`). */
+async function rodar(
+  c,
+  { escritor, conferente, decisoes = registroDe(), itens, ensaio, extra = {} } = {}
+) {
+  const chamadas = []
+  const rodarSessao = async (a) => {
+    chamadas.push(a)
+    const n = chamadas.filter((x) => x.papel === a.papel).length
+    const f = a.papel === 'escritor' ? escritor : conferente
+    if (!f) throw new Error(`sessão de ${a.papel} inesperada`)
+    const r = await f(a, n)
+    return typeof r === 'string' ? { resultado: r, custoUsd: 0.5 } : r
+  }
+  if (!itens) {
+    P.enfileirar({ home: c.home, apelido: APELIDO, slug: SLUG, origem: 'atividade', agora: AGORA })
+    itens = P.lerFila(c.home, APELIDO)
+  }
+  const resumo = await P.executarPassada(
+    {
+      home: c.home,
+      apelido: APELIDO,
+      agora: AGORA,
+      rodarSessao,
+      decisoes,
+      ...(ensaio ? { ensaio } : {}),
+      ...extra
+    },
+    itens
+  )
+  return { resumo, chamadas, decisoes }
+}
+const confere = (...arquivos) =>
+  bloco({
+    afirmacoes: arquivos.map((a) => ({
+      arquivo: a,
+      trecho: 'x',
+      veredito: 'confere',
+      porque: 'ok'
+    })),
+    decisoes: []
+  })
+const ESCRITOR_QUE_ATUALIZA = (a) => {
+  writeFileSync(
+    join(a.cwd, 'docs/.IA/verdade/api.md'),
+    `${PAGINA}\nA função recebe a filial (veja \`src/rota.ts\`).\n`,
+    'utf8'
+  )
+  return `Atualizei.\n${bloco({ paginas: [{ arquivo: 'docs/.IA/verdade/api.md', oQueMudou: 'a função recebe a filial', porQue: 'o código mudou', origem: 'diff' }], decisoes: [], conferidas: [{ arquivo: 'docs/.IA/verdade/api.md', resultado: 'corrigida' }], precisaDePessoa: [], naoDocumentei: 'nada' })}`
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+await verificar('(1) a chave: variável, ficha (qualquer ambiente) e desligada', () => {
+  const raiz = mkdtempSync(join(tmpdir(), 'passada-chave-'))
+  try {
+    const projeto = join(raiz, 'projeto')
+    mkdirSync(join(projeto, 'docs', '.IA', 'environment'), { recursive: true })
+    assert(
+      P.documentacaoPorPassada(raiz, 'proj', projeto, {}) === false,
+      'sem nada devia estar desligada'
+    )
+    assert(
+      P.documentacaoPorPassada(raiz, 'proj', projeto, {
+        MIKOSHI_DOCUMENTACAO_POR_PASSADA: 'outro, PROJ '
+      }) === true,
+      'a variável (lista, caixa) devia ligar'
+    )
+    assert(
+      P.documentacaoPorPassada(raiz, 'proj', projeto, {
+        MIKOSHI_DOCUMENTACAO_POR_PASSADA: 'outro'
+      }) === false,
+      'outro apelido na variável'
+    )
+    writeFileSync(
+      join(projeto, 'docs', '.IA', 'environment', 'ambientes.json'),
+      JSON.stringify({
+        local: { devGrandeEmSonnet: true },
+        homolog: { documentacaoPorPassada: true }
+      }),
+      'utf8'
+    )
+    assert(
+      P.documentacaoPorPassada(raiz, 'proj', projeto, {}) === true,
+      'a ficha (segundo ambiente) devia ligar'
+    )
+    writeFileSync(
+      join(projeto, 'docs', '.IA', 'environment', 'ambientes.json'),
+      JSON.stringify({ local: { documentacaoPorPassada: 'sim' } }),
+      'utf8'
+    )
+    assert(P.documentacaoPorPassada(raiz, 'proj', projeto, {}) === false, 'só `true` liga')
+    writeFileSync(
+      join(projeto, 'docs', '.IA', 'environment', 'ambientes.json'),
+      '{quebrado',
+      'utf8'
+    )
+    assert(
+      P.documentacaoPorPassada(raiz, 'proj', projeto, {}) === false,
+      'ficha ilegível = desligada'
+    )
+    // Sem a pasta, a do `projetos.json` da web.
+    mkdirSync(join(raiz, 'mikoshi-web'), { recursive: true })
+    writeFileSync(
+      join(raiz, 'mikoshi-web', 'projetos.json'),
+      JSON.stringify([{ apelido: 'proj', pasta: projeto }]),
+      'utf8'
+    )
+    writeFileSync(
+      join(projeto, 'docs', '.IA', 'environment', 'ambientes.json'),
+      JSON.stringify({ a: { documentacaoPorPassada: true } }),
+      'utf8'
+    )
+    assert(
+      P.documentacaoPorPassada(raiz, 'proj', null, {}) === true,
+      'a pasta devia vir do projetos.json'
+    )
+  } finally {
+    rmSync(raiz, { recursive: true, force: true })
+  }
+})
+
+await verificar(
+  '(2) enfileirar: arquivo, idempotente, card, entradas inválidas e rodada de teste',
+  () => {
+    const c = montar()
+    try {
+      const a = P.enfileirar({
+        home: c.home,
+        apelido: APELIDO,
+        slug: SLUG,
+        origem: 'atividade',
+        agora: AGORA
+      })
+      assert(a.ok && a.enfileirado, JSON.stringify(a))
+      const arq = join(c.doc, 'fila', `${SLUG}.json`)
+      const item = JSON.parse(readFileSync(arq, 'utf8'))
+      assert(
+        item.slug === SLUG && item.origem === 'atividade' && item.em === '2026-12-21T12:00:00.000Z',
+        JSON.stringify(item)
+      )
+      P.enfileirar({
+        home: c.home,
+        apelido: APELIDO,
+        slug: SLUG,
+        origem: 'atividade',
+        agora: AGORA
+      })
+      assert(readdirSync(join(c.doc, 'fila')).length === 1, 'duplicou')
+      const card = P.enfileirar({ home: c.home, apelido: APELIDO, card: '4321', agora: AGORA })
+      const itemCard = JSON.parse(readFileSync(join(c.doc, 'fila', 'card-4321.json'), 'utf8'))
+      assert(
+        card.enfileirado && itemCard.origem === 'card' && itemCard.card === '4321',
+        JSON.stringify(itemCard)
+      )
+      assert(!P.enfileirar({ home: c.home, apelido: APELIDO, card: '12' }).ok, 'card curto')
+      assert(!P.enfileirar({ home: c.home, apelido: APELIDO, slug: '../x' }).ok, 'slug torto')
+      assert(!P.enfileirar({ home: c.home, apelido: '../x', slug: SLUG }).ok, 'apelido torto')
+      assert(
+        P.enfileirar({
+          home: c.home,
+          apelido: APELIDO,
+          origem: 'varredura',
+          agora: AGORA
+        }).slug.startsWith('varredura-'),
+        'varredura'
+      )
+    } finally {
+      c.limpar()
+    }
+    const t = montar({ teste: true })
+    try {
+      const r = P.enfileirar({
+        home: t.home,
+        apelido: APELIDO,
+        slug: SLUG,
+        origem: 'atividade',
+        agora: AGORA
+      })
+      assert(
+        r.ok && !r.enfileirado && /teste/.test(r.motivo) && P.lerFila(t.home, APELIDO).length === 0,
+        'rodada de teste não documenta'
+      )
+    } finally {
+      t.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(3) trava: dois corredores, trava velha quebrada com registro, e o corredor ocupado não faz nada',
+  async () => {
+    const c = montar()
+    try {
+      const a = P.pegarTrava({ home: c.home, apelido: APELIDO, agora: AGORA })
+      assert(a.ok, 'a primeira devia pegar')
+      assert(
+        JSON.parse(readFileSync(join(c.doc, '.trava', 'dono.json'), 'utf8')).pid === process.pid,
+        'sem o dono'
+      )
+      const b = P.pegarTrava({ home: c.home, apelido: APELIDO, agora: AGORA })
+      assert(!b.ok, 'a segunda não devia pegar')
+      const ocupado = await P.rodarCorredor({ home: c.home, apelido: APELIDO, agora: AGORA })
+      assert(ocupado.ok && ocupado.ocupada && ocupado.passadas === 0, JSON.stringify(ocupado))
+      // 46 minutos depois a trava é de um corredor morto.
+      const depois = () => new Date(AGORA().getTime() + 46 * 60_000)
+      const velha = P.pegarTrava({ home: c.home, apelido: APELIDO, agora: depois })
+      assert(velha.ok, 'a trava de 46 min devia ser quebrada')
+      const registro = readFileSync(join(c.doc, 'trava-quebrada.jsonl'), 'utf8')
+      assert(/"idadeMin":46/.test(registro), `sem registro: ${registro}`)
+      velha.soltar()
+      assert(!existsSync(join(c.doc, '.trava')), 'soltar não apagou a trava')
+      // Sem `dono.json` ainda: vale a hora da pasta (o outro corredor acabou de criá-la).
+      mkdirSync(join(c.doc, '.trava'))
+      assert(
+        !P.pegarTrava({ home: c.home, apelido: APELIDO }).ok,
+        'trava recém-criada sem dono.json é de alguém'
+      )
+      const antiga = new Date(Date.now() - 2 * 3600_000)
+      utimesSync(join(c.doc, '.trava'), antiga, antiga)
+      assert(
+        P.pegarTrava({ home: c.home, apelido: APELIDO }).ok,
+        'trava antiga sem dono.json é quebrada'
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(4) primeira passada: sem marca não há diff, sem trabalho não abre sessão, e a marca vai para a ponta',
+  async () => {
+    const c = montar()
+    try {
+      const { resumo, chamadas } = await rodar(c)
+      assert(chamadas.length === 0, `abriu sessão: ${chamadas.map((x) => x.papel)}`)
+      const r = resumo.repositorios[0]
+      assert(r.estado === 'sem-trabalho' && /primeira passada/.test(r.motivo), JSON.stringify(r))
+      assert(resumo.ok, JSON.stringify(resumo.falhas))
+      assert(
+        lerMarca(c).Repo.commit === g(c.repo.clone, ['rev-parse', 'origin/develop']),
+        'a marca não foi para a ponta'
+      )
+      assert(
+        existsSync(join(c.doc, 'passadas', `${resumo.inicio}.json`)),
+        'sem o resumo em passadas/'
+      )
+      const saude = JSON.parse(readFileSync(join(c.doc, 'saude.json'), 'utf8'))
+      assert(saude.ultimaPassada.ok === true && saude.marcas.Repo, JSON.stringify(saude))
+      assert(
+        JSON.parse(readFileSync(join(c.doc, 'repositorios.json'), 'utf8')).repositorios[0].nome ===
+          'Repo',
+        'sem repositorios.json'
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(5) intervalo com diff, caminho feliz: escreve, confere, commita no git da documentação, move a marca e o código vem da worktree',
+  async () => {
+    const c = montar()
+    try {
+      const marca = g(c.repo.clone, ['rev-parse', 'HEAD'])
+      gravarMarca(c, c.repo, marca)
+      const novo = empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+      // O clone volta para outra branch com o código antigo: a atividade seguinte está em andamento nele.
+      g(c.repo.clone, ['checkout', '-q', '-b', 'outra', marca])
+      assert(
+        readFileSync(join(c.repo.clone, 'src/rota.ts'), 'utf8') === CODIGO_V1,
+        'o clone devia estar com o código antigo'
+      )
+      let visto = null
+      const { resumo, chamadas } = await rodar(c, {
+        escritor: (a) => {
+          const m = /`([^`]*mikoshi-passada-[^`]*codigo-Repo)`/.exec(a.prompt)
+          const arq = /em `([^`]+diff-Repo\.patch)`/.exec(a.prompt)
+          visto = {
+            worktree: m?.[1],
+            codigoLido: m ? readFileSync(join(m[1], 'src/rota.ts'), 'utf8') : null,
+            diff: arq ? readFileSync(arq[1], 'utf8') : null,
+            cwd: a.cwd,
+            prompt: a.prompt,
+            sistema: a.systemPrompt
+          }
+          return ESCRITOR_QUE_ATUALIZA(a)
+        },
+        conferente: (a) => {
+          visto.cwdDoConferente = a.cwd
+          visto.promptDoConferente = a.prompt
+          return confere('docs/.IA/verdade/api.md')
+        }
+      })
+      assert(resumo.ok, JSON.stringify(resumo))
+      assert(
+        visto.codigoLido === CODIGO_V2,
+        `o escritor viu o código do clone, não o da worktree: ${visto.codigoLido}`
+      )
+      assert(
+        visto.diff.includes('+  return `${filial}:${codigo}`') &&
+          visto.diff.includes('src/rota.ts'),
+        'o diff não chegou ao escritor'
+      )
+      assert(
+        visto.cwd === c.repo.clone && visto.cwdDoConferente === visto.worktree,
+        'cwd do escritor = clone, do conferente = worktree'
+      )
+      assert(
+        /NUNCA leia código da pasta do clone/.test(visto.prompt) &&
+          /src\/rota\.ts/.test(visto.prompt) &&
+          /cita o caminho `src\/rota\.ts`/.test(visto.prompt),
+        'o pedido não traz a worktree, a ordem e a página afetada com o motivo'
+      )
+      assert(
+        visto.sistema.startsWith('# Padrão das duas bases') &&
+          visto.sistema.includes('ESCRITOR') &&
+          /json/.test(visto.sistema),
+        'o system prompt não é o padrão inteiro seguido do papel'
+      )
+      assert(
+        visto.promptDoConferente.includes('```diff') && visto.promptDoConferente.includes('filial'),
+        'o conferente não recebeu o diff da documentação'
+      )
+      assert(
+        chamadas.map((x) => x.papel).join() === 'escritor,conferente',
+        chamadas.map((x) => x.papel).join()
+      )
+      const r = resumo.repositorios[0]
+      assert(r.estado === 'documentado' && r.commit, JSON.stringify(r))
+      const h = commitsDaDoc(c)
+      assert(
+        h[0].assunto === 'documentação: Busca de peça' &&
+          h.length === 2 &&
+          /fora da passada/.test(h[1].assunto),
+        JSON.stringify(h)
+      )
+      const corpo = execFileSync(
+        'git',
+        [`--git-dir=${G.pastaDoGit(c.home, APELIDO, 'Repo')}`, 'log', '-1', '--format=%B'],
+        { encoding: 'utf8' }
+      )
+      assert(
+        corpo.includes('- docs/.IA/verdade/api.md: a função recebe a filial — o código mudou'),
+        corpo
+      )
+      assert(lerMarca(c).Repo.commit === novo, 'a marca não andou')
+      assert(
+        readFileSync(join(c.ia, 'verdade/api.md'), 'utf8').includes('filial'),
+        'a página não foi gravada na .IA'
+      )
+      assert(
+        g(c.repo.clone, ['rev-parse', '--abbrev-ref', 'HEAD']) === 'outra' &&
+          g(c.repo.clone, ['status', '--porcelain']) === '',
+        'o clone foi mexido'
+      )
+      assert(!existsSync(join(c.ia, '.git')), 'nasceu .git dentro da .IA')
+      assert(!existsSync(visto.worktree), 'a worktree não foi removida')
+      assert(
+        g(c.repo.clone, ['worktree', 'list']).split('\n').length === 1,
+        'sobrou worktree registrada no clone'
+      )
+      assert(resumo.custoUsd === 1, `custo ${resumo.custoUsd}`)
+      const custos = readFileSync(
+        join(c.home, 'tasks', APELIDO, '.custo-da-documentacao.jsonl'),
+        'utf8'
+      )
+        .trim()
+        .split('\n')
+        .map((l) => JSON.parse(l).peca)
+      assert(custos.join() === 'escritor,conferente', custos.join())
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(6) diff grande é cortado (e o escritor é avisado); pura: orçamento e aviso',
+  async () => {
+    const completo = `diff --git a/a.txt b/a.txt\n${'+linha\n'.repeat(500)}`
+    const cortado = P.diffParaOEscritor({
+      completo,
+      stat: ' a.txt | 500 +',
+      arquivos: ['a.txt'],
+      lerDiffDe: () => completo,
+      teto: 1000
+    })
+    assert(
+      cortado.cortado && /CORTADO/.test(cortado.texto) && Buffer.byteLength(cortado.texto) < 2500,
+      `${cortado.texto.length}`
+    )
+    assert(
+      !P.diffParaOEscritor({
+        completo: 'x',
+        stat: '',
+        arquivos: [],
+        lerDiffDe: () => '',
+        teto: 1000
+      }).cortado,
+      'diff pequeno cortado'
+    )
+    const c = montar()
+    try {
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      empurrar(c.repo, {
+        'src/rota.ts': CODIGO_V2,
+        'src/enorme.txt': Array.from(
+          { length: 40000 },
+          (_, i) => `linha numero ${i} com algum texto`
+        ).join('\n')
+      })
+      let prompt = ''
+      let arqDiff = ''
+      const { resumo } = await rodar(c, {
+        escritor: (a) => {
+          prompt = a.prompt
+          arqDiff = readFileSync(/em `([^`]+diff-Repo\.patch)`/.exec(a.prompt)[1], 'utf8')
+          return ESCRITOR_QUE_ATUALIZA(a)
+        },
+        conferente: () => confere('docs/.IA/verdade/api.md')
+      })
+      assert(
+        /CORTADO/.test(prompt) && /ATENÇÃO: o diff completo passa de 400 KB/.test(arqDiff),
+        'o escritor não foi avisado do corte'
+      )
+      assert(Buffer.byteLength(arqDiff) <= 420 * 1024, `diff de ${arqDiff.length} bytes`)
+      assert(resumo.repositorios[0].diffCortado === true, 'o resumo não diz que cortou')
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(7) páginas afetadas: caminho, nome (8+ letras), card e identificador definido; nome genérico ou curto não casa',
+  () => {
+    const diff = [
+      'diff --git a/src/servicos/calculadoraDeFrete.ts b/src/servicos/calculadoraDeFrete.ts',
+      '+export function calcularFretePorFilial(pedido) {',
+      '+  return 1',
+      'diff --git a/src/index.ts b/src/index.ts',
+      '+export function inicio() {}',
+      'diff --git a/src/app/router.ts b/src/app/router.ts',
+      '-  get() {',
+      'diff --git a/src/util/x.ts b/src/util/x.ts',
+      '+const ajudante = async (a) => a'
+    ].join('\n')
+    const paginas = {
+      'a.md': 'O cálculo mora em `src/servicos/calculadoraDeFrete.ts`.',
+      'b.md': 'A calculadoraDeFrete decide o valor.',
+      'c.md': 'Veja a função calcularFretePorFilial.',
+      'd.md': 'Regra do card 4321: frete grátis.',
+      'e.md': 'Fala do index e do router e do get (nomes genéricos ou curtos).',
+      'f.md': 'Nada a ver com o diff.',
+      'g.md': 'Outro card 43210 não é o 4321.'
+    }
+    const r = Object.fromEntries(
+      P.paginasAfetadas({ paginas, diff, cards: ['4321'] }).map((x) => [x.arquivo, x.motivos])
+    )
+    assert(/caminho/.test(r['a.md'][0]), JSON.stringify(r['a.md']))
+    assert(/nome de arquivo alterado/.test(r['b.md'][0]), JSON.stringify(r['b.md']))
+    assert(/definido em linha alterada/.test(r['c.md'][0]), JSON.stringify(r['c.md']))
+    assert(/card 4321/.test(r['d.md'][0]), JSON.stringify(r['d.md']))
+    assert(!r['e.md'] && !r['f.md'], `casou o que não devia: ${JSON.stringify(r)}`)
+    assert(!r['g.md'], 'card 43210 casou com 4321')
+    assert(
+      [...P.definicoesAlteradas(diff).get('src/util/x.ts')].join() === 'ajudante',
+      'const com arrow não foi vista'
+    )
+    assert(P.arquivosDoDiff(diff).length === 4, 'arquivosDoDiff')
+  }
+)
+
+await verificar(
+  '(8) commit de FORA (varredura) que não toca nenhuma página, sem decisão e sem nota: "sem trabalho", sem sessão, marca anda',
+  async () => {
+    const c = montar()
+    try {
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      const novo = empurrar(c.repo, { 'src/outra.ts': 'export const algumaCoisa = 1\n' })
+      mkdirSync(c.doc, { recursive: true })
+      writeFileSync(
+        join(c.doc, 'repositorios.json'),
+        JSON.stringify({
+          em: 'x',
+          repositorios: [{ nome: 'Repo', pasta: c.repo.clone, base: 'develop' }]
+        }),
+        'utf8'
+      )
+      const { resumo, chamadas } = await rodar(c, {
+        itens: [{ slug: 'varredura-1', origem: 'varredura', em: '2026-12-21T12:00:00.000Z' }]
+      })
+      assert(chamadas.length === 0, 'abriu sessão')
+      assert(
+        resumo.repositorios[0].estado === 'sem-trabalho' &&
+          /só commits de fora/.test(resumo.repositorios[0].motivo),
+        JSON.stringify(resumo.repositorios[0])
+      )
+      assert(lerMarca(c).Repo.commit === novo, 'a marca não andou')
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(8b) atividade NOSSA com diff e SEM página afetada abre o escritor (regra nova pode não ter página); o pedido traz as duas listas e a regra no papel',
+  async () => {
+    const c = montar()
+    try {
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      empurrar(c.repo, {
+        'src/outra.ts': 'export const algumaCoisa = 1\n',
+        'src/deFora.ts': 'export const deFora = 2\n'
+      })
+      // A atividade diz (fases) que tocou só src/outra.ts, com o nome do repositório na frente: src/deFora.ts é commit de fora.
+      const cab = {
+        slug: SLUG,
+        titulo: 'Busca de peça',
+        repositorios: [{ nome: 'Repo', pasta: c.repo.clone, base: 'develop' }],
+        fases: [
+          { numero: 1, nome: 'x', repositorio: 'Repo', arquivosTocados: ['Repo/src/outra.ts'] }
+        ]
+      }
+      writeFileSync(
+        join(c.pasta, 'observacoes', 'para-documentar.md'),
+        `## Notas da Arquiteta\n\n\n\`\`\`json\n${JSON.stringify(cab)}\n\`\`\`\n`,
+        'utf8'
+      )
+      let visto = null
+      const { resumo, chamadas } = await rodar(c, {
+        escritor: (a) => {
+          visto = a
+          return bloco({
+            paginas: [],
+            decisoes: [],
+            conferidas: [],
+            precisaDePessoa: [],
+            naoDocumentei: 'nada'
+          })
+        }
+      })
+      assert(
+        chamadas.length === 1 && resumo.ok,
+        `devia abrir só o escritor: ${chamadas.map((x) => x.papel)} ${JSON.stringify(resumo.falhas)}`
+      )
+      const [nossa, fora] = visto.prompt.split('Commits de FORA')
+      assert(
+        /Mudança NOSSA/.test(nossa) &&
+          nossa.includes('`src/outra.ts`') &&
+          !nossa.includes('src/deFora.ts'),
+        nossa.slice(-400)
+      )
+      assert(
+        fora.includes('`src/deFora.ts`') && !fora.includes('`src/outra.ts`'),
+        fora.slice(0, 300)
+      )
+      assert(
+        /entra na base da verdade MESMO que nenhuma página/.test(visto.systemPrompt) &&
+          /nunca vira página nova/.test(visto.systemPrompt) &&
+          /índice dela/.test(visto.systemPrompt),
+        'faltam as regras no papel'
+      )
+      assert(
+        visto.systemPrompt.includes('base da verdade ali dentro'),
+        'a missão não fala da base da verdade'
+      )
+      // Sem `fases`, o repositório constar na atividade com diff não vazio basta, e todo o diff é nosso.
+      const A = P.autoriaDoDiff({
+        repositorio: 'Repo',
+        atividades: [{ repositorios: [{ nome: 'Repo' }] }],
+        arquivosDiff: ['a', 'b']
+      })
+      assert(
+        A.atividadeNossa && A.arquivosNossos.length === 2 && A.arquivosDeFora.length === 0,
+        JSON.stringify(A)
+      )
+      assert(
+        !P.autoriaDoDiff({
+          repositorio: 'Repo',
+          atividades: [{ repositorios: [{ nome: 'Repo' }] }],
+          arquivosDiff: []
+        }).atividadeNossa,
+        'sem diff e sem fases não é nossa'
+      )
+      assert(
+        !P.autoriaDoDiff({
+          repositorio: 'Repo',
+          atividades: [{ repositorios: [{ nome: 'Repo', somenteLeitura: true }] }],
+          arquivosDiff: ['a']
+        }).atividadeNossa,
+        'só leitura não é nossa'
+      )
+      assert(
+        !P.autoriaDoDiff({ repositorio: 'Repo', atividades: [], arquivosDiff: ['a'] })
+          .atividadeNossa,
+        'sem atividade é de fora'
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(9) decisões: a-documentar entra no pedido com origem e citação; documentada com `card N` no destino e fiel é marcada; o resto também',
+  async () => {
+    const c = montar({ notas: 'Atenção: o frete mudou.' })
+    try {
+      const registro = registroDe([
+        decisaoDe(),
+        { ...decisaoDe('c4321-bia-1'), autor: 'Bia', resumo: 'Sem efeito aqui' }
+      ])
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+      let prompt = ''
+      const { resumo } = await rodar(c, {
+        decisoes: registro,
+        escritor: (a) => {
+          prompt = a.prompt
+          writeFileSync(
+            join(a.cwd, 'docs/.IA/verdade/api.md'),
+            `${PAGINA}\nO frete grátis só vale acima de R$ 100 (decisão de Ana, card 4321, 15/12/2026): "Só vale para pedidos acima de R$ 100."\n`,
+            'utf8'
+          )
+          return bloco({
+            paginas: [
+              {
+                arquivo: 'docs/.IA/verdade/api.md',
+                oQueMudou: 'frete',
+                porQue: 'decisão',
+                origem: 'card 4321'
+              }
+            ],
+            decisoes: [
+              {
+                chave: 'c4321-ana-1',
+                estado: 'documentada',
+                destino: 'docs/.IA/verdade/api.md',
+                porque: 'escrita'
+              },
+              {
+                chave: 'c4321-bia-1',
+                estado: 'sem-efeito',
+                destino: null,
+                porque: 'não muda o código'
+              }
+            ],
+            conferidas: [],
+            precisaDePessoa: [],
+            naoDocumentei: 'nada'
+          })
+        },
+        conferente: () =>
+          bloco({
+            afirmacoes: [],
+            decisoes: [{ chave: 'c4321-ana-1', fiel: true, porque: 'igual' }]
+          })
+      })
+      assert(resumo.ok, JSON.stringify(resumo))
+      assert(
+        prompt.includes('c4321-ana-1') &&
+          prompt.includes('(decisão de Ana, card 4321, 15/12/2026)') &&
+          prompt.includes('Só vale para pedidos acima de R$ 100.') &&
+          prompt.includes('o frete mudou'),
+        'o pedido não traz a decisão ou as notas'
+      )
+      assert(registro.classificados.join() === '', 'sem card na atividade não classifica nada')
+      const por = Object.fromEntries(registro.marcados.map((m) => [m.chave, m]))
+      assert(
+        por['c4321-ana-1'].estado === 'documentada' &&
+          por['c4321-ana-1'].destino === 'Repo/docs/.IA/verdade/api.md',
+        JSON.stringify(registro.marcados)
+      )
+      assert(por['c4321-bia-1'].estado === 'sem-efeito', JSON.stringify(registro.marcados))
+      assert(
+        resumo.decisoes.documentada === 1 && resumo.decisoes['sem-efeito'] === 1,
+        JSON.stringify(resumo.decisoes)
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(9b) o card da atividade é classificado (card-leitura.json) e o retrato vai no pedido',
+  async () => {
+    const c = montar()
+    try {
+      writeFileSync(
+        join(c.pasta, 'observacoes', 'card-leitura.json'),
+        JSON.stringify({
+          situacao: 'lido',
+          numero: 4321,
+          titulo: 'Frete',
+          lidoEm: 'x',
+          arquivo: join(c.raiz, 'nao-existe.md'),
+          copia: null
+        }),
+        'utf8'
+      )
+      mkdirSync(join(c.home, 'tasks', APELIDO, 'referencia-do-azure'), { recursive: true })
+      writeFileSync(
+        join(c.home, 'tasks', APELIDO, 'referencia-do-azure', '4321.md'),
+        '# Card 4321\n',
+        'utf8'
+      )
+      const registro = registroDe([decisaoDe()])
+      let prompt = ''
+      const { resumo } = await rodar(c, {
+        decisoes: registro,
+        escritor: (a) => {
+          prompt = a.prompt
+          return bloco({
+            paginas: [],
+            decisoes: [
+              { chave: 'c4321-ana-1', estado: 'sem-efeito', porque: 'não muda este repositório' }
+            ],
+            conferidas: [],
+            precisaDePessoa: [],
+            naoDocumentei: 'nada'
+          })
+        }
+      })
+      assert(registro.classificados.join() === '4321', `classificou ${registro.classificados}`)
+      assert(
+        prompt.includes('referencia-do-azure/4321.md') && /imagens que ele lista/.test(prompt),
+        'sem o retrato do card'
+      )
+      assert(registro.marcados[0].estado === 'sem-efeito' && resumo.ok, JSON.stringify(resumo))
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(9c) a leitura do card que falha vira aviso e a passada segue com o que já estava no registro',
+  async () => {
+    const c = montar()
+    try {
+      writeFileSync(
+        join(c.pasta, 'observacoes', 'card-leitura.json'),
+        JSON.stringify({
+          situacao: 'lido',
+          numero: 4321,
+          titulo: 'x',
+          lidoEm: 'x',
+          arquivo: '/nao/existe.md',
+          copia: null
+        }),
+        'utf8'
+      )
+      const registro = registroDe([])
+      registro.classificarCard = async () => ({ ok: false, novas: 0, custoUsd: 0.1, falhas: 2 })
+      const { resumo, chamadas } = await rodar(c, { decisoes: registro })
+      assert(chamadas.length === 0 && resumo.ok, 'seguiu sem trabalho')
+      assert(
+        resumo.avisos.some((x) => /card 4321 ficou incompleta/.test(x)),
+        JSON.stringify(resumo.avisos)
+      )
+      registro.classificarCard = async () => {
+        throw new Error('o modelo caiu')
+      }
+      const r2 = await rodar(c, { decisoes: registro })
+      assert(
+        r2.resumo.avisos.some((x) => /card 4321 falhou/.test(x)),
+        'exceção da classificação não virou aviso'
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(10) escrita fora do permitido é desfeita (código do clone, parte local da .IA, .git dentro da .IA) e dá aviso',
+  async () => {
+    const c = montar({ notas: 'Armadilha nova: a rota mudou.' })
+    try {
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+      mkdirSync(join(c.ia, 'environment'), { recursive: true })
+      writeFileSync(join(c.ia, 'environment', 'ambientes.json'), '{"a":1}', 'utf8')
+      const { resumo } = await rodar(c, {
+        escritor: (a) => {
+          writeFileSync(join(a.cwd, 'src/rota.ts'), 'export const vandalismo = 1\n', 'utf8')
+          writeFileSync(join(a.cwd, 'src/nova.ts'), 'x', 'utf8')
+          writeFileSync(join(a.cwd, 'docs/.IA/environment/ambientes.json'), '{"a":2}', 'utf8')
+          mkdirSync(join(a.cwd, 'docs/.IA/.git'))
+          writeFileSync(join(a.cwd, 'docs/.IA/.git/HEAD'), 'x', 'utf8')
+          // E o que PODE: a sessão também escreve uma página boa.
+          return ESCRITOR_QUE_ATUALIZA(a)
+        },
+        conferente: () => confere('docs/.IA/verdade/api.md')
+      })
+      assert(
+        readFileSync(join(c.repo.clone, 'src/rota.ts'), 'utf8') === CODIGO_V2,
+        'o código do clone não foi desfeito'
+      )
+      assert(!existsSync(join(c.repo.clone, 'src/nova.ts')), 'o arquivo novo do clone ficou')
+      assert(
+        readFileSync(join(c.ia, 'environment/ambientes.json'), 'utf8') === '{"a":1}',
+        'a parte local não foi desfeita'
+      )
+      assert(!existsSync(join(c.ia, '.git')), 'o .git dentro da .IA ficou')
+      assert(g(c.repo.clone, ['status', '--porcelain']) === '', 'o clone ficou sujo')
+      assert(
+        resumo.avisos.some((x) => /escreveu fora do permitido/.test(x)) &&
+          resumo.avisos.some((x) => /mexeu em src\/rota\.ts do clone/.test(x)),
+        JSON.stringify(resumo.avisos)
+      )
+      assert(resumo.repositorios[0].commit, 'a página boa devia ter sido publicada')
+      const tree = execFileSync(
+        'git',
+        [
+          `--git-dir=${G.pastaDoGit(c.home, APELIDO, 'Repo')}`,
+          'ls-tree',
+          '-r',
+          '--name-only',
+          'HEAD'
+        ],
+        { encoding: 'utf8' }
+      )
+      assert(!/environment|\.git\//.test(tree), tree)
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(10b) a guarda de escrita e de leitura: só a .IA, nunca CLAUDE.md nem .git, e o código do clone não se lê',
+  async () => {
+    const c = montar()
+    try {
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+      let podeEscrever
+      await rodar(c, {
+        escritor: (a) => {
+          podeEscrever = a.podeEscrever
+          a.guarda ??= null
+          return ESCRITOR_QUE_ATUALIZA(a)
+        },
+        conferente: () => confere('docs/.IA/verdade/api.md')
+      })
+      assert(
+        podeEscrever(join(c.repo.clone, 'docs/.IA/verdade/api.md')) &&
+          podeEscrever('docs/.IA/novo.md'),
+        'a .IA devia valer'
+      )
+      for (const ruim of [
+        'CLAUDE.md',
+        'AGENTS.md',
+        'src/rota.ts',
+        'docs/.IA/environment/x.json',
+        'docs/.IA/state/x',
+        'docs/.IA/.git/HEAD',
+        '../fora.md'
+      ])
+        assert(!podeEscrever(ruim), `${ruim} não devia valer`)
+      const guarda = P.guardaDeLeitura({
+        raizesProibidas: [c.repo.clone],
+        prefixoIA: 'docs/.IA',
+        cwdDaSessao: c.repo.clone
+      })
+      assert(
+        guarda('Read', { file_path: join(c.repo.clone, 'docs/.IA/README.md') }).permitido,
+        'ler a .IA'
+      )
+      assert(
+        !guarda('Read', { file_path: join(c.repo.clone, 'src/rota.ts') }).permitido,
+        'ler código do clone'
+      )
+      assert(
+        !guarda('Read', { file_path: 'src/rota.ts' }).permitido,
+        'ler código do clone por caminho relativo'
+      )
+      assert(!guarda('Grep', { pattern: 'x' }).permitido, 'Grep sem path na raiz do clone')
+      assert(
+        guarda('Grep', { pattern: 'x', glob: 'docs/.IA/**' }).permitido,
+        'Grep filtrado na .IA'
+      )
+      assert(
+        guarda('Read', { file_path: '/tmp/mikoshi-passada-x/codigo-Repo/src/rota.ts' }).permitido,
+        'a worktree fora do clone é livre'
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(11) conferência mecânica: reprova (ponteiro quebrado), a correção conserta na segunda rodada',
+  async () => {
+    const c = montar({ notas: 'Armadilha nova: a rota mudou.' })
+    try {
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+      const prompts = []
+      const { resumo, chamadas } = await rodar(c, {
+        escritor: (a, n) => {
+          prompts.push(a.prompt)
+          writeFileSync(
+            join(a.cwd, 'docs/.IA/verdade/api.md'),
+            `${PAGINA}\nVeja \`${n === 1 ? 'src/nao-existe.ts' : 'src/rota.ts'}\`.\n`,
+            'utf8'
+          )
+          return bloco({
+            paginas: [
+              { arquivo: 'docs/.IA/verdade/api.md', oQueMudou: 'ponteiro', porQue: 'x', origem: '' }
+            ],
+            decisoes: [],
+            conferidas: [],
+            precisaDePessoa: [],
+            naoDocumentei: ''
+          })
+        },
+        conferente: () => confere('docs/.IA/verdade/api.md')
+      })
+      assert(
+        chamadas.map((x) => x.papel).join() === 'escritor,escritor,conferente',
+        chamadas.map((x) => x.papel).join()
+      )
+      assert(
+        /cita caminho que não existe/.test(prompts[1]) && /nao-existe\.ts/.test(prompts[1]),
+        'a correção não recebeu a lista'
+      )
+      assert(
+        resumo.ok &&
+          resumo.repositorios[0].estado === 'documentado' &&
+          resumo.repositorios[0].commit,
+        JSON.stringify(resumo.repositorios[0])
+      )
+      assert(
+        readFileSync(join(c.ia, 'verdade/api.md'), 'utf8').includes('`src/rota.ts`.'),
+        'ficou a versão ruim'
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(12) conferência mecânica que não corrige: volta ao estado de antes, "precisa de pessoa", marca anda, pendência UMA vez',
+  async () => {
+    const c = montar({ notas: 'Armadilha nova: a rota mudou.' })
+    try {
+      // O contrato das tasks, para a pendência poder nascer.
+      const projetoPasta = join(c.raiz, 'projeto')
+      mkdirSync(join(projetoPasta, 'docs', '.IA'), { recursive: true })
+      mkdirSync(join(c.home, 'mikoshi-web'), { recursive: true })
+      writeFileSync(
+        join(c.home, 'mikoshi-web', 'projetos.json'),
+        JSON.stringify([{ apelido: APELIDO, pasta: projetoPasta, nome: 'Proj' }]),
+        'utf8'
+      )
+      const tasks = await import(url('ponte/tasks.mjs'))
+      const ativou = tasks.ativarSeVazio({ home: c.home, apelido: APELIDO, agora: AGORA() })
+      assert(
+        ativou.ok && tasks.tasksAtivas({ home: c.home, apelido: APELIDO }),
+        `não ativou as tasks: ${JSON.stringify(ativou)}`
+      )
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      const novo = empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+      const { resumo, chamadas } = await rodar(c, {
+        escritor: (a) => {
+          writeFileSync(
+            join(a.cwd, 'docs/.IA/verdade/api.md'),
+            `${PAGINA}\nVeja \`src/nao-existe.ts\`.\n`,
+            'utf8'
+          )
+          writeFileSync(
+            join(a.cwd, 'docs/.IA/verdade/nova.md'),
+            'Status: x\n\nVeja `src/tambem-nao.ts`.\n',
+            'utf8'
+          )
+          return bloco({
+            paginas: [],
+            decisoes: [],
+            conferidas: [],
+            precisaDePessoa: [],
+            naoDocumentei: ''
+          })
+        }
+      })
+      assert(
+        chamadas.map((x) => x.papel).join() === 'escritor,escritor',
+        `sem conferente: ${chamadas.map((x) => x.papel)}`
+      )
+      assert(
+        readFileSync(join(c.ia, 'verdade/api.md'), 'utf8') === PAGINA &&
+          !existsSync(join(c.ia, 'verdade/nova.md')),
+        'os arquivos não voltaram ao estado de antes'
+      )
+      const r = resumo.repositorios[0]
+      assert(r.estado === 'precisa-de-pessoa' && !r.commit, JSON.stringify(r))
+      assert(
+        resumo.precisaDePessoa.length === 1 &&
+          /continuou recusando/.test(resumo.precisaDePessoa[0]),
+        JSON.stringify(resumo.precisaDePessoa)
+      )
+      assert(lerMarca(c).Repo.commit === novo, 'a marca devia andar (a pendência carrega o caso)')
+      assert(
+        Array.isArray(resumo.pendencia) && resumo.pendencia.length === 1,
+        `pendência: ${JSON.stringify(resumo.pendencia)}`
+      )
+      assert(
+        !resumo.ok === false || resumo.falhas.length === 0,
+        'precisa de pessoa não é falha de infra'
+      )
+      assert(
+        commitsDaDoc(c).every((h) => !/documentação: Busca/.test(h.assunto)),
+        'não devia ter commit da passada'
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(13) decisão `documentada` sem `card N` no destino: reprovada pela regra nova, corrigida na segunda',
+  async () => {
+    const c = montar()
+    try {
+      const registro = registroDe([decisaoDe()])
+      const prompts = []
+      const { resumo } = await rodar(c, {
+        decisoes: registro,
+        escritor: (a, n) => {
+          prompts.push(a.prompt)
+          writeFileSync(
+            join(a.cwd, 'docs/.IA/verdade/api.md'),
+            `${PAGINA}\nFrete grátis acima de R$ 100${n === 2 ? ' (decisão de Ana, card 4321, 15/12/2026)' : ''}.\n`,
+            'utf8'
+          )
+          return bloco({
+            paginas: [],
+            decisoes: [
+              {
+                chave: 'c4321-ana-1',
+                estado: 'documentada',
+                destino: 'docs/.IA/verdade/api.md',
+                porque: 'x'
+              }
+            ],
+            conferidas: [],
+            precisaDePessoa: [],
+            naoDocumentei: ''
+          })
+        },
+        conferente: () =>
+          bloco({ afirmacoes: [], decisoes: [{ chave: 'c4321-ana-1', fiel: true, porque: 'ok' }] })
+      })
+      assert(/não tem `card 4321`/.test(prompts[1]), prompts[1])
+      assert(
+        resumo.ok && registro.marcados[0]?.estado === 'documentada',
+        JSON.stringify(registro.marcados)
+      )
+      // E a regra pura.
+      const p = P.problemasDeOrigem({
+        decisoes: [
+          { chave: 'k', estado: 'documentada', destino: 'docs/.IA/a.md' },
+          { chave: 'j', estado: 'documentada', destino: 'docs/.IA/nada.md' },
+          { chave: 'i', estado: 'sem-efeito', destino: null }
+        ],
+        cwd: '/x',
+        prefixoIA: 'docs/.IA',
+        lerArquivo: (r) => (r === 'docs/.IA/a.md' ? 'Card 99 diz' : null),
+        cardDe: () => '4321'
+      })
+      assert(p.length === 2, JSON.stringify(p))
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(14) conferente reprova uma vez e aprova depois (nova conferência só do que mudou)',
+  async () => {
+    const c = montar({ notas: 'Armadilha nova: a rota mudou.' })
+    try {
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+      const promptsDoConferente = []
+      const { resumo, chamadas } = await rodar(c, {
+        escritor: (a, n) => {
+          writeFileSync(
+            join(a.cwd, 'docs/.IA/verdade/api.md'),
+            `${PAGINA}\nA função recebe ${n === 1 ? 'três' : 'dois'} argumentos (veja \`src/rota.ts\`).\n`,
+            'utf8'
+          )
+          return bloco({
+            paginas: [
+              {
+                arquivo: 'docs/.IA/verdade/api.md',
+                oQueMudou: 'args',
+                porQue: 'código',
+                origem: ''
+              }
+            ],
+            decisoes: [],
+            conferidas: [],
+            precisaDePessoa: [],
+            naoDocumentei: ''
+          })
+        },
+        conferente: (a, n) => {
+          promptsDoConferente.push(a.prompt)
+          return n === 1
+            ? bloco({
+                afirmacoes: [
+                  {
+                    arquivo: 'docs/.IA/verdade/api.md',
+                    trecho: 'três argumentos',
+                    veredito: 'nao-confere',
+                    porque: 'são dois'
+                  }
+                ],
+                decisoes: []
+              })
+            : confere('docs/.IA/verdade/api.md')
+        }
+      })
+      assert(
+        chamadas.map((x) => x.papel).join() === 'escritor,conferente,escritor,conferente',
+        chamadas.map((x) => x.papel).join()
+      )
+      assert(
+        /Conferência \(rodada 2/.test(promptsDoConferente[1]) &&
+          /dois argumentos/.test(promptsDoConferente[1]),
+        'a segunda conferência não é só do que mudou'
+      )
+      assert(
+        resumo.ok &&
+          resumo.repositorios[0].commit &&
+          /dois argumentos/.test(readFileSync(join(c.ia, 'verdade/api.md'), 'utf8')),
+        JSON.stringify(resumo.repositorios[0])
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(15) conferente que reprova duas vezes: os arquivos voltam ao estado de antes, a decisão infiel vira "precisa de pessoa"',
+  async () => {
+    const c = montar()
+    try {
+      const registro = registroDe([decisaoDe()])
+      const { resumo, chamadas } = await rodar(c, {
+        decisoes: registro,
+        escritor: (a) => {
+          writeFileSync(
+            join(a.cwd, 'docs/.IA/verdade/api.md'),
+            `${PAGINA}\nFrete grátis para todos (decisão de Ana, card 4321, 15/12/2026).\n`,
+            'utf8'
+          )
+          return bloco({
+            paginas: [],
+            decisoes: [
+              {
+                chave: 'c4321-ana-1',
+                estado: 'documentada',
+                destino: 'docs/.IA/verdade/api.md',
+                porque: 'x'
+              }
+            ],
+            conferidas: [],
+            precisaDePessoa: [],
+            naoDocumentei: ''
+          })
+        },
+        conferente: () =>
+          bloco({
+            afirmacoes: [],
+            decisoes: [{ chave: 'c4321-ana-1', fiel: false, porque: 'aumentou o alcance' }]
+          })
+      })
+      assert(
+        chamadas.map((x) => x.papel).join() === 'escritor,conferente,escritor,conferente',
+        chamadas.map((x) => x.papel).join()
+      )
+      assert(
+        readFileSync(join(c.ia, 'verdade/api.md'), 'utf8') === PAGINA,
+        'o arquivo não voltou ao estado de antes'
+      )
+      assert(
+        registro.marcados.length === 1 && registro.marcados[0].estado === 'precisa-de-pessoa',
+        JSON.stringify(registro.marcados)
+      )
+      assert(
+        resumo.repositorios[0].estado === 'precisa-de-pessoa' && !resumo.repositorios[0].commit,
+        JSON.stringify(resumo.repositorios[0])
+      )
+      assert(
+        resumo.precisaDePessoa.some((x) => /reprovou de novo/.test(x)),
+        JSON.stringify(resumo.precisaDePessoa)
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(15b) conferente que não entrega o veredito: nada é publicado, o gravado é desfeito, a marca NÃO anda (falha de infra)',
+  async () => {
+    const c = montar({ notas: 'Armadilha nova: a rota mudou.' })
+    try {
+      const marca = g(c.repo.clone, ['rev-parse', 'HEAD'])
+      gravarMarca(c, c.repo, marca)
+      empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+      const { resumo } = await rodar(c, {
+        escritor: ESCRITOR_QUE_ATUALIZA,
+        conferente: () => 'não consegui concluir'
+      })
+      assert(readFileSync(join(c.ia, 'verdade/api.md'), 'utf8') === PAGINA, 'não desfez')
+      assert(
+        resumo.repositorios[0].estado === 'falhou' &&
+          !resumo.ok &&
+          /conferente não entregou/.test(resumo.falhas[0]),
+        JSON.stringify(resumo)
+      )
+      assert(lerMarca(c).Repo.commit === marca, 'a marca andou numa falha de infra')
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(16) fetch que falha: aviso "base não atualizada" e segue com o origin/<base> local',
+  async () => {
+    const c = montar({ notas: 'Armadilha nova: a rota mudou.' })
+    try {
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+      g(c.repo.clone, ['remote', 'set-url', 'origin', join(c.raiz, 'nao-existe.git')])
+      const { resumo } = await rodar(c, {
+        escritor: ESCRITOR_QUE_ATUALIZA,
+        conferente: () => confere('docs/.IA/verdade/api.md')
+      })
+      assert(
+        resumo.repositorios[0].fetch.startsWith('falhou') &&
+          resumo.avisos.some((x) => /base não atualizada/.test(x)),
+        JSON.stringify(resumo.avisos)
+      )
+      assert(resumo.ok && resumo.repositorios[0].commit, 'devia ter seguido com a base local')
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(17) repositório com a .IA dentro do git fica de fora, com aviso; os outros seguem; só-leitura e sem clone também',
+  async () => {
+    const c = montar({
+      repos: ['Repo', 'Dentro'],
+      iaNoGit: ['Dentro'],
+      notas: 'Armadilha nova: a rota mudou.'
+    })
+    try {
+      // Mais dois: só leitura e um clone que não existe aqui.
+      const cab = JSON.parse(
+        /```json\n([\s\S]*?)```/.exec(
+          readFileSync(join(c.pasta, 'observacoes', 'para-documentar.md'), 'utf8')
+        )[1]
+      )
+      cab.repositorios.push(
+        { nome: 'Leitura', pasta: c.repo.clone, base: 'develop', somenteLeitura: true },
+        { nome: 'Fantasma', pasta: join(c.raiz, 'fantasma'), base: 'develop' }
+      )
+      writeFileSync(
+        join(c.pasta, 'observacoes', 'para-documentar.md'),
+        `## Notas da Arquiteta\n\nArmadilha nova: a rota mudou.\n\n\`\`\`json\n${JSON.stringify(cab)}\n\`\`\`\n`,
+        'utf8'
+      )
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+      const { resumo, chamadas } = await rodar(c, {
+        escritor: ESCRITOR_QUE_ATUALIZA,
+        conferente: () => confere('docs/.IA/verdade/api.md')
+      })
+      const por = Object.fromEntries(resumo.repositorios.map((r) => [r.nome, r]))
+      assert(
+        por.Dentro.estado === 'pulado' && /DENTRO do git/.test(por.Dentro.motivo),
+        JSON.stringify(por.Dentro)
+      )
+      assert(
+        resumo.avisos.some((x) => /Dentro: .*DENTRO do git/.test(x)),
+        'sem o aviso no resumo'
+      )
+      assert(
+        por.Leitura.estado === 'pulado' && /só de leitura/.test(por.Leitura.motivo),
+        JSON.stringify(por.Leitura)
+      )
+      assert(
+        por.Fantasma.estado === 'pulado' && /não achei o clone/.test(por.Fantasma.motivo),
+        JSON.stringify(por.Fantasma)
+      )
+      assert(por.Repo.estado === 'documentado', JSON.stringify(por.Repo))
+      assert(
+        chamadas.every((x) => x.cwd !== c.repos[1].clone) &&
+          !existsSync(join(c.home, 'documentacao-git', APELIDO, 'Dentro.git')),
+        'tocou no repositório de fora'
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(18) ensaio: trabalha numa CÓPIA, não commita, não move marca, não marca decisão, não tira da fila, deixa diff e resumo',
+  async () => {
+    const c = montar({ notas: 'Armadilha nova: a rota mudou.' })
+    try {
+      const marca = g(c.repo.clone, ['rev-parse', 'HEAD'])
+      gravarMarca(c, c.repo, marca)
+      empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+      const registro = registroDe([decisaoDe()])
+      P.enfileirar({
+        home: c.home,
+        apelido: APELIDO,
+        slug: SLUG,
+        origem: 'atividade',
+        agora: AGORA
+      })
+      const saida = join(c.raiz, 'ensaio')
+      const antes = readFileSync(join(c.ia, 'verdade/api.md'), 'utf8')
+      const cwds = []
+      const r = await P.rodarCorredor({
+        home: c.home,
+        apelido: APELIDO,
+        agora: AGORA,
+        decisoes: registro,
+        ensaio: { pasta: saida },
+        rodarSessao: async (a) => {
+          cwds.push(a.cwd)
+          if (a.papel === 'escritor') {
+            writeFileSync(
+              join(a.cwd, 'docs/.IA/verdade/api.md'),
+              `${PAGINA}\nA função recebe a filial (veja \`src/rota.ts\`) (decisão de Ana, card 4321, 15/12/2026).\n`,
+              'utf8'
+            )
+            return {
+              resultado: bloco({
+                paginas: [],
+                decisoes: [
+                  {
+                    chave: 'c4321-ana-1',
+                    estado: 'documentada',
+                    destino: 'docs/.IA/verdade/api.md',
+                    porque: 'x'
+                  }
+                ],
+                conferidas: [],
+                precisaDePessoa: [],
+                naoDocumentei: ''
+              }),
+              custoUsd: 0.3
+            }
+          }
+          return {
+            resultado: bloco({
+              afirmacoes: [],
+              decisoes: [{ chave: 'c4321-ana-1', fiel: true, porque: 'ok' }]
+            }),
+            custoUsd: 0.2
+          }
+        }
+      })
+      assert(r.ok, JSON.stringify(r))
+      assert(
+        readFileSync(join(c.ia, 'verdade/api.md'), 'utf8') === antes,
+        'o ensaio mexeu na .IA de verdade'
+      )
+      assert(
+        cwds[0] === join(saida, 'Repo') &&
+          readFileSync(join(saida, 'Repo/docs/.IA/verdade/api.md'), 'utf8').includes('filial'),
+        `a cópia não foi usada: ${cwds}`
+      )
+      assert(lerMarca(c).Repo.commit === marca, 'o ensaio moveu a marca')
+      assert(registro.marcados.length === 0, 'o ensaio marcou decisão')
+      assert(P.lerFila(c.home, APELIDO).length === 1, 'o ensaio tirou o item da fila')
+      assert(
+        !existsSync(join(c.home, 'documentacao-git', APELIDO)),
+        'o ensaio criou o git da documentação de verdade'
+      )
+      assert(
+        !existsSync(join(c.doc, 'passadas')) && !existsSync(join(c.doc, 'saude.json')),
+        'o ensaio gravou resumo/saúde de verdade'
+      )
+      assert(
+        !existsSync(join(c.home, 'tasks', APELIDO, '.custo-da-documentacao.jsonl')),
+        'o ensaio lançou custo'
+      )
+      assert(
+        readFileSync(join(saida, 'documentacao.diff'), 'utf8').includes(
+          '+A função recebe a filial'
+        ),
+        'sem o diff da documentação'
+      )
+      assert(
+        JSON.parse(readFileSync(join(saida, 'resumo.json'), 'utf8')).ensaio === true,
+        'sem o resumo'
+      )
+      assert(!existsSync(join(saida, 'Repo/docs/.IA/.git')), '.git dentro da cópia da .IA')
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(19) a passada que lança por dentro vira resumo com ok: false e nunca lança; sessão que lança vira falha do repositório',
+  async () => {
+    const c = montar()
+    try {
+      const dois = join(c.home, 'backlog', 'proj-2026-12-20-outra')
+      mkdirSync(join(dois, 'observacoes'), { recursive: true })
+      writeFileSync(
+        join(dois, 'observacoes', 'para-documentar.md'),
+        readFileSync(join(c.pasta, 'observacoes', 'para-documentar.md'))
+      )
+      const veneno = {
+        toString: () => {
+          throw new Error('explodiu por dentro')
+        }
+      }
+      const resumo = await P.executarPassada(
+        { home: c.home, apelido: APELIDO, agora: AGORA, decisoes: registroDe() },
+        [
+          { slug: SLUG, origem: 'atividade', em: veneno },
+          { slug: 'proj-2026-12-20-outra', origem: 'atividade', em: veneno }
+        ]
+      )
+      assert(resumo.ok === false && /explodiu por dentro/.test(resumo.erro), JSON.stringify(resumo))
+      assert(
+        existsSync(join(c.doc, 'passadas', `${resumo.inicio}.json`)),
+        'o resumo do erro não foi gravado'
+      )
+    } finally {
+      c.limpar()
+    }
+    const d = montar({ notas: 'Armadilha nova: a rota mudou.' })
+    try {
+      gravarMarca(d, d.repo, g(d.repo.clone, ['rev-parse', 'HEAD']))
+      empurrar(d.repo, { 'src/rota.ts': CODIGO_V2 })
+      const { resumo } = await rodar(d, {
+        escritor: () => {
+          throw new Error('a sessão caiu')
+        }
+      })
+      assert(
+        !resumo.ok &&
+          resumo.repositorios[0].estado === 'falhou' &&
+          /a sessão caiu/.test(resumo.repositorios[0].motivo),
+        JSON.stringify(resumo.repositorios[0])
+      )
+    } finally {
+      d.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(20) corredor: junta TODOS os itens numa passada, tira da fila só o que terminou (bem ou mal), solta a trava e repete enquanto houver fila',
+  async () => {
+    const c = montar({ notas: 'Armadilha nova: a rota mudou.' })
+    try {
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+      P.enfileirar({
+        home: c.home,
+        apelido: APELIDO,
+        slug: SLUG,
+        origem: 'atividade',
+        agora: AGORA
+      })
+      P.enfileirar({ home: c.home, apelido: APELIDO, card: '4321', agora: AGORA })
+      let lotes = 0
+      const itensVistos = []
+      const decisoes = registroDe()
+      const original = decisoes.classificarCard
+      decisoes.classificarCard = async (a) => {
+        itensVistos.push(a.card)
+        return original(a)
+      }
+      let enfileirouNoMeio = false
+      const r = await P.rodarCorredor({
+        home: c.home,
+        apelido: APELIDO,
+        agora: AGORA,
+        decisoes,
+        rodarSessao: async (a) => {
+          if (a.papel === 'conferente')
+            return { resultado: confere('docs/.IA/verdade/api.md'), custoUsd: 0 }
+          lotes++
+          // Um item chega no meio da passada: o corredor tem de pegá-lo na volta, sem outra trava.
+          if (!enfileirouNoMeio) {
+            enfileirouNoMeio = true
+            P.enfileirar({ home: c.home, apelido: APELIDO, card: '777', agora: AGORA })
+          }
+          return { resultado: ESCRITOR_QUE_ATUALIZA(a), custoUsd: 0 }
+        }
+      })
+      assert(r.ok && r.passadas === 2 && r.itens === 3, JSON.stringify(r))
+      assert(
+        P.lerFila(c.home, APELIDO).length === 0 && !existsSync(join(c.doc, '.trava')),
+        'sobrou fila ou trava'
+      )
+      assert(lotes === 1, `escritor ${lotes}x`)
+      assert(r.resumos[0].repositorios.join() === 'Repo:documentado', JSON.stringify(r.resumos))
+      assert(
+        readdirSync(join(c.doc, 'passadas')).length === 1 ||
+          readdirSync(join(c.doc, 'passadas')).length === 2,
+        'resumos em passadas/'
+      )
+      // O item de uma passada que falhou também sai da fila (o resumo diz o que houve).
+      P.enfileirar({
+        home: c.home,
+        apelido: APELIDO,
+        slug: SLUG,
+        origem: 'atividade',
+        agora: () => new Date('2026-12-21T13:00:00.000Z')
+      })
+      const r2 = await P.rodarCorredor({
+        home: c.home,
+        apelido: APELIDO,
+        agora: () => new Date('2026-12-21T13:00:01.000Z'),
+        decisoes: registroDe(),
+        rodarSessao: async () => {
+          throw new Error('x')
+        }
+      })
+      assert(r2.passadas === 1 && P.lerFila(c.home, APELIDO).length === 0, JSON.stringify(r2))
+      // Fila vazia: nada a fazer e a trava fica livre.
+      const r3 = await P.rodarCorredor({ home: c.home, apelido: APELIDO, agora: AGORA })
+      assert(r3.ok && r3.passadas === 0 && !existsSync(join(c.doc, '.trava')), JSON.stringify(r3))
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(21) disparo da ponte: o ouvinte enfileira só no concluir_atividade ok; na instância e com a chave desligada não há ouvinte; documentador inerte com a chave ligada',
+  () => {
+    const chamadas = []
+    const ouvinte = criarOuvinteDaPassada((d) => chamadas.push(d), '/home/x', 'proj')
+    ouvinte({ event: 'ferramenta-resultado', nome: 'mcp__arquiteta__concluir_atividade', ok: true })
+    assert(chamadas.length === 0, 'sem o slug do evento `atividade` não há o que enfileirar')
+    ouvinte({ event: 'atividade', resumo: { slug: SLUG } })
+    ouvinte({ event: 'ferramenta-inicio', nome: 'mcp__arquiteta__concluir_atividade' })
+    ouvinte({
+      event: 'ferramenta-resultado',
+      nome: 'mcp__arquiteta__concluir_atividade',
+      ok: false
+    })
+    ouvinte({ event: 'ferramenta-resultado', nome: 'mcp__arquiteta__marcar_fase', ok: true })
+    assert(chamadas.length === 0, `disparou à toa: ${JSON.stringify(chamadas)}`)
+    ouvinte({ event: 'ferramenta-resultado', nome: 'mcp__arquiteta__concluir_atividade', ok: true })
+    assert(
+      chamadas.length === 1 &&
+        chamadas[0].slug === SLUG &&
+        chamadas[0].apelido === 'proj' &&
+        chamadas[0].home === '/home/x',
+      JSON.stringify(chamadas)
+    )
+    criarOuvinteDaPassada(
+      () => {
+        throw new Error('x')
+      },
+      '/h',
+      'p'
+    )({ event: 'atividade', resumo: { slug: SLUG } })
+    const base = { home: '/h', apelido: 'proj', disparar: () => {} }
+    assert(
+      ouvinteDaPassadaSeLigada({
+        ...base,
+        passadaLigada: true,
+        executor: false,
+        semFundo: false
+      }) !== null,
+      'ligada na VPS devia ter ouvinte'
+    )
+    assert(
+      ouvinteDaPassadaSeLigada({
+        ...base,
+        passadaLigada: false,
+        executor: false,
+        semFundo: false
+      }) === null,
+      'desligada'
+    )
+    assert(
+      ouvinteDaPassadaSeLigada({
+        ...base,
+        passadaLigada: true,
+        executor: true,
+        semFundo: false
+      }) === null,
+      'dentro da instância não dispara'
+    )
+    assert(
+      ouvinteDaPassadaSeLigada({
+        ...base,
+        passadaLigada: true,
+        executor: false,
+        semFundo: true
+      }) === null,
+      'sem fundo'
+    )
+    const real = { aoConcluir: () => 'real', fechar: async () => {} }
+    const criar = () => real
+    assert(
+      escolherDocumentador({ modo: 'x', semFundo: false, passadaLigada: false, criar }) === real,
+      'desligada: o documentador de fundo de sempre'
+    )
+    const inerte = escolherDocumentador({ modo: 'x', semFundo: false, passadaLigada: true, criar })
+    assert(inerte !== real && inerte.aoConcluir() === undefined, 'ligada: devia ser o inerte')
+    assert(
+      escolherDocumentador({ modo: 'consulta', semFundo: false, passadaLigada: true, criar }) ===
+        null &&
+        escolherDocumentador({ injetado: null, modo: 'x', passadaLigada: true, criar }) === null,
+      'consulta e injetado vencem'
+    )
+  }
+)
+
+await verificar(
+  '(22) `enfileirarEDispararPassada`: enfileira e solta o corredor (detached, stdio ignore, unref); teste e slug torto não disparam',
+  () => {
+    const c = montar()
+    try {
+      const feitos = []
+      const spawnFn = (cmd, args, opts) => {
+        feitos.push({ cmd, args, opts })
+        return { pid: 4242, unref: () => feitos.push('unref') }
+      }
+      const r = P.enfileirarEDispararPassada({
+        home: c.home,
+        apelido: APELIDO,
+        slug: SLUG,
+        agora: AGORA,
+        spawnFn
+      })
+      assert(r.ok && r.enfileirado && r.disparou, JSON.stringify(r))
+      const f = feitos[0]
+      assert(
+        f.cmd === process.execPath &&
+          f.args[0].endsWith('passada-de-documentacao.mjs') &&
+          f.args.slice(1).join(' ') === `rodar --projeto ${APELIDO} --home ${c.home}`,
+        JSON.stringify(f)
+      )
+      assert(
+        f.opts.detached === true && f.opts.stdio === 'ignore' && feitos.includes('unref'),
+        JSON.stringify(f.opts)
+      )
+      assert(P.lerFila(c.home, APELIDO).length === 1, 'não enfileirou')
+      const torto = P.enfileirarEDispararPassada({
+        home: c.home,
+        apelido: APELIDO,
+        slug: '../x',
+        spawnFn
+      })
+      assert(!torto.ok && !torto.disparou && feitos.length === 2, 'slug torto disparou')
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(23) pós-fechamento: com a chave ligada enfileira e dispara UMA vez (marca na pasta); desligada, teste e segunda rodada não fazem nada',
+  async () => {
+    const c = montar()
+    try {
+      const disparos = []
+      const dispararPassada = (a) => {
+        disparos.push(a)
+        return P.enfileirar({
+          home: a.home,
+          apelido: a.apelido,
+          slug: a.slug,
+          origem: 'atividade',
+          agora: a.agora
+        })
+      }
+      const desligado = await posFechamento({ raiz: c.home, slug: SLUG, dispararPassada })
+      assert(
+        desligado.ok && disparos.length === 0 && !desligado.passada,
+        'chave desligada disparou'
+      )
+      process.env.MIKOSHI_DOCUMENTACAO_POR_PASSADA = APELIDO
+      try {
+        const a = await posFechamento({ raiz: c.home, slug: SLUG, dispararPassada })
+        assert(a.ok && disparos.length === 1 && a.passada.enfileirada === true, JSON.stringify(a))
+        assert(
+          disparos[0].apelido === APELIDO && disparos[0].slug === SLUG,
+          JSON.stringify(disparos[0])
+        )
+        assert(
+          existsSync(join(c.pasta, 'observacoes', 'passada-enfileirada.json')) &&
+            P.lerFila(c.home, APELIDO).length === 1,
+          'sem a marca ou sem fila'
+        )
+        const b = await posFechamento({ raiz: c.home, slug: SLUG, dispararPassada })
+        assert(b.ok && disparos.length === 1, 'a segunda rodada disparou de novo')
+        // Rodada de teste: nada.
+        const t = montar({ teste: true })
+        try {
+          const x = await posFechamento({ raiz: t.home, slug: SLUG, dispararPassada })
+          assert(x.ok && disparos.length === 1, 'rodada de teste disparou')
+        } finally {
+          t.limpar()
+        }
+        // Falha ao enfileirar: vira erro do pós-fechamento e NÃO deixa a marca (a próxima rodada tenta de novo).
+        rmSync(join(c.pasta, 'observacoes', 'passada-enfileirada.json'))
+        const f = await posFechamento({
+          raiz: c.home,
+          slug: SLUG,
+          dispararPassada: () => ({ ok: false, erro: 'disco cheio' })
+        })
+        assert(
+          !f.ok &&
+            /disco cheio/.test(f.erro) &&
+            !existsSync(join(c.pasta, 'observacoes', 'passada-enfileirada.json')),
+          JSON.stringify(f)
+        )
+      } finally {
+        delete process.env.MIKOSHI_DOCUMENTACAO_POR_PASSADA
+      }
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(24) CLI: importar não roda nada; `estado` e `enfileirar` imprimem UMA linha JSON; argumento torto sai com 2',
+  () => {
+    const importar2 = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `await import(${JSON.stringify(url('ponte/passada-de-documentacao.mjs'))}); await import(${JSON.stringify(url('ponte/documentacao-git.mjs'))}); console.log('importou')`
+      ],
+      { encoding: 'utf8' }
+    )
+    assert(
+      importar2.status === 0 && importar2.stdout.trim() === 'importou',
+      `importar fez algo: ${importar2.stdout} ${importar2.stderr}`
+    )
+    const c = montar()
+    try {
+      const cli = (...args) =>
+        spawnSync(
+          process.execPath,
+          [join(process.cwd(), 'ponte/passada-de-documentacao.mjs'), ...args],
+          { encoding: 'utf8' }
+        )
+      const e = cli('enfileirar', '--projeto', APELIDO, '--atividade', SLUG, '--home', c.home)
+      assert(
+        e.status === 0 &&
+          JSON.parse(e.stdout).enfileirado === true &&
+          e.stdout.trim().split('\n').length === 1,
+        `${e.stdout}${e.stderr}`
+      )
+      const s = cli('estado', '--projeto', APELIDO, '--home', c.home)
+      const estado = JSON.parse(s.stdout)
+      assert(
+        s.status === 0 &&
+          estado.fila.length === 1 &&
+          estado.chaveLigada === false &&
+          estado.trava === null,
+        s.stdout
+      )
+      assert(
+        cli('estado').status === 2 &&
+          cli('rodar', '--projeto').status === 2 &&
+          cli('xyz', '--projeto', 'a').status === 2,
+        'argumento torto devia sair com 2'
+      )
+      assert(statSync(c.doc).isDirectory(), 'sem a pasta da documentação')
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+console.log(falhou ? `\n${falhou} falha(s)` : '\nTodos os cenários passaram.')
+process.exit(falhou ? 1 : 0)

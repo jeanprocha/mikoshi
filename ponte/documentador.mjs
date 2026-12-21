@@ -235,7 +235,7 @@ export function fasesPeloAtividadeJson(ativ) {
 }
 
 /** As notas da Arquiteta (a seção "## Notas da Arquiteta" até o bloco json), para o pedido. */
-function notasDoParaDocumentar(texto) {
+export function notasDoParaDocumentar(texto) {
   const normalizado = String(texto ?? '').replace(/\r\n/g, '\n')
   const inicio = normalizado.indexOf('## Notas da Arquiteta')
   if (inicio === -1) return ''
@@ -307,7 +307,7 @@ export function naoDocumenteiDoRelato(relato, max = 600) {
 export const SINAIS_PROCURADOS = ['base-cita-arquivo-tocado', 'comando-ou-ambiente-mudou', 'nota-pede-mudanca-na-base', 'nota-descreve-armadilha', 'fase-reexecutada', 'nota-para-a-base-da-verdade', 'card-com-fala-de-outros']
 
 /** Nome de arquivo curto ou genérico dá falso positivo na busca na base ("index", "Rota"): só vale com 8 letras ou mais e fora desta lista. */
-const NOMES_GENERICOS = new Set(['index', 'readme', 'router', 'package', 'composer', 'changelog', 'license', 'migration', 'migrations', 'setup', 'helpers'])
+export const NOMES_GENERICOS = new Set(['index', 'readme', 'router', 'package', 'composer', 'changelog', 'license', 'migration', 'migrations', 'setup', 'helpers'])
 /** Arquivo de build, teste ou ambiente: mudou, o comando ou o ambiente que o `CLAUDE.md` descreve pode ter mudado. */
 const ARQUIVO_DE_COMANDO = /(^|\/)(package\.json|composer\.json|phpunit[^/]*\.xml|vite\.config[^/]*|vitest\.config[^/]*|playwright\.config[^/]*|Makefile|Dockerfile|docker-compose[^/]*|\.github\/|\.env\.example|pint\.json|phpstan[^/]*|\.husky\/)/i
 /**

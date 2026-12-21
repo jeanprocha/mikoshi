@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-21 03:28
+Nos projetos com `documentacaoPorPassada` ligada, o documentador de fundo fica inerte: depois que `concluir_atividade` dá certo, a documentação é uma passada da plataforma na VPS (diff que entrou na base, card e decisões do time; um agente escreve, outro confere; commit num git à parte). Suas notas de `para_documentar` seguem valendo; ela não segura a entrega.
+
 ## 2026-12-21 02:20
 No fecho a plataforma lê o card do Azure da atividade antes da documentação; se a leitura falhar, um cartão vai ao Jean e a atividade espera. As decisões do time no card o agente de documentação lê direto: `para_documentar` leva só o que é seu.
 
