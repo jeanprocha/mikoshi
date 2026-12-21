@@ -3006,7 +3006,7 @@ await verificar(
       const papel = conferentes[0].systemPrompt
       assert(
         papel.includes('se confere na worktree DAQUELE repositório') &&
-          papel.includes('"Está em outro repositório" não é motivo para "nao-da-para-conferir"') &&
+          papel.includes('"Está em outro repositório" nunca é motivo para não conferir') &&
           papel.includes('o dos outros repositórios, nas worktrees que o pedido lista') &&
           !papel.includes('o CÓDIGO você lê só aqui'),
         'o papel do conferente não traz as regras novas'
@@ -3034,6 +3034,100 @@ await verificar(
     } finally {
       c.limpar()
     }
+  }
+)
+
+await verificar(
+  '(37c) "nao-da-para-conferir" sem tipo conta como reprovação (o escritor prova ou tira); persistindo, a página volta e a decisão vai a pessoa; com tipo válido não reprova e fica no resumo',
+  async () => {
+    const veredito = (extra) => ({
+      resultado: bloco({
+        afirmacoes: [
+          {
+            arquivo: 'docs/.IA/verdade/api.md',
+            trecho: 'o Core soma o acréscimo na base',
+            porque: 'não abri o Core',
+            ...extra
+          }
+        ],
+        decisoes: [{ chave: 'c296-ana-1', fiel: true, porque: 'ok' }]
+      }),
+      custoUsd: 0.5
+    })
+    const rodar = async (conferente) => {
+      const c = montarParaConciliar()
+      try {
+        pistaPara(c, 'A', ['c296-ana-1'])
+        const out = await rodarPendente(c, {
+          decisoes: registroComDatas([dec(296)]),
+          escritor: escritorDeDecisoes(),
+          conferente
+        })
+        return { ...out, paginaApi: existsSync(join(c.repos[0].ia, 'verdade', 'api.md')) }
+      } finally {
+        c.limpar()
+      }
+    }
+    // (i) sem tipo na 1ª rodada, "confere" na 2ª: reprovação, correção pedida com a ordem de provar, `corrigida`.
+    let chamadas = 0
+    let r = await rodar(() => {
+      chamadas += 1
+      return chamadas === 1
+        ? veredito({ veredito: 'nao-da-para-conferir' })
+        : veredito({ veredito: 'confere' })
+    })
+    assert(r.resumo.ok, JSON.stringify([r.resumo.falhas, r.resumo.avisos]))
+    let x = r.resumo.reprovacoesDoConferente
+    assert(
+      x.length === 1 &&
+        x[0].tipo === 'afirmacao' &&
+        x[0].porque.startsWith('não provado no código: ') &&
+        x[0].situacao === 'corrigida' &&
+        r.conferentes.length === 2,
+      JSON.stringify([x, r.conferentes.length])
+    )
+    const correcao = r.escritores.find((q) => q.prompt.startsWith('# Correção'))
+    assert(
+      correcao &&
+        correcao.prompt.includes('Prove citando o arquivo') &&
+        correcao.prompt.includes('não troque por "provavelmente"'),
+      'a correção não pede a prova'
+    )
+    assert(
+      !r.resumo.repositorios.some((q) => (q.naoDaParaConferir ?? []).length),
+      'o item sem tipo ficou no resumo'
+    )
+    // (ii) persistindo nas duas rodadas: vale o destino da reprovação repetida (arquivo desfeito, decisão para pessoa).
+    r = await rodar(() => veredito({ veredito: 'nao-da-para-conferir' }))
+    x = r.resumo.reprovacoesDoConferente
+    assert(
+      x.length === 2 && x.every((e) => e.situacao === 'arquivo-desfeito'),
+      JSON.stringify(x)
+    )
+    assert(
+      r.resumo.decisoes['precisa-de-pessoa'] === 1 && !r.resumo.decisoes.documentada,
+      JSON.stringify(r.resumo.decisoes)
+    )
+    // (iii) com tipo válido não reprova, e o resumo guarda o tipo na frente do texto.
+    r = await rodar(() => veredito({ veredito: 'nao-da-para-conferir', tipo: 'ambiente' }))
+    assert(
+      r.resumo.ok &&
+        r.conferentes.length === 1 &&
+        !(r.resumo.reprovacoesDoConferente ?? []).length &&
+        r.resumo.decisoes.documentada === 1,
+      JSON.stringify([r.resumo.reprovacoesDoConferente, r.resumo.decisoes])
+    )
+    const guardado = r.resumo.repositorios.flatMap((q) => q.naoDaParaConferir ?? [])
+    assert(
+      guardado.length === 1 && guardado[0].startsWith('[ambiente] docs/.IA/verdade/api.md'),
+      JSON.stringify(guardado)
+    )
+    // O papel traz o tipo e a regra de código.
+    assert(
+      P.PAPEL_DO_CONFERENTE('A', 'docs/.IA').includes('"não abri", "não rastreei"') &&
+        P.PAPEL_DO_CONFERENTE('A', 'docs/.IA').includes('"fora-do-codigo"'),
+      'o papel não traz a regra do tipo'
+    )
   }
 )
 
