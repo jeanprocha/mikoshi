@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-22 01:40
+A rodada extra da QA (`pedir_rodada_extra_da_qa`) não devolve mais à prova o critério com defeito já registrado como pendência: ele fica de fora e segue `falhou` no veredito. Para a QA prová-lo de novo, liste-o em `refazer`. Se só restarem esses critérios e você não listar nenhum, o pedido é recusado antes do cartão; o cartão mostra ao Jean o que fica fora e o que volta.
+
 ## 2026-12-21 18:30
 Pendência que você registra na triagem para critério reprovado tira esse critério das próximas rodadas da QA (falha conhecida); se só sobrarem esses, a entrega vai ao fechamento como reprovada. Reescrever o critério, abrir fase de correção ou a rodada extra do Jean o devolvem à QA.
 

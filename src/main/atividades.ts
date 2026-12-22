@@ -1276,7 +1276,7 @@ export type Atividade = {
      * 21/12: FALHA CONHECIDA — o critério reprovado cujo defeito a triagem já registrou como pendência e que esta atividade não vai consertar
      * (a de só teste, ou o defeito que fica para outra atividade). Nasce em `responder_triagem`; a QA não o refaz, ele não volta a `aClassificar`, e
      * quando só sobram falhas conhecidas (e o que depende delas) a entrega vai ao fechamento. Morre quando o critério é reescrito, passa a prova por
-     * código, ganha fase de correção, passa/deixa de falhar num veredito, ou o dono libera rodada extra. Chave = id do critério (C1…).
+     * código, ganha fase de correção, passa/deixa de falhar num veredito, ou o Jean a lista em `refazer` ao liberar a rodada extra (22/12: a extra sozinha as mantém). Chave = id do critério (C1…).
      */
     falhasConhecidas?: Record<string, FalhaConhecida>
     /**
@@ -1645,7 +1645,7 @@ export function proximaRodadaDaQa(a: QaParaContar): { abre: true; automatica?: b
       const doCriterio = (id: string): string => `${id} (${a.qa?.falhasConhecidas?.[id]?.pendencia ?? '?'})`
       return {
         abre: false,
-        motivo: `só faltam critérios com defeito já registrado: ${p.conhecidas.map(doCriterio).join(', ')}${p.dependentes.length ? `; dependem deles: ${p.dependentes.join(', ')}` : ''} — outra rodada da QA repetiria o mesmo resultado. A atividade vai ao fechamento como reprovada, com esses critérios e as pendências; quem quiser o reteste libera a rodada extra (pedir_rodada_extra_da_qa)`
+        motivo: `só faltam critérios com defeito já registrado: ${p.conhecidas.map(doCriterio).join(', ')}${p.dependentes.length ? `; dependem deles: ${p.dependentes.join(', ')}` : ''} — outra rodada da QA repetiria o mesmo resultado. A atividade vai ao fechamento como reprovada, com esses critérios e as pendências; quem quiser o reteste de algum deles pede a rodada extra listando-os em "refazer" (pedir_rodada_extra_da_qa)`
       }
     }
   }
@@ -5114,21 +5114,24 @@ export class AtividadeService {
    * dizia "a terceira só com o Jean", e não havia como: na atividade do serviço as duas rodadas provaram código velho (opcache) e a
    * prova de tela ficou com ele. Com fase aberta não abre: a QA prova o que está pronto.
    */
-  liberarRodadaExtraDaQa(motivo: string, opcoes: { condicao?: string } = {}): { ok: boolean; mensagem: string; paraOTechlead?: boolean } {
+  liberarRodadaExtraDaQa(motivo: string, opcoes: { condicao?: string; refazer?: readonly string[] } = {}): { ok: boolean; mensagem: string; paraOTechlead?: boolean } {
     const a = this.obterAtiva()
-    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
-    if (a.estado !== 'revisao') return { ok: false, mensagem: `estado atual é "${a.estado}" — a rodada extra sai do momento de revisão, depois de gastas as rodadas da QA` }
-    if (!a.qa?.exigida) return { ok: false, mensagem: 'esta atividade não tem QA' }
-    // 14/11: a extra vale depois de QUALQUER fim de rodadas (teto das com defeito, teto total ou o "empacou"), não só do primeiro.
-    if (a.qa.ultimoVeredito !== 'aprovado' && proximaRodadaDaQa(a).abre) return { ok: false, mensagem: `a QA rodou ${a.qa.rodada} vez(es) e ainda tem rodada: entregar_para_qa abre a próxima, sem precisar de extra` }
-    const aberta = a.fases.find((f) => f.estado !== 'ok')
-    if (aberta) return { ok: false, mensagem: `a fase ${aberta.numero} ("${aberta.nome}") não está ok — a QA prova o que está pronto` }
+    const v = this.validarRodadaExtraDaQa(a, opcoes.refazer)
+    if (!a?.qa || !v.ok) return { ok: false, mensagem: v.mensagem }
     const condicao = opcoes.condicao?.trim() ?? ''
     a.qa = { ...a.qa, rodadasExtras: (a.qa.rodadasExtras ?? 0) + 1, ...(condicao ? { condicaoDaExtra: condicao } : {}) }
     if (!condicao) delete a.qa.condicaoDaExtra
     delete a.qa.ultimoVeredito
-    // 21/12: quem libera a rodada extra quer o reteste: nenhuma falha deixa de ser provada por já ter pendência.
-    delete a.qa.falhasConhecidas
+    // 22/12 (atividade de 21/12: o Jean liberou a extra para provar os critérios SEM PROVA, e esta linha apagava TODAS as falhas conhecidas; o C1, com
+    // defeito já registrado em p-1, voltou a "A PROVAR", a QA o entregou como nao-provado e o defeito real sumiu do QA.md final): a extra MANTÉM as
+    // falhas conhecidas. Só volta à prova a que o pedido lista em `refazer` — o reteste de um defeito registrado é escolha explícita, não efeito colateral.
+    // `ultimoVeredito` sair daqui é inofensivo: a abertura da QA (`listaDaRodadaParcialDaQa`) e a herança (`herdarDaRodadaAnterior`) leem o qa.json
+    // da rodada anterior e `falhasConhecidas`, não o `ultimoVeredito`.
+    if (v.refazerChaves.length) {
+      const resto = Object.fromEntries(Object.entries(a.qa.falhasConhecidas ?? {}).filter(([id]) => !v.refazerChaves.includes(id)))
+      if (Object.keys(resto).length) a.qa.falhasConhecidas = resto
+      else delete a.qa.falhasConhecidas
+    }
     // 14/11 (ponto 1: 13 de 13 cartões liberados, e a condição escrita neles não era cumprida por ninguém — a rodada começava direto): com
     // condição, a bola vai ao techlead, que a cumpre e entrega (a fumaça confere o ambiente); sem condição, direto à QA, como antes.
     if (condicao) {
@@ -5142,11 +5145,58 @@ export class AtividadeService {
     }
     this.salvar(a)
     this.avisar(a)
-    this.apendar(a, `\n### Rodada extra da QA liberada pelo Jean (${horaAgora()})\n\n${motivo}\n${condicao ? `\nCondição do Jean, que o techlead cumpre antes de entregar: ${condicao}\n` : ''}`)
+    const textoDasConhecidas = `${v.ficamDeFora.length ? `\nFora desta rodada, com defeito já registrado (a QA não os refaz; seguem "falhou"): ${v.ficamDeFora.join(', ')}.\n` : ''}${v.voltam.length ? `\nVoltam à prova a pedido do Jean: ${v.voltam.join(', ')}.\n` : ''}`
+    this.apendar(a, `\n### Rodada extra da QA liberada pelo Jean (${horaAgora()})\n\n${motivo}\n${textoDasConhecidas}${condicao ? `\nCondição do Jean, que o techlead cumpre antes de entregar: ${condicao}\n` : ''}`)
     if (condicao) this.anotarNoCaderno('Jean (rodada extra da QA)', `Liberou mais uma rodada com a condição: ${condicao}`, { daPlataforma: true })
+    const sobreConhecidas = `${v.ficamDeFora.length ? ` Fora da rodada, com defeito já registrado: ${v.ficamDeFora.join(', ')}.` : ''}${v.voltam.length ? ` Voltam à prova: ${v.voltam.join(', ')}.` : ''}`
     return condicao
-      ? { ok: true, paraOTechlead: true, mensagem: `rodada ${a.qa.rodada + 1} da QA liberada COM condição: a atividade voltou ao techlead, que cumpre "${condicao.slice(0, 200)}" e entrega com entregar_para_qa.` }
-      : { ok: true, mensagem: `rodada ${a.qa.rodada + 1} da QA liberada: a atividade está em "qa".` }
+      ? { ok: true, paraOTechlead: true, mensagem: `rodada ${a.qa.rodada + 1} da QA liberada COM condição: a atividade voltou ao techlead, que cumpre "${condicao.slice(0, 200)}" e entrega com entregar_para_qa.${sobreConhecidas}` }
+      : { ok: true, mensagem: `rodada ${a.qa.rodada + 1} da QA liberada: a atividade está em "qa".${sobreConhecidas}` }
+  }
+
+  /**
+   * 22/12: a conferência da rodada extra SEM efeito colateral — a ferramenta chama antes de abrir o cartão ao Jean (antes, o cartão abria e só
+   * depois `liberarRodadaExtraDaQa` podia recusar). `ficamDeFora`/`voltam`: as falhas conhecidas (`C1 (p-1)`) que não entram e as que entram na rodada.
+   */
+  conferirRodadaExtraDaQa(opcoes: { refazer?: readonly string[] } = {}): { ok: boolean; mensagem: string; ficamDeFora: string[]; voltam: string[] } {
+    const v = this.validarRodadaExtraDaQa(this.obterAtiva(), opcoes.refazer)
+    return { ok: v.ok, mensagem: v.mensagem, ficamDeFora: v.ficamDeFora, voltam: v.voltam }
+  }
+
+  /** A validação única da rodada extra (de `conferirRodadaExtraDaQa` e de `liberarRodadaExtraDaQa`): não grava nada. `refazerChaves`: as chaves de `falhasConhecidas` que saem. */
+  private validarRodadaExtraDaQa(a: Atividade | null | undefined, refazer: readonly string[] | undefined): { ok: boolean; mensagem: string; ficamDeFora: string[]; voltam: string[]; refazerChaves: string[] } {
+    const nada = { ficamDeFora: [] as string[], voltam: [] as string[], refazerChaves: [] as string[] }
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa', ...nada }
+    if (a.estado !== 'revisao') return { ok: false, mensagem: `estado atual é "${a.estado}" — a rodada extra sai do momento de revisão, depois de gastas as rodadas da QA`, ...nada }
+    if (!a.qa?.exigida) return { ok: false, mensagem: 'esta atividade não tem QA', ...nada }
+    // 14/11: a extra vale depois de QUALQUER fim de rodadas (teto das com defeito, teto total ou o "empacou"), não só do primeiro.
+    if (a.qa.ultimoVeredito !== 'aprovado' && proximaRodadaDaQa(a).abre) return { ok: false, mensagem: `a QA rodou ${a.qa.rodada} vez(es) e ainda tem rodada: entregar_para_qa abre a próxima, sem precisar de extra`, ...nada }
+    const aberta = a.fases.find((f) => f.estado !== 'ok')
+    if (aberta) return { ok: false, mensagem: `a fase ${aberta.numero} ("${aberta.nome}") não está ok — a QA prova o que está pronto`, ...nada }
+    // 22/12: o pedido de reteste lista critérios; só vale para falha conhecida (a que não tem pendência já volta à QA sem pedido).
+    const conhecidas = a.qa.falhasConhecidas ?? {}
+    const doCriterio = (id: string): string => `${id} (${conhecidas[id]?.pendencia ?? '?'})`
+    const pedidos = [...new Set((refazer ?? []).map((i) => i.trim().toUpperCase()).filter(Boolean))]
+    const chaves = Object.keys(conhecidas)
+    const chaveDe = (id: string): string | undefined => chaves.find((k) => k.toUpperCase() === id)
+    const naoSao = pedidos.filter((id) => !chaveDe(id))
+    if (naoSao.length) {
+      return { ok: false, mensagem: `${naoSao.join(', ')} ${naoSao.length > 1 ? 'não são falhas conhecidas' : 'não é falha conhecida'} desta atividade (as que há: ${chaves.length ? chaves.map(doCriterio).join(', ') : 'nenhuma'})`, ...nada }
+    }
+    const refazerChaves = pedidos.map((id) => chaveDe(id) as string)
+    const quePermanecem = Object.fromEntries(Object.entries(conhecidas).filter(([id]) => !refazerChaves.includes(id)))
+    if (a.qa.ultimoVeredito === 'reprovado' && a.qa.restoDoUltimoVeredito?.length) {
+      const p = repartirRestoDaQa(a.qa.restoDoUltimoVeredito, quePermanecem)
+      if (p.conhecidas.length && !p.independentes.length) {
+        const lista = p.conhecidas.map((id) => doCriterio(chaveDe(id) ?? id)).join(', ')
+        return {
+          ok: false,
+          mensagem: `a rodada extra não teria o que provar: só restam critérios com defeito já registrado (${lista})${p.dependentes.length ? ` e os que dependem deles (${p.dependentes.join(', ')})` : ''}, e a extra não os refaz. Para a QA provar algum de novo, liste-o em refazer; senão a atividade segue no fechamento com a prova que há`,
+          ...nada
+        }
+      }
+    }
+    return { ok: true, mensagem: '', ficamDeFora: Object.keys(quePermanecem).map(doCriterio), voltam: refazerChaves.map(doCriterio), refazerChaves }
   }
 
   /**
@@ -5572,7 +5622,8 @@ export class AtividadeService {
   }
 
   /**
-   * 21/12: o critério volta a ser provado pela QA — foi reescrito, passou a prova por código ou ganhou fase de correção (ver `qa.falhasConhecidas`).
+   * 21/12: o critério volta a ser provado pela QA — foi reescrito, passou a prova por código, ganhou fase de correção ou o Jean o listou em `refazer`
+   * na rodada extra (22/12; a extra sozinha NÃO devolve, ver `liberarRodadaExtraDaQa`) (ver `qa.falhasConhecidas`).
    * Devolve os que saíram da lista; sem nenhum, nada é gravado.
    */
   retirarFalhasConhecidas(ids: readonly string[], motivo: string): string[] {

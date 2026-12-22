@@ -13,10 +13,11 @@
  *  (6) o repositório sem publicação própria não herda a de outro; o cache do artisan pede reload; o prefixo do repositório termina na barra;
  *  (7) o teto de falhas de tela vira pausa que a leitura no código libera;
  *  (8) a triagem com o Jean reescreve o texto do critério no spec.json;
- *  (16) 21/12: falha conhecida — critério reprovado cujo defeito a triagem registrou como pendência não volta à QA.
+ *  (16) 21/12: falha conhecida — critério reprovado cujo defeito a triagem registrou como pendência não volta à QA;
+ *       22/12: a rodada extra mantém as falhas conhecidas, só volta a prova a listada em `refazer`.
  */
 import { buildSync } from 'esbuild'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
@@ -474,22 +475,110 @@ console.log('\n(16) 21/12: falha conhecida — critério reprovado com defeito j
   const d4 = await preparada('fc-morre-extra')
   const eParada = d4.svc.entregarParaQa()
   ok('(d) premissa da extra: antes dela a entrega ia ao fechamento só se não houvesse independente (aqui há o C3)', eParada.ok && eParada.destino === 'qa')
+  // 22/12: a rodada extra NÃO devolve a falha conhecida à QA sozinha; só a que o pedido lista em `refazer` (antes, a extra apagava todas).
   const d5 = cenario('fc-morre-extra-2')
   await QA.entregarVereditoQa(d5.ctx, { veredito: 'reprovado', criterios: [falhou('C1'), passou('C2'), passou('C3'), passou('C4'), passou('C5'), passou('C6')] })
   classificarComoCriterio(d5, ['C1'])
   triagemPendencia(d5)
   d5.svc.entregarParaQa()
+  const antes5 = readFileSync(join(d5.raiz, 'atividade.json'), 'utf8')
   const x5 = d5.svc.liberarRodadaExtraDaQa('o Jean quer o reteste')
-  ok('(d) rodada extra liberada pelo dono: limpa todas as falhas conhecidas e a rodada abre', x5.ok && !d5.ler().qa.falhasConhecidas && d5.ler().estado === 'qa', JSON.stringify({ x5, qa: d5.ler().qa }))
+  ok('(d) extra sem refazer quando só resta falha conhecida: recusada, e o atividade.json não muda', !x5.ok && readFileSync(join(d5.raiz, 'atividade.json'), 'utf8') === antes5 && d5.ler().estado === 'revisao', JSON.stringify(x5))
+  const x5b = d5.svc.liberarRodadaExtraDaQa('o Jean quer o reteste', { refazer: ['C1'] })
+  ok('(d) extra com refazer: ["C1"]: só o C1 sai das falhas conhecidas e a rodada abre', x5b.ok && !d5.ler().qa.falhasConhecidas && d5.ler().estado === 'qa', JSON.stringify({ x5b, qa: d5.ler().qa }))
   const d6 = cenario('fc-extra-com-condicao')
   await QA.entregarVereditoQa(d6.ctx, { veredito: 'reprovado', criterios: [falhou('C1'), passou('C2'), passou('C3'), passou('C4'), passou('C5'), passou('C6')] })
   classificarComoCriterio(d6, ['C1'])
   triagemPendencia(d6)
   d6.svc.entregarParaQa()
   ok('(d) premissa da extra com condição: só restava falha conhecida, a entrega foi ao fechamento e ela continua registrada', d6.ler().estado === 'revisao' && d6.ler().qa.falhasConhecidas?.C1?.pendencia === 'p-1')
-  const d7 = d6.svc.liberarRodadaExtraDaQa('o Jean quer o reteste', { condicao: 'republique a Api antes' })
+  const d7 = d6.svc.liberarRodadaExtraDaQa('o Jean quer o reteste', { condicao: 'republique a Api antes', refazer: ['C1'] })
   const d8 = d6.svc.entregarParaQa()
-  ok('(d) extra com condição: a entrega seguinte abre a rodada mesmo com só falha conhecida', d7.ok && d8.ok && d8.destino === 'qa' && !d6.ler().qa.falhasConhecidas, JSON.stringify({ d7, d8 }))
+  ok('(d) extra com condição e refazer: a entrega seguinte abre a rodada mesmo com só falha conhecida', d7.ok && d8.ok && d8.destino === 'qa' && !d6.ler().qa.falhasConhecidas, JSON.stringify({ d7, d8 }))
+
+  // (g) 22/12: a rodada extra mantém as falhas conhecidas. O fim das rodadas (teto das sem defeito + empacou) é montado no atividade.json: o que
+  // interessa aqui é o que a extra faz com `falhasConhecidas`, não como a QA chegou ao teto.
+  const atividadeJson = (x) => join(x.raiz, 'atividade.json')
+  const noFimDasRodadas = async (nome, criterios) => {
+    const x = cenario(nome)
+    await QA.entregarVereditoQa(x.ctx, { veredito: 'reprovado', criterios })
+    return x
+  }
+  const fimDasRodadas = (x) => {
+    const o = x.ler()
+    o.estado = 'revisao'
+    o.agente = 'arquiteta'
+    delete o.qa.aClassificar
+    // A rodada fica em 1: o qa.json lido pela herança é o da rodada anterior, e a parada vem do "empacou" (três rodadas sem avanço no histórico).
+    Object.assign(o.qa, { provadosPorRodada: [2, 2, 2] })
+    writeFileSync(atividadeJson(x), JSON.stringify(o))
+  }
+  const comC3SemProva = [falhou('C1'), passou('C2'), { id: 'C3', resultado: 'nao-provado', porque: 'o teto de tentativas da tela acabou' }, passou('C4'), passou('C5'), passou('C6')]
+
+  const g1 = await noFimDasRodadas('fc-extra-mantem', comC3SemProva)
+  classificarComoCriterio(g1, ['C1'])
+  triagemPendencia(g1)
+  fimDasRodadas(g1)
+  ok('(g) premissa: fim das rodadas, com o C3 independente e o C1 conhecido', S.proximaRodadaDaQa(g1.ler()).abre === false && g1.ler().qa.falhasConhecidas?.C1?.pendencia === 'p-1')
+  const conf1 = g1.svc.conferirRodadaExtraDaQa({})
+  ok('(g) conferirRodadaExtraDaQa: ok, o C1 fica de fora e nada volta; não grava nada', conf1.ok && conf1.ficamDeFora.join() === 'C1 (p-1)' && !conf1.voltam.length && g1.ler().estado === 'revisao' && !g1.ler().qa.rodadasExtras, JSON.stringify(conf1))
+  const abre1 = g1.svc.liberarRodadaExtraDaQa('provar o C3, que ficou sem prova')
+  ok('(a) extra sem refazer com independente sem prova: o C1 continua falha conhecida e a rodada abre', abre1.ok && g1.ler().estado === 'qa' && g1.ler().qa.falhasConhecidas?.C1?.pendencia === 'p-1' && abre1.mensagem.includes('C1 (p-1)'), JSON.stringify({ abre1, qa: g1.ler().qa }))
+  ok('(a) o diário diz o que ficou de fora', /Fora desta rodada, com defeito já registrado[^\n]*C1 \(p-1\)/.test(readFileSync(join(g1.raiz, 'historico.md'), 'utf8')), readdirSync(g1.raiz).join())
+  const aberturaExtra = PONTE.promptDeAbertura('qa', undefined, { pasta: g1.raiz, ferramentas: ['mcp__arquiteta__entregar_veredito_qa'] })
+  ok('(h) a abertura depois da extra sem refazer: o C1 está em "NÃO REFAÇA" e só o C3 em "A PROVAR"', aberturaExtra.includes('NÃO REFAÇA (defeito já registrado; vale o resultado da rodada 1): C1 (pendência p-1)') && aberturaExtra.includes('A PROVAR nesta rodada (2): C3 (ficaram sem prova na rodada 1).'), aberturaExtra.slice(aberturaExtra.indexOf('qa.json')).slice(0, 700))
+  // (f) o caso real de 21/12: a extra, o veredito sem o C1 e o C1 que não some
+  const rExtra = await QA.entregarVereditoQa(g1.ctx, { veredito: 'reprovado', criterios: [passou('C3')] })
+  const qExtra = JSON.parse(readFileSync(join(g1.raiz, 'qa.json'), 'utf8'))
+  const c1Extra = qExtra.criterios.find((c) => c.id === 'C1')
+  ok('(f) o veredito da rodada extra que não traz o C1 o herda como "falhou" com a pendência p-1, e o defeito segue no qa.json', rExtra.ok && c1Extra?.resultado === 'falhou' && c1Extra.falha_conhecida === 'p-1' && c1Extra.herdada_da_rodada === 1 && qExtra.veredito === 'reprovado' && qExtra.criterios.find((c) => c.id === 'C3').resultado === 'passou', JSON.stringify({ rExtra, c1Extra }).slice(0, 600))
+  ok('(f) depois do veredito, falhasConhecidas.C1 continua e o C1 não vira defeito novo (sem aClassificar)', g1.ler().qa.falhasConhecidas?.C1?.pendencia === 'p-1' && !g1.ler().qa.aClassificar, JSON.stringify(g1.ler().qa))
+  ok('(f) o QA.md mantém o defeito do C1 como falha conhecida', readFileSync(join(g1.raiz, 'QA.md'), 'utf8').includes('falha conhecida, pendência p-1'))
+
+  // (b) só restam falhas conhecidas (e dependentes): a extra sem refazer é recusada
+  const g2 = await noFimDasRodadas('fc-extra-so-conhecidas', [falhou('C1'), { id: 'C2', resultado: 'nao-provado', porque: 'depende de C1: usa a OS que o C1 cria' }, passou('C3'), passou('C4'), passou('C5'), passou('C6')])
+  classificarComoCriterio(g2, ['C1'])
+  triagemPendencia(g2)
+  fimDasRodadas(g2)
+  const antes2 = readFileSync(atividadeJson(g2), 'utf8')
+  const recusa2 = g2.svc.liberarRodadaExtraDaQa('o Jean quer o reteste')
+  const conf2 = g2.svc.conferirRodadaExtraDaQa({})
+  ok('(b) só falhas conhecidas e dependentes: a extra sem refazer é recusada, cita C1 (p-1), o dependente C2 e "refazer"', !recusa2.ok && recusa2.mensagem.includes('C1 (p-1)') && recusa2.mensagem.includes('C2') && recusa2.mensagem.includes('refazer'), recusa2.mensagem)
+  ok('(b) a conferência diz o mesmo, e o atividade.json não mudou', !conf2.ok && conf2.mensagem === recusa2.mensagem && readFileSync(atividadeJson(g2), 'utf8') === antes2)
+  const refaz2 = g2.svc.liberarRodadaExtraDaQa('o Jean quer o reteste do C1', { refazer: ['c1', ' C1 '] })
+  ok('(b) com refazer: ["c1", " C1 "] (caixa e repetido normalizados) a extra abre e o C1 sai', refaz2.ok && !g2.ler().qa.falhasConhecidas && g2.ler().estado === 'qa' && refaz2.mensagem.includes('Voltam à prova: C1 (p-1)'), JSON.stringify(refaz2))
+
+  // (c) refazer só o C1 de C1 e C4 conhecidas; (d) id que não é falha conhecida; (e) com condição
+  const criteriosC1C4 = [falhou('C1'), passou('C2'), { id: 'C3', resultado: 'nao-provado', porque: 'o teto de tentativas da tela acabou' }, falhou('C4'), passou('C5'), passou('C6')]
+  const preparaDois = async (nome) => {
+    const x = await noFimDasRodadas(nome, criteriosC1C4)
+    classificarComoCriterio(x)
+    triagemPendencia(x)
+    fimDasRodadas(x)
+    return x
+  }
+  const g3 = await preparaDois('fc-extra-refazer-c1')
+  const conf3 = g3.svc.conferirRodadaExtraDaQa({ refazer: ['C1'] })
+  const lib3 = g3.svc.liberarRodadaExtraDaQa('o Jean quer o reteste do C1', { refazer: ['C1'] })
+  ok('(c) refazer ["C1"] com C1 e C4 conhecidas: C1 sai, C4 fica, a rodada abre', lib3.ok && Object.keys(g3.ler().qa.falhasConhecidas).join() === 'C4' && g3.ler().estado === 'qa' && conf3.ficamDeFora.join() === 'C4 (p-1)' && conf3.voltam.join() === 'C1 (p-1)', JSON.stringify({ conf3, lib3, f: g3.ler().qa.falhasConhecidas }))
+  const g4 = await preparaDois('fc-extra-refazer-errado')
+  const antes4 = readFileSync(atividadeJson(g4), 'utf8')
+  const errado = g4.svc.liberarRodadaExtraDaQa('o Jean quer o reteste', { refazer: ['C1', 'C7'] })
+  ok('(d) refazer com id que não é falha conhecida: recusada (diz quais não são e quais há) e nada muda', !errado.ok && errado.mensagem.includes('C7 não é falha conhecida') && errado.mensagem.includes('C1 (p-1), C4 (p-1)') && readFileSync(atividadeJson(g4), 'utf8') === antes4, errado.mensagem)
+  const semNenhuma = atividade('fc-extra-sem-conhecidas', { estado: 'revisao', qa: { exigida: true, rodada: 3, provadosPorRodada: [2, 2, 2], rodadasSemDefeito: 3, ultimoVeredito: 'reprovado' }, fases: [faseOk(1)] })
+  const nenhuma = semNenhuma.svc.liberarRodadaExtraDaQa('mais uma', { refazer: ['C1'] })
+  ok('(d) sem nenhuma falha conhecida, o refazer é recusado dizendo "nenhuma"', !nenhuma.ok && nenhuma.mensagem.includes('C1 não é falha conhecida') && nenhuma.mensagem.includes('nenhuma'), nenhuma.mensagem)
+  const g5 = await preparaDois('fc-extra-condicao-refazer')
+  const lib5 = g5.svc.liberarRodadaExtraDaQa('o Jean quer o reteste do C1', { condicao: 'republique a Api antes', refazer: ['C1'] })
+  ok('(e) com condição e refazer: volta ao techlead e só o C1 saiu das falhas conhecidas', lib5.ok && lib5.paraOTechlead && g5.ler().estado === 'executando' && Object.keys(g5.ler().qa.falhasConhecidas).join() === 'C4', JSON.stringify(lib5))
+  const ent5 = g5.svc.entregarParaQa()
+  ok('(e) a entrega seguinte abre a rodada, e o C4 segue conhecido', ent5.ok && ent5.destino === 'qa' && Object.keys(g5.ler().qa.falhasConhecidas).join() === 'C4', JSON.stringify(ent5))
+
+  // (i) o texto do cartão da rodada extra
+  const cartao = A.textoDoCartaoDaRodadaExtra('as rodadas provaram o build velho', { ficamDeFora: ['C1 (p-1)'], voltam: ['C5 (p-2)'] })
+  ok('(i) o cartão diz o que fica fora e o que volta à prova, e mantém a frase sobre a condição', cartao.includes('Fora desta rodada, com defeito já registrado: C1 (p-1).') && cartao.includes('Voltam à prova a pedido: C5 (p-2).') && cartao.includes('as rodadas provaram o build velho') && cartao.includes('vira a condição que o techlead cumpre'), cartao)
+  const cartaoSimples = A.textoDoCartaoDaRodadaExtra('as rodadas provaram o build velho')
+  ok('(i) sem falha conhecida, o cartão é o de sempre', !cartaoSimples.includes('Fora desta rodada') && !cartaoSimples.includes('Voltam à prova') && cartaoSimples.startsWith('A QA chegou ao fim das rodadas que abre sozinha. Posso abrir mais uma?\n\nas rodadas provaram o build velho\n\nSe a rodada nova'), cartaoSimples)
 
   // (f) sem nenhuma falha conhecida, tudo como antes
   ok('(f) proximaRodadaDaQa sem falhas conhecidas ignora o resto do veredito', S.proximaRodadaDaQa({ qa: { rodada: 1, ultimoVeredito: 'reprovado', restoDoUltimoVeredito: [{ id: 'C1', resultado: 'falhou' }] } }).abre === true)

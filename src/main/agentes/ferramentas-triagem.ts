@@ -720,7 +720,7 @@ export function responderTriagem(
           return ctx.atividades.registrarFalhasConhecidas([...candidatos].filter(([c]) => !volta.has(c)).map(([criterio, pendencia]) => ({ criterio, pendencia })))
         })()
   const textoDasFalhasConhecidas = falhasConhecidasNovas.registradas.length
-    ? ` Falha(s) conhecida(s): ${falhasConhecidasNovas.registradas.map((r) => `${r.criterio} (${r.pendencia})`).join(', ')} — o defeito já está registrado como pendência: a QA não os refaz nas próximas rodadas e eles não voltam à classificação. Se só restarem eles (e o que depende deles), a entrega vai ao fechamento como reprovada. Para a QA voltar a prová-los: reescrever o critério, abrir fase de correção ou a rodada extra do Jean.`
+    ? ` Falha(s) conhecida(s): ${falhasConhecidasNovas.registradas.map((r) => `${r.criterio} (${r.pendencia})`).join(', ')} — o defeito já está registrado como pendência: a QA não os refaz nas próximas rodadas e eles não voltam à classificação. Se só restarem eles (e o que depende deles), a entrega vai ao fechamento como reprovada. Para a QA voltar a prová-los: reescrever o critério, abrir fase de correção ou a rodada extra do Jean com o critério em "refazer" (a extra sem isso não os refaz).`
     : ''
 
   if (args.decisao === 'encerrar') {

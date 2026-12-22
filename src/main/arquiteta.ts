@@ -4243,6 +4243,19 @@ function lerRepositoriosDoAmbiente(pastaDoProjeto: string, ambiente: string): st
 export const PORQUE_DA_RODADA_EXTRA = 'A atividade volta à QA, que prova de novo pela interface.'
 
 /**
+ * 22/12: o texto do cartão da rodada extra. Quando a atividade tem falha conhecida (defeito já registrado como pendência), o cartão diz ao Jean
+ * quais ficam de fora da rodada e quais voltam à prova a pedido (`refazer`): a extra deixou de devolvê-las sozinha (caso de 21/12: o defeito do C1
+ * sumiu do QA.md porque a rodada extra o devolveu à prova sem ninguém pedir).
+ */
+export function textoDoCartaoDaRodadaExtra(motivo: string, conhecidas: { ficamDeFora: readonly string[]; voltam: readonly string[] } = { ficamDeFora: [], voltam: [] }): string {
+  const sobreConhecidas = [
+    conhecidas.ficamDeFora.length ? `Fora desta rodada, com defeito já registrado: ${conhecidas.ficamDeFora.join(', ')}.` : '',
+    conhecidas.voltam.length ? `Voltam à prova a pedido: ${conhecidas.voltam.join(', ')}.` : ''
+  ].filter(Boolean)
+  return `A QA chegou ao fim das rodadas que abre sozinha. Posso abrir mais uma?\n\n${motivo}\n\n${sobreConhecidas.length ? `${sobreConhecidas.join('\n')}\n\n` : ''}Se a rodada nova depende de algo antes (republicar, criar a massa, corrigir o roteiro), escreva junto com o botão: vira a condição que o techlead cumpre antes de entregar.`
+}
+
+/**
  * 14/11: o que o Jean escreveu junto com "Liberar rodada". A web (`textoDaPergunta`) emenda o texto dele depois do porquê do botão, sem a
  * pontuação final; vazio quando ele só clicou.
  */
@@ -15726,16 +15739,22 @@ ${resp.resultado}`
       // 04/11 (item 5): "a terceira só com o Jean" não tinha caminho no código. O cartão é o ok dele; a rodada só abre com o clique.
       tool(
         'pedir_rodada_extra_da_qa',
-        'Pede ao Jean, num cartão, mais UMA rodada de QA depois de gastas as duas (ex.: as rodadas provaram código velho, ou faltou prova de tela). Só com o clique "Liberar rodada" a atividade volta à QA, e a sessão passa a outro papel. Diga no motivo o que a rodada nova prova e por que as anteriores não valem.',
-        { motivo: z.string().describe('Até 600 caracteres: o que a rodada nova prova e por que as anteriores não bastam.') },
-        async ({ motivo }) => {
+        'Pede ao Jean, num cartão, mais UMA rodada de QA depois de gastas as duas (ex.: as rodadas provaram código velho, ou faltou prova de tela). Só com o clique "Liberar rodada" a atividade volta à QA, e a sessão passa a outro papel. Diga no motivo o que a rodada nova prova e por que as anteriores não valem. A rodada NÃO refaz critério com defeito já registrado como pendência (falha conhecida): ele segue "falhou"; para provar algum de novo, liste-o em refazer.',
+        {
+          motivo: z.string().describe('Até 600 caracteres: o que a rodada nova prova e por que as anteriores não bastam.'),
+          refazer: z.array(z.string()).optional().describe('Só para critério com defeito já registrado como pendência: os Cn que esta rodada deve provar de novo. Sem isso a rodada não os refaz e eles seguem "falhou".')
+        },
+        async ({ motivo, refazer }) => {
           const problema = validarTetos({ motivo }, { motivo: [20, 600, undefined, 'diga o que a rodada nova prova e por que as anteriores não bastam.'] })
           if (problema) return erro(problema)
+          // 22/12: a conferência vem ANTES do cartão — o Jean não responde a um pedido que a plataforma já sabe que vai recusar.
+          const conferida = atividades.conferirRodadaExtraDaQa({ refazer })
+          if (!conferida.ok) return erro(conferida.mensagem)
           const resposta = await opts.perguntar({
             tipo: 'pergunta',
             natureza: 'permissao',
             rotulo: 'Permissão · mais uma rodada de QA',
-            texto: `A QA chegou ao fim das rodadas que abre sozinha. Posso abrir mais uma?\n\n${motivo}\n\nSe a rodada nova depende de algo antes (republicar, criar a massa, corrigir o roteiro), escreva junto com o botão: vira a condição que o techlead cumpre antes de entregar.`,
+            texto: textoDoCartaoDaRodadaExtra(motivo, conferida),
             frase: 'Quero mais uma rodada de QA. O motivo está no cartão.',
             opcoes: [
               { rotulo: 'Liberar rodada', porque: PORQUE_DA_RODADA_EXTRA },
@@ -15745,7 +15764,7 @@ ${resp.resultado}`
           if (!resposta.texto.startsWith('Liberar rodada')) return texto(`O Jean não liberou a rodada: ${resposta.texto}`)
           // 14/11 (ponto 1: 13 de 13 cartões liberados, e a condição escrita junto não era cumprida): o que o Jean escreveu além do botão é condição.
           const condicao = condicaoDaRodadaExtra(resposta.texto)
-          const r = atividades.liberarRodadaExtraDaQa(motivo, condicao ? { condicao } : {})
+          const r = atividades.liberarRodadaExtraDaQa(motivo, { ...(condicao ? { condicao } : {}), ...(refazer?.length ? { refazer } : {}) })
           if (!r.ok) return erro(r.mensagem)
           return texto(`${r.mensagem}\n\nA bola passou: encerre o turno; ${r.paraOTechlead ? 'o techlead cumpre a condição e entrega' : 'a QA assume na sequência'}.`)
         }
