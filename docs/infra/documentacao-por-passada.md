@@ -58,6 +58,9 @@ git --git-dir=$HOME/documentacao-git/<apelido>/<repositório>.git checkout <comm
 O `checkout` traz o arquivo de volta ao que era naquele commit. Depois dele, rode a passada (ou commite à mão no mesmo
 git) para o histórico registrar a volta.
 
+A passada só grava página `.md` na `docs/.IA`: arquivo de outro tipo que o escritor crie (um `.tmp`, uma cópia) é apagado na hora,
+aparece em `escritaForaDoPermitido` e vira aviso no resumo. O git da documentação também ignora `*.tmp`.
+
 ## A vistoria semanal
 
 `mikoshi-vistoria-da-documentacao.timer` (systemd de usuário, domingo 04:00 de Brasília) roda

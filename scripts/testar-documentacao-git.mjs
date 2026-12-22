@@ -3,7 +3,7 @@
  * TESTE SECO do GIT DA DOCUMENTAÇÃO — `ponte/documentacao-git.mjs`. Git de verdade em pastas temporárias, sem modelo.
  * Prova: o git nasce com `core.bare false`, `core.worktree` na `.IA` e o `info/exclude`; NUNCA há `.git` dentro da `.IA`; `commitar` devolve o
  * hash ou "nada a commitar"; `diffDesde` vê arquivo novo e mudado; `restaurar` devolve o que existia e apaga o que é novo; as partes locais
- * (`environment/`, `state/`) e `*.bak*` não entram; `garantir` é idempotente e corrige o `core.worktree` quando a `.IA` muda de lugar.
+ * (`environment/`, `state/`), `*.bak*` e `*.tmp` não entram; `garantir` é idempotente e corrige o `core.worktree` quando a `.IA` muda de lugar.
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -52,7 +52,7 @@ await verificar(
       assert(cfg(r.gitDir, 'core.bare') === 'false', 'core.bare')
       assert(cfg(r.gitDir, 'core.worktree') === c.ia, 'core.worktree')
       const ex = readFileSync(join(r.gitDir, 'info', 'exclude'), 'utf8')
-      for (const l of ['/environment/', '/state/', '*.bak*'])
+      for (const l of ['/environment/', '/state/', '*.bak*', '*.tmp'])
         assert(ex.includes(l), `exclude sem ${l}`)
       assert(!existsSync(join(c.ia, '.git')), 'nasceu .git dentro da .IA')
       const de = G.garantir(c.args)
@@ -100,7 +100,7 @@ await verificar(
   }
 )
 
-await verificar('as partes locais e os backups não entram no commit', () => {
+await verificar('as partes locais, os backups e os temporários não entram no commit', () => {
   const c = cenario()
   try {
     G.garantir(c.args)
@@ -109,6 +109,8 @@ await verificar('as partes locais e os backups não entram no commit', () => {
     writeFileSync(join(c.ia, 'environment', 'ambientes.json'), '{}', 'utf8')
     writeFileSync(join(c.ia, 'state', 'x.json'), '{}', 'utf8')
     writeFileSync(join(c.ia, 'ARMADILHAS.md.bak-1'), 'velho', 'utf8')
+    // 22/12/2026: o escritor gravou `ARMADILHAS.md.tmp` e ele entrou no histórico.
+    writeFileSync(join(c.ia, 'ARMADILHAS.md.tmp'), 'x', 'utf8')
     G.commitar({ ...c.args, mensagem: 'm' })
     const arvore = execFileSync(
       'git',

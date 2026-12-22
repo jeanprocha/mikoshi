@@ -6,7 +6,7 @@
  * `core.worktree` apontando para a pasta `.IA` do repositório. NUNCA nasce um `.git` dentro da `.IA`: agentes a varrem e a copiam,
  * e uma pasta `.git` ali seria lida como código, copiada para instâncias e cairia no diff de quem a visse. Por isso toda chamada
  * leva `--git-dir` e `--work-tree` explícitos, e o `info/exclude` fica de fora das partes locais (`environment/`, `state/`) e dos
- * backups (`*.bak*`), que não são documento.
+ * backups (`*.bak*`) e temporários (`*.tmp`), que não são documento.
  *
  * Solto na VPS: só Node. Importar não faz nada.
  */
@@ -16,8 +16,8 @@ import { dirname, join, resolve } from 'node:path'
 
 /** Quem assina os commits (sem assinatura criptográfica nem trailer de agente: o histórico é da documentação, não de uma sessão). */
 export const IDENTIDADE = { nome: 'Mikoshi (documentação)', email: 'documentacao@mikoshi.local' }
-/** O que o git da documentação ignora: as partes locais da `.IA` e os backups. */
-export const EXCLUDE = ['/environment/', '/state/', '*.bak*']
+/** O que o git da documentação ignora: as partes locais da `.IA`, os backups e os temporários (22/12/2026: um `ARMADILHAS.md.tmp` do escritor entrou no histórico). */
+export const EXCLUDE = ['/environment/', '/state/', '*.bak*', '*.tmp']
 /** Teto de cada chamada ao git: a `.IA` é pequena, e uma chamada que passa disso travou. */
 const TETO_MS = 60_000
 
@@ -177,7 +177,7 @@ export function mudadosDesde({ home, apelido, repositorio, pastaIA }) {
 
 /**
  * Devolve `arquivos` (relativos à `.IA`) ao estado do último commit: o que existia volta ao conteúdo de lá; o que é novo (não está no
- * commit) é apagado. Sem commit ainda, tudo o que é listado é apagado. O que o `info/exclude` ignora (`environment/`, `state/`, `*.bak*`) NÃO é tocado. Devolve `{ restaurados, apagados, ignorados }`.
+ * commit) é apagado. Sem commit ainda, tudo o que é listado é apagado. O que o `info/exclude` ignora (`environment/`, `state/`, `*.bak*`, `*.tmp`) NÃO é tocado. Devolve `{ restaurados, apagados, ignorados }`.
  */
 export function restaurar({ home, apelido, repositorio, pastaIA, arquivos }) {
   const ctx = contexto({ home, apelido, repositorio, pastaIA })
@@ -191,7 +191,7 @@ export function restaurar({ home, apelido, repositorio, pastaIA, arquivos }) {
       .replace(/^\.\//, '')
     // Sem caminho que suba nem absoluto: o git da documentação nunca mexe fora da `.IA`.
     if (!rel || rel.startsWith('/') || rel.split('/').includes('..')) continue
-    // O que o `info/exclude` deixa de fora (partes locais, backups) o git não conhece: apagar "o que é novo" aqui destruiria arquivo local.
+    // O que o `info/exclude` deixa de fora (partes locais, backups, temporários) o git não conhece: apagar "o que é novo" aqui destruiria arquivo local.
     let ignorado = false
     try {
       git(ctx, ['check-ignore', '-q', '--', rel])

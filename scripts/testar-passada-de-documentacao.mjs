@@ -5211,5 +5211,60 @@ await verificar(
   }
 )
 
+await verificar(
+  '(R8) CASO REAL de 22/12: o escritor grava `ARMADILHAS.md.tmp` ao lado da página: o arquivo é desfeito, não chega ao git nem às páginas, vira aviso, e a página de verdade fica; a guarda só deixa página `.md`',
+  async () => {
+    const c = cenarioDaReavaliacao({ pagina: PAGINA })
+    try {
+      const veredito = {}
+      const r = await rodar(c, {
+        escritor: (a) => {
+          for (const [k, v] of [
+            ['relativo .tmp', 'docs/.IA/ARMADILHAS.md.tmp'],
+            ['absoluto .tmp', join(a.cwd, 'docs/.IA/ARMADILHAS.md.tmp')],
+            ['.MD maiúsculo', 'docs/.IA/NOVA.MD'],
+            ['.md', 'docs/.IA/ARMADILHAS.md']
+          ])
+            veredito[k] = a.podeEscrever(v)
+          writeFileSync(join(a.cwd, 'docs/.IA/ARMADILHAS.md.tmp'), 'x', 'utf8')
+          return ESCRITOR_QUE_ATUALIZA(a)
+        },
+        conferente: () => confere('docs/.IA/verdade/api.md')
+      })
+      assert(r.resumo.ok, JSON.stringify(r.resumo.falhas))
+      assert(
+        veredito['relativo .tmp'] === false &&
+          veredito['absoluto .tmp'] === false &&
+          veredito['.MD maiúsculo'] === true &&
+          veredito['.md'] === true,
+        JSON.stringify(veredito)
+      )
+      assert(!existsSync(join(c.ia, 'ARMADILHAS.md.tmp')), 'o .tmp ficou no disco')
+      const rep = r.resumo.repositorios[0]
+      assert(
+        (rep.escritaForaDoPermitido ?? []).includes('docs/.IA/ARMADILHAS.md.tmp'),
+        JSON.stringify(rep.escritaForaDoPermitido)
+      )
+      assert(
+        !rep.paginas.some((x) => /\.tmp$/.test(x.arquivo)) &&
+          rep.paginas.some((x) => x.arquivo === 'docs/.IA/verdade/api.md'),
+        JSON.stringify(rep.paginas)
+      )
+      assert(
+        r.resumo.avisos.some((x) => /escreveu fora do permitido.*ARMADILHAS\.md\.tmp/.test(x)),
+        JSON.stringify(r.resumo.avisos)
+      )
+      const arvore = execFileSync(
+        'git',
+        [`--git-dir=${G.pastaDoGit(c.home, APELIDO, 'Repo')}`, 'ls-files'],
+        { encoding: 'utf8' }
+      )
+      assert(!/\.tmp/.test(arvore) && arvore.includes('verdade/api.md'), arvore)
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
 console.log(falhou ? `\n${falhou} falha(s)` : '\nTodos os cenários passaram.')
 process.exit(falhou ? 1 : 0)
