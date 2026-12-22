@@ -16,6 +16,8 @@
 // CLI (só quando o arquivo é executado direto; o implantador o importa de verdade e nada pode rodar nesse caso):
 //   node decisoes-do-time.mjs ler --projeto <apelido> (--card <N> | --todos) [--home <pasta>] [--max <n>] [--teto-usd <v>]
 //   node decisoes-do-time.mjs relatorio --projeto <apelido> [--home <pasta>]
+//   node decisoes-do-time.mjs resolver --projeto <apelido> --chave <chave> --estado <estado> --porque "<texto>" [--destino "<texto>"] [--home <pasta>]
+//                                    a resposta de uma PESSOA a uma decisão contestada (ou a qualquer outra): grava pelo `marcar`, com o porquê começando por "à mão: ".
 // `ler` imprime UMA linha JSON no fim. Saída 0 se deu certo, 1 se algo falhou, 2 se faltou argumento.
 //
 // O SDK do Agent só é importado na hora de chamar o modelo (import dinâmico): o conector MCP importa este módulo para LER o registro
@@ -37,7 +39,9 @@ export const TIPOS = ['regra', 'escopo', 'processo', 'pedido-de-ajuste', 'aprova
 export const PESOS = ['decisao', 'proposta', 'nenhum']
 // `aguarda-implementacao` (22/12): decisão válida de um card AINDA NÃO concluído, que ainda não está no código. Não é falha, não é pendência de pessoa e não entra
 // na base (a base diz o que o sistema faz hoje); volta ao trabalho quando o card é entregue.
-export const ESTADOS = ['a-documentar', 'documentada', 'sem-efeito', 'proposta', 'substituida', 'precisa-de-pessoa', 'aguarda-implementacao']
+// `contestada` (22/12): um TESTE viu o contrário do que a decisão manda (caso do 1010 da SEFAZ contra "manter o DFeReferenciado por item"). Ela deixa de
+// valer como regra para quem escreve SPEC até uma pessoa responder (`resolver`); o `porque` do evento guarda o que o teste viu.
+export const ESTADOS = ['a-documentar', 'documentada', 'sem-efeito', 'proposta', 'substituida', 'precisa-de-pessoa', 'aguarda-implementacao', 'contestada']
 /** Os tipos que, com peso de decisão, viram trabalho de documentação. */
 const TIPOS_DE_DECISAO = ['regra', 'escopo', 'processo']
 
@@ -679,6 +683,31 @@ export async function classificarCard({ home, apelido, card, textoDoRetrato, rod
 // A CLI
 // ---------------------------------------------------------------------------------------------------------------------
 
+const PORQUE_DA_PESSOA_MIN = 20
+const PORQUE_DA_PESSOA_MAX = 400
+const ESTADOS_QUE_UMA_PESSOA_DA = ['documentada', 'substituida', 'sem-efeito', 'contestada']
+
+/**
+ * `resolver`: a resposta de uma PESSOA (o Jean, pela conversa) a uma decisão que um teste contestou. Só a pessoa chega aqui: a passada nunca
+ * chama este caminho, por isso o `porque` é obrigatório e fica marcado "à mão: " no registro. Chave que não existe é recusada dizendo as
+ * chaves do mesmo card (a chave carrega o número do card), porque o erro típico é copiar a chave errada.
+ */
+function resolverDecisao({ home, apelido, chave, estado, porque, destino, agora }) {
+  const falha = (erro) => ({ codigo: 1, saida: `${JSON.stringify({ ok: false, erro })}\n` })
+  if (!ESTADOS_QUE_UMA_PESSOA_DA.includes(estado)) return falha(`estado inválido: ${JSON.stringify(estado)}. Uma pessoa resolve com: ${ESTADOS_QUE_UMA_PESSOA_DA.join(', ')}`)
+  const motivo = semEspacosDuplos(porque)
+  if (motivo.length < PORQUE_DA_PESSOA_MIN || motivo.length > PORQUE_DA_PESSOA_MAX) return falha(`o --porque precisa de ${PORQUE_DA_PESSOA_MIN} a ${PORQUE_DA_PESSOA_MAX} caracteres (veio com ${motivo.length}): diga o que a pessoa decidiu e por quê`)
+  const registro = lerRegistro(home, apelido)
+  if (!registro.has(chave)) {
+    const card = /^(\d{3,9})\|/.exec(chave)?.[1] ?? null
+    const doCard = card ? [...registro.values()].filter((e) => e.card === card).sort(porData).map((e) => e.chave) : []
+    return falha(`chave desconhecida: ${JSON.stringify(chave)}.${doCard.length ? ` Chaves do card ${card}: ${doCard.join(' ; ')}` : ' Veja as chaves com decisoes_do_time.'}`)
+  }
+  // Sem `--destino` vale o que o registro já tinha: cada evento de estado regrava o destino, e zerá-lo tiraria a decisão da vistoria (que a acha pela página).
+  const r = marcar({ home, apelido, chave, estado, destino: destino ?? registro.get(chave).destino ?? null, porque: `à mão: ${motivo}`, agora })
+  return r.ok ? { codigo: 0, saida: `${JSON.stringify({ ok: true, chave, estado })}\n` } : falha(r.erro)
+}
+
 /** `--nome valor` e `--marca` (sem valor) de uma lista de argumentos; `null` se algo sobra ou repete. */
 function lerArgumentos(lista, comValor, semValor) {
   const achados = {}
@@ -697,7 +726,12 @@ function lerArgumentos(lista, comValor, semValor) {
  */
 export async function executarCli(argv, { rodarModelo, agora, homePadrao } = {}) {
   const [sub, ...resto] = argv
-  const uso = { codigo: 2, saida: `${JSON.stringify({ ok: false, erro: 'uso: decisoes-do-time.mjs ler --projeto <apelido> (--card <N> | --todos) [--home <pasta>] [--max <n>] [--teto-usd <v>] | relatorio --projeto <apelido> [--home <pasta>]' })}\n` }
+  const uso = { codigo: 2, saida: `${JSON.stringify({ ok: false, erro: 'uso: decisoes-do-time.mjs ler --projeto <apelido> (--card <N> | --todos) [--home <pasta>] [--max <n>] [--teto-usd <v>] | relatorio --projeto <apelido> [--home <pasta>] | resolver --projeto <apelido> --chave <chave> --estado documentada|substituida|sem-efeito|contestada --porque "<texto>" [--destino "<texto>"] [--home <pasta>]' })}\n` }
+  if (sub === 'resolver') {
+    const r = lerArgumentos(resto, ['projeto', 'chave', 'estado', 'porque', 'destino', 'home'], [])
+    if (!r || typeof r.projeto !== 'string' || !APELIDO_VALIDO.test(r.projeto) || !r.chave || !r.estado || r.porque === undefined) return uso
+    return resolverDecisao({ home: r.home || homePadrao || process.env.MIKOSHI_HOME || homedir(), apelido: r.projeto, chave: r.chave, estado: r.estado, porque: r.porque, destino: r.destino, agora })
+  }
   if (sub !== 'ler' && sub !== 'relatorio') return uso
   const a = sub === 'ler' ? lerArgumentos(resto, ['projeto', 'card', 'home', 'max', 'teto-usd'], ['todos']) : lerArgumentos(resto, ['projeto', 'home'], [])
   if (!a || typeof a.projeto !== 'string' || !APELIDO_VALIDO.test(a.projeto)) return uso

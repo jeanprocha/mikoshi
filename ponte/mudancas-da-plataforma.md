@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-22 08:02
+Decisão do time que um teste contradisse fica `contestada`: sai das regras em vigor da abertura e não precisa ser citada na SPEC. Ela aparece à parte, com o que o teste viu; antes de seguir ou de contrariar uma delas, pergunte ao Jean. Os critérios que a QA reprova passam a chegar à documentação no fim da atividade.
+
 ## 2026-12-22 07:05
 Em atividade sem PO, a sua abertura agora traz o card do Azure e as decisões do time. Ao pedir o ok da SPEC (`aprovar_spec`, ou `aprovar_plano` quando ela vai junto), cite em `decisoesDoTime` as que valem, ou UM item de origem "nenhuma" com o porquê; sem isso a ferramenta recusa antes do cartão. Atividade registrada por pendência herda o card da atividade de origem.
 

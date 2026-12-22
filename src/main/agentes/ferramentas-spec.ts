@@ -567,7 +567,7 @@ export function decisoesDoCardGravadasNaAbertura(pastaDaAtividade: string): Deci
 
 /** As decisões de regra ou escopo, com peso de decisão e ainda em vigor: as que a SPEC tem de citar (ou dizer por que nenhuma vale). */
 export function decisoesQueExigemCitacao(pastaDaAtividade: string): DecisaoDoCardNaAbertura[] {
-  return decisoesDoCardGravadasNaAbertura(pastaDaAtividade).filter((d) => (d.tipo === 'regra' || d.tipo === 'escopo') && d.peso === 'decisao' && d.estado !== 'sem-efeito' && d.estado !== 'substituida')
+  return decisoesDoCardGravadasNaAbertura(pastaDaAtividade).filter((d) => (d.tipo === 'regra' || d.tipo === 'escopo') && d.peso === 'decisao' && d.estado !== 'sem-efeito' && d.estado !== 'substituida' && d.estado !== 'contestada')
 }
 
 /** O `card/<N>.decisoes.md` (todas as decisões, com a citação) que a abertura gravou ao lado do `.json`, se existir. */

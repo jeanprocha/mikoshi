@@ -49,7 +49,10 @@ export async function lerEstadoDaDocumentacao(home, apelido, carregar = () => im
 }
 
 const TIPOS_DO_BLOCO = ['regra', 'escopo', 'processo']
-const FORA_DE_VIGOR = ['sem-efeito', 'substituida']
+// `contestada`: um teste viu o contrário do que a decisão manda. Ela não é regra em vigor (nem exige citação) até uma pessoa responder, mas também não some:
+// aparece à parte, com o que o teste viu, para quem escreve a SPEC perguntar ao Jean em vez de seguir ou contrariar no escuro.
+const FORA_DE_VIGOR = ['sem-efeito', 'substituida', 'contestada']
+const TITULO_DAS_CONTESTADAS = 'Decisões CONTESTADAS por teste (não são regra em vigor: antes de seguir ou de contrariar uma delas, pergunte ao Jean):'
 
 /** As entradas do registro (`decisoesDoCard`) no formato do `<N>.decisoes.json`: o que a PO e a guarda do `aprovar_spec` leem. */
 export function decisoesParaOArquivo(entradas, origemDaDecisao) {
@@ -61,7 +64,9 @@ export function decisoesParaOArquivo(entradas, origemDaDecisao) {
     resumo: curto(e.resumo, 400),
     citacao: curto(e.citacao, 400),
     respondeA: e.respondeA ?? null,
-    estado: String(e.estado ?? '')
+    estado: String(e.estado ?? ''),
+    // O que o teste viu só vai quando a decisão está contestada: nos outros estados o `porque` é do fluxo da passada, não do teste.
+    ...(e.estado === 'contestada' ? { contestadaPorque: curto(e.porque, 300) } : {})
   }))
 }
 
@@ -78,6 +83,7 @@ export function markdownDasDecisoes(card, decisoes) {
   }
   const decisoesEmVigor = lista.filter(ehDecisaoDoBloco)
   const propostas = lista.filter(ehPropostaDoBloco)
+  const contestadas = lista.filter(ehContestadaDoBloco)
   return [
     `# Decisões do time no card ${card}`,
     '',
@@ -88,6 +94,7 @@ export function markdownDasDecisoes(card, decisoes) {
     '',
     '## Propostas ainda sem confirmação',
     ...(propostas.length ? propostas.map(item) : ['Nenhuma.']),
+    ...(contestadas.length ? ['', `## ${TITULO_DAS_CONTESTADAS}`, ...contestadas.map(itemContestada)] : []),
     ''
   ].join('\n')
 }
@@ -175,6 +182,8 @@ export function ehArquitetaQueEscreveASpec(perna) {
 
 /** A decisão em vigor de tipo regra, escopo ou processo (peso de decisão) que o bloco lista. */
 const ehDecisaoDoBloco = (d) => TIPOS_DO_BLOCO.includes(d.tipo) && d.peso === 'decisao' && !FORA_DE_VIGOR.includes(d.estado)
+const ehContestadaDoBloco = (d) => TIPOS_DO_BLOCO.includes(d.tipo) && d.peso === 'decisao' && d.estado === 'contestada'
+const itemContestada = (d) => `- ${d.origem} ${curto(d.resumo, 300)} — contestada: ${curto(d.contestadaPorque, 300) || 'sem o porquê gravado'}`
 const ehPropostaDoBloco = (d) => TIPOS_DO_BLOCO.includes(d.tipo) && d.peso === 'proposta' && !FORA_DE_VIGOR.includes(d.estado)
 
 /** Um item pendente da documentação, em uma frase curta. */
@@ -345,6 +354,8 @@ export function blocoDoCardNaAbertura(r, pasta, { papel = 'po' } = {}) {
               : 'Na SPEC, cite em `decisoesDoTime` as que valem para esta atividade, com a origem como está acima. Pedido, SPEC ou plano que contradiz uma decisão: pergunte ao Jean antes de seguir, citando a decisão.'
           )
         }
+        const contestadas = r.decisoes.filter(ehContestadaDoBloco)
+        if (contestadas.length) linhas.push('', TITULO_DAS_CONTESTADAS, ...contestadas.map(itemContestada))
       }
       partes.push(linhas.join('\n'))
     }

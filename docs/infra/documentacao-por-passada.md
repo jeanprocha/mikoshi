@@ -113,3 +113,23 @@ O que não recebeu veredito (sem resposta, `confere` sem prova, ou acima do teto
 (`dirigidas`). A vistoria de um repositório limpa as pendentes dele. Para zerar à mão, apague a chave do repositório no arquivo.
 A página que tem linha dirigida conta como afetada: commit só de outra equipe que muda código citado por uma página abre o escritor e o
 conferente, em vez de dar "sem trabalho".
+
+## Quando um teste contradiz a base
+
+Uma atividade de teste (verificação, sem código) pode ver o sistema fazer o contrário do que uma página ou uma decisão do time diz. A passada
+lê o veredito da QA (`qa.json`): cada critério `falhou` vira um achado, e a plataforma, sem modelo, acha as páginas e as decisões do card que
+citam os mesmos termos (identificador, texto entre crases, código de rejeição). O escritor recebe a seção "O que o teste viu" e, se a base
+afirma o contrário, não reescreve nada: devolve `contestadas`. A plataforma confere que o achado, a página e o trecho existem; o que passa
+marca a decisão como `contestada` (ela sai das regras em vigor que a SPEC recebe e fica à parte, com o que o teste viu), deixa a página como
+estava e abre a pergunta em "precisa de pessoa". Defeito do código que a base já descreve certo não é contestação: é pendência.
+
+Onde ver: `contestacoes` no resumo da passada, `contestadas` na `saude.json` e na ferramenta `saude_da_documentacao`, e a ferramenta
+`esperando_voce`, que lista cada decisão contestada. A resposta é de uma pessoa, e o comando grava o estado com o porquê dela (20 a 400
+caracteres, gravado como "à mão: ..."); a chave está em `esperando_voce` ou em `decisoes_do_time`:
+
+```
+node ~/mikoshi-ponte/decisoes-do-time.mjs resolver --projeto <apelido> --chave "<chave>" --estado documentada --porque "<o que ficou decidido>"
+```
+
+Estados aceitos: `documentada` (a decisão vale, o teste errou ou o código é que tem defeito), `substituida`, `sem-efeito` e `contestada`. Decidido
+que a página é que está errada, a próxima passada a corrige quando a decisão nova chegar ao card.

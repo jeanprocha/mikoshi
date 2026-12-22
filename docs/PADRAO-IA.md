@@ -81,7 +81,8 @@ figura fiscal e quem responde pelo assunto decidiu ler da calculadora.
 - a chave (card, autor e data) e o texto como foi lido pela primeira vez;
 - a classificação: regra, escopo, processo, pedido de ajuste, aprovação ou conversa;
 - o destino: página e linha, task, ou decisão em vigor;
-- o estado: a documentar, documentada, aguarda implementação (decidida, de card ainda não concluído, e ainda fora do código), sem efeito (com o porquê em uma linha), substituída por outra.
+- o estado: a documentar, documentada, aguarda implementação (decidida, de card ainda não concluído, e ainda fora do código), sem efeito (com o porquê em uma linha), substituída por outra,
+  contestada (um teste viu o contrário; deixa de valer como regra até uma pessoa responder).
 
 O registro é o que permite afirmar que nada se perdeu. O retrato do card não serve para isso: é reescrito a cada leitura.
 
@@ -309,7 +310,7 @@ documentação: o executor escreve código, testes e comentários, e relata no f
 **Gatilhos.**
 1. A base andou: merge nosso ou commit de outra equipe. Um temporizador confere de hora em hora.
 2. O Jean pediu no chat a leitura de um card (comentário que chegou depois da conclusão).
-3. Atividade encerrada sem código, com nota: verificação ou cancelada.
+3. Atividade encerrada sem código, com nota: verificação ou cancelada. O teste entra com o que viu (os critérios que falharam), não só com a nota.
 4. Vistoria semanal (§16).
 5. Pedido de documentação: uma atividade do tipo documentação, em que uma pessoa pede que algo vire documentação ou que um documento errado seja corrigido. A análise pergunta: o
    fato é verdade no código de hoje? O código ou um comentário já não diz isso? Já está escrito em outro lugar? Recusado, diz o porquê em uma linha.
@@ -347,7 +348,7 @@ O merge da atividade não aprova a base da verdade, porque a documentação vem 
 
 - **Entra sozinho:** o fato que o conferente confirmou no código; a decisão com citação literal de card que não contraria nada.
 - **Entra só com o ok de uma pessoa,** em cartão próprio, que não segura a entrega: a decisão que substitui outra; o caso em que o leitor e o conferente discordam; a norma
-  interpretada sem fala do time. O cartão vai a quem responde pelo assunto (`time.json`, §8), normalmente o Jean.
+  interpretada sem fala do time; o que um teste contradiz. O cartão vai a quem responde pelo assunto (`time.json`, §8), normalmente o Jean.
 - **Há um resumo do que entrou sozinho,** para o Jean revisar depois. O git permite desfazer cada passada.
 - O que espera ok fica na fila e não entra na base até a resposta. Recusado, o item é descartado e o porquê fica no registro de decisões. A base de conhecimento não pede ok.
 

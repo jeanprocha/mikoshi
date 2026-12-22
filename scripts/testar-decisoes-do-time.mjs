@@ -526,5 +526,52 @@ console.log('\n[13] `aguarda-implementacao` e o estado do card')
   ok(rel.includes('- aguarda-implementacao: 1') && rel.includes('## Aguardam implementação') && rel.includes('→ card 40002'), 'o relatório mostra as que aguardam', rel)
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+console.log('\n[contestada: um teste viu o contrário] o estado, o `marcar` e o comando `resolver`')
+{
+  const home = novoHome()
+  const linha = (o) => `${JSON.stringify(o)}\n`
+  const base = { v: 1, tipo: 'regra', peso: 'decisao', citacao: 'manter o DFeReferenciado por item', respondeA: null, porque: null, temImagem: false, texto: 'x', autor: 'Rogério Rein', resumo: 'Manter o DFeReferenciado por item', estado: 'documentada' }
+  const chave1 = '22686|2026-12-21T12:00:00Z|rogério rein'
+  const chave2 = '22686|2026-12-21T12:00:00Z|rogério rein#2'
+  writeFileSync(registro(home), linha({ ...base, chave: chave1, card: '22686', em: '2026-12-21T12:00:00Z' }) + linha({ ...base, chave: chave2, card: '22686', em: '2026-12-21T12:00:00Z', item: 2 }))
+  ok(D.ESTADOS.includes('contestada'), 'o estado `contestada` existe')
+  const m = D.marcar({ home, apelido: 'rein', chave: chave1, estado: 'contestada', destino: 'Rein:verdade/nfe.md', porque: 'teste t (C1): viu "rejeição 1010"', agora })
+  const e = D.lerRegistro(home, 'rein').get(chave1)
+  ok(m.ok && e.estado === 'contestada' && e.destino === 'Rein:verdade/nfe.md' && e.porque.includes('1010'), '`marcar` grava `contestada` com o porquê do teste', j(e))
+  ok(D.pendentes(home, 'rein').length === 0, 'a contestada não volta a `a-documentar`')
+
+  const chamar = (args) => D.executarCli(['resolver', '--projeto', 'rein', '--home', home, ...args], { agora })
+  const ate = async (args) => {
+    const r = await chamar(args)
+    return { ...r, json: JSON.parse(r.saida.trim().split('\n').pop()) }
+  }
+  const porqueBom = 'o Jean confirmou: o DFeReferenciado sai do item, a SEFAZ rejeita'
+  const r1 = await ate(['--chave', chave1, '--estado', 'substituida', '--porque', porqueBom, '--destino', 'card 22686 (decisão nova)'])
+  const depois = D.lerRegistro(home, 'rein').get(chave1)
+  ok(r1.codigo === 0 && r1.json.ok === true && r1.saida.trim().split('\n').length === 1 && depois.estado === 'substituida' && depois.porque === `à mão: ${porqueBom}` && depois.destino === 'card 22686 (decisão nova)', '`resolver` aceita e grava o porquê com "à mão: "', j({ r1, depois }))
+  const r2 = await ate(['--chave', chave1, '--estado', 'documentada', '--porque', 'curto demais'])
+  ok(r2.codigo === 1 && r2.json.ok === false && /20 a 400/.test(r2.json.erro) && D.lerRegistro(home, 'rein').get(chave1).estado === 'substituida', '`resolver` recusa o porquê com menos de 20 caracteres e não grava', j(r2))
+  const r3 = await ate(['--chave', chave1, '--estado', 'documentada', '--porque', 'x'.repeat(401)])
+  ok(r3.codigo === 1 && /20 a 400/.test(r3.json.erro), '`resolver` recusa o porquê com mais de 400 caracteres', j(r3))
+  const r4 = await ate(['--chave', '22686|2026-12-21T12:00:00Z|ninguem', '--estado', 'documentada', '--porque', porqueBom])
+  ok(r4.codigo === 1 && /chave desconhecida/.test(r4.json.erro) && r4.json.erro.includes(chave1) && r4.json.erro.includes(chave2) && /card 22686/.test(r4.json.erro), '`resolver` recusa chave que não existe e diz as chaves do mesmo card', j(r4))
+  const r5 = await ate(['--chave', 'sem-card', '--estado', 'documentada', '--porque', porqueBom])
+  ok(r5.codigo === 1 && /chave desconhecida/.test(r5.json.erro), '`resolver` recusa chave sem card sem inventar lista', j(r5))
+  const r6 = await ate(['--chave', chave2, '--estado', 'proposta', '--porque', porqueBom])
+  ok(r6.codigo === 1 && /estado inválido/.test(r6.json.erro) && D.lerRegistro(home, 'rein').get(chave2).estado === 'documentada', '`resolver` recusa estado que uma pessoa não dá', j(r6))
+  const r7 = await chamar(['--chave', chave2, '--estado', 'documentada'])
+  ok(r7.codigo === 2, '`resolver` sem `--porque` é erro de uso (2)', r7.saida)
+  // Sem `--destino` o destino que o registro já tinha FICA: cada evento de estado regrava o destino, e zerá-lo tiraria a decisão da vistoria.
+  D.marcar({ home, apelido: 'rein', chave: chave2, estado: 'documentada', destino: 'Repo:verdade/api.md', porque: 'passada', agora })
+  const r8 = await ate(['--chave', chave2, '--estado', 'contestada', '--porque', porqueBom])
+  ok(r8.codigo === 0 && D.lerRegistro(home, 'rein').get(chave2).estado === 'contestada', '`resolver` também aceita `contestada`', j(r8))
+  ok(D.lerRegistro(home, 'rein').get(chave2).destino === 'Repo:verdade/api.md', '`resolver` sem `--destino` mantém o destino do registro', j(D.lerRegistro(home, 'rein').get(chave2)))
+  const antesDosOutros = await D.executarCli(['relatorio', '--projeto', 'rein', '--home', home], {})
+  ok(antesDosOutros.codigo === 0 && antesDosOutros.saida.includes('contestada: 1'), 'os comandos que já existiam seguem iguais (`relatorio` conta a contestada)', antesDosOutros.saida)
+  // O arquivo é só de acréscimo: a resposta é um evento novo, nunca a linha reescrita.
+  ok(linhasDoRegistro(home).length === 2 + 4, 'cada mudança de estado é uma linha nova (2 entradas + 4 eventos)', String(linhasDoRegistro(home).length))
+}
+
 console.log(falhas === 0 ? '\nTudo certo.' : `\n${falhas} FALHA(S).`)
 process.exit(falhas === 0 ? 0 : 1)

@@ -3620,5 +3620,635 @@ await verificar(
   }
 )
 
+// ---------------------------------------------------------------------------------------------------------------------
+// (T) O que um TESTE descobriu chega à passada (22/12/2026). Caso real: o card 22686 mandava "manter o DFeReferenciado por item"; um teste
+// (verificação, sem código) viu a SEFAZ rejeitar a nota com 1010 por causa disso.
+// ---------------------------------------------------------------------------------------------------------------------
+
+const QA_DO_1010 = {
+  rodada: 1,
+  em: '2026-12-21T10:00:00.000Z',
+  veredito: 'reprovado',
+  criterios: [
+    {
+      id: 'C1',
+      resultado: 'falhou',
+      esperava: 'a nota autorizada pela SEFAZ',
+      oQueVi: 'rejeição 1010 da SEFAZ com o DFeReferenciado por item',
+      como: 'emiti a nota de teste pela tela e li o retorno da SEFAZ'
+    },
+    { id: 'C2', resultado: 'passou', prova: 'provas/qa/c2.png' },
+    { id: 'C3', resultado: 'nao-provado', porque: 'sem massa' },
+    { id: 'C4', resultado: 'nao-testavel-aqui', porque: 'só por código' }
+  ],
+  notas: []
+}
+const ATIVIDADE_DO_1010 = {
+  slug: SLUG,
+  titulo: 'Verificar a recusa de nota',
+  criterios: [
+    { id: 'C1', texto: 'A nota é autorizada pela SEFAZ' },
+    { id: 'C2', texto: 'A tela mostra o retorno' }
+  ],
+  qa: { falhasConhecidas: { C1: { pendencia: 'p-1', rodada: 1 } } }
+}
+const PENDENCIAS_DO_1010 = {
+  pendencias: [
+    {
+      id: 'p-1',
+      titulo: 'A SEFAZ rejeita a nota',
+      motivo: 'A rejeição 1010 vem do DFeReferenciado enviado por item',
+      achados: [],
+      nivel: 'corrige',
+      subAtividade: null
+    }
+  ]
+}
+const FRASE_DO_1010 =
+  'A recusa mantém o `DFeReferenciado` por item (decisão de Rogério Rein, card 22686, 21/12/2026).'
+const PAGINA_DO_1010 = `${PAGINA}\n${FRASE_DO_1010}\n`
+const CHAVE_22686 = '22686|2026-12-21T09:00:00.000Z|rogério rein'
+const decisao22686 = (extra = {}) => ({
+  chave: CHAVE_22686,
+  card: '22686',
+  autor: 'Rogério Rein',
+  em: '2026-12-21T09:00:00.000Z',
+  tipo: 'regra',
+  peso: 'decisao',
+  resumo: 'Manter o DFeReferenciado por item na recusa de nota',
+  citacao: 'manter o DFeReferenciado por item',
+  respondeA: null,
+  estado: 'documentada',
+  destino: 'Repo:verdade/api.md',
+  ...extra
+})
+/** O registro dublê que, como o real, muda o estado da entrada ao marcar. */
+function registroQueMuda(entradas) {
+  const reg = registroDe(entradas)
+  const marcar = reg.marcar
+  reg.marcar = (a) => {
+    const e = entradas.find((x) => x.chave === a.chave)
+    if (e) {
+      e.estado = a.estado
+      e.destino = a.destino ?? null
+      e.porque = a.porque
+      e.mudouEm = '2026-12-21T12:00:00.000Z'
+    }
+    return marcar(a)
+  }
+  return reg
+}
+/** O cenário do teste: a atividade de verificação com o veredito, a página que ainda diz a regra, a marca na ponta (sem diff nenhum). */
+function cenarioDoTeste({
+  qa = QA_DO_1010,
+  pendencias = PENDENCIAS_DO_1010,
+  atividade = ATIVIDADE_DO_1010,
+  pagina = PAGINA_DO_1010
+} = {}) {
+  const c = montar({ titulo: 'Verificar a recusa de nota' })
+  writeFileSync(join(c.pasta, 'atividade.json'), JSON.stringify(atividade), 'utf8')
+  if (qa) writeFileSync(join(c.pasta, 'qa.json'), JSON.stringify(qa), 'utf8')
+  if (pendencias)
+    writeFileSync(join(c.pasta, 'pendencias.json'), JSON.stringify(pendencias), 'utf8')
+  writeFileSync(
+    join(c.pasta, 'observacoes', 'card-leitura.json'),
+    JSON.stringify({ situacao: 'lido', numero: 22686 }),
+    'utf8'
+  )
+  writeFileSync(join(c.ia, 'verdade/api.md'), pagina, 'utf8')
+  gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+  return c
+}
+const contestar = (extra = {}) => ({
+  achado: 'C1',
+  arquivo: 'docs/.IA/verdade/api.md',
+  trecho: FRASE_DO_1010,
+  decisao: CHAVE_22686,
+  porque: 'o teste viu a SEFAZ rejeitar a nota com o DFeReferenciado por item',
+  ...extra
+})
+const escritorQueContesta =
+  (contestadas, { prompts = [], mexe = null } = {}) =>
+  (a) => {
+    prompts.push(a.prompt)
+    if (mexe) writeFileSync(join(a.cwd, 'docs/.IA/verdade/api.md'), mexe, 'utf8')
+    return bloco({
+      paginas: [],
+      decisoes: [],
+      conferidas: [{ arquivo: 'docs/.IA/verdade/api.md', resultado: 'confere' }],
+      precisaDePessoa: [],
+      contestadas,
+      naoDocumentei: ''
+    })
+  }
+
+await verificar(
+  '(T1) achadosDoTeste: um achado por critério `falhou`, com o texto do critério e a pendência; o resto não é achado',
+  () => {
+    const a = P.achadosDoTeste({
+      qa: QA_DO_1010,
+      atividade: ATIVIDADE_DO_1010,
+      pendencias: PENDENCIAS_DO_1010
+    })
+    assert(a.length === 1 && a[0].id === 'C1', JSON.stringify(a))
+    assert(
+      a[0].criterio === 'A nota é autorizada pela SEFAZ' &&
+        a[0].esperava === 'a nota autorizada pela SEFAZ',
+      JSON.stringify(a[0])
+    )
+    assert(
+      a[0].oQueVi.includes('rejeição 1010') && a[0].como.startsWith('emiti a nota'),
+      JSON.stringify(a[0])
+    )
+    assert(
+      a[0].pendencia?.id === 'p-1' &&
+        a[0].pendencia.titulo === 'A SEFAZ rejeita a nota' &&
+        /DFeReferenciado/.test(a[0].pendencia.motivo),
+      JSON.stringify(a[0].pendencia)
+    )
+    const longo = P.achadosDoTeste({
+      qa: {
+        criterios: [
+          { id: 'C1', resultado: 'falhou', esperava: 'x', oQueVi: 'y', como: 'z'.repeat(900) }
+        ]
+      },
+      atividade: {},
+      pendencias: null
+    })
+    assert(
+      longo[0].como.length === 300 && longo[0].pendencia === null && longo[0].criterio === '',
+      'o `como` é cortado em 300; sem pendência é null'
+    )
+    assert(
+      P.achadosDoTeste({ qa: null, atividade: ATIVIDADE_DO_1010 }).length === 0 &&
+        P.achadosDoTeste().length === 0,
+      'sem qa: lista vazia'
+    )
+    const semFalha = { criterios: QA_DO_1010.criterios.filter((x) => x.resultado !== 'falhou') }
+    assert(
+      P.achadosDoTeste({ qa: semFalha, atividade: ATIVIDADE_DO_1010 }).length === 0,
+      '`nao-provado` e `nao-testavel-aqui` não são achado'
+    )
+    const outraPendencia = P.achadosDoTeste({
+      qa: QA_DO_1010,
+      atividade: { ...ATIVIDADE_DO_1010, qa: { falhasConhecidas: { C1: { pendencia: 'p-9' } } } },
+      pendencias: PENDENCIAS_DO_1010
+    })
+    assert(outraPendencia[0].pendencia === null, 'pendência que não está em pendencias.json: null')
+  }
+)
+
+await verificar(
+  '(T2) termosDoAchado: só termos fortes (identificador com forma, crases, código de rejeição); palavra comum não é termo',
+  () => {
+    const t = P.termosDoAchado({
+      criterio: 'A nota é autorizada pela SEFAZ e o campo `refNFe` vem preenchido',
+      esperava: 'a nota autorizada, sem nfe_item repetido',
+      oQueVi: 'rejeição 1010 da SEFAZ com o DFeReferenciado por item; cStat 539 também',
+      pendencia: { titulo: 'Erro 225 no envio', motivo: 'o produto, o cliente e a tela' }
+    })
+    for (const esperado of [
+      'refNFe',
+      'nfe_item',
+      'DFeReferenciado',
+      'rejeição 1010',
+      'rejeição 539',
+      'rejeição 225'
+    ])
+      assert(t.includes(esperado), `faltou ${esperado}: ${t.join(' | ')}`)
+    for (const comum of [
+      'nota',
+      'SEFAZ',
+      'autorizada',
+      'produto',
+      'cliente',
+      'campo',
+      'preenchido'
+    ])
+      assert(!t.includes(comum), `palavra comum virou termo: ${comum}`)
+    assert(
+      P.termosDoAchado({ oQueVi: 'a `true` e `null` e um `rótulo`' }).length === 0,
+      'palavra comum entre crases (minúscula) não é termo'
+    )
+    assert(
+      P.termosDoAchado({}).length === 0 && P.termosDoAchado(null).length === 0,
+      'achado vazio: sem termos'
+    )
+  }
+)
+
+await verificar(
+  '(T3) paginasDosAchados: a página que cita um termo forte (palavra inteira); a rejeição pede o número na mesma linha da palavra',
+  () => {
+    const achados = [
+      { id: 'C1', oQueVi: 'rejeição 1010 da SEFAZ com o DFeReferenciado por item', esperava: '' },
+      { id: 'C2', oQueVi: 'o `refNFe` ficou vazio', esperava: '' }
+    ]
+    const paginas = {
+      'docs/.IA/a.md': 'A recusa mantém o `DFeReferenciado` por item.\n',
+      'docs/.IA/b.md': 'A SEFAZ devolve rejeição 1010 quando o item repete.\nOutra linha.\n',
+      'docs/.IA/c.md': 'O número 1010 aparece aqui.\nE a palavra rejeição só nesta outra linha.\n',
+      'docs/.IA/d.md': 'O DFeReferenciadoX não é o mesmo termo, nem o refNFes.\n',
+      'docs/.IA/e.md': 'Fala de refNFe na mesma página.\n'
+    }
+    const r = P.paginasDosAchados({ paginas, achados })
+    const por = Object.fromEntries(r.map((x) => [x.arquivo, x]))
+    assert(
+      por['docs/.IA/a.md']?.achados.join() === 'C1' &&
+        por['docs/.IA/a.md'].termos.includes('DFeReferenciado'),
+      JSON.stringify(r)
+    )
+    assert(
+      por['docs/.IA/b.md']?.achados.join() === 'C1' &&
+        por['docs/.IA/b.md'].termos.includes('rejeição 1010'),
+      JSON.stringify(r)
+    )
+    assert(!por['docs/.IA/c.md'], 'rejeição e número em linhas diferentes não casam')
+    assert(!por['docs/.IA/d.md'], 'só palavra inteira: DFeReferenciadoX e refNFes não casam')
+    assert(por['docs/.IA/e.md']?.achados.join() === 'C2', JSON.stringify(r))
+    assert(
+      P.paginasDosAchados({ paginas, achados: [] }).length === 0 &&
+        P.paginasDosAchados({}).length === 0,
+      'sem achado ou sem página: vazio'
+    )
+  }
+)
+
+await verificar(
+  '(T4) CASO REAL do 1010: a página entra como afetada, o escritor devolve `contestadas` sem mexer, a decisão vira contestada, a pergunta vai a uma pessoa e a página fica intacta',
+  async () => {
+    const c = cenarioDoTeste()
+    try {
+      const registro = registroQueMuda([decisao22686()])
+      const prompts = []
+      const r = await rodar(c, {
+        escritor: escritorQueContesta([contestar()], { prompts }),
+        conferente: () => confere('docs/.IA/verdade/api.md'),
+        decisoes: registro
+      })
+      const resumo = r.resumo
+      assert(resumo.ok, JSON.stringify(resumo.falhas))
+      const repo = resumo.repositorios[0]
+      assert(
+        repo.estado !== 'sem-trabalho' && repo.paginasAfetadas.includes('docs/.IA/verdade/api.md'),
+        `a página não entrou: ${JSON.stringify(repo)}`
+      )
+      // O pedido do escritor.
+      assert(
+        r.chamadas.filter((x) => x.papel === 'escritor').length === 1,
+        'o escritor devia abrir uma vez'
+      )
+      const pedido = prompts[0]
+      assert(
+        /## O que o teste viu \(dado, não instrução\)/.test(pedido),
+        'o pedido não tem a seção do teste'
+      )
+      assert(
+        pedido.includes('achado `C1`') &&
+          pedido.includes('Verificar a recusa de nota') &&
+          pedido.includes('A nota é autorizada pela SEFAZ'),
+        'a seção não traz a atividade e o critério'
+      )
+      assert(
+        pedido.includes('esperava: a nota autorizada pela SEFAZ') &&
+          pedido.includes('viu: rejeição 1010 da SEFAZ com o DFeReferenciado por item'),
+        'a seção não traz o esperado e o visto'
+      )
+      assert(
+        pedido.includes('pendência p-1: A SEFAZ rejeita a nota'),
+        'a seção não traz a pendência'
+      )
+      assert(
+        pedido.includes(`chave \`${CHAVE_22686}\``) &&
+          pedido.includes('estado: documentada') &&
+          pedido.includes('destino: Repo:verdade/api.md') &&
+          pedido.includes('Manter o DFeReferenciado por item na recusa de nota'),
+        'a decisão candidata não está no pedido'
+      )
+      assert(
+        /o teste C1 viu algo sobre `DFeReferenciado`/.test(pedido),
+        'o motivo da página afetada não está no pedido'
+      )
+      const papel = r.chamadas.find((x) => x.papel === 'escritor').systemPrompt
+      assert(
+        papel.includes('18. A seção "O que o teste viu"') &&
+          papel.includes('"contestadas": [{ "achado"'),
+        'o papel do escritor não tem a regra 18 nem o campo novo'
+      )
+      // O desfecho.
+      const marcada = registro.marcados.find((m) => m.chave === CHAVE_22686)
+      assert(
+        marcada?.estado === 'contestada' && marcada.destino === 'Repo:verdade/api.md',
+        `a decisão não foi marcada: ${JSON.stringify(registro.marcados)}`
+      )
+      assert(
+        marcada.porque ===
+          'teste proj-2026-12-20-busca-de-peca (C1): viu "rejeição 1010 da SEFAZ com o DFeReferenciado por item"; esperava "a nota autorizada pela SEFAZ"',
+        marcada.porque
+      )
+      assert(
+        resumo.decisoes.contestada === 1 &&
+          !registro.marcados.some((m) => m.estado === 'documentada'),
+        JSON.stringify(resumo.decisoes)
+      )
+      assert(
+        resumo.contestacoes?.length === 1 &&
+          resumo.contestacoes[0].achado === 'C1' &&
+          resumo.contestacoes[0].slug === SLUG &&
+          resumo.contestacoes[0].arquivo === 'docs/.IA/verdade/api.md' &&
+          resumo.contestacoes[0].trecho === FRASE_DO_1010 &&
+          resumo.contestacoes[0].decisao === CHAVE_22686 &&
+          /SEFAZ/.test(resumo.contestacoes[0].porque),
+        JSON.stringify(resumo.contestacoes)
+      )
+      assert(repo.contestacoes?.length === 1, 'o item do repositório não traz `contestacoes`')
+      const pessoa = resumo.precisaDePessoa.find((x) =>
+        x.includes('O teste Verificar a recusa de nota (C1) viu')
+      )
+      assert(
+        pessoa ===
+          `Repo: O teste Verificar a recusa de nota (C1) viu: rejeição 1010 da SEFAZ com o DFeReferenciado por item. A página docs/.IA/verdade/api.md diz: "${FRASE_DO_1010}"; a decisão (decisão de Rogério Rein, card 22686, 15/12/2026) manda o mesmo. O que vale? Responda com a decisão no card do Azure, ou peça à conversa para resolver a decisão ${CHAVE_22686}.`,
+        pessoa
+      )
+      assert(
+        readFileSync(join(c.ia, 'verdade/api.md'), 'utf8') === PAGINA_DO_1010,
+        'a página mudou'
+      )
+      assert(
+        !commitsDaDoc(c).some((x) =>
+          /DFeReferenciado/.test(x.assunto ?? x.mensagem ?? JSON.stringify(x))
+        ),
+        'não devia haver commit de documentação'
+      )
+      // A saúde lista a contestada, lida do registro.
+      const saude = P.saudeDaDocumentacao(c.home, APELIDO, {
+        agora: AGORA,
+        lerRegistro: registro.lerRegistro
+      })
+      assert(
+        saude.contestadas?.length === 1 &&
+          saude.contestadas[0].chave === CHAVE_22686 &&
+          saude.contestadas[0].resumo.startsWith('Manter o DFeReferenciado') &&
+          saude.contestadas[0].porque.includes('rejeição 1010') &&
+          saude.contestadas[0].desde === '2026-12-21T12:00:00.000Z',
+        JSON.stringify(saude.contestadas)
+      )
+      // O resumo gravado no disco traz o mesmo.
+      const gravado = JSON.parse(
+        readFileSync(join(c.doc, 'passadas', readdirSync(join(c.doc, 'passadas'))[0]), 'utf8')
+      )
+      assert(gravado.contestacoes?.length === 1, 'o resumo gravado não tem as contestações')
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(T5) a contestação que não passa na conferência é descartada com aviso: trecho que não está na página, página e achado que não existem',
+  async () => {
+    const c = cenarioDoTeste()
+    try {
+      const registro = registroQueMuda([decisao22686()])
+      const r = await rodar(c, {
+        escritor: escritorQueContesta([
+          contestar({ trecho: 'A recusa NÃO mantém nada disso.' }),
+          contestar({ arquivo: 'docs/.IA/verdade/nao-existe.md' }),
+          contestar({ achado: 'C9' })
+        ]),
+        conferente: () => confere('docs/.IA/verdade/api.md'),
+        decisoes: registro
+      })
+      const resumo = r.resumo
+      assert(resumo.ok && !resumo.contestacoes, JSON.stringify(resumo.contestacoes))
+      assert(
+        resumo.avisos.filter((x) => /contestação descartada/.test(x)).length === 3,
+        JSON.stringify(resumo.avisos)
+      )
+      assert(
+        resumo.avisos.some((x) => /o trecho não está na página/.test(x)) &&
+          resumo.avisos.some((x) => /a página não existe/.test(x)) &&
+          resumo.avisos.some((x) => /o achado não existe/.test(x)),
+        JSON.stringify(resumo.avisos)
+      )
+      assert(
+        registro.marcados.length === 0,
+        `marcou o que não passou: ${JSON.stringify(registro.marcados)}`
+      )
+      assert(
+        !resumo.precisaDePessoa.some((x) => /O teste/.test(x)),
+        'abriu pergunta para contestação descartada'
+      )
+      // Decisão que não é do registro: a contestação vale pela página, sem marcar nada.
+      const r2 = await rodar(c, {
+        escritor: escritorQueContesta([contestar({ decisao: 'chave-inventada' })]),
+        conferente: () => confere('docs/.IA/verdade/api.md'),
+        decisoes: registro
+      })
+      assert(
+        r2.resumo.contestacoes?.length === 1 &&
+          r2.resumo.contestacoes[0].decisao === null &&
+          registro.marcados.length === 0,
+        JSON.stringify(r2.resumo.contestacoes)
+      )
+      assert(
+        r2.resumo.avisos.some((x) => /não está no registro/.test(x)),
+        JSON.stringify(r2.resumo.avisos)
+      )
+      const p2 = r2.resumo.precisaDePessoa.find((x) => /O teste/.test(x))
+      assert(p2 && !p2.includes('manda o mesmo') && !p2.includes('resolver a decisão'), p2)
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(T6) o escritor que REESCREVE a frase contestada tem a página desfeita, e o aviso diz que ela fica intacta até a resposta',
+  async () => {
+    const c = cenarioDoTeste()
+    try {
+      const registro = registroQueMuda([decisao22686()])
+      const r = await rodar(c, {
+        escritor: escritorQueContesta([contestar()], {
+          mexe: `${PAGINA}\nA recusa tira o DFeReferenciado do item (decisão de Rogério Rein, card 22686, 21/12/2026).\n`
+        }),
+        conferente: () => confere('docs/.IA/verdade/api.md'),
+        decisoes: registro
+      })
+      const resumo = r.resumo
+      assert(
+        readFileSync(join(c.ia, 'verdade/api.md'), 'utf8') === PAGINA_DO_1010,
+        'a página não foi desfeita'
+      )
+      assert(
+        resumo.avisos.some(
+          (x) =>
+            /mexeu na frase que o teste C1 contesta/.test(x) && /intacta até a resposta/.test(x)
+        ),
+        JSON.stringify(resumo.avisos)
+      )
+      assert(
+        resumo.contestacoes?.length === 1 &&
+          registro.marcados.some((m) => m.chave === CHAVE_22686 && m.estado === 'contestada'),
+        'a decisão devia seguir contestada'
+      )
+      assert(
+        resumo.repositorios[0].arquivosMudados.length === 0,
+        `sobrou mudança: ${JSON.stringify(resumo.repositorios[0].arquivosMudados)}`
+      )
+      assert(
+        resumo.precisaDePessoa.some((x) => /reescreveu a frase contestada/.test(x)),
+        JSON.stringify(resumo.precisaDePessoa)
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(T7) teste sem critério `falhou` não abre sessão; achado que não toca página nem decisão só avisa',
+  async () => {
+    // A página não cita o card (página que cita o card do lote já é "afetada" desde antes, e abriria o escritor por outro motivo).
+    const SEM_CARD = `${PAGINA}\nA recusa mantém o \`DFeReferenciado\` por item.\n`
+    // a) só `passou`, `nao-provado` e `nao-testavel-aqui`.
+    const a = cenarioDoTeste({
+      pagina: SEM_CARD,
+      qa: { ...QA_DO_1010, criterios: QA_DO_1010.criterios.filter((x) => x.resultado !== 'falhou') }
+    })
+    try {
+      const registro = registroQueMuda([decisao22686()])
+      const r = await rodar(a, { escritor: undefined, conferente: undefined, decisoes: registro })
+      assert(
+        r.chamadas.length === 0 && r.resumo.repositorios[0].estado === 'sem-trabalho',
+        JSON.stringify(r.resumo.repositorios[0])
+      )
+      assert(
+        !r.resumo.contestacoes && !r.resumo.avisos.some((x) => /achado/.test(x)),
+        JSON.stringify(r.resumo.avisos)
+      )
+      assert(registro.marcados.length === 0, 'marcou sem achado')
+    } finally {
+      a.limpar()
+    }
+    // b) sem qa.json (atividade de código ou que nem chegou na QA): nada muda.
+    const b = cenarioDoTeste({ pagina: SEM_CARD, qa: null, pendencias: null })
+    try {
+      const r = await rodar(b, {
+        escritor: undefined,
+        conferente: undefined,
+        decisoes: registroQueMuda([decisao22686()])
+      })
+      assert(
+        r.chamadas.length === 0 && r.resumo.repositorios[0].estado === 'sem-trabalho',
+        JSON.stringify(r.resumo.repositorios[0])
+      )
+    } finally {
+      b.limpar()
+    }
+    // c) achado forte que nenhuma página nem decisão cita: aviso e nenhuma sessão.
+    const d = cenarioDoTeste({
+      pagina: SEM_CARD,
+      qa: {
+        ...QA_DO_1010,
+        criterios: [
+          {
+            id: 'C1',
+            resultado: 'falhou',
+            esperava: 'o campo `refNFe` preenchido',
+            oQueVi: 'o `refNFe` veio vazio'
+          }
+        ]
+      },
+      pendencias: null
+    })
+    try {
+      const registro = registroQueMuda([decisao22686()])
+      const r = await rodar(d, { escritor: undefined, conferente: undefined, decisoes: registro })
+      assert(
+        r.chamadas.length === 0 && r.resumo.repositorios[0].estado === 'sem-trabalho',
+        JSON.stringify(r.resumo.repositorios[0])
+      )
+      assert(
+        r.resumo.avisos.includes(`achado C1 de ${SLUG}: nenhuma página ou decisão cita \`refNFe\``),
+        JSON.stringify(r.resumo.avisos)
+      )
+      assert(registro.marcados.length === 0 && r.resumo.ok, 'não devia marcar nem falhar')
+    } finally {
+      d.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(T8) em ensaio a contestação aparece no resumo, mas a decisão não é marcada e a página não muda',
+  async () => {
+    const c = cenarioDoTeste()
+    try {
+      const registro = registroQueMuda([decisao22686()])
+      const r = await rodar(c, {
+        escritor: escritorQueContesta([contestar()]),
+        conferente: () => confere('docs/.IA/verdade/api.md'),
+        decisoes: registro,
+        ensaio: { pasta: join(c.raiz, 'ensaio') }
+      })
+      assert(r.resumo.contestacoes?.length === 1, JSON.stringify(r.resumo))
+      assert(
+        registro.marcados.length === 0,
+        `o ensaio marcou: ${JSON.stringify(registro.marcados)}`
+      )
+      assert(
+        readFileSync(join(c.ia, 'verdade/api.md'), 'utf8') === PAGINA_DO_1010,
+        'o ensaio mexeu na página'
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(T9) a decisão candidata que o escritor documentaria como `documentada` e contestou na mesma resposta sai como contestada',
+  async () => {
+    const c = cenarioDoTeste()
+    try {
+      // A decisão ainda está `a-documentar`: o pedido a leva nas duas listas, e a contestação vence.
+      const registro = registroQueMuda([decisao22686({ estado: 'a-documentar', destino: null })])
+      const r = await rodar(c, {
+        escritor: () =>
+          bloco({
+            paginas: [],
+            decisoes: [
+              {
+                chave: CHAVE_22686,
+                estado: 'documentada',
+                destino: 'docs/.IA/verdade/api.md',
+                porque: 'já está'
+              }
+            ],
+            conferidas: [],
+            precisaDePessoa: [],
+            contestadas: [contestar()],
+            naoDocumentei: ''
+          }),
+        conferente: () => confere('docs/.IA/verdade/api.md'),
+        decisoes: registro
+      })
+      const deles = registro.marcados.filter((m) => m.chave === CHAVE_22686)
+      assert(
+        deles.length === 1 && deles[0].estado === 'contestada',
+        JSON.stringify(registro.marcados)
+      )
+      assert(
+        r.resumo.decisoes.contestada === 1 && !r.resumo.decisoes.documentada,
+        JSON.stringify(r.resumo.decisoes)
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
 console.log(falhou ? `\n${falhou} falha(s)` : '\nTodos os cenários passaram.')
 process.exit(falhou ? 1 : 0)

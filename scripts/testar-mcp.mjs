@@ -1208,6 +1208,47 @@ ok('NENHUMA chamada gravou: a casa está idêntica ao retrato de antes', j(retra
   rmSync(join(casa, 'tasks', 'rein', 'decisoes-do-time.jsonl'))
 }
 
+{
+  // 22/12: um teste viu o contrário do que a decisão manda. A ferramenta filtra a contestada e `esperando_voce` a lista como terceira fonte.
+  const linha = (o) => `${JSON.stringify(o)}\n`
+  const base = { v: 1, tipo: 'regra', peso: 'decisao', citacao: 'manter o DFeReferenciado por item', respondeA: null, porque: null, texto: 'x', temImagem: false, autor: 'Rogério Rein' }
+  const chave = '22686|2026-12-21T12:00:00Z|rogério rein'
+  const arquivo = join(casa, 'tasks', 'rein', 'decisoes-do-time.jsonl')
+  const antes = await chamar('esperando_voce', { projeto: 'rein' })
+  ok('esperando_voce sem contestada: o resumo e as chaves são os de sempre', !antes.dados.decisoesContestadas && !/contestada/.test(antes.dados.resumo), antes.texto)
+  writeFileSync(
+    arquivo,
+    linha({ ...base, chave, card: '22686', em: '2026-12-21T12:00:00Z', resumo: 'Manter o DFeReferenciado por item.', estado: 'documentada' }) +
+      linha({ v: 1, evento: 'estado', chave, estado: 'contestada', destino: 'Rein:verdade/nfe.md', porque: 'teste verificar-nota (C1): viu "rejeição 1010"', em: '2026-12-21T15:00:00Z' })
+  )
+  const contestada = await chamar('decisoes_do_time', { projeto: 'rein', estado: 'contestada' })
+  ok('decisoes_do_time: filtra `contestada`, com o porquê do teste, e conta no total por estado', !contestada.erro && contestada.dados.decisoes.length === 1 && contestada.dados.decisoes[0].porque.includes('1010') && contestada.dados.totais.porEstado.contestada === 1, contestada.texto)
+  const lista = (await pedir('tools/list')).result.tools
+  ok('decisoes_do_time: o enum do estado traz `contestada`', lista.find((t) => t.name === 'decisoes_do_time').inputSchema.properties.estado.enum.includes('contestada'))
+  const esp = await chamar('esperando_voce', { projeto: 'rein' })
+  const item = esp.dados.decisoesContestadas?.[0]
+  ok(
+    'esperando_voce: lista a decisão contestada, com o resumo, o porquê e como responder; os outros itens seguem no mesmo formato',
+    esp.dados.decisoesContestadas.length === 1 &&
+      item.tipo === 'documentacao-contestada' &&
+      item.projeto === 'rein' &&
+      item.chave === chave &&
+      item.resumo === 'Manter o DFeReferenciado por item.' &&
+      item.porque.includes('rejeição 1010') &&
+      item.origem === '(decisão de Rogério Rein, card 22686, 21/12/2026)' &&
+      item.comoResponder.includes('decisoes-do-time.mjs resolver --projeto rein --chave') &&
+      /1 decisão contestada por teste/.test(esp.dados.resumo) &&
+      Array.isArray(esp.dados.cartoes) &&
+      Array.isArray(esp.dados.tasks),
+    esp.texto
+  )
+  const outro = await chamar('esperando_voce', { projeto: 'outro' })
+  ok('esperando_voce: a contestada de um projeto não aparece no pedido de outro', !outro.dados.decisoesContestadas, outro.texto)
+  const tool = lista.find((t) => t.name === 'esperando_voce')
+  ok('esperando_voce: a descrição cita a contestada e continua curta', /contestou/.test(tool.description) && tool.description.length <= 600, tool.description.length)
+  rmSync(arquivo)
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // 5d. saude_da_documentacao (21/12: a passada e a vistoria gravam o que fizeram; a sessão só lê)
 // ---------------------------------------------------------------------------------------------------------------------

@@ -644,6 +644,43 @@ console.log('\n(9) a registrada por pendência herda o card da atividade de orig
   ok('casca `recebida` fechada pelo assumir: a registrada fica com o card dela e com `card/` (a guarda de aprovar_spec passa a achar as decisões)', ler(x, reg).card === CARD && existsSync(join(x.base, 'atividades', reg, 'card', `${CARD}.decisoes.json`)) && FS.decisoesQueExigemCitacao(join(x.base, 'atividades', reg)).length === 1, JSON.stringify(ler(x, reg)).slice(0, 200))
 }
 
+// =================================================================================================================================
+console.log('\n(10) a decisão CONTESTADA por um teste: fora das regras em vigor, à parte, com o que o teste viu')
+{
+  const PORQUE = 'teste verificar-nota (C1): viu "rejeição 1010 da SEFAZ com o DFeReferenciado por item"; esperava "a nota autorizada"'
+  const contestada = decisao(9, { estado: 'contestada', origem: origem('Rogério Rein', '21'), resumo: 'Manter o DFeReferenciado por item', contestadaPorque: PORQUE })
+  const c = cenario()
+  const emVigor = [decisao(1), decisao(2, { tipo: 'escopo' })]
+  const r = await N.passoDoCardNaAbertura({ home: c.casa, apelido: 'lab', pasta: c.pasta, card: CARD, lerCard: async () => c.leituraOk, estadoDaDocumentacao: async () => EM_DIA, classificar: classificadorQueDevolve([...emVigor, contestada]), emitir: c.emitir })
+  const bloco = N.blocoDoCardNaAbertura(r, c.pasta)
+  const titulo = 'Decisões CONTESTADAS por teste (não são regra em vigor: antes de seguir ou de contrariar uma delas, pergunte ao Jean):'
+  const linha = `- ${origem('Rogério Rein', '21')} Manter o DFeReferenciado por item — contestada: ${PORQUE}`
+  ok('a contestada não conta entre as decisões em vigor do bloco (2, não 3)', bloco.includes('Decisões do time registradas neste card (2):') && !bloco.includes('(3)'), bloco)
+  ok('o bloco ganha a seção à parte, DEPOIS das decisões em vigor, com origem, resumo e o que o teste viu', bloco.includes(`${titulo}\n${linha}`) && bloco.indexOf(titulo) > bloco.indexOf('resumo da decisão 2') && bloco.indexOf(titulo) > bloco.indexOf('Na SPEC, cite em'), bloco)
+  const md = readFileSync(join(c.pasta, 'card', `${CARD}.decisoes.md`), 'utf8')
+  ok('o `.md` tem a seção à parte depois das propostas, e a contestada não está em "em vigor"', md.includes('## Decisões em vigor (2)') && md.includes(`## ${titulo}\n${linha}`) && md.indexOf('## Decisões CONTESTADAS') > md.indexOf('## Propostas ainda sem confirmação') && !md.split('## Propostas')[0].includes('DFeReferenciado'), md)
+  const json = JSON.parse(readFileSync(join(c.pasta, 'card', `${CARD}.decisoes.json`), 'utf8'))
+  ok('o `.json` guarda o estado e o porquê do teste na decisão contestada', json.decisoes.find((d) => d.chave === 'k9')?.estado === 'contestada' && json.decisoes.find((d) => d.chave === 'k9')?.contestadaPorque === PORQUE)
+  // A guarda do aprovar_spec: só as em vigor exigem citação; a contestada fica de fora, como sem-efeito e substituida.
+  const exigem = FS.decisoesQueExigemCitacao(c.pasta).map((d) => d.chave).sort()
+  ok('`decisoesQueExigemCitacao` não exige citar a contestada (só k1 e k2)', exigem.join() === 'k1,k2', exigem.join())
+  // Sem contestada: o texto é o de sempre, sem a seção.
+  const c2 = cenario()
+  const r2 = await N.passoDoCardNaAbertura({ home: c2.casa, apelido: 'lab', pasta: c2.pasta, card: CARD, lerCard: async () => c2.leituraOk, estadoDaDocumentacao: async () => EM_DIA, classificar: classificadorQueDevolve(emVigor), emitir: c2.emitir })
+  const b2 = N.blocoDoCardNaAbertura(r2, c2.pasta)
+  const md2 = readFileSync(join(c2.pasta, 'card', `${CARD}.decisoes.md`), 'utf8')
+  ok('sem contestada, nem o bloco nem o `.md` falam de contestadas', !b2.includes('CONTESTADAS') && !md2.includes('CONTESTADAS') && md2.endsWith('## Propostas ainda sem confirmação\nNenhuma.\n'), b2)
+  // Só contestada: "nenhuma em vigor" e a seção.
+  const c3 = cenario()
+  const r3 = await N.passoDoCardNaAbertura({ home: c3.casa, apelido: 'lab', pasta: c3.pasta, card: CARD, lerCard: async () => c3.leituraOk, estadoDaDocumentacao: async () => EM_DIA, classificar: classificadorQueDevolve([contestada]), emitir: c3.emitir })
+  const b3 = N.blocoDoCardNaAbertura(r3, c3.pasta)
+  ok('só com a contestada: "nenhuma em vigor" e a seção à parte', b3.includes('Decisões do time registradas neste card: nenhuma em vigor.') && b3.includes(titulo) && b3.includes(linha), b3)
+  // O `decisoesParaOArquivo` leva o porquê só quando contestada.
+  const arq = N.decisoesParaOArquivo([{ chave: 'a', tipo: 'regra', peso: 'decisao', resumo: 'r', citacao: 'c', estado: 'contestada', porque: 'visto no teste' }, { chave: 'b', tipo: 'regra', peso: 'decisao', resumo: 'r', citacao: 'c', estado: 'documentada', porque: 'ruído da passada' }], () => '(origem)')
+  ok('`decisoesParaOArquivo` leva `contestadaPorque` só da contestada', arq[0].contestadaPorque === 'visto no teste' && !('contestadaPorque' in arq[1]), JSON.stringify(arq))
+  console.log(`\n--- seção das contestadas no bloco ---\n${titulo}\n${linha}\n--- fim ---\n`)
+}
+
 rmSync(dir, { recursive: true, force: true })
 console.log(`\n${falhas === 0 ? `OK — ${total} verificações` : `${falhas} FALHA(S) em ${total} verificações`}`)
 process.exit(falhas === 0 ? 0 : 1)
