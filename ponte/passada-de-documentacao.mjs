@@ -17,6 +17,7 @@
  *   node passada-de-documentacao.mjs rodar --projeto <apelido> [--home <pasta>] [--ensaio <pasta de saída>]
  *   node passada-de-documentacao.mjs enfileirar --projeto <apelido> (--atividade <slug> | --card <N>) [--home <pasta>]
  *   node passada-de-documentacao.mjs estado --projeto <apelido> [--home <pasta>]
+ *   node passada-de-documentacao.mjs base-andou --projeto <apelido> [--home <pasta>]   (diz se a base andou desde a marca e, se sim e sem fila, enfileira; não roda)
  * Uma linha JSON no fim; saída 0 se deu certo, 1 se falhou, 2 se faltou argumento.
  */
 import { spawn, execFileSync } from 'node:child_process'
@@ -79,6 +80,9 @@ export const TETO_DO_CONFERENTE_MS = 8 * 60_000
 export const TURNOS_DO_ESCRITOR = 80
 export const TURNOS_DO_CONFERENTE = 60
 export const TETO_DO_FETCH_MS = 60_000
+/** O `git fetch` ganha até 3 tentativas: falha de rede curta (a VPN que oscila, o GitHub que engasga) não deve deixar a base velha passar por nova. */
+export const TENTATIVAS_DO_FETCH = 3
+export const ESPERA_ENTRE_FETCHES_MS = 3_000
 /** Trava mais velha que isto é de um corredor que morreu: é quebrada, com registro. */
 export const TRAVA_VELHA_MS = 45 * 60_000
 export const TETO_DO_DIFF_BYTES = 400 * 1024
@@ -232,6 +236,16 @@ export function enfileirar({ home, apelido, slug, card, origem, agora, so, tetoU
           erro: 'o número do card tem de ter de 3 a 9 dígitos'
         }
       item = { slug: `card-${card}`, origem: 'card', card: String(card) }
+    } else if (origem === 'base-andou') {
+      // Commit de fora achado pelo temporizador: não é atividade, nem card, nem vistoria. O minuto no slug deixa o nome dizer quando a base andou
+      // e faz duas chamadas no mesmo minuto caírem no mesmo arquivo (idempotente).
+      item = {
+        slug: `base-andou-${hora(agora)
+          .toISOString()
+          .replace(/[^0-9]/g, '')
+          .slice(0, 12)}`,
+        origem: 'base-andou'
+      }
     } else if (origem === 'varredura') {
       item = {
         slug: `varredura-${hora(agora)
@@ -852,6 +866,29 @@ function gitDe(pasta, args, { timeoutMs = 60_000 } = {}) {
   } catch (e) {
     return { ok: false, saida: String(e?.stderr || e?.stdout || e?.message || e).trim() }
   }
+}
+
+/** Espera síncrona (a passada prepara os repositórios num laço síncrono; `Atomics.wait` não gasta CPU nem exige `await`). Zero não espera. */
+function esperarSincrono(ms) {
+  if (!(ms > 0)) return
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+/**
+ * Atualiza o `origin` do clone com até `tetos.fetchTentativas` tentativas (o teto de CADA uma é `tetos.fetchMs`; `tetos.fetchEsperaMs` é a pausa
+ * entre elas, zero nas suítes). Por que insistir e por que contar: escritor e conferente "conferem" contra o `origin/<base>` que está no clone,
+ * então um fetch que falhou calado fazia a base inteira ser conferida contra código velho. `{ ok, saida, tentativas }`; `saida` é o erro da última.
+ */
+export function buscarBase(clone, tetos = {}) {
+  const tentativas = Math.max(1, Number(tetos.fetchTentativas) || TENTATIVAS_DO_FETCH)
+  const espera = tetos.fetchEsperaMs ?? ESPERA_ENTRE_FETCHES_MS
+  let f = { ok: false, saida: '' }
+  for (let n = 1; n <= tentativas; n++) {
+    f = gitDe(clone, ['fetch', '-q', 'origin'], { timeoutMs: tetos.fetchMs ?? TETO_DO_FETCH_MS })
+    if (f.ok) return { ok: true, saida: f.saida, tentativas: n }
+    if (n < tentativas) esperarSincrono(espera)
+  }
+  return { ok: false, saida: f.saida, tentativas }
 }
 
 /** A "foto" da `.IA` inteira (inclusive as partes locais): `Map<caminho relativo ao repositório, { hash, texto }>`; `texto` é `null` acima de 512 KB. */
@@ -1724,6 +1761,65 @@ export function descobrirRepositorios({ home, apelido, pastaProjeto, avisos = []
   return { origem: 'descoberta no disco (subpastas do projeto)', lista }
 }
 
+/**
+ * A lista de repositórios que a passada trata, pela regra única de `corpoDaPassada` e de `baseAndou` (para o temporizador olhar exatamente os mesmos
+ * repositórios que a passada documentaria): a do `para-documentar.md` da atividade mais recente (`daAtividade`), na falta a última lista conhecida
+ * (`repositorios.json`) e, sem nenhuma, a descoberta. `{ lista, origem, conhecidos }`.
+ */
+export function listarRepositoriosDoProjeto({ home, apelido, pastaProjeto, daAtividade, avisos }) {
+  const conhecidos =
+    lerJson(join(pastaDaDocumentacao(home, apelido), 'repositorios.json'))?.repositorios ?? []
+  let lista = (daAtividade ?? conhecidos).filter((r) => r && typeof r.nome === 'string')
+  let origem = daAtividade
+    ? 'atividade (para-documentar.md)'
+    : 'repositorios.json da passada anterior'
+  // Primeira vistoria de um projeto: nem atividade nem `repositorios.json`. A lista vem do arquivo de regras da web ou do disco.
+  if (!lista.length) {
+    const d = descobrirRepositorios({ home, apelido, pastaProjeto, avisos })
+    lista = d.lista
+    origem = d.origem
+  }
+  return { lista, origem, conhecidos }
+}
+
+/** Onde está o clone de um repositório da lista nesta máquina (a pasta dita, a conhecida, ou ao lado/dentro do projeto), ou `undefined`. */
+export function acharClone(r, { conhecidos = [], pastaProjeto = null } = {}) {
+  return [
+    r.pasta,
+    conhecidos.find((c) => c.nome === r.nome)?.pasta,
+    pastaProjeto && join(pastaProjeto, r.nome),
+    pastaProjeto && join(dirname(pastaProjeto), r.nome),
+    pastaProjeto && basename(pastaProjeto) === r.nome ? pastaProjeto : null
+  ].find((c) => c && existsSync(join(c, '.git')))
+}
+
+/**
+ * Este repositório é DOCUMENTADO pela passada (tem base própria, clone aqui, `.IA` fora do git do repositório)? Só leitura e escrita restrita servem
+ * de leitura para os outros, não de destino. `{ ok: true, prefixoIA }` ou `{ ok: false, motivo, comPasta, aviso }` (`comPasta`: o clone já foi achado;
+ * `aviso`: o motivo merece ir ao resumo).
+ */
+export function podeDocumentar(r, clone) {
+  if (r.somenteLeitura) return { ok: false, motivo: 'repositório só de leitura' }
+  if (Array.isArray(r.escritaSoEm) && r.escritaSoEm.length)
+    return {
+      ok: false,
+      motivo: `só aceita escrita em ${r.escritaSoEm.join(', ')}: sem base própria`
+    }
+  if (!r.base) return { ok: false, motivo: 'sem base de documentação' }
+  if (!clone) return { ok: false, motivo: `não achei o clone de ${r.nome} nesta máquina` }
+  const prefixoIA = prefixoDaIA(clone)
+  if (!existsSync(join(clone, prefixoIA)))
+    return { ok: false, motivo: `sem ${prefixoIA}`, comPasta: true }
+  if (!iaForaDoGit(clone, prefixoIA))
+    return {
+      ok: false,
+      motivo: `a ${prefixoIA} está DENTRO do git do repositório: fica de fora da passada`,
+      comPasta: true,
+      aviso: true
+    }
+  return { ok: true, prefixoIA }
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // A passada
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1828,8 +1924,11 @@ async function corpoDaPassada(ctx, itens, resumo, temporarios) {
   // ---- 1. Repositórios: do para-documentar da atividade mais recente da fila; sem atividade, a última lista conhecida.
   const atividades = []
   for (const item of itens) {
+    // O item `base-andou` (commit de fora, achado pelo temporizador) não é de atividade nenhuma: o slug dele tem forma de slug, mas pasta não há.
     const pasta =
-      item.origem === 'atividade' || SLUG.test(item.slug) ? pastaDaAtividade(home, item.slug) : null
+      item.origem !== 'base-andou' && (item.origem === 'atividade' || SLUG.test(item.slug))
+        ? pastaDaAtividade(home, item.slug)
+        : null
     const texto = pasta ? lerTexto(join(pasta, 'observacoes', 'para-documentar.md')) : ''
     const cabecalho = texto ? lerParaDocumentar(texto) : null
     const ativ = pasta ? lerJson(join(pasta, 'atividade.json')) : null
@@ -1851,20 +1950,18 @@ async function corpoDaPassada(ctx, itens, resumo, temporarios) {
   const maisRecente = [...atividades]
     .filter((a) => a.cabecalho)
     .sort((a, b) => String(b.item.em).localeCompare(String(a.item.em)))[0]
-  const conhecidos =
-    lerJson(join(pastaDaDocumentacao(home, apelido), 'repositorios.json'))?.repositorios ?? []
-  let listaDeRepos = (maisRecente?.cabecalho?.repositorios ?? conhecidos).filter(
-    (r) => r && typeof r.nome === 'string'
-  )
-  resumo.origemDosRepositorios = maisRecente?.cabecalho?.repositorios
-    ? 'atividade (para-documentar.md)'
-    : 'repositorios.json da passada anterior'
-  // Primeira vistoria de um projeto: nem atividade nem `repositorios.json`. A lista vem do arquivo de regras da web ou do disco.
-  if (!listaDeRepos.length) {
-    const d = descobrirRepositorios({ home, apelido, pastaProjeto, avisos: resumo.avisos })
-    listaDeRepos = d.lista
-    resumo.origemDosRepositorios = d.origem
-  }
+  const {
+    lista: listaDeRepos,
+    origem: origemDosRepositorios,
+    conhecidos
+  } = listarRepositoriosDoProjeto({
+    home,
+    apelido,
+    pastaProjeto,
+    daAtividade: maisRecente?.cabecalho?.repositorios,
+    avisos: resumo.avisos
+  })
+  resumo.origemDosRepositorios = origemDosRepositorios
   const titulos = atividades.map((a) =>
     a.item.origem === 'card'
       ? `card ${a.item.card}`
@@ -1872,7 +1969,9 @@ async function corpoDaPassada(ctx, itens, resumo, temporarios) {
         ? 'varredura'
         : a.item.origem === 'pendentes'
           ? 'decisões pendentes'
-          : (a.titulo ?? a.item.slug)
+          : a.item.origem === 'base-andou'
+            ? 'a base andou'
+            : (a.titulo ?? a.item.slug)
   )
   const cards = [...new Set(atividades.map((a) => a.card).filter(Boolean))]
   const notasTodas = atividades
@@ -2019,57 +2118,42 @@ async function corpoDaPassada(ctx, itens, resumo, temporarios) {
       item.motivo = `fora do --so ${soRepositorio}`
       continue
     }
-    const clone = [
-      r.pasta,
-      conhecidos.find((c) => c.nome === r.nome)?.pasta,
-      pastaProjeto && join(pastaProjeto, r.nome),
-      pastaProjeto && join(dirname(pastaProjeto), r.nome),
-      pastaProjeto && basename(pastaProjeto) === r.nome ? pastaProjeto : null
-    ].find((c) => c && existsSync(join(c, '.git')))
+    const clone = acharClone(r, { conhecidos, pastaProjeto })
     // O código de um repositório que a passada não documenta também serve de LEITURA para os outros (a decisão pode estar implementada lá).
     if (
       clone &&
       r.base &&
       (r.somenteLeitura || (Array.isArray(r.escritaSoEm) && r.escritaSoEm.length))
     )
-      paraLeitura.push({ nome: r.nome, clone, base: r.base })
-    if (r.somenteLeitura) {
-      item.motivo = 'repositório só de leitura'
-      continue
-    }
-    if (Array.isArray(r.escritaSoEm) && r.escritaSoEm.length) {
-      item.motivo = `só aceita escrita em ${r.escritaSoEm.join(', ')}: sem base própria`
-      continue
-    }
-    if (!r.base) {
-      item.motivo = 'sem base de documentação'
-      continue
-    }
-    if (!clone) {
-      item.motivo = `não achei o clone de ${r.nome} nesta máquina`
+      paraLeitura.push({ nome: r.nome, clone, base: r.base, item })
+    const pode = podeDocumentar(r, clone)
+    if (!pode.ok) {
+      item.motivo = pode.motivo
+      if (pode.comPasta) item.pasta = clone
+      if (pode.aviso) resumo.avisos.push(`${r.nome}: ${item.motivo}`)
       continue
     }
     item.pasta = clone
-    const prefixoIA = prefixoDaIA(clone)
-    if (!existsSync(join(clone, prefixoIA))) {
-      item.motivo = `sem ${prefixoIA}`
-      continue
-    }
-    if (!iaForaDoGit(clone, prefixoIA)) {
-      item.motivo = `a ${prefixoIA} está DENTRO do git do repositório: fica de fora da passada`
-      resumo.avisos.push(`${r.nome}: ${item.motivo}`)
-      continue
-    }
+    const { prefixoIA } = pode
     item.prefixoIA = prefixoIA
-    const f = gitDe(clone, ['fetch', '-q', 'origin'], {
-      timeoutMs: ctx.tetos?.fetchMs ?? TETO_DO_FETCH_MS
-    })
+    // Sem conseguir atualizar, o repositório NÃO é preparado: escritor e conferente leriam e "confeririam" contra código velho. A marca dele
+    // não anda (o item `falhou` não a move), então a próxima passada refaz o intervalo inteiro.
+    const f = buscarBase(clone, ctx.tetos)
     if (!f.ok) {
       item.fetch = `falhou: ${curto(f.saida, 160)}`
-      resumo.avisos.push(
-        `${r.nome}: base não atualizada (${curto(f.saida, 120)}); segui com o origin/${r.base} que já estava aqui`
+      item.estado = 'falhou'
+      item.motivo = `base não atualizada: o git fetch falhou (${curto(f.saida, 120)}; ${f.tentativas} tentativa(s))`
+      // O item da fila some no fim da passada, bem ou mal: o código volta pelo diff (a marca não andou) e as decisões pelo registro, mas as
+      // notas da atividade só vêm pelo item. Por isso a falha diz quais ficaram sem chegar aqui e como pedir de novo.
+      const daAtividade = (itens ?? [])
+        .filter((i) => i?.origem === 'atividade' && i.slug)
+        .map((i) => i.slug)
+      resumo.falhas.push(
+        `${r.nome}: ${item.motivo}${daAtividade.length ? `; as notas de ${daAtividade.join(', ')} não chegaram a este repositório: enfileire a atividade de novo (\`enfileirar --atividade <slug>\`) quando o fetch voltar` : ''}`
       )
-    } else item.fetch = 'ok'
+      continue
+    }
+    item.fetch = 'ok'
     const ponta = gitDe(clone, ['rev-parse', '--verify', '-q', `origin/${r.base}^{commit}`])
     if (!ponta.ok || !ponta.saida) {
       item.estado = 'falhou'
@@ -2165,9 +2249,18 @@ async function corpoDaPassada(ctx, itens, resumo, temporarios) {
     worktrees.set(nome, worktree)
   }
   for (const p of preparados) abrirWorktree(p.r.nome, p.clone, p.r.base)
-  for (const l of paraLeitura)
+  for (const l of paraLeitura) {
+    // O código dele também é lido pelo escritor dos outros: sem o fetch, o `origin/<base>` do clone pode ser de dias atrás.
+    const f = buscarBase(l.clone, ctx.tetos)
+    l.item.fetch = f.ok ? 'ok' : `falhou: ${curto(f.saida, 160)}`
+    // Falhar aqui não derruba nada (o repositório é só de leitura), mas quem lê o resumo precisa saber que o código dele pode estar velho.
+    if (!f.ok)
+      resumo.avisos.push(
+        `${l.nome} (só leitura): base não atualizada (${curto(f.saida, 120)}); o código dele pode estar velho`
+      )
     if (gitDe(l.clone, ['rev-parse', '--verify', '-q', `origin/${l.base}^{commit}`]).ok)
       abrirWorktree(l.nome, l.clone, l.base)
+  }
 
   for (const p of preparados) {
     const { r, item, clone, prefixoIA } = p
@@ -3453,12 +3546,15 @@ function fecharPassada(ctx, itens, resumo) {
         ? 'varredura'
         : i.origem === 'pendentes'
           ? 'decisões pendentes'
-          : i.slug
+          : i.origem === 'base-andou'
+            ? 'a base andou'
+            : i.slug
   )
   const tituloDe = (itens2) => curto(itens2.join('; '), 90)
   let titulo = tituloDe(titulos)
   for (const it of itens) {
-    const ativ = pastaDaAtividade(home, it.slug)
+    // `base-andou` não tem pasta de atividade (o título dele já está acima).
+    const ativ = it.origem === 'base-andou' ? null : pastaDaAtividade(home, it.slug)
     const c = ativ
       ? lerParaDocumentar(lerTexto(join(ativ, 'observacoes', 'para-documentar.md')))
       : null
@@ -3630,7 +3726,10 @@ function fecharPassada(ctx, itens, resumo) {
   if (problemas.length) {
     try {
       const slugDaPendencia =
-        itens.map((i) => i.slug).find((s) => SLUG.test(s) && pastaDaAtividade(home, s)) ??
+        itens
+          .filter((i) => i.origem !== 'base-andou')
+          .map((i) => i.slug)
+          .find((s) => SLUG.test(s) && pastaDaAtividade(home, s)) ??
         `documentacao-${data.replace(/[^0-9]/g, '').slice(0, 14)}`
       const r = tasksAtivas({ home, apelido })
         ? registrarSobras({
@@ -3856,7 +3955,8 @@ export function estadoDaDocumentacao(home, apelido, { agora } = {}) {
   try {
     const rodando = travaViva(pastaDaDocumentacao(home, apelido), agora)
     const pendentes = lerFila(home, apelido).map((i) => {
-      const pasta = i.origem === 'card' ? null : pastaDaAtividade(home, i.slug)
+      const pasta =
+        i.origem === 'card' || i.origem === 'base-andou' ? null : pastaDaAtividade(home, i.slug)
       const titulo = pasta ? lerJson(join(pasta, 'atividade.json'))?.titulo : null
       return {
         origem: i.origem,
@@ -3976,6 +4076,8 @@ export function saudeDaDocumentacao(home, apelido, opcoes = {}) {
       ultimaPassada: null,
       ultimaVistoria: null,
       ultimaConciliacao: null,
+      basesDesatualizadas: [],
+      baseParada: [],
       fila: { total: 0, maisAntigaDesde: null },
       pendentes: [],
       marcas: {},
@@ -4188,6 +4290,27 @@ function montarSaude(home, apelido, { agora, lerRegistro = lerRegistroReal }) {
       aDocumentarHaMaisDeDoisDias: aDocumentarVelhas,
       aguardandoImplementacao: aguardandoDoRegistro(home, apelido, { lerRegistro })
     },
+    // Os repositórios cujo `git fetch` falhou na ÚLTIMA passada: o que foi lido deles pode ser velho e a marca deles não andou.
+    basesDesatualizadas: (ultima?.r?.repositorios ?? [])
+      .filter((x) => typeof x?.fetch === 'string' && x.fetch.startsWith('falhou'))
+      .map((x) => ({
+        repositorio: x.nome,
+        em: ultima.r.inicio ?? null,
+        motivo: curto(x.fetch.replace(/^falhou:\s*/, ''), 240)
+      })),
+    // O freio do temporizador: a ponta que ele já tentou fechar o máximo de vezes e a marca não alcançou. Só uma pessoa destrava.
+    baseParada: Object.entries(lerJson(join(doc, 'base-andou.json')) ?? {})
+      .filter(
+        ([nome, x]) =>
+          Number(x?.tentativas) >= TENTATIVAS_DA_BASE_ANDOU &&
+          x.ponta !== (lerJson(join(doc, 'marca.json')) ?? {})[nome]?.commit
+      )
+      .map(([repositorio, x]) => ({
+        repositorio,
+        ponta: x.ponta,
+        tentativas: x.tentativas,
+        em: x.em ?? null
+      })),
     ultimaConciliacao: conciliacaoDaSaude(doc),
     semConferencia: semConferenciaDaSaude(doc, t),
     dirigidas: dirigidasDaSaude(doc, ultima?.r?.dirigidas),
@@ -4215,9 +4338,9 @@ function lerArgumentos(argv) {
       return { erro: `argumento desconhecido: ${nome}` }
     o[k === 'projeto' ? 'apelido' : k === 'teto-usd' ? 'tetoUsd' : k] = resto[++i]
   }
-  if (!['rodar', 'enfileirar', 'estado', 'varredura', 'conciliar'].includes(comando))
+  if (!['rodar', 'enfileirar', 'estado', 'varredura', 'conciliar', 'base-andou'].includes(comando))
     return {
-      erro: 'uso: passada-de-documentacao.mjs rodar|enfileirar|estado|varredura|conciliar --projeto <apelido> [--home <pasta>] [--ensaio <pasta>] [--atividade <slug> | --card <N>] [--so <repositório>] [--teto-usd <N>] [--pendentes]'
+      erro: 'uso: passada-de-documentacao.mjs rodar|enfileirar|estado|varredura|conciliar|base-andou --projeto <apelido> [--home <pasta>] [--ensaio <pasta>] [--atividade <slug> | --card <N>] [--so <repositório>] [--teto-usd <N>] [--pendentes]'
     }
   if (!o.apelido) return { erro: '--projeto: falta o apelido' }
   if (o.tetoUsd !== undefined && !(Number(o.tetoUsd) > 0))
@@ -4254,6 +4377,111 @@ export async function vistoria({ home, apelido, ensaio, so, tetoUsd, agora, ...r
   return {
     ...(await rodarCorredor({ home, apelido, agora, ...resto, ...opcoes })),
     enfileirado: f.slug
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A base andou: o olhar de hora em hora
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * A base de algum repositório do projeto andou desde a marca? Existe porque nada mais olhava: commit de OUTRA equipe só era visto na passada da
+ * próxima atividade, que pode demorar dias, e até lá a base de conhecimento descrevia código que já não existe. Quem chama é o temporizador
+ * (`ponte/base-andou-da-documentacao.mjs`) e o comando `base-andou`.
+ *
+ * Olha só os repositórios que a passada DOCUMENTA (a mesma lista e o mesmo critério de `corpoDaPassada`: `listarRepositoriosDoProjeto` e
+ * `podeDocumentar`), faz o `git fetch` (com as tentativas) e compara `origin/<base>` com a marca. Repositório SEM marca (primeira passada) não
+ * conta como "andou": a primeira passada só põe a marca, e disparar o corredor por isso gastaria uma passada sem ter o que ler. Se algo andou e
+ * não há fila nem corredor rodando, enfileira UM item `base-andou`; com fila ou trava, o que já está lá vai pegar o intervalo (a passada em curso
+ * só fecha a marca até a ponta que ela viu, e a hora seguinte vê o resto). `enfileirarSe: false` é o ensaio: diz o que faria e não grava item.
+ * `{ ok, andou: [{ repositorio, marca, ponta }], semMarca: [nome], falhas: [{ repositorio, motivo }], enfileirado, motivo?, slug? }`. Nunca lança.
+ */
+export const TENTATIVAS_DA_BASE_ANDOU = 3
+export function baseAndou({ home, apelido, agora, tetos, enfileirarSe = true, env = process.env }) {
+  const saida = { ok: true, andou: [], semMarca: [], falhas: [], parados: [], enfileirado: false }
+  try {
+    if (!APELIDO.test(String(apelido ?? '')))
+      return { ...saida, ok: false, erro: 'apelido inválido' }
+    if (!documentacaoPorPassada(home, apelido, null, env))
+      return { ...saida, motivo: 'o projeto não ligou documentacaoPorPassada' }
+    const pastaProjeto = pastaDoProjetoPeloHome(home, apelido)
+    const { lista, conhecidos } = listarRepositoriosDoProjeto({
+      home,
+      apelido,
+      pastaProjeto,
+      daAtividade: null,
+      avisos: []
+    })
+    const marcas = lerJson(join(pastaDaDocumentacao(home, apelido), 'marca.json')) ?? {}
+    for (const r of lista) {
+      const clone = acharClone(r, { conhecidos, pastaProjeto })
+      if (!podeDocumentar(r, clone).ok) continue
+      const f = buscarBase(clone, tetos)
+      if (!f.ok) {
+        saida.falhas.push({
+          repositorio: r.nome,
+          motivo: `git fetch falhou: ${curto(f.saida, 160)}`
+        })
+        continue
+      }
+      const ponta = gitDe(clone, ['rev-parse', '--verify', '-q', `origin/${r.base}^{commit}`])
+      if (!ponta.ok || !ponta.saida) {
+        saida.falhas.push({
+          repositorio: r.nome,
+          motivo: `não existe origin/${r.base} neste clone`
+        })
+        continue
+      }
+      const marca = marcas[r.nome]?.commit
+      if (!marca) saida.semMarca.push(r.nome)
+      else if (marca !== ponta.saida)
+        saida.andou.push({ repositorio: r.nome, marca, ponta: ponta.saida })
+    }
+    const doc = pastaDaDocumentacao(home, apelido)
+    const naFila = lerFila(home, apelido).length
+    const rodando = travaViva(doc, agora)
+    // Item na fila sem passada rodando (o corredor caiu, ou ninguém o disparou): o condutor roda o corredor mesmo sem enfileirar nada.
+    if (naFila && !rodando) saida.filaParada = true
+    // O FREIO: passada que falha não move a marca, e sem ele o temporizador abriria escritor e conferente de hora em hora para a mesma ponta,
+    // sem fim. Depois de `TENTATIVAS_DA_BASE_ANDOU` itens enfileirados para a MESMA ponta sem a marca chegar nela, para e diz (a saúde mostra).
+    const arquivoDoFreio = join(doc, 'base-andou.json')
+    const freio = { ...(lerJson(arquivoDoFreio) ?? {}) }
+    const tentativasDe = (x) =>
+      freio[x.repositorio]?.ponta === x.ponta ? Number(freio[x.repositorio].tentativas) || 0 : 0
+    saida.parados = saida.andou
+      .filter((x) => tentativasDe(x) >= TENTATIVAS_DA_BASE_ANDOU)
+      .map((x) => ({ repositorio: x.repositorio, ponta: x.ponta, tentativas: tentativasDe(x) }))
+    const livres = saida.andou.filter((x) => tentativasDe(x) < TENTATIVAS_DA_BASE_ANDOU)
+    if (!saida.andou.length) return { ...saida, motivo: 'a base não andou' }
+    if (!livres.length)
+      return {
+        ...saida,
+        motivo: `a base andou, mas ${TENTATIVAS_DA_BASE_ANDOU} passadas seguidas não fecharam esta ponta: precisa de uma pessoa (veja as falhas da última passada)`
+      }
+    if (naFila) return { ...saida, motivo: 'já há item na fila: ele pega o intervalo' }
+    if (rodando)
+      return { ...saida, motivo: 'há uma passada rodando: a próxima conferência vê o que sobrar' }
+    if (!enfileirarSe) return { ...saida, motivo: 'ensaio: enfileiraria um item base-andou' }
+    const f = enfileirar({ home, apelido, origem: 'base-andou', agora })
+    if (!f.ok) return { ...saida, ok: false, erro: f.erro }
+    if (f.enfileirado) {
+      const novo = {}
+      for (const x of saida.andou)
+        novo[x.repositorio] = {
+          ponta: x.ponta,
+          tentativas: tentativasDe(x) + (livres.includes(x) ? 1 : 0),
+          em: hora(agora).toISOString()
+        }
+      // Quem não está em `andou` chegou à ponta (ou saiu do projeto): a conta dele zera por sair do arquivo.
+      try {
+        gravarJson(arquivoDoFreio, novo)
+      } catch {
+        /* sem o arquivo o freio só demora mais: nunca derruba a conferência */
+      }
+    }
+    return { ...saida, enfileirado: f.enfileirado, slug: f.slug }
+  } catch (e) {
+    return { ...saida, ok: false, erro: msg(e) }
   }
 }
 
@@ -4785,6 +5013,7 @@ async function principal() {
       card: o.card,
       origem: o.atividade ? 'atividade' : 'card'
     })
+  else if (o.comando === 'base-andou') r = baseAndou({ home: o.home, apelido: o.apelido })
   else if (o.comando === 'estado') r = retratoDaDocumentacao({ home: o.home, apelido: o.apelido })
   else if (o.comando === 'conciliar')
     r = await conciliar({

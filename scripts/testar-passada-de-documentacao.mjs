@@ -11,6 +11,7 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
   appendFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -1456,24 +1457,167 @@ await verificar(
   }
 )
 
+// Nos testes a pausa entre as tentativas do fetch é zero: o que se prova é a regra, não o relógio.
+const SEM_ESPERA = { tetos: { fetchEsperaMs: 0 } }
+
 await verificar(
-  '(16) fetch que falha: aviso "base não atualizada" e segue com o origin/<base> local',
+  '(16) fetch que falha (3 tentativas): o repositório `falhou`, a marca NÃO anda, nenhuma sessão abre, a saúde lista a base desatualizada; com o fetch de volta, documenta normalmente',
   async () => {
     const c = montar({ notas: 'Armadilha nova: a rota mudou.' })
     try {
-      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      const antes = g(c.repo.clone, ['rev-parse', 'HEAD'])
+      gravarMarca(c, c.repo, antes)
       empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
       g(c.repo.clone, ['remote', 'set-url', 'origin', join(c.raiz, 'nao-existe.git')])
-      const { resumo } = await rodar(c, {
-        escritor: ESCRITOR_QUE_ATUALIZA,
-        conferente: () => confere('docs/.IA/verdade/api.md')
+      const r1 = await rodar(c, {
+        escritor: () => {
+          throw new Error('abriu o escritor com a base velha')
+        },
+        extra: SEM_ESPERA
+      })
+      const item = r1.resumo.repositorios[0]
+      assert(
+        item.estado === 'falhou' &&
+          item.fetch.startsWith('falhou') &&
+          /base não atualizada: o git fetch falhou/.test(item.motivo) &&
+          /3 tentativa/.test(item.motivo),
+        JSON.stringify(item)
+      )
+      assert(r1.chamadas.length === 0, 'abriu sessão com a base velha')
+      assert(
+        !r1.resumo.ok && r1.resumo.falhas.some((x) => /Repo: base não atualizada/.test(x)),
+        JSON.stringify(r1.resumo.falhas)
+      )
+      // O item da fila some no fim da passada: a falha diz de qual atividade as notas não chegaram e como pedir de novo.
+      assert(
+        r1.resumo.falhas.some(
+          (x) =>
+            x.includes(`as notas de ${SLUG} não chegaram`) && x.includes('enfileirar --atividade')
+        ),
+        JSON.stringify(r1.resumo.falhas)
+      )
+      assert(
+        !r1.resumo.avisos.some((x) => /segui com o origin/.test(x)),
+        'o aviso antigo ("segui com o origin") não pode voltar'
+      )
+      assert(lerMarca(c).Repo.commit === antes, 'a marca andou com a base velha')
+      const saude = P.saudeDaDocumentacao(c.home, APELIDO, {
+        agora: AGORA,
+        lerRegistro: r1.decisoes.lerRegistro
       })
       assert(
-        resumo.repositorios[0].fetch.startsWith('falhou') &&
-          resumo.avisos.some((x) => /base não atualizada/.test(x)),
+        saude.basesDesatualizadas.length === 1 &&
+          saude.basesDesatualizadas[0].repositorio === 'Repo' &&
+          saude.basesDesatualizadas[0].em === '2026-12-21T12:00:00.000Z' &&
+          /nao-existe/.test(saude.basesDesatualizadas[0].motivo),
+        JSON.stringify(saude.basesDesatualizadas)
+      )
+      // O fetch volta: a passada seguinte refaz o intervalo desde a MESMA marca e documenta.
+      g(c.repo.clone, ['remote', 'set-url', 'origin', c.repo.remoto])
+      const r2 = await rodar(c, {
+        escritor: ESCRITOR_QUE_ATUALIZA,
+        conferente: () => confere('docs/.IA/verdade/api.md'),
+        extra: SEM_ESPERA
+      })
+      assert(
+        r2.resumo.ok &&
+          r2.resumo.repositorios[0].fetch === 'ok' &&
+          r2.resumo.repositorios[0].commit &&
+          lerMarca(c).Repo.commit === g(c.repo.clone, ['rev-parse', 'origin/develop']),
+        JSON.stringify(r2.resumo.repositorios[0])
+      )
+      const saude2 = P.saudeDaDocumentacao(c.home, APELIDO, {
+        agora: AGORA,
+        lerRegistro: r2.decisoes.lerRegistro
+      })
+      assert(
+        Array.isArray(saude2.basesDesatualizadas) && saude2.basesDesatualizadas.length === 0,
+        'a lista devia esvaziar quando está tudo certo'
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+/** Cenário com um repositório só de leitura (`Leitura`, com origin próprio) ao lado do documentado (`Repo`). */
+function montarComLeitura() {
+  const c = montar({ repos: ['Repo', 'Leitura'], notas: 'Armadilha nova: a rota mudou.' })
+  const arq = join(c.pasta, 'observacoes', 'para-documentar.md')
+  const cab = JSON.parse(/```json\n([\s\S]*?)```/.exec(readFileSync(arq, 'utf8'))[1])
+  cab.repositorios = cab.repositorios.map((r) =>
+    r.nome === 'Leitura' ? { ...r, somenteLeitura: true } : r
+  )
+  writeFileSync(
+    arq,
+    `## Notas da Arquiteta\n\nArmadilha nova: a rota mudou.\n\n\`\`\`json\n${JSON.stringify(cab)}\n\`\`\`\n`,
+    'utf8'
+  )
+  gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+  empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+  return { c, leitura: c.repos[1] }
+}
+
+await verificar(
+  '(16b) repositório só de leitura com fetch falho: aviso (código pode estar velho), item guarda `fetch: falhou`, a passada segue e documenta o outro',
+  async () => {
+    const { c, leitura } = montarComLeitura()
+    try {
+      g(leitura.clone, ['remote', 'set-url', 'origin', join(c.raiz, 'nao-existe.git')])
+      const { resumo } = await rodar(c, {
+        escritor: ESCRITOR_QUE_ATUALIZA,
+        conferente: () => confere('docs/.IA/verdade/api.md'),
+        extra: SEM_ESPERA
+      })
+      const por = Object.fromEntries(resumo.repositorios.map((r) => [r.nome, r]))
+      assert(por.Leitura.fetch.startsWith('falhou'), JSON.stringify(por.Leitura))
+      assert(
+        resumo.avisos.some((x) =>
+          /^Leitura \(só leitura\): base não atualizada \(.+\); o código dele pode estar velho$/.test(
+            x
+          )
+        ),
         JSON.stringify(resumo.avisos)
       )
-      assert(resumo.ok && resumo.repositorios[0].commit, 'devia ter seguido com a base local')
+      assert(
+        resumo.falhas.length === 0 && resumo.ok && por.Repo.estado === 'documentado',
+        `a passada devia seguir: ${JSON.stringify(resumo.falhas)} ${JSON.stringify(por.Repo)}`
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(16c) repositório só de leitura recebe fetch: o commit novo do remoto dele aparece na worktree que o escritor recebe',
+  async () => {
+    const { c, leitura } = montarComLeitura()
+    try {
+      // O commit entra pelo remoto, de OUTRO clone: o `origin/develop` do clone da Leitura só sabe dele depois de um fetch.
+      const outro = join(c.raiz, 'leitura-de-outra-equipe')
+      g(c.raiz, ['clone', '-q', '-b', 'develop', leitura.remoto, outro])
+      writeFileSync(join(outro, 'src', 'rota.ts'), CODIGO_V2, 'utf8')
+      g(outro, ['commit', '-q', '-am', 'de fora'])
+      g(outro, ['push', '-q', 'origin', 'develop'])
+      assert(
+        g(leitura.clone, ['show', 'origin/develop:src/rota.ts']) === CODIGO_V1.trim(),
+        'o clone já devia estar velho antes do fetch'
+      )
+      let visto = null
+      const rr = await rodar(c, {
+        escritor: (a) => {
+          const m = /(\/[^\s`]*codigo-Leitura)/.exec(a.prompt)
+          visto = m ? readFileSync(join(m[1], 'src', 'rota.ts'), 'utf8') : 'sem worktree da Leitura'
+          return ESCRITOR_QUE_ATUALIZA(a)
+        },
+        conferente: () => confere('docs/.IA/verdade/api.md'),
+        extra: SEM_ESPERA
+      })
+      assert(
+        visto === CODIGO_V2,
+        `o escritor viu: ${JSON.stringify(visto)} ${JSON.stringify(rr.resumo.repositorios)} ${JSON.stringify(rr.resumo.falhas)}`
+      )
     } finally {
       c.limpar()
     }
@@ -3054,6 +3198,425 @@ await verificar(
     } finally {
       d.limpar()
     }
+  }
+)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A base andou (22/12): o temporizador de hora em hora e o item `base-andou`
+// ---------------------------------------------------------------------------------------------------------------------
+const CHAVE_LIGADA = { MIKOSHI_DOCUMENTACAO_POR_PASSADA: APELIDO }
+/** O projeto conhecido da passada anterior (`repositorios.json`), como no caso (8): é de onde `baseAndou` e a passada tiram a lista. */
+const conhecer = (c) => {
+  mkdirSync(c.doc, { recursive: true })
+  writeFileSync(
+    join(c.doc, 'repositorios.json'),
+    JSON.stringify({
+      em: 'x',
+      repositorios: c.repos.map((r) => ({ nome: r.nome, pasta: r.clone, base: r.base }))
+    }),
+    'utf8'
+  )
+}
+const olhar = (c, extra = {}) =>
+  P.baseAndou({
+    home: c.home,
+    apelido: APELIDO,
+    agora: AGORA,
+    env: CHAVE_LIGADA,
+    tetos: { fetchEsperaMs: 0 },
+    ...extra
+  })
+
+await verificar(
+  '(49) baseAndou: nada andou não enfileira; andou sem fila enfileira UM `base-andou-<AAAAMMDDHHMM>`; o ensaio não grava item',
+  () => {
+    const c = montar()
+    try {
+      conhecer(c)
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      const parado = olhar(c)
+      assert(
+        parado.ok &&
+          parado.andou.length === 0 &&
+          parado.enfileirado === false &&
+          /não andou/.test(parado.motivo) &&
+          P.lerFila(c.home, APELIDO).length === 0,
+        JSON.stringify(parado)
+      )
+      const marca = lerMarca(c).Repo.commit
+      const novo = empurrar(c.repo, { 'src/outra.ts': 'export const algumaCoisa = 1\n' })
+      // Ensaio: vê que andou, diz o que faria e não grava.
+      const ensaio = olhar(c, { enfileirarSe: false })
+      assert(
+        ensaio.andou.length === 1 && !ensaio.enfileirado && P.lerFila(c.home, APELIDO).length === 0,
+        JSON.stringify(ensaio)
+      )
+      const r = olhar(c)
+      assert(
+        r.ok &&
+          r.enfileirado === true &&
+          r.andou.length === 1 &&
+          r.andou[0].repositorio === 'Repo' &&
+          r.andou[0].marca === marca &&
+          r.andou[0].ponta === novo &&
+          r.slug === 'base-andou-202612211200',
+        JSON.stringify(r)
+      )
+      const fila = P.lerFila(c.home, APELIDO)
+      assert(
+        fila.length === 1 && fila[0].origem === 'base-andou' && fila[0].slug === r.slug,
+        JSON.stringify(fila)
+      )
+      // O `enfileirar` direto aceita a origem e não pede slug, atividade nem card.
+      const direto = P.enfileirar({
+        home: c.home,
+        apelido: APELIDO,
+        origem: 'base-andou',
+        agora: AGORA
+      })
+      assert(direto.ok && direto.slug === r.slug, JSON.stringify(direto))
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(49b) baseAndou: com item na fila ou com passada rodando (trava viva) não enfileira e diz o motivo',
+  () => {
+    const c = montar()
+    try {
+      conhecer(c)
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      empurrar(c.repo, { 'src/outra.ts': 'export const algumaCoisa = 1\n' })
+      P.enfileirar({
+        home: c.home,
+        apelido: APELIDO,
+        slug: SLUG,
+        origem: 'atividade',
+        agora: AGORA
+      })
+      const comFila = olhar(c)
+      assert(
+        comFila.andou.length === 1 &&
+          !comFila.enfileirado &&
+          /fila/.test(comFila.motivo) &&
+          P.lerFila(c.home, APELIDO).length === 1,
+        JSON.stringify(comFila)
+      )
+      for (const i of P.lerFila(c.home, APELIDO)) rmSync(i.arquivo)
+      const trava = P.pegarTrava({ home: c.home, apelido: APELIDO, agora: AGORA })
+      assert(trava.ok, 'a trava devia ser nossa')
+      const comTrava = olhar(c)
+      assert(
+        comTrava.andou.length === 1 &&
+          !comTrava.enfileirado &&
+          /rodando/.test(comTrava.motivo) &&
+          P.lerFila(c.home, APELIDO).length === 0,
+        JSON.stringify(comTrava)
+      )
+      trava.soltar()
+      assert(olhar(c).enfileirado === true, 'solta a trava, devia enfileirar')
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(49c) baseAndou: repositório sem marca não conta como "andou"; projeto sem a chave não faz nada; fetch que falha vai para `falhas` sem lançar',
+  () => {
+    const c = montar()
+    try {
+      conhecer(c)
+      empurrar(c.repo, { 'src/outra.ts': 'export const algumaCoisa = 1\n' })
+      const semMarca = olhar(c)
+      assert(
+        semMarca.ok &&
+          semMarca.andou.length === 0 &&
+          semMarca.semMarca.includes('Repo') &&
+          !semMarca.enfileirado &&
+          P.lerFila(c.home, APELIDO).length === 0,
+        JSON.stringify(semMarca)
+      )
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD~1']))
+      const desligada = olhar(c, { env: {} })
+      assert(
+        desligada.ok &&
+          desligada.andou.length === 0 &&
+          !desligada.enfileirado &&
+          /não ligou/.test(desligada.motivo) &&
+          P.lerFila(c.home, APELIDO).length === 0,
+        JSON.stringify(desligada)
+      )
+      g(c.repo.clone, ['remote', 'set-url', 'origin', join(c.raiz, 'nao-existe.git')])
+      const semRede = olhar(c)
+      assert(
+        semRede.ok &&
+          semRede.falhas.length === 1 &&
+          semRede.falhas[0].repositorio === 'Repo' &&
+          /git fetch falhou/.test(semRede.falhas[0].motivo) &&
+          !semRede.enfileirado,
+        JSON.stringify(semRede)
+      )
+      assert(
+        P.baseAndou({ home: c.home, apelido: '../torto' }).ok === false,
+        'apelido torto devia dar ok false'
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(49d) item `base-andou` na passada: commit de fora sem página afetada dá "sem trabalho", a marca anda, nenhuma sessão — mesmo com uma pasta de mesmo nome que teria notas',
+  async () => {
+    const c = montar({ notas: 'Armadilha nova: a rota mudou.' })
+    try {
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      const novo = empurrar(c.repo, { 'src/outra.ts': 'export const algumaCoisa = 1\n' })
+      conhecer(c)
+      // Se a passada tratasse o item como atividade, acharia esta pasta, leria as notas e abriria o escritor.
+      cpSync(c.pasta, join(c.home, 'backlog', 'base-andou-202612211200'), { recursive: true })
+      const f = P.enfileirar({ home: c.home, apelido: APELIDO, origem: 'base-andou', agora: AGORA })
+      assert(f.slug === 'base-andou-202612211200', JSON.stringify(f))
+      const { resumo, chamadas } = await rodar(c, { itens: P.lerFila(c.home, APELIDO) })
+      assert(chamadas.length === 0, 'abriu sessão')
+      assert(
+        resumo.repositorios[0].estado === 'sem-trabalho' &&
+          /só commits de fora/.test(resumo.repositorios[0].motivo),
+        JSON.stringify(resumo.repositorios[0])
+      )
+      assert(lerMarca(c).Repo.commit === novo, 'a marca não andou')
+      assert(resumo.itens[0].origem === 'base-andou', JSON.stringify(resumo.itens))
+      const estado = P.estadoDaDocumentacao(c.home, APELIDO, { agora: AGORA })
+      assert(
+        estado.pendentes[0].origem === 'base-andou' && !('titulo' in estado.pendentes[0]),
+        JSON.stringify(estado.pendentes)
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(49e) item `base-andou` na passada: commit de fora com página que cita o identificador alterado abre escritor e conferente; o commit da documentação diz "a base andou"',
+  async () => {
+    const c = montar()
+    try {
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+      conhecer(c)
+      P.enfileirar({ home: c.home, apelido: APELIDO, origem: 'base-andou', agora: AGORA })
+      const { resumo, chamadas } = await rodar(c, {
+        itens: P.lerFila(c.home, APELIDO),
+        escritor: ESCRITOR_QUE_ATUALIZA,
+        conferente: () => confere('docs/.IA/verdade/api.md')
+      })
+      assert(
+        chamadas.some((x) => x.papel === 'escritor') &&
+          chamadas.some((x) => x.papel === 'conferente'),
+        `papéis: ${chamadas.map((x) => x.papel)}`
+      )
+      assert(
+        resumo.ok &&
+          resumo.repositorios[0].estado === 'documentado' &&
+          resumo.repositorios[0].paginasAfetadas.includes('docs/.IA/verdade/api.md'),
+        JSON.stringify(resumo.repositorios[0])
+      )
+      assert(
+        lerMarca(c).Repo.commit === g(c.repo.clone, ['rev-parse', 'origin/develop']),
+        'a marca devia andar'
+      )
+      assert(
+        /documentação: a base andou/.test(commitsDaDoc(c)[0]?.assunto ?? ''),
+        JSON.stringify(commitsDaDoc(c))
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(49f) CLI `base-andou`: aceita o comando, imprime UMA linha JSON e enfileira; sem --projeto sai com 2',
+  () => {
+    const c = montar()
+    try {
+      conhecer(c)
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      empurrar(c.repo, { 'src/outra.ts': 'export const algumaCoisa = 1\n' })
+      const cli = (...args) =>
+        spawnSync(
+          process.execPath,
+          [join(process.cwd(), 'ponte/passada-de-documentacao.mjs'), ...args],
+          { encoding: 'utf8', env: { ...process.env, ...CHAVE_LIGADA } }
+        )
+      const r = cli('base-andou', '--projeto', APELIDO, '--home', c.home)
+      const saida = JSON.parse(r.stdout)
+      assert(
+        r.status === 0 &&
+          r.stdout.trim().split('\n').length === 1 &&
+          saida.enfileirado === true &&
+          saida.andou.length === 1 &&
+          P.lerFila(c.home, APELIDO).length === 1,
+        `${r.stdout}${r.stderr}`
+      )
+      assert(cli('base-andou').status === 2, 'sem --projeto devia sair com 2')
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(50) o condutor do temporizador: um projeto por vez, a falha de um não derruba o outro, o ensaio não roda o corredor, `--aplicar` o roda na própria execução',
+  async () => {
+    const B = await import(url('ponte/base-andou-da-documentacao.mjs'))
+    assert(
+      B.lerArgumentos([]).aplicar === false && B.lerArgumentos(['--aplicar']).aplicar === true,
+      'lerArgumentos'
+    )
+    assert(
+      B.lerArgumentos(['--teto-usd', '3']).erro && B.lerArgumentos(['--home']).erro,
+      'argumento torto'
+    )
+    const projetos = [
+      { apelido: 'a', pasta: null },
+      { apelido: 'b', pasta: null },
+      { apelido: 'c', pasta: null },
+      { apelido: 'desligado', pasta: null }
+    ]
+    const monta = (rodou) => ({
+      projetos: () => projetos,
+      ligada: (h, a) => a !== 'desligado',
+      conferir: ({ apelido, aplicar }) => {
+        if (apelido === 'b') throw new Error('b estourou')
+        return {
+          ok: true,
+          andou: apelido === 'a' ? [{ repositorio: 'Repo' }] : [],
+          semMarca: [],
+          falhas: [],
+          enfileirado: apelido === 'a' && aplicar
+        }
+      },
+      rodar: async ({ apelido }) => {
+        rodou.push(apelido)
+        return { ok: true, passadas: 1, custoUsd: 1.5 }
+      },
+      escrever: (linha) => rodou.push(`linha:${linha.apelido}`)
+    })
+    const ensaio = []
+    const e = await B.rodarBaseAndou({ home: '/x', aplicar: false }, monta(ensaio))
+    assert(
+      !ensaio.some((x) => !x.startsWith('linha:')) && e.projetos.length === 3 && e.ok === false,
+      JSON.stringify({ ensaio, e })
+    )
+    const aplicado = []
+    const r = await B.rodarBaseAndou({ home: '/x', aplicar: true }, monta(aplicado))
+    const por = Object.fromEntries(r.projetos.map((x) => [x.apelido, x]))
+    assert(
+      aplicado.filter((x) => !x.startsWith('linha:')).join() === 'a' &&
+        por.a.enfileirado === true &&
+        por.a.corredor.passadas === 1 &&
+        por.b.ok === false &&
+        /b estourou/.test(por.b.erro) &&
+        por.c.ok === true &&
+        !por.desligado &&
+        r.ok === false,
+      JSON.stringify(r)
+    )
+  }
+)
+
+await verificar(
+  '(51) o freio do baseAndou: a mesma ponta enfileirada 3 vezes sem a marca chegar nela para e aparece na saúde; ponta nova zera a conta; item na fila sem passada rodando é dito, e o condutor roda o corredor por ele',
+  async () => {
+    const c = montar()
+    try {
+      conhecer(c)
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      const ponta = empurrar(c.repo, { 'src/outra.ts': 'export const algumaCoisa = 1\n' })
+      const esvaziarFila = () => {
+        for (const i of P.lerFila(c.home, APELIDO)) rmSync(i.arquivo)
+      }
+      // A passada "falha" três vezes: o item some da fila e a marca não anda.
+      for (let n = 1; n <= P.TENTATIVAS_DA_BASE_ANDOU; n++) {
+        const r = olhar(c)
+        assert(
+          r.enfileirado === true && r.parados.length === 0,
+          `tentativa ${n}: ${JSON.stringify(r)}`
+        )
+        esvaziarFila()
+      }
+      const parado = olhar(c)
+      assert(
+        parado.ok &&
+          !parado.enfileirado &&
+          parado.parados.length === 1 &&
+          parado.parados[0].ponta === ponta &&
+          parado.parados[0].tentativas === 3 &&
+          /precisa de uma pessoa/.test(parado.motivo) &&
+          P.lerFila(c.home, APELIDO).length === 0,
+        JSON.stringify(parado)
+      )
+      const saude = P.saudeDaDocumentacao(c.home, APELIDO, { agora: AGORA })
+      assert(
+        saude.baseParada.length === 1 &&
+          saude.baseParada[0].repositorio === 'Repo' &&
+          saude.baseParada[0].ponta === ponta,
+        JSON.stringify(saude.baseParada)
+      )
+      // Ponta nova: a conta zera e o temporizador volta a enfileirar.
+      empurrar(c.repo, { 'src/outra.ts': 'export const algumaCoisa = 2\n' })
+      const deNovo = olhar(c)
+      assert(deNovo.enfileirado === true && deNovo.parados.length === 0, JSON.stringify(deNovo))
+      assert(
+        P.saudeDaDocumentacao(c.home, APELIDO, { agora: AGORA }).baseParada.length === 0,
+        'a base parada devia sair da saúde com a ponta nova'
+      )
+      // O item ficou na fila e não há passada rodando: `filaParada`.
+      const comFila = olhar(c)
+      assert(
+        comFila.filaParada === true &&
+          !comFila.enfileirado &&
+          /já há item na fila/.test(comFila.motivo),
+        JSON.stringify(comFila)
+      )
+    } finally {
+      c.limpar()
+    }
+    // O condutor roda o corredor quando a fila está parada, mesmo sem enfileirar nada.
+    const B = await import(url('ponte/base-andou-da-documentacao.mjs'))
+    const rodados = []
+    const deps = (filaParada) => ({
+      projetos: () => [{ apelido: 'a', pasta: null }],
+      ligada: () => true,
+      conferir: () => ({
+        ok: true,
+        andou: [],
+        semMarca: [],
+        falhas: [],
+        enfileirado: false,
+        ...(filaParada ? { filaParada: true } : {}),
+        motivo: 'a base não andou'
+      }),
+      rodar: async ({ apelido }) => {
+        rodados.push(apelido)
+        return { ok: true, passadas: 1, custoUsd: 0 }
+      },
+      escrever: () => {}
+    })
+    const r = await B.rodarBaseAndou({ home: '/x', aplicar: true }, deps(true))
+    assert(
+      rodados.join() === 'a' && r.projetos[0].filaParada === true && r.projetos[0].corredor?.ok,
+      JSON.stringify(r)
+    )
+    await B.rodarBaseAndou({ home: '/x', aplicar: true }, deps(false))
+    await B.rodarBaseAndou({ home: '/x', aplicar: false }, deps(true))
+    assert(rodados.join() === 'a', `rodou sem fila parada ou em ensaio: ${rodados.join()}`)
   }
 )
 

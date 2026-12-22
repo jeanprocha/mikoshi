@@ -1,0 +1,15 @@
+# Dispara `mikoshi-base-andou-da-documentacao.service` de hora em hora, no minuto 17 (longe do :00, onde as outras rotinas se juntam). Referência;
+# instalar junto com o `.service` (veja o cabeçalho dele): systemctl --user enable --now mikoshi-base-andou-da-documentacao.timer
+# Ver: systemctl --user list-timers  e  journalctl --user -u mikoshi-base-andou-da-documentacao
+# Desligar: systemctl --user disable --now mikoshi-base-andou-da-documentacao.timer
+[Unit]
+Description=Mikoshi — a base andou? Confere a cada hora, no minuto 17
+
+[Timer]
+OnCalendar=*:17:00
+# Hora perdida não se recupera: a conferência seguinte vê o mesmo que a perdida veria.
+Persistent=false
+Unit=mikoshi-base-andou-da-documentacao.service
+
+[Install]
+WantedBy=timers.target

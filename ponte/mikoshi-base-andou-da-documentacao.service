@@ -1,0 +1,18 @@
+# O olhar de hora em hora da documentação (22/12/2026): em cada projeto com a chave `documentacaoPorPassada`, confere se a base de algum repositório
+# andou desde a marca (commit de outra equipe, merge fora da Mikoshi) e, se andou e não há fila, enfileira e roda a passada. Sem ele, o commit de fora
+# só era visto na passada da próxima atividade, que pode demorar dias. Quem dispara é `mikoshi-base-andou-da-documentacao.timer` (de hora em hora,
+# no minuto 17). A passada roda dentro desta mesma execução: o systemd mata os filhos de um serviço `oneshot` quando ele termina.
+# Para ver o que ele faria sem enfileirar nem rodar nada: node ~/mikoshi-ponte/base-andou-da-documentacao.mjs (sem `--aplicar` é ensaio).
+#
+# Este arquivo é a referência; o implantador da ponte NÃO o copia (só o `.mjs`). Instalar, na VPS:
+#   cp ponte/mikoshi-base-andou-da-documentacao.service ponte/mikoshi-base-andou-da-documentacao.timer ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now mikoshi-base-andou-da-documentacao.timer
+[Unit]
+Description=Mikoshi — a base andou? (confere de hora em hora e documenta o que entrou de fora)
+
+[Service]
+Type=oneshot
+# Pelo bash de login, como as unidades `claude-remoto-*`: o mesmo PATH de um terminal (o `node` vem dele).
+ExecStart=/bin/bash -lc 'exec node /home/jean/mikoshi-ponte/base-andou-da-documentacao.mjs --aplicar'
+# Uma passada de verdade leva de minutos a uma ou duas horas (escritor até 12 min e conferente até 8 por repositório); o teto de custo vem da passada.
+TimeoutStartSec=3h

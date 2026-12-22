@@ -307,7 +307,7 @@ documentação: o executor escreve código, testes e comentários, e relata no f
 `concluir_atividade`): decisões e o porquê, contrato que mudou, o que o review achou sobre documento.
 
 **Gatilhos.**
-1. A base andou: merge nosso ou commit de outra equipe.
+1. A base andou: merge nosso ou commit de outra equipe. Um temporizador confere de hora em hora.
 2. O Jean pediu no chat a leitura de um card (comentário que chegou depois da conclusão).
 3. Atividade encerrada sem código, com nota: verificação ou cancelada.
 4. Vistoria semanal (§16).
@@ -315,7 +315,7 @@ documentação: o executor escreve código, testes e comentários, e relata no f
    fato é verdade no código de hoje? O código ou um comentário já não diz isso? Já está escrito em outro lugar? Recusado, diz o porquê em uma linha.
 
 **Passos.**
-1. **Atualiza.** Puxa o código e a documentação.
+1. **Atualiza.** Puxa o código e a documentação. Sem conseguir atualizar, o repositório fica para a próxima passada e a marca não anda.
 2. **Junta.** O diff desde a marca; o card de cada atividade, lido na hora; o registro das atividades do intervalo.
 3. **Acha as páginas.** Cruza, sem modelo, os arquivos e os nomes do diff com as citações de código que as páginas já têm. Soma a busca por texto e as páginas que citam o card.
 4. **Escreve.** Lê o código. Corrige, apaga e junta antes de acrescentar. A missão é deixar a base verdadeira depois desta mudança.

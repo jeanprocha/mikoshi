@@ -64,6 +64,31 @@ git) para o histórico registrar a volta.
 unidades estão em `ponte/`; a instalação é manual e está no cabeçalho do `.service`. Para ver:
 `systemctl --user list-timers | grep vistoria`.
 
+## A base andou
+
+`mikoshi-base-andou-da-documentacao.timer` (systemd de usuário, de hora em hora no minuto 17) roda
+`base-andou-da-documentacao.mjs --aplicar`. Em cada projeto com a chave ligada ele faz o `git fetch` dos repositórios que a
+passada documenta e compara `origin/<base>` com a marca. Se algum andou e não há fila nem passada rodando, enfileira um item
+`base-andou` e roda o corredor na própria execução. Repositório sem marca (primeira passada) não conta. Commit de fora que não
+toca página dá "sem trabalho" e só move a marca; com página que cita o que mudou, abre escritor e conferente.
+
+Para ver sem enfileirar nada: `node ~/mikoshi-ponte/base-andou-da-documentacao.mjs` (sem `--aplicar` é ensaio) ou, de um projeto
+só, `node passada-de-documentacao.mjs base-andou --projeto <apelido>` (este enfileira, mas não roda). As unidades estão em
+`ponte/` (`mikoshi-base-andou-da-documentacao.service` e `.timer`); a instalação é manual e está no cabeçalho do `.service`:
+copiar os dois para `~/.config/systemd/user/`, `systemctl --user daemon-reload` e `systemctl --user enable --now` no timer.
+Para desligar: `systemctl --user disable --now mikoshi-base-andou-da-documentacao.timer`.
+
+`git fetch` que falha tem 3 tentativas. Se as três falham, o repositório não é documentado naquela passada (vira falha no resumo), a marca
+dele não anda e a próxima passada refaz o intervalo; a saúde lista o repositório em `basesDesatualizadas`, tirado da última passada.
+Repositório só de leitura com fetch falho não derruba a passada: o resumo avisa que o código dele pode estar velho.
+As notas da Arquiteta só chegam pelo item da fila, que some no fim da passada: a falha diz de qual atividade elas não chegaram, e
+para refazer basta `passada-de-documentacao.mjs enfileirar --projeto <apelido> --atividade <slug>` quando o fetch voltar.
+
+O temporizador tem freio: se a mesma ponta foi enfileirada 3 vezes e a marca não chegou nela (a passada falha sempre), ele para de
+enfileirar para aquele repositório, e a saúde o lista em `baseParada`. A conta fica em `~/tasks/<apelido>/documentacao/base-andou.json`
+e zera sozinha com uma ponta nova ou quando a marca alcança a ponta. Item na fila sem passada rodando (corredor que caiu) também é
+rodado por ele.
+
 ## O que só uma pessoa resolve
 
 Decisão de card ainda não concluído que não está no código não vem para cá: fica "aguarda implementação" no registro e
