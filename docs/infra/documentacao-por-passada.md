@@ -74,4 +74,6 @@ A passada nunca decide sozinha o que não consegue provar. Esses casos ficam no 
 que não está no código e não tem decisão, e ponto confirmado no card sem dizer o quê.
 
 Afirmação sobre o código que o conferente não prova não entra na base: ela volta ao escritor, que prova citando o arquivo ou a tira.
-Só fica anotado no resumo (`naoDaParaConferir`, com o tipo) o que depende de ambiente ou de banco, ou que não é sobre código.
+O tipo que o conferente dá ao que não prova também é conferido pela plataforma: "fora do código" em frase que cita código volta ao
+escritor; dado de banco sai da base (`dadosDeBanco` no resumo; vai ao chat do projeto, se ele existe); regra do ambiente só fica com
+a origem na linha. O que entra assim fica no resumo (`naoDaParaConferir`, com o tipo) e na saúde (`semConferencia`, últimos 7 dias).

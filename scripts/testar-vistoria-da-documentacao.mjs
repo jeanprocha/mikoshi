@@ -2008,7 +2008,10 @@ await verificar(
         readFileSync(join(pasta, 'documentacao.diff'), 'utf8').includes('Regra c'),
         'sem o diff do ensaio'
       )
-      assert(JSON.parse(readFileSync(join(pasta, 'resumo.json'), 'utf8')).ensaio === true, 'sem resumo')
+      assert(
+        JSON.parse(readFileSync(join(pasta, 'resumo.json'), 'utf8')).ensaio === true,
+        'sem resumo'
+      )
     } finally {
       rmSync(pasta, { recursive: true, force: true })
       c.limpar()
@@ -3104,16 +3107,21 @@ await verificar(
     // (ii) persistindo nas duas rodadas: vale o destino da reprovação repetida (arquivo desfeito, decisão para pessoa).
     r = await rodar(() => veredito({ veredito: 'nao-da-para-conferir' }))
     x = r.resumo.reprovacoesDoConferente
-    assert(
-      x.length === 2 && x.every((e) => e.situacao === 'arquivo-desfeito'),
-      JSON.stringify(x)
-    )
+    assert(x.length === 2 && x.every((e) => e.situacao === 'arquivo-desfeito'), JSON.stringify(x))
     assert(
       r.resumo.decisoes['precisa-de-pessoa'] === 1 && !r.resumo.decisoes.documentada,
       JSON.stringify(r.resumo.decisoes)
     )
-    // (iii) com tipo válido não reprova, e o resumo guarda o tipo na frente do texto.
-    r = await rodar(() => veredito({ veredito: 'nao-da-para-conferir', tipo: 'ambiente' }))
+    // (iii) com tipo válido não reprova, e o resumo guarda o tipo na frente do texto. O `ambiente` só passa com a origem na linha da página
+    // (o escritor do dublê grava `card 296` nela); sem origem é reprovação, e isso é o (37d).
+    r = await rodar(() =>
+      veredito({
+        veredito: 'nao-da-para-conferir',
+        tipo: 'ambiente',
+        trecho: 'Regra c296-ana-1 (decisão de Ana, card 296, 15/12/2026)',
+        porque: 'depende da SEFAZ'
+      })
+    )
     assert(
       r.resumo.ok &&
         r.conferentes.length === 1 &&
@@ -3131,6 +3139,625 @@ await verificar(
       P.PAPEL_DO_CONFERENTE('A', 'docs/.IA').includes('"não abri", "não rastreei"') &&
         P.PAPEL_DO_CONFERENTE('A', 'docs/.IA').includes('"fora-do-codigo"'),
       'o papel não traz a regra do tipo'
+    )
+  }
+)
+
+await verificar(
+  '(37d) o tipo do "nao-da-para-conferir" é conferido pela plataforma: fora-do-codigo que cita código volta, banco sai da base e vira recado ao chat, ambiente só fica com a origem na linha; o que entrou sem conferência aparece no resumo e na saúde',
+  async () => {
+    // ---- 1. A função pura contra os 17 itens `fora-do-codigo` REAIS de 21/12 (passadas/ da Reforma Tributária). Os textos são os do JSON
+    // (o trecho já vinha cortado em 100 caracteres e o porquê em 120 pelo próprio resumo). Linha: [hora, trecho, porquê, recusa esperada ou null].
+    const REPOS = ['Ctrle', 'Core', 'CoreFront']
+    const REAIS = [
+      [
+        '10:52 item 1',
+        'o totalizador é "Valor Líquido Total (R$)"',
+        'Esse rótulo não está em ROTULOS. Não procurei em outro arquivo.',
+        /texto de tela/
+      ],
+      [
+        '10:52 item 2',
+        'O padrão é "Não se aplica", e nesse caso a tag não é informada na emissão',
+        'Não verifiquei o padrão da tela nem a regra de não informar a tag na emissão.',
+        /nao verifiquei/
+      ],
+      [
+        '10:52 item 3',
+        'IBS/CBS/IS entram só nas duplicatas e no pagamento, que são o total da nota com IBS, CBS e IS (`vNFT',
+        'vNFTot existe em valorTotalItem.php (somando IS) e o comentário diz que o IS fica fora do vNF. Não abri o xmlCore, então',
+        /identificador vNFT/
+      ],
+      [
+        '10:52 item 4',
+        'Com emissor CRT 3 em homologação, NF-e e NFC-e destacam IBS e CBS pela mesma regra ... no Ctrle nada',
+        'É afirmação sobre a decisão do card. Não rastreei o código do Ctrle para ela.',
+        /repositório Ctrle/
+      ],
+      [
+        '10:52 item 3 (de novo)',
+        'IBS/CBS/IS entram só nas duplicatas e no pagamento, que são o total da nota com IBS, CBS e IS (`vNFT',
+        'A frase já existia na página e `vNFTot` aparece em xmlCore.php e outros arquivos. Esta rodada só acrescentou a citação d',
+        /identificador vNFT/
+      ],
+      // Item 5: comportamento de fluxo, sem marca no trecho e sem confissão. Quem o denuncia é o próprio motivo, que cita o código que leu.
+      [
+        '11:54 item 5',
+        'Movimento já calculado não recalcula ao reabrir: para ver a base nova, ele passa de novo por calcula',
+        'É comportamento de fluxo, e a base fica gravada em objCamposAdicionais. Que a base nova só aparece depois de passar por ',
+        /o motivo cita código \(objCamposAdicionais\)/
+      ],
+      // Item 6: o texto entre aspas existe no código (a busca é injetada, abaixo); sem a busca, o motivo que cita `dadosTemp` o denuncia.
+      [
+        '13:23 item 6',
+        'se a empresa de destino ("Emitente NF Produtos" da pendência) está em homologação',
+        'A identificação do rótulo da tela com o campo empresa vem da decisão do card. O código usa dadosTemp["empresa"] (fiscal.',
+        /"Emitente NF Produtos" está no código/
+      ],
+      [
+        '13:23 item 7',
+        'O Core guarda o grupo inteiro do XML como JSON, sem migration',
+        'É o contrato do Core, citado como decisão do card 22664. Não tem como ver esse armazenamento neste repositório.',
+        /repositório Core/
+      ],
+      [
+        '13:23 legítimo',
+        'decisões de Rogério Rein, card 22664, 15/12/2026',
+        'É autoria e data de decisão, e não há citação no pedido para comparar.',
+        null
+      ],
+      [
+        '15:36 item 8',
+        'manutenção da venda (manuvenda, c=fm)',
+        'A classe manuvenda existe e tem as abas. Não rastreei o parâmetro de rota c=fm. É detalhe menor.',
+        /nao rastreei/
+      ],
+      // Item 9: afirmação geral de comportamento ("seguem funcionando"), sem marca, sem confissão e sem nome de código no motivo. A máquina
+      // NÃO o pega: fica por conta do papel do conferente ("o que acontece ao gravar é afirmação de código") e da saúde, que o lista.
+      [
+        '16:09 item 9',
+        'Os outros campos e o Gravar seguem funcionando',
+        'Nenhum código bloqueia o Gravar nesse estado; só o :required dos chips é relaxado. A afirmação de comportamento geral nã',
+        null
+      ],
+      [
+        '16:37 legítimo',
+        'decisão de Rogério Rein, card 22702, 21/12/2026: correção pedida por ele; registro da Arquiteta da a',
+        'Diz quem decidiu e a origem. Não é afirmação sobre o código, e nenhuma decisão foi enviada para comparar com citação.',
+        null
+      ],
+      [
+        '16:37 legítimo (sintoma)',
+        'o IBS/CBS do componente fica o da quantidade antiga até um 2º clique em Alterar Produtos',
+        'É o sintoma observado pelo usuário e não dá para confirmar só lendo o código. A causa descrita tem respaldo no código.',
+        null
+      ],
+      [
+        '16:37 legítimo',
+        'decisão de Rogério Rein, card 22702, 21/12/2026: correção pedida por ele',
+        'Atribuição de autoria. Não há citação nem decisão listada para conferir.',
+        null
+      ],
+      [
+        '16:53 legítimo (escopo)',
+        'operação fiscal não se aplica a serviço',
+        'É uma decisão do time sobre o escopo. O código de operacaoFiscal não tem tratamento de serviço, o que é coerente com a f',
+        // Consequência ACEITA: o conferente abriu o código para julgar, então tem como dizer "confere"; volta uma vez e o escritor cita onde.
+        /o motivo cita código \(operacaoFiscal\)/
+      ],
+      // O outro "legítimo" que a máquina recusa: o trecho cita `ibsCbsCtrle` e `MovimentoFiscal`. Consequência ACEITA: volta ao escritor, que
+      // prova citando o arquivo ou tira o nome de código da frase.
+      [
+        '18:57 legítimo (cita código)',
+        'Ler o ibsCbsCtrle do MovimentoFiscal deixa a recusa zerada e barrada (card 22686)',
+        'É a motivação e o histórico do defeito no card. O código atual lê do Movimento, como o comentário em Movimento.php:1162 ',
+        /identificador ibsCbsCtrle/
+      ],
+      [
+        '22:49 item 10',
+        'porque na recusa o Core não recalcula o IS',
+        'É a motivação. Só aparece no comentário do código (valorTotalItem.php:225-226), e eu não conferi no Core.',
+        /repositório Core/
+      ]
+    ]
+    assert(REAIS.length === 17, `${REAIS.length} linhas`)
+    const noCodigo = (t) => t === 'Emitente NF Produtos'
+    const achados = REAIS.map(([nome, trecho, porque, esperado]) => ({
+      nome,
+      esperado,
+      motivo: P.marcaDeCodigoNoItem(
+        { trecho, porque },
+        { repositorios: REPOS, existeNoCodigo: noCodigo }
+      )
+    }))
+    for (const x of achados) {
+      const certo = x.esperado ? !!x.motivo && x.esperado.test(x.motivo) : x.motivo === null
+      assert(certo, `${x.nome}: esperado ${x.esperado}, veio ${JSON.stringify(x.motivo)}`)
+    }
+    // Dos 10 duvidosos (11 linhas: o item 3 aparece duas vezes) a máquina pega 9 itens (10 linhas): só o 9 fica de fora, como dito acima.
+    // As outras duas linhas recusadas são os legítimos em que o trecho ou o motivo cita código (16:53 e 18:57).
+    assert(achados.filter((x) => x.esperado).length === 12, 'a máquina devia recusar 12 linhas')
+    // Sem a busca no código (git grep indisponível) o item 6 ainda volta, pelo motivo que cita `dadosTemp`.
+    assert(
+      /o motivo cita código \(dadosTemp\)/.test(
+        P.marcaDeCodigoNoItem(
+          { trecho: REAIS[6][1], porque: REAIS[6][2] },
+          { repositorios: REPOS }
+        ) ?? ''
+      ),
+      'sem a busca, o item 6 devia voltar pelo motivo que cita código'
+    )
+
+    // ---- 2. As marcas, uma a uma (e o que NÃO é marca).
+    const marca = (trecho, porque = '', o = {}) =>
+      P.marcaDeCodigoNoItem({ trecho, porque }, { repositorios: ['Core'], ...o })
+    for (const t of [
+      'o arquivo valorTotalItem.php soma o IS',
+      'Movimento::calcular grava a base',
+      'o objeto->base é gravado',
+      'chama calcular(x) antes de gravar',
+      'a tabela nfe_item guarda o valor',
+      'a variável $total é somada',
+      'lê dados["empresa"] da sessão',
+      "lê dados['empresa'] da sessão",
+      'o campo `empresa` vem da sessão',
+      'grava em ./app/Http/Controller',
+      'fica em /var/www/app/Http',
+      'o Core recusa'
+    ])
+      assert(marca(t) !== null, `devia recusar: ${t}`)
+    for (const t of [
+      'decisão de Ana, card 22664, 15/12/2026',
+      'a coluna `12` e o `card 22664` são do pedido',
+      'o IBS/CBS fica em branco (s)',
+      'o prazo é de R$ 100 por página(s)',
+      'ela disse "sim"',
+      'o time quis "Total geral" no fim', // aspas sem palavra de tela e sem a busca: passa
+      'o Corel não casa com o nome do repositório', // palavra inteira: "Corel" não é "Core"
+      'vale para NF-e/NFC-e/CT-e e para entrada/saída/devolução', // barras de prosa não são caminho
+      'cada item(ns) e cada decisão(ões) da lista', // plural entre parênteses não é chamada
+      'o time do Core pediu a mudança (card 22686)', // gente, não o sistema
+      'o Rogério escreveu "manter o campo por item" no card 22686' // palavra de tela só DENTRO das aspas
+    ]) {
+      const m = marca(t)
+      assert(m === null, `devia passar: ${t} (${m})`)
+    }
+    assert(
+      marca('o time quis "Total geral" no fim', '', { existeNoCodigo: () => true }) !== null,
+      'aspas com texto no código'
+    )
+    assert(
+      marca('o time quis “Total geral” no fim', '', { existeNoCodigo: () => true }) !== null,
+      'aspas curvas'
+    )
+    assert(
+      marca('o time quis “Total geral” no fim', '', {
+        existeNoCodigo: () => {
+          throw new Error('x')
+        }
+      }) === null,
+      'a busca que lança não recusa'
+    )
+    assert(
+      marca('o time quis "OK" no fim') === null && marca('a tela mostra "OK"') === null,
+      'aspas com menos de 4 caracteres'
+    )
+    assert(marca('o botão "Gravar tudo" fica ativo') !== null, 'aspas com palavra de tela')
+    assert(
+      marca('o time decidiu', 'não tem como ver aqui') !== null &&
+        marca('o time decidiu', 'Está em outro repositório') !== null,
+      'confissão'
+    )
+    assert(
+      marca('o time decidiu', 'é decisão do time, não de código') === null,
+      'motivo sem confissão'
+    )
+    assert(P.marcaDeCodigoNoItem({}, {}) === null, 'item vazio')
+
+    // ---- 3. A origem do ambiente e a linha do trecho.
+    for (const t of [
+      'SEFAZ rejeita (card 22686)',
+      'visto no card #22686',
+      'visto na task 22686',
+      'rejeição 1010 (atividade 21/12)',
+      'visto na atividade do dia 2026-12-21'
+    ])
+      assert(P.temOrigemEscrita(t), `devia ter origem: ${t}`)
+    for (const t of [
+      'SEFAZ rejeita',
+      'card 12',
+      'visto na atividade de ontem',
+      'a data 21/12 sem a palavra',
+      'cardápio 22686'
+    ])
+      assert(!P.temOrigemEscrita(t), `não devia ter origem: ${t}`)
+    const pagina =
+      '# T\n\nA SEFAZ **rejeita** os dois juntos com `1010` (card 22686).\nMedida do render: 76,61 mm.\n'
+    assert(
+      P.linhaDoTrecho(pagina, 'A SEFAZ rejeita os dois juntos com 1010').includes('card 22686'),
+      'a linha do trecho'
+    )
+    assert(
+      P.linhaDoTrecho(pagina, 'Medida do render: 76,61 mm').trim() ===
+        'Medida do render: 76,61 mm.',
+      'a linha do trecho (2)'
+    )
+    assert(P.linhaDoTrecho(pagina, 'texto que não está') === null, 'trecho ausente')
+
+    // ---- 4. O recado ao chat: uma linha por item, até 6000 caracteres.
+    const itens = Array.from({ length: 80 }, (_, i) => ({
+      repositorio: 'Ctrle',
+      arquivo: `p${i}.md`,
+      trecho: `valor ${i} `.repeat(30),
+      porque: 'visto no banco'
+    }))
+    const recado = P.textoDoRecadoDeBanco(itens)
+    assert(
+      recado.length <= 6000 &&
+        recado.includes('SAÍRAM da documentação') &&
+        recado.includes('memória do projeto') &&
+        /e mais \d+ item/.test(recado),
+      recado.slice(0, 300)
+    )
+    const pequeno = P.textoDoRecadoDeBanco(itens.slice(0, 2))
+    assert(
+      pequeno.split('\n').filter((l) => l.startsWith('- ')).length === 2 &&
+        !pequeno.includes('e mais'),
+      pequeno
+    )
+
+    // ---- 5. A busca de verdade (git grep, sem shell): acha no código, não acha na documentação, nunca lança.
+    const raiz = mkdtempSync(join(tmpdir(), 'grep-'))
+    try {
+      mkdirSync(join(raiz, 'docs', '.IA'), { recursive: true })
+      writeFileSync(join(raiz, 'tela.php'), "echo 'Valor Líquido Total';\n", 'utf8')
+      writeFileSync(join(raiz, 'docs', '.IA', 'x.md'), 'só na documentação -xyz\n', 'utf8')
+      g(raiz, ['init', '-q'])
+      g(raiz, ['add', '-A'])
+      g(raiz, ['commit', '-q', '-m', 'x'])
+      const busca = P.criarExisteNoCodigo({
+        caminhos: [join(raiz, 'nao-existe'), raiz],
+        prefixoIA: 'docs/.IA'
+      })
+      assert(busca('Valor Líquido Total') === true, 'devia achar no código')
+      assert(busca('só na documentação -xyz') === false, 'a documentação não conta')
+      assert(
+        busca('') === false && P.criarExisteNoCodigo({ caminhos: ['/nao/existe'] })('x') === false,
+        'vazio ou pasta que não existe'
+      )
+    } finally {
+      rmSync(raiz, { recursive: true, force: true })
+    }
+
+    // ---- 6. O fluxo na passada.
+    const veredito = (extra) => ({
+      resultado: bloco({
+        afirmacoes: [
+          {
+            arquivo: 'docs/.IA/verdade/api.md',
+            trecho: 'o frete soma o acréscimo',
+            porque: 'motivo',
+            ...extra
+          }
+        ],
+        decisoes: [{ chave: 'c297-ana-1', fiel: true, porque: 'ok' }]
+      }),
+      custoUsd: 0.5
+    })
+    const rodar = async (conferente, { chat = false } = {}) => {
+      const c = montarParaConciliar()
+      try {
+        pistaPara(c, 'A', ['c297-ana-1'])
+        if (chat)
+          mkdirSync(join(c.home, 'mikoshi-ponte', 'conversas', APELIDO), { recursive: true })
+        const out = await rodarPendente(c, {
+          decisoes: registroComDatas([dec(297)]),
+          escritor: escritorDeDecisoes(),
+          conferente,
+          extra: { existeNoCodigo: () => false }
+        })
+        const entrada = join(c.home, 'mikoshi-ponte', 'conversas', APELIDO, 'entrada.jsonl')
+        const saude = P.saudeDaDocumentacao(c.home, APELIDO, {
+          agora: AGORA,
+          lerRegistro: () => new Map()
+        })
+        return {
+          ...out,
+          entrada: existsSync(entrada) ? readFileSync(entrada, 'utf8') : null,
+          saude,
+          pastaDoChat: existsSync(join(c.home, 'mikoshi-ponte', 'conversas', APELIDO))
+        }
+      } finally {
+        c.limpar()
+      }
+    }
+    const naRodada2Confere = (extra) => {
+      let n = 0
+      return () =>
+        ++n === 1
+          ? veredito({ veredito: 'nao-da-para-conferir', ...extra })
+          : veredito({ veredito: 'confere' })
+    }
+    const reprovaECorrige = (r, tipo, trechoDaCorrecao) => {
+      assert(r.resumo.ok, JSON.stringify([r.resumo.falhas, r.resumo.avisos]))
+      const x = r.resumo.reprovacoesDoConferente
+      assert(
+        x.length === 1 &&
+          x[0].tipoRecusado === tipo &&
+          x[0].situacao === 'corrigida' &&
+          r.conferentes.length === 2,
+        JSON.stringify([x, r.conferentes.length])
+      )
+      const correcao = r.escritores.find((q) => q.prompt.startsWith('# Correção'))
+      assert(
+        correcao && correcao.prompt.includes(trechoDaCorrecao),
+        `a correção não traz: ${trechoDaCorrecao}`
+      )
+      assert(r.resumo.recusados[tipo] === 1, JSON.stringify(r.resumo.recusados))
+      assert(
+        r.resumo.repositorios.every((q) => !(q.naoDaParaConferir ?? []).length),
+        'o recusado entrou na base'
+      )
+      return correcao.prompt
+    }
+
+    // (a) fora-do-codigo que cita código: reprova na 1, "confere" na 2, e a correção pede a prova.
+    let r = await rodar(
+      naRodada2Confere({
+        tipo: 'fora-do-codigo',
+        trecho: 'a rotina calcularFrete() soma o acréscimo',
+        porque: 'é motivação'
+      })
+    )
+    let prompt = reprovaECorrige(
+      r,
+      'fora-do-codigo',
+      'foi dado como fora do código, mas cita código ('
+    )
+    assert(
+      prompt.includes('Prove citando arquivo e linha') &&
+        prompt.includes('não troque por "provavelmente"'),
+      'a correção não pede a prova'
+    )
+    assert(
+      r.resumo.semConferencia['fora-do-codigo'] === 0 && r.resumo.decisoes.documentada === 1,
+      JSON.stringify([r.resumo.semConferencia, r.resumo.decisoes])
+    )
+    // (a2) "não abri" no motivo também reprova, mesmo com o trecho limpo.
+    r = await rodar(
+      naRodada2Confere({
+        tipo: 'fora-do-codigo',
+        trecho: 'o frete soma o acréscimo',
+        porque: 'Não abri o Core'
+      })
+    )
+    reprovaECorrige(r, 'fora-do-codigo', 'cita código (o motivo diz')
+
+    // (b) fora-do-codigo legítimo entra, e aparece no resumo (por repositório e no total) com o tipo, e na saúde.
+    r = await rodar(() =>
+      veredito({
+        veredito: 'nao-da-para-conferir',
+        tipo: 'fora-do-codigo',
+        trecho: 'decisão de Ana, card 297, 15/12/2026',
+        porque: 'autoria'
+      })
+    )
+    assert(
+      r.resumo.ok &&
+        r.conferentes.length === 1 &&
+        !(r.resumo.reprovacoesDoConferente ?? []).length &&
+        r.resumo.decisoes.documentada === 1,
+      JSON.stringify([r.resumo.falhas, r.resumo.reprovacoesDoConferente])
+    )
+    const guardados = r.resumo.repositorios.flatMap((q) => q.naoDaParaConferir ?? [])
+    assert(
+      guardados.length === 1 &&
+        guardados[0].startsWith('[fora-do-codigo] docs/.IA/verdade/api.md: decisão de Ana'),
+      JSON.stringify(guardados)
+    )
+    assert(
+      r.resumo.repositorios.find((q) => q.nome === 'A').semConferencia['fora-do-codigo'] === 1,
+      'semConferencia por repositório'
+    )
+    assert(
+      r.resumo.semConferencia['fora-do-codigo'] === 1 &&
+        r.resumo.semConferencia.ambiente === 0 &&
+        r.resumo.recusados['fora-do-codigo'] === 0 &&
+        r.resumo.recusados.banco === 0 &&
+        r.resumo.recusados.ambiente === 0,
+      JSON.stringify([r.resumo.semConferencia, r.resumo.recusados])
+    )
+    assert(!r.resumo.recadoAoChat, 'sem dado de banco não há recado')
+    // A saúde soma os últimos 7 dias: 1 passada, 1 item `fora-do-codigo`, com o arquivo do JSON da passada.
+    let sc = r.saude.semConferencia
+    assert(
+      sc.passadas === 1 &&
+        sc.porTipo['fora-do-codigo'] === 1 &&
+        sc.porTipo.ambiente === 0 &&
+        sc.bancoForaDaBase === 0 &&
+        sc.itens.length === 1 &&
+        sc.itens[0].tipo === 'fora-do-codigo' &&
+        sc.itens[0].texto.includes('decisão de Ana') &&
+        sc.itens[0].em === AGORA().toISOString() &&
+        sc.itens[0].arquivo.endsWith('.json') &&
+        sc.desde === '2026-12-14T12:00:00.000Z',
+      JSON.stringify(sc)
+    )
+    // O que a saúde já devolvia continua lá.
+    assert(
+      r.saude.ultimaPassada &&
+        r.saude.fila &&
+        r.saude.precisaDePessoa &&
+        'ultimaConciliacao' in r.saude,
+      'a saúde perdeu campos'
+    )
+
+    // (c) banco: reprova, sai da base, vai para `dadosDeBanco`; o recado só chega ao chat que já existe.
+    const banco = {
+      tipo: 'banco',
+      trecho: 'tempfiscal.numdocfiscal vem vazio (visto no teste04)',
+      porque: 'depende do dado no banco do teste04'
+    }
+    r = await rodar(naRodada2Confere(banco), { chat: true })
+    prompt = reprovaECorrige(
+      r,
+      'banco',
+      'é dado visto no banco; dado de banco e massa de teste não entram em nenhuma das bases (padrão, tabela "onde vai cada coisa"). Tire a afirmação; a plataforma manda o recado.'
+    )
+    const db = r.resumo.repositorios.flatMap((q) => q.dadosDeBanco ?? [])
+    assert(
+      db.length === 1 &&
+        db[0].arquivo === 'docs/.IA/verdade/api.md' &&
+        db[0].trecho.startsWith('tempfiscal.numdocfiscal') &&
+        db[0].porque,
+      JSON.stringify(db)
+    )
+    assert(
+      r.resumo.recadoAoChat.itens === 1 && r.resumo.recadoAoChat.enfileirado === true,
+      JSON.stringify(r.resumo.recadoAoChat)
+    )
+    const linhas = r.entrada
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l))
+    assert(
+      linhas.length === 1 &&
+        linhas[0].origem === 'acompanhamento' &&
+        linhas[0].em &&
+        linhas[0].texto.includes('tempfiscal.numdocfiscal') &&
+        linhas[0].texto.includes('A: docs/.IA/verdade/api.md'),
+      JSON.stringify(linhas)
+    )
+    assert(
+      r.saude.semConferencia.bancoForaDaBase === 1 &&
+        r.saude.semConferencia.porTipo['fora-do-codigo'] === 0,
+      JSON.stringify(r.saude.semConferencia)
+    )
+    // Projeto sem chat lê o recado na saúde: o texto do que saiu fica nela.
+    assert(
+      r.saude.semConferencia.itensDeBanco.length === 1 &&
+        r.saude.semConferencia.itensDeBanco[0].texto.includes(banco.trecho.slice(0, 20)),
+      JSON.stringify(r.saude.semConferencia.itensDeBanco)
+    )
+    // O mesmo trecho nas duas rodadas (a 2ª também diz banco) não duplica o item nem a contagem.
+    r = await rodar(() => veredito({ veredito: 'nao-da-para-conferir', ...banco }), { chat: true })
+    assert(
+      r.resumo.repositorios.flatMap((q) => q.dadosDeBanco ?? []).length === 1 &&
+        r.resumo.recusados.banco === 1,
+      JSON.stringify([r.resumo.recusados, r.resumo.repositorios.map((q) => q.dadosDeBanco)])
+    )
+    // Sem a pasta do chat nada é criado: o motivo diz isso e `entrada.jsonl` não existe.
+    r = await rodar(naRodada2Confere(banco))
+    assert(
+      r.entrada === null &&
+        r.pastaDoChat === false &&
+        r.resumo.recadoAoChat.enfileirado === false &&
+        /sem conversas\//.test(r.resumo.recadoAoChat.motivo) &&
+        r.resumo.recadoAoChat.itens === 1,
+      JSON.stringify(r.resumo.recadoAoChat)
+    )
+
+    // (d) ambiente sem origem na linha reprova; com a origem na linha da página entra.
+    r = await rodar(
+      naRodada2Confere({
+        tipo: 'ambiente',
+        trecho: 'a SEFAZ rejeita os dois juntos com 1010',
+        porque: 'depende da SEFAZ'
+      })
+    )
+    reprovaECorrige(
+      r,
+      'ambiente',
+      'depende do ambiente e está sem origem. Regra do ambiente só fica na base com a origem na mesma linha: o que foi visto (o código da rejeição, a medida) e o card ou a atividade que viu. Escreva a origem ou tire a afirmação.'
+    )
+    r = await rodar(() =>
+      veredito({
+        veredito: 'nao-da-para-conferir',
+        tipo: 'ambiente',
+        trecho: 'Regra c297-ana-1 (decisão de Ana, card 297, 15/12/2026)',
+        porque: 'depende da SEFAZ'
+      })
+    )
+    assert(
+      r.resumo.ok &&
+        !(r.resumo.reprovacoesDoConferente ?? []).length &&
+        r.resumo.semConferencia.ambiente === 1 &&
+        r.resumo.recusados.ambiente === 0,
+      JSON.stringify([r.resumo.semConferencia, r.resumo.recusados])
+    )
+    assert(r.saude.semConferencia.porTipo.ambiente === 1, JSON.stringify(r.saude.semConferencia))
+
+    // ---- 7. A saúde é tolerante a JSON antigo (texto sem tipo) e só soma os últimos 7 dias.
+    const c = montarParaConciliar()
+    try {
+      const pasta = join(c.doc, 'passadas')
+      mkdirSync(pasta, { recursive: true })
+      const gravar = (nome, repos) =>
+        writeFileSync(
+          join(pasta, `${nome}.json`),
+          JSON.stringify({ inicio: nome, repositorios: repos }),
+          'utf8'
+        )
+      gravar('2026-12-20T10:00:00.000Z', [
+        {
+          nome: 'A',
+          naoDaParaConferir: [
+            'texto antigo sem tipo',
+            '[ambiente] a.md: x — y',
+            '[banco] b.md: z — w'
+          ]
+        },
+        { nome: 'B' }
+      ])
+      gravar('2026-12-01T10:00:00.000Z', [
+        { nome: 'A', naoDaParaConferir: ['[fora-do-codigo] velho.md: x — y'] }
+      ])
+      writeFileSync(join(pasta, '2026-12-19T10:00:00.000Z.json'), '{ quebrado', 'utf8')
+      const s = P.saudeDaDocumentacao(c.home, APELIDO, {
+        agora: AGORA,
+        lerRegistro: () => new Map()
+      })
+      assert(
+        s.semConferencia.passadas === 1 &&
+          s.semConferencia.porTipo.ambiente === 1 &&
+          s.semConferencia.porTipo['fora-do-codigo'] === 0 &&
+          s.semConferencia.itens.length === 3 &&
+          s.semConferencia.itens[0].tipo === null &&
+          s.semConferencia.itens[2].tipo === 'banco',
+        JSON.stringify(s.semConferencia)
+      )
+    } finally {
+      c.limpar()
+    }
+
+    // ---- 8. Os papéis e o padrão trazem as regras.
+    const conf = P.PAPEL_DO_CONFERENTE('A', 'docs/.IA')
+    assert(
+      conf.includes('A plataforma também confere o tipo') &&
+        conf.includes('rótulo de tela ou repositório do projeto') &&
+        conf.includes('"não abri" ou "não rastreei"') &&
+        conf.includes('clicar, gravar, reabrir ou emitir') &&
+        conf.includes('"banco" faz o dado SAIR da base') &&
+        conf.includes('"ambiente" só fica com a origem'),
+      'o papel do conferente não traz as regras do tipo'
+    )
+    assert(
+      P.PAPEL_DO_ESCRITOR('A', 'docs/.IA').includes(
+        '17. Dado visto no banco de teste (valor de linha, cadastro, massa) não entra em nenhuma das bases'
+      ),
+      'o papel do escritor'
+    )
+    const padrao = readFileSync(join(process.cwd(), 'docs', 'PADRAO-IA.md'), 'utf8').replace(
+      /\s+/g,
+      ' '
+    )
+    assert(
+      padrao.includes(
+        'a plataforma confere o tipo: "fora do código" não vale para frase que cita código'
+      ) &&
+        padrao.includes('regra do ambiente só fica com a origem na linha') &&
+        padrao.includes('o que entrou sem conferência, por tipo'),
+      'o PADRAO-IA.md não traz as frases'
     )
   }
 )

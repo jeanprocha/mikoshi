@@ -321,6 +321,8 @@ documentação: o executor escreve código, testes e comentários, e relata no f
 4. **Escreve.** Lê o código. Corrige, apaga e junta antes de acrescentar. A missão é deixar a base verdadeira depois desta mudança.
 5. **Confere.** Outro agente, de contexto limpo: cada afirmação alterada contra o código, cada decisão contra a citação. Mais a conferência mecânica: ponteiro, tetos, corpo de
    ADR, índice e origem presente.
+   O que o conferente não prova no código leva um tipo, e a plataforma confere o tipo: "fora do código" não vale para frase que cita código; dado do banco de teste sai da base e vira
+   recado ao chat do projeto; regra do ambiente só fica com a origem na linha.
 6. **Publica.** Um commit com a lista "página, o que mudou, por quê, origem". Move a marca.
 7. **Avisa.** As atividades em andamento recebem as páginas que mudaram. O que precisa de pessoa vira cartão (§14). O que falhou vira pendência.
 
@@ -363,7 +365,7 @@ O merge da atividade não aprova a base da verdade, porque a documentação vem 
 | SPEC, plano e review final | Decisões citadas e respeitadas (§5) | Recusa ou cartão de conflito |
 | Fim da atividade, também a cancelada | O card da atividade, lido na hora | Passada de documentação |
 | Semanal | Toda página contra o código; toda decisão do registro com destino, e o destino ainda dizendo aquilo; decisão aceita cujo código sumiu; índice completo; tetos; regra sem origem | Correções pela passada; o resto num cartão só |
-| Sempre visível | A última passada, a fila, o atraso de cada repositório, as decisões por estado e o que espera uma pessoa | A saúde da documentação, consultada pela conversa |
+| Sempre visível | A última passada, a fila, o atraso de cada repositório, as decisões por estado, o que espera uma pessoa e o que entrou sem conferência, por tipo | A saúde da documentação, consultada pela conversa |
 
 ## 17. Garantia por máquina
 
