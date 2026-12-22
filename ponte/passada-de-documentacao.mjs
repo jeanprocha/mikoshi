@@ -18,6 +18,7 @@
  *   node passada-de-documentacao.mjs enfileirar --projeto <apelido> (--atividade <slug> | --card <N>) [--home <pasta>]
  *   node passada-de-documentacao.mjs estado --projeto <apelido> [--home <pasta>]
  *   node passada-de-documentacao.mjs base-andou --projeto <apelido> [--home <pasta>]   (diz se a base andou desde a marca e, se sim e sem fila, enfileira; não roda)
+ *   node passada-de-documentacao.mjs redirigir --projeto <apelido> --desde <AAAA-MM-DD> [--so <repositório>] [--contar] [--home <pasta>]   (reconfere um intervalo que já passou: as linhas dirigidas dele viram pendentes; não roda)
  * Uma linha JSON no fim; saída 0 se deu certo, 1 se falhou, 2 se faltou argumento.
  */
 import { spawn, execFileSync } from 'node:child_process'
@@ -102,6 +103,16 @@ export const TETO_DA_VARREDURA_USD = 40
 const APELIDO = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,60}$/
 const SLUG = /^[a-z0-9][a-z0-9-]{0,199}$/
 const CARD = /^[0-9]{3,9}$/
+/**
+ * Itens da fila que NÃO são de atividade: o slug deles tem forma de slug, mas pasta de atividade, card e `para-documentar.md` não há. Todo ponto
+ * que procura a pasta pelo slug (ou escolhe o título) trata os dois juntos: esquecer um deles faz o item procurar uma pasta que não existe.
+ */
+const MOTIVO_DA_PENDENTE = 'tem linha dirigida pendente'
+const ORIGENS_SEM_ATIVIDADE = new Set(['base-andou', 'redirigir'])
+const TITULO_DO_ITEM_SEM_ATIVIDADE = {
+  'base-andou': 'a base andou',
+  redirigir: 'reconferência dirigida'
+}
 const ESTOUROU = Symbol('estourou o teto')
 
 const lerJson = (c) => {
@@ -241,15 +252,16 @@ export function enfileirar({ home, apelido, slug, card, origem, agora, so, tetoU
           erro: 'o número do card tem de ter de 3 a 9 dígitos'
         }
       item = { slug: `card-${card}`, origem: 'card', card: String(card) }
-    } else if (origem === 'base-andou') {
-      // Commit de fora achado pelo temporizador: não é atividade, nem card, nem vistoria. O minuto no slug deixa o nome dizer quando a base andou
-      // e faz duas chamadas no mesmo minuto caírem no mesmo arquivo (idempotente).
+    } else if (ORIGENS_SEM_ATIVIDADE.has(origem)) {
+      // `base-andou`: commit de fora achado pelo temporizador. `redirigir`: reconferência de um intervalo que já passou (ou o esvaziar das linhas
+      // pendentes que ela deixou). Nenhum é atividade, card ou vistoria. O minuto no slug deixa o nome dizer quando foi pedido e faz duas chamadas
+      // no mesmo minuto caírem no mesmo arquivo (idempotente).
       item = {
-        slug: `base-andou-${hora(agora)
+        slug: `${origem}-${hora(agora)
           .toISOString()
           .replace(/[^0-9]/g, '')
           .slice(0, 12)}`,
-        origem: 'base-andou'
+        origem
       }
     } else if (origem === 'varredura') {
       item = {
@@ -502,6 +514,33 @@ export const TETO_DE_LINHAS_DIRIGIDAS = 60
 const PESO_DE_PENDENTE = 10
 
 /**
+ * De onde veio a linha pendente (`origem: 'redirigir'` e o intervalo pedido): sem isso o conferente leria "ficou sem veredito numa passada
+ * anterior" de uma linha que ninguém julgou ainda. Passa pelo ciclo inteiro (`linhasDirigidas` -> `pendentesDeAgora` -> arquivo).
+ */
+const origemDaPendente = (pe) => ({
+  ...(typeof pe?.origem === 'string' && pe.origem ? { origem: pe.origem } : {}),
+  ...(typeof pe?.intervaloDesde === 'string' && pe.intervaloDesde
+    ? { intervaloDesde: pe.intervaloDesde }
+    : {})
+})
+
+/** ADR (`verdade/decisoes/`): o corpo dela a plataforma restaura, então a linha dela não pode ser pedida ao escritor. Caminho SEM o prefixo da `.IA`. */
+const ADR_DA_IA = /^(verdade\/)?decisoes\//i
+
+/**
+ * As páginas que a conferência dirigida olha: as `.md` da `.IA` menos ADR, com a chave `<prefixoIA>/<caminho>`. Existe para as três leituras (a
+ * passada, `juntarPaginasDirigidas` e `redirigir`) nunca discordarem de quais páginas contam. `arquivos`: o que `arquivosDaIA` devolve.
+ */
+export function paginasDirigiveis(arquivos, prefixoIA) {
+  const saida = {}
+  for (const [k, texto] of Object.entries(arquivos ?? {})) {
+    if (!k.endsWith('.md') || ADR_DA_IA.test(k)) continue
+    saida[`${prefixoIA}/${k}`] = texto
+  }
+  return saida
+}
+
+/**
  * As LINHAS DIRIGIDAS, SEM modelo: toda linha de página que cita código que mudou nesta passada, mexida ou não pelo escritor. Existe porque o
  * conferente só julga linha ADICIONADA ou alterada do diff da documentação, e a frase velha de uma página que o escritor tocou em outro ponto
  * (21/12: "`mostrarIbsCbs` não é repassado ao layout", depois de um commit de outra equipe repassá-lo) nunca era olhada.
@@ -592,6 +631,7 @@ export function linhasDirigidas({
     if (ja) {
       ja.pendente = true
       ja.desde = pe.desde ?? null
+      Object.assign(ja, origemDaPendente(pe))
       ja.peso = PESO_DE_PENDENTE
       continue
     }
@@ -612,7 +652,8 @@ export function linhasDirigidas({
       deFora: pe.deFora === true,
       peso: PESO_DE_PENDENTE,
       pendente: true,
-      desde: pe.desde ?? null
+      desde: pe.desde ?? null,
+      ...origemDaPendente(pe)
     }
     achadas.push(d)
     porChave.set(chave, d)
@@ -631,9 +672,12 @@ export function juntarPaginasDirigidas(
   paginas,
   { textos, prefixoIA, diff, arquivosDoDiff: arquivos }
 ) {
-  const adr = new RegExp(`^${escaparRx(prefixoIA)}/(verdade/)?decisoes/`, 'i')
   const { enviadas, sobraram } = linhasDirigidas({
-    paginas: Object.fromEntries(Object.entries(textos ?? {}).filter(([k]) => !adr.test(k))),
+    paginas: Object.fromEntries(
+      Object.entries(textos ?? {}).filter(
+        ([k]) => !ADR_DA_IA.test(k.startsWith(`${prefixoIA}/`) ? k.slice(prefixoIA.length + 1) : k)
+      )
+    ),
     diff,
     arquivosDoDiff: arquivos,
     teto: Infinity
@@ -1710,7 +1754,7 @@ function secaoDasDirigidas(dirigidas, trechosDoCodigo) {
   const entradas = dirigidas.map((d) => {
     const c = d.citacoes?.[0] ?? {}
     return [
-      `- [${d.id}] \`${d.pagina}\`:${d.linha} — cita \`${c.nome}\` (${c.tipo}, em \`${c.arquivo}\`)${d.deFora ? ' — OUTRA EQUIPE mudou este arquivo: a frase pode ter ficado velha' : ''}${d.pendente ? ' — ficou sem veredito numa passada anterior' : ''}`,
+      `- [${d.id}] \`${d.pagina}\`:${d.linha} — cita \`${c.nome}\` (${c.tipo}, em \`${c.arquivo}\`)${d.deFora ? ' — OUTRA EQUIPE mudou este arquivo: a frase pode ter ficado velha' : ''}${d.pendente ? (d.origem === 'redirigir' ? ` — reconferência pedida para o intervalo desde ${d.intervaloDesde ?? String(d.desde ?? '?').slice(0, 10)}` : ' — ficou sem veredito numa passada anterior') : ''}`,
       `  > ${d.texto}`
     ].join('\n')
   })
@@ -2107,9 +2151,10 @@ async function corpoDaPassada(ctx, itens, resumo, temporarios) {
   // ---- 1. Repositórios: do para-documentar da atividade mais recente da fila; sem atividade, a última lista conhecida.
   const atividades = []
   for (const item of itens) {
-    // O item `base-andou` (commit de fora, achado pelo temporizador) não é de atividade nenhuma: o slug dele tem forma de slug, mas pasta não há.
+    // Os itens `base-andou` (commit de fora, achado pelo temporizador) e `redirigir` não são de atividade nenhuma: o slug deles tem forma de slug, mas pasta não há.
     const pasta =
-      item.origem !== 'base-andou' && (item.origem === 'atividade' || SLUG.test(item.slug))
+      !ORIGENS_SEM_ATIVIDADE.has(item.origem) &&
+      (item.origem === 'atividade' || SLUG.test(item.slug))
         ? pastaDaAtividade(home, item.slug)
         : null
     const texto = pasta ? lerTexto(join(pasta, 'observacoes', 'para-documentar.md')) : ''
@@ -2166,8 +2211,8 @@ async function corpoDaPassada(ctx, itens, resumo, temporarios) {
         ? 'varredura'
         : a.item.origem === 'pendentes'
           ? 'decisões pendentes'
-          : a.item.origem === 'base-andou'
-            ? 'a base andou'
+          : ORIGENS_SEM_ATIVIDADE.has(a.item.origem)
+            ? TITULO_DO_ITEM_SEM_ATIVIDADE[a.item.origem]
             : (a.titulo ?? a.item.slug)
   )
   const cards = [...new Set(atividades.map((a) => a.card).filter(Boolean))]
@@ -2513,8 +2558,9 @@ async function corpoDaPassada(ctx, itens, resumo, temporarios) {
       const outras = [...worktrees]
         .filter(([nome]) => nome !== r.nome)
         .map(([nome, caminho]) => ({ nome, caminho }))
+      const arquivosDaBase = arquivosDaIA(clone, prefixoIA)
       const textosDasPaginas = Object.fromEntries(
-        Object.entries(arquivosDaIA(clone, prefixoIA))
+        Object.entries(arquivosDaBase)
           .filter(([k]) => k.endsWith('.md'))
           .map(([k, v]) => [`${prefixoIA}/${k}`, v])
       )
@@ -2533,6 +2579,22 @@ async function corpoDaPassada(ctx, itens, resumo, temporarios) {
             diff: p.diff,
             arquivosDoDiff: p.arquivosDiff
           })
+      // Linha dirigida pendente (sem veredito, ou sobra do teto, ou pedida por `redirigir`) É trabalho: sem isso a base parada numa ponta já vista
+      // nunca esvazia o arquivo. Só vale a que ainda está na página (e fora de ADR): a que sumiu seria uma sessão de escritor gasta à toa, e o
+      // arquivo a perde no fecho (`_dirigidasPendentes = []`), senão o temporizador a contaria para sempre.
+      const pendentesDoRepositorio = vistoria ? [] : lerDirigidasPendentes(home, apelido, r.nome)
+      const textosDirigiveis = paginasDirigiveis(arquivosDaBase, prefixoIA)
+      const pendentesVivas = pendentesDoRepositorio.filter((pe) =>
+        String(textosDirigiveis[pe.pagina] ?? '')
+          .split('\n')
+          .some((l) => l.trim().slice(0, 400) === pe.texto)
+      )
+      for (const pagina of new Set(pendentesVivas.map((pe) => pe.pagina))) {
+        const ja = paginas.find((q) => q.arquivo === pagina)
+        if (!ja) paginas.push({ arquivo: pagina, motivos: [MOTIVO_DA_PENDENTE] })
+        else if (!ja.motivos.includes(MOTIVO_DA_PENDENTE) && ja.motivos.length < 6)
+          ja.motivos.push(MOTIVO_DA_PENDENTE)
+      }
       // O que o teste viu: as páginas que citam um termo forte do achado e as decisões candidatas deste repositório contam como trabalho.
       const achadosAqui = new Set()
       const candidatasAqui = []
@@ -2694,9 +2756,11 @@ async function corpoDaPassada(ctx, itens, resumo, temporarios) {
         !temNota(p.notas) &&
         !paginas.length &&
         !p.atividadeNossa &&
-        !p.achados.length
+        !p.achados.length &&
+        !pendentesVivas.length
       ) {
         item.estado = 'sem-trabalho'
+        if (pendentesDoRepositorio.length) item._dirigidasPendentes = []
         item.motivo = p.temDiff
           ? 'só commits de fora, e nenhum toca em página'
           : p.primeira
@@ -2860,7 +2924,8 @@ function pendentesDeAgora({ sobraram, semVeredito, agora }) {
       arquivo: c.arquivo ?? '?',
       tipo: c.tipo ?? 'identificador',
       deFora: d.deFora === true,
-      desde: d.desde ?? agora.toISOString()
+      desde: d.desde ?? agora.toISOString(),
+      ...origemDaPendente(d)
     })
   }
   return saida
@@ -3367,14 +3432,8 @@ async function documentarRepositorio(ctx, p) {
   const citacaoDe = (chave) =>
     ctx.entradaDe.get(chave)?.citacao ?? p.decisoes.find((d) => d.chave === chave)?.citacao ?? ''
   const calcularDirigidas = () => {
-    const textos = {}
-    for (const [k, texto] of Object.entries(arquivosDaIA(cwd, prefixoIA))) {
-      // ADR não tem o corpo editado (a plataforma o restaura): a linha dela não pode ser pedida ao escritor.
-      if (!k.endsWith('.md') || /^(verdade\/)?decisoes\//i.test(k)) continue
-      textos[`${prefixoIA}/${k}`] = texto
-    }
     const { enviadas, sobraram } = linhasDirigidas({
-      paginas: textos,
+      paginas: paginasDirigiveis(arquivosDaIA(cwd, prefixoIA), prefixoIA),
       diff: p.diff,
       arquivosDoDiff: p.arquivosDiff,
       arquivosDeFora: p.arquivosDeFora ?? [],
@@ -4092,15 +4151,15 @@ function fecharPassada(ctx, itens, resumo) {
         ? 'varredura'
         : i.origem === 'pendentes'
           ? 'decisões pendentes'
-          : i.origem === 'base-andou'
-            ? 'a base andou'
+          : ORIGENS_SEM_ATIVIDADE.has(i.origem)
+            ? TITULO_DO_ITEM_SEM_ATIVIDADE[i.origem]
             : i.slug
   )
   const tituloDe = (itens2) => curto(itens2.join('; '), 90)
   let titulo = tituloDe(titulos)
   for (const it of itens) {
-    // `base-andou` não tem pasta de atividade (o título dele já está acima).
-    const ativ = it.origem === 'base-andou' ? null : pastaDaAtividade(home, it.slug)
+    // `base-andou` e `redirigir` não têm pasta de atividade (o título deles já está acima).
+    const ativ = ORIGENS_SEM_ATIVIDADE.has(it.origem) ? null : pastaDaAtividade(home, it.slug)
     const c = ativ
       ? lerParaDocumentar(lerTexto(join(ativ, 'observacoes', 'para-documentar.md')))
       : null
@@ -4273,7 +4332,7 @@ function fecharPassada(ctx, itens, resumo) {
     try {
       const slugDaPendencia =
         itens
-          .filter((i) => i.origem !== 'base-andou')
+          .filter((i) => !ORIGENS_SEM_ATIVIDADE.has(i.origem))
           .map((i) => i.slug)
           .find((s) => SLUG.test(s) && pastaDaAtividade(home, s)) ??
         `documentacao-${data.replace(/[^0-9]/g, '').slice(0, 14)}`
@@ -4502,7 +4561,9 @@ export function estadoDaDocumentacao(home, apelido, { agora } = {}) {
     const rodando = travaViva(pastaDaDocumentacao(home, apelido), agora)
     const pendentes = lerFila(home, apelido).map((i) => {
       const pasta =
-        i.origem === 'card' || i.origem === 'base-andou' ? null : pastaDaAtividade(home, i.slug)
+        i.origem === 'card' || ORIGENS_SEM_ATIVIDADE.has(i.origem)
+          ? null
+          : pastaDaAtividade(home, i.slug)
       const titulo = pasta ? lerJson(join(pasta, 'atividade.json'))?.titulo : null
       return {
         origem: i.origem,
@@ -4728,6 +4789,28 @@ function dirigidasDaSaude(doc, ultimaPassada) {
   }
 }
 
+/**
+ * O freio do temporizador, o que ele já tentou o máximo de vezes: (a) a ponta que a marca não alcançou; (b) as linhas dirigidas pendentes cujo
+ * número não diminui (chave `<repositório>#pendentes`; só vale enquanto ainda há linha, no mesmo tanto ou mais). Só uma pessoa destrava.
+ */
+function baseParadaDaSaude(doc) {
+  const freio = lerJson(join(doc, 'base-andou.json')) ?? {}
+  const marcas = lerJson(join(doc, 'marca.json')) ?? {}
+  const pendentesAgora = dirigidasDaSaude(doc, null).porRepositorio
+  const saida = []
+  for (const [chave, x] of Object.entries(freio)) {
+    if (!(Number(x?.tentativas) >= TENTATIVAS_DA_BASE_ANDOU)) continue
+    if (chave.endsWith('#pendentes')) {
+      const repositorio = chave.slice(0, -'#pendentes'.length)
+      const agoraN = pendentesAgora[repositorio] ?? 0
+      if (agoraN > 0 && agoraN >= Number(x.linhas))
+        saida.push({ repositorio, pendentes: agoraN, tentativas: x.tentativas, em: x.em ?? null })
+    } else if (x.ponta !== marcas[chave]?.commit)
+      saida.push({ repositorio: chave, ponta: x.ponta, tentativas: x.tentativas, em: x.em ?? null })
+  }
+  return saida
+}
+
 /** Os totais da última conciliação (`conciliacao.json`), ou `null` se nunca houve. */
 function conciliacaoDaSaude(doc) {
   const c = lerJson(join(doc, 'conciliacao.json'))
@@ -4853,18 +4936,7 @@ function montarSaude(home, apelido, { agora, lerRegistro = lerRegistroReal }) {
         motivo: curto(x.fetch.replace(/^falhou:\s*/, ''), 240)
       })),
     // O freio do temporizador: a ponta que ele já tentou fechar o máximo de vezes e a marca não alcançou. Só uma pessoa destrava.
-    baseParada: Object.entries(lerJson(join(doc, 'base-andou.json')) ?? {})
-      .filter(
-        ([nome, x]) =>
-          Number(x?.tentativas) >= TENTATIVAS_DA_BASE_ANDOU &&
-          x.ponta !== (lerJson(join(doc, 'marca.json')) ?? {})[nome]?.commit
-      )
-      .map(([repositorio, x]) => ({
-        repositorio,
-        ponta: x.ponta,
-        tentativas: x.tentativas,
-        em: x.em ?? null
-      })),
+    baseParada: baseParadaDaSaude(doc),
     ultimaConciliacao: conciliacaoDaSaude(doc),
     semConferencia: semConferenciaDaSaude(doc, t),
     dirigidas: dirigidasDaSaude(doc, ultima?.r?.dirigidas),
@@ -4887,21 +4959,39 @@ function lerArgumentos(argv) {
       o.pendentes = true
       continue
     }
+    if (nome === '--contar') {
+      o.contar = true
+      continue
+    }
     if (!nome?.startsWith('--') || resto[i + 1] === undefined)
       return { erro: `argumento torto: ${nome}` }
     const k = nome.slice(2)
-    if (!['projeto', 'home', 'ensaio', 'atividade', 'card', 'so', 'teto-usd'].includes(k))
+    if (!['projeto', 'home', 'ensaio', 'atividade', 'card', 'so', 'teto-usd', 'desde'].includes(k))
       return { erro: `argumento desconhecido: ${nome}` }
     o[k === 'projeto' ? 'apelido' : k === 'teto-usd' ? 'tetoUsd' : k] = resto[++i]
   }
-  if (!['rodar', 'enfileirar', 'estado', 'varredura', 'conciliar', 'base-andou'].includes(comando))
+  if (
+    ![
+      'rodar',
+      'enfileirar',
+      'estado',
+      'varredura',
+      'conciliar',
+      'base-andou',
+      'redirigir'
+    ].includes(comando)
+  )
     return {
-      erro: 'uso: passada-de-documentacao.mjs rodar|enfileirar|estado|varredura|conciliar|base-andou --projeto <apelido> [--home <pasta>] [--ensaio <pasta>] [--atividade <slug> | --card <N>] [--so <repositório>] [--teto-usd <N>] [--pendentes]'
+      erro: 'uso: passada-de-documentacao.mjs rodar|enfileirar|estado|varredura|conciliar|base-andou|redirigir --projeto <apelido> [--home <pasta>] [--ensaio <pasta>] [--atividade <slug> | --card <N>] [--so <repositório>] [--teto-usd <N>] [--pendentes] [--desde <AAAA-MM-DD>] [--contar]'
     }
   if (!o.apelido) return { erro: '--projeto: falta o apelido' }
   if (o.tetoUsd !== undefined && !(Number(o.tetoUsd) > 0))
     return { erro: '--teto-usd: diga um valor em dólares maior que zero' }
   if (o.pendentes && comando !== 'rodar') return { erro: '--pendentes só vale com `rodar`' }
+  if (o.contar && comando !== 'redirigir') return { erro: '--contar só vale com `redirigir`' }
+  if (o.desde !== undefined && comando !== 'redirigir')
+    return { erro: '--desde só vale com `redirigir`' }
+  if (comando === 'redirigir' && !o.desde) return { erro: 'redirigir: diga --desde <AAAA-MM-DD>' }
   // O laço das pendentes escolhe as decisões pela fila do registro e pelas pistas: `--so` seria ignorado calado.
   if (o.pendentes && o.so !== undefined) return { erro: '--so não vale com --pendentes' }
   if (comando === 'enfileirar' && !o.atividade && !o.card)
@@ -4954,7 +5044,15 @@ export async function vistoria({ home, apelido, ensaio, so, tetoUsd, agora, ...r
  */
 export const TENTATIVAS_DA_BASE_ANDOU = 3
 export function baseAndou({ home, apelido, agora, tetos, enfileirarSe = true, env = process.env }) {
-  const saida = { ok: true, andou: [], semMarca: [], falhas: [], parados: [], enfileirado: false }
+  const saida = {
+    ok: true,
+    andou: [],
+    semMarca: [],
+    falhas: [],
+    parados: [],
+    pendentes: [],
+    enfileirado: false
+  }
   try {
     if (!APELIDO.test(String(apelido ?? '')))
       return { ...saida, ok: false, erro: 'apelido inválido' }
@@ -4972,6 +5070,9 @@ export function baseAndou({ home, apelido, agora, tetos, enfileirarSe = true, en
     for (const r of lista) {
       const clone = acharClone(r, { conhecidos, pastaProjeto })
       if (!podeDocumentar(r, clone).ok) continue
+      // Contada antes do fetch: é leitura de arquivo, e o fetch que falha não muda quantas linhas esperam.
+      const pendentesDele = lerDirigidasPendentes(home, apelido, r.nome).length
+      if (pendentesDele) saida.pendentes.push({ repositorio: r.nome, linhas: pendentesDele })
       const f = buscarBase(clone, tetos)
       if (!f.ok) {
         saida.falhas.push({
@@ -5008,7 +5109,68 @@ export function baseAndou({ home, apelido, agora, tetos, enfileirarSe = true, en
       .filter((x) => tentativasDe(x) >= TENTATIVAS_DA_BASE_ANDOU)
       .map((x) => ({ repositorio: x.repositorio, ponta: x.ponta, tentativas: tentativasDe(x) }))
     const livres = saida.andou.filter((x) => tentativasDe(x) < TENTATIVAS_DA_BASE_ANDOU)
-    if (!saida.andou.length) return { ...saida, motivo: 'a base não andou' }
+    if (!saida.andou.length) {
+      // Base parada na marca: as linhas dirigidas pendentes (sobra do teto de 60, sem veredito, ou pedidas por `redirigir`) seguem esperando, e
+      // sem este olhar só sairiam junto de um commit novo. O freio delas é outro: o que importa é o número DIMINUIR a cada passada que isto pede.
+      const chaveP = (nome) => `${nome}#pendentes`
+      const semPendente = Object.keys(freio).filter(
+        (k) => k.endsWith('#pendentes') && !saida.pendentes.some((x) => chaveP(x.repositorio) === k)
+      )
+      const semDiminuir = (x) => {
+        const antes = freio[chaveP(x.repositorio)]
+        return antes && !(x.linhas < Number(antes.linhas)) ? Number(antes.tentativas) || 0 : 0
+      }
+      if (!saida.pendentes.length) {
+        if (semPendente.length) {
+          for (const k of semPendente) delete freio[k]
+          try {
+            gravarJson(arquivoDoFreio, freio)
+          } catch {
+            /* sem o arquivo o freio só demora mais */
+          }
+        }
+        return { ...saida, motivo: 'a base não andou' }
+      }
+      saida.parados = saida.pendentes
+        .filter((x) => semDiminuir(x) >= TENTATIVAS_DA_BASE_ANDOU)
+        .map((x) => ({
+          repositorio: x.repositorio,
+          pendentes: x.linhas,
+          tentativas: semDiminuir(x)
+        }))
+      const livresP = saida.pendentes.filter((x) => semDiminuir(x) < TENTATIVAS_DA_BASE_ANDOU)
+      const aviso = `há ${livresP.reduce((n, x) => n + x.linhas, 0)} linha(s) dirigida(s) pendente(s)`
+      if (!livresP.length)
+        return {
+          ...saida,
+          motivo: `há linha(s) dirigida(s) pendente(s), mas ${TENTATIVAS_DA_BASE_ANDOU} passadas seguidas não diminuíram o número: precisa de uma pessoa (veja as falhas da última passada)`
+        }
+      if (naFila) return { ...saida, motivo: `${aviso}; já há item na fila: ele as confere` }
+      if (rodando)
+        return {
+          ...saida,
+          motivo: `${aviso}; há uma passada rodando: a próxima confere o que sobrar`
+        }
+      if (!enfileirarSe)
+        return { ...saida, motivo: `ensaio: enfileiraria um item redirigir (${aviso})` }
+      const f = enfileirar({ home, apelido, origem: 'redirigir', agora })
+      if (!f.ok) return { ...saida, ok: false, erro: f.erro }
+      if (f.enfileirado) {
+        for (const k of semPendente) delete freio[k]
+        for (const x of livresP)
+          freio[chaveP(x.repositorio)] = {
+            linhas: x.linhas,
+            tentativas: semDiminuir(x) + 1,
+            em: hora(agora).toISOString()
+          }
+        try {
+          gravarJson(arquivoDoFreio, freio)
+        } catch {
+          /* sem o arquivo o freio só demora mais: nunca derruba a conferência */
+        }
+      }
+      return { ...saida, enfileirado: f.enfileirado, slug: f.slug, motivo: aviso }
+    }
     if (!livres.length)
       return {
         ...saida,
@@ -5021,7 +5183,12 @@ export function baseAndou({ home, apelido, agora, tetos, enfileirarSe = true, en
     const f = enfileirar({ home, apelido, origem: 'base-andou', agora })
     if (!f.ok) return { ...saida, ok: false, erro: f.erro }
     if (f.enfileirado) {
-      const novo = {}
+      // O freio das linhas pendentes (`<repositório>#pendentes`) é outro e este enfileiramento não o move: só o preserva, de quem ainda tem linha.
+      const novo = Object.fromEntries(
+        Object.entries(freio).filter(([k]) =>
+          saida.pendentes.some((x) => `${x.repositorio}#pendentes` === k)
+        )
+      )
       for (const x of saida.andou)
         novo[x.repositorio] = {
           ponta: x.ponta,
@@ -5035,6 +5202,165 @@ export function baseAndou({ home, apelido, agora, tetos, enfileirarSe = true, en
         /* sem o arquivo o freio só demora mais: nunca derruba a conferência */
       }
     }
+    return { ...saida, enfileirado: f.enfileirado, slug: f.slug }
+  } catch (e) {
+    return { ...saida, ok: false, erro: msg(e) }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Reconferir um intervalo que já passou
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * RECONFERE um intervalo: as linhas dirigidas do diff `<último commit antes de --desde>..origin/<base>` viram pendentes. Existe porque as passadas
+ * anteriores à conferência dirigida (21/12) já "viram" esses commits (a marca passou por eles) e deixaram frase velha na base, que nenhum diff
+ * novo vai trazer de volta. Pendente é o que a passada comum e o temporizador (`baseAndou`) já sabem esvaziar: até 60 por passada, o resto em
+ * horas seguintes. Aqui não se roda nada: só se acha, sem modelo, e se grava.
+ *
+ * Os repositórios são os que a passada DOCUMENTA (a mesma descoberta de `baseAndou`); `so` limita a um. As páginas são as da `.IA` de HOJE (a
+ * frase velha está nelas, não no diff), menos ADR (`paginasDirigiveis`). `contar: true` só conta, não grava nem enfileira. Sem ele, junta as linhas
+ * novas ao `dirigidas-pendentes.json` (sem repetir a mesma página+texto, e sem tirar as que já estavam) com `origem: 'redirigir'` e, se alguma
+ * é nova e não há fila nem passada rodando, enfileira UM item `redirigir`. Com fila ou trava, as pendentes entram na passada que já está lá.
+ * `{ ok, desde, repositorios: [{ nome, de, ponta, arquivosNoDiff, linhas, paginas, novas, jaPendentes, motivo? }], total, novas, enfileirado, slug?,
+ * motivo? }`. Nunca lança.
+ */
+export function redirigir({
+  home,
+  apelido,
+  desde,
+  so,
+  contar = false,
+  agora,
+  tetos,
+  env = process.env
+}) {
+  const saida = {
+    ok: true,
+    desde: desde ?? null,
+    repositorios: [],
+    total: 0,
+    novas: 0,
+    enfileirado: false
+  }
+  try {
+    if (!APELIDO.test(String(apelido ?? '')))
+      return { ...saida, ok: false, erro: 'apelido inválido' }
+    // Dia que não existe (2026-02-31) o `Date` apenas rola para março, e o `git --before` o aceitaria dando OUTRO intervalo, calado: confere por ida e volta.
+    const [ano, mes, dia] = String(desde ?? '')
+      .split('-')
+      .map(Number)
+    const naoExiste = (() => {
+      const t = new Date(Date.UTC(ano, mes - 1, dia))
+      return t.getUTCFullYear() !== ano || t.getUTCMonth() !== mes - 1 || t.getUTCDate() !== dia
+    })()
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(desde ?? '')) || naoExiste)
+      return { ...saida, ok: false, erro: 'desde: use a data no formato AAAA-MM-DD' }
+    if (!documentacaoPorPassada(home, apelido, null, env))
+      return { ...saida, motivo: 'o projeto não ligou documentacaoPorPassada' }
+    const pastaProjeto = pastaDoProjetoPeloHome(home, apelido)
+    const { lista, conhecidos } = listarRepositoriosDoProjeto({
+      home,
+      apelido,
+      pastaProjeto,
+      daAtividade: null,
+      avisos: []
+    })
+    if (so && !lista.some((r) => r.nome === so))
+      return {
+        ...saida,
+        ok: false,
+        erro: `--so ${so}: não há repositório com esse nome na lista do projeto`
+      }
+    const pedidoEm = hora(agora)
+    for (const r of lista) {
+      if (so && r.nome !== so) continue
+      const clone = acharClone(r, { conhecidos, pastaProjeto })
+      const pode = podeDocumentar(r, clone)
+      if (!pode.ok) continue
+      const { prefixoIA } = pode
+      const item = {
+        nome: r.nome,
+        de: null,
+        ponta: null,
+        arquivosNoDiff: 0,
+        linhas: 0,
+        paginas: 0,
+        novas: 0,
+        jaPendentes: 0
+      }
+      saida.repositorios.push(item)
+      const f = buscarBase(clone, tetos)
+      if (!f.ok) {
+        item.motivo = `git fetch falhou: ${curto(f.saida, 160)}`
+        continue
+      }
+      const ponta = gitDe(clone, ['rev-parse', '--verify', '-q', `origin/${r.base}^{commit}`])
+      if (!ponta.ok || !ponta.saida) {
+        item.motivo = `não existe origin/${r.base} neste clone`
+        continue
+      }
+      item.ponta = ponta.saida
+      // Meia-noite de Brasília: é o dia que a pessoa tem na cabeça (a plataforma inteira conta o dia assim).
+      const de = gitDe(clone, [
+        'rev-list',
+        '-1',
+        `--before=${desde}T00:00:00-03:00`,
+        `origin/${r.base}`
+      ])
+      if (!de.ok || !de.saida) {
+        item.motivo = `origin/${r.base} não tem commit antes de ${desde}: sem ponto de partida para o intervalo`
+        continue
+      }
+      item.de = de.saida
+      const diff = gitDe(clone, ['diff', '--no-color', '--find-renames', item.de, item.ponta], {
+        timeoutMs: 120_000
+      })
+      if (!diff.ok) {
+        item.motivo = `não consegui o diff ${item.de.slice(0, 8)}..${item.ponta.slice(0, 8)}: ${curto(diff.saida, 120)}`
+        continue
+      }
+      const arquivos = arquivosDoDiff(diff.saida)
+      item.arquivosNoDiff = arquivos.length
+      // Sem `arquivosDeFora`: o intervalo mistura o que foi nosso e o que foi de outra equipe, e a reconferência não sabe a autoria. Dizer
+      // "OUTRA EQUIPE mudou" de um arquivo nosso seria uma afirmação falsa ao conferente; a linha já vai marcada como reconferência.
+      const { enviadas, sobraram } = linhasDirigidas({
+        paginas: paginasDirigiveis(arquivosDaIA(clone, prefixoIA), prefixoIA),
+        diff: diff.saida,
+        arquivosDoDiff: arquivos,
+        teto: Infinity
+      })
+      const achadas = [...enviadas, ...sobraram]
+      const jaEstavam = lerDirigidasPendentes(home, apelido, r.nome)
+      const chaveDe = (x) => `${x.pagina}\n${x.texto}`
+      const chavesQueJaEstavam = new Set(jaEstavam.map(chaveDe))
+      // `pendentesDeAgora` já tira a repetição (a mesma frase duas vezes na página é UMA pendente: a chave é o texto).
+      const unicas = pendentesDeAgora({ sobraram: achadas, semVeredito: [], agora: pedidoEm })
+      const novas = unicas
+        .filter((x) => !chavesQueJaEstavam.has(chaveDe(x)))
+        .map((x) => ({ ...x, origem: 'redirigir', intervaloDesde: desde }))
+      item.linhas = achadas.length
+      item.paginas = new Set(achadas.map((d) => d.pagina)).size
+      item.novas = novas.length
+      item.jaPendentes = unicas.length - novas.length
+      saida.total += item.linhas
+      saida.novas += novas.length
+      if (!contar && novas.length) {
+        if (!gravarDirigidasPendentes(home, apelido, r.nome, [...jaEstavam, ...novas])) {
+          item.motivo = 'não consegui gravar o dirigidas-pendentes.json'
+          saida.ok = false
+          saida.erro = `${r.nome}: ${item.motivo}`
+        }
+      }
+    }
+    if (contar || !saida.novas || !saida.ok) return saida
+    const doc = pastaDaDocumentacao(home, apelido)
+    if (lerFila(home, apelido).length)
+      return { ...saida, motivo: 'já há item na fila: ele confere as linhas pendentes' }
+    if (travaViva(doc, agora))
+      return { ...saida, motivo: 'há uma passada rodando: a próxima confere as linhas pendentes' }
+    const f = enfileirar({ home, apelido, origem: 'redirigir', agora })
+    if (!f.ok) return { ...saida, ok: false, erro: f.erro }
     return { ...saida, enfileirado: f.enfileirado, slug: f.slug }
   } catch (e) {
     return { ...saida, ok: false, erro: msg(e) }
@@ -5570,6 +5896,14 @@ async function principal() {
       origem: o.atividade ? 'atividade' : 'card'
     })
   else if (o.comando === 'base-andou') r = baseAndou({ home: o.home, apelido: o.apelido })
+  else if (o.comando === 'redirigir')
+    r = redirigir({
+      home: o.home,
+      apelido: o.apelido,
+      desde: o.desde,
+      so: o.so,
+      contar: o.contar === true
+    })
   else if (o.comando === 'estado') r = retratoDaDocumentacao({ home: o.home, apelido: o.apelido })
   else if (o.comando === 'conciliar')
     r = await conciliar({

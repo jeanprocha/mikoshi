@@ -96,6 +96,21 @@ const empurrar = (repo, arquivos, mensagem = 'mudança') => {
   return g(repo.clone, ['rev-parse', 'HEAD'])
 }
 
+/** Roda `fn` com a data (ISO) dos commits fixada: só o `redirigir` depende de quando o commit foi feito (o `--desde`). */
+const comData = (data, fn) => {
+  const antes = [process.env.GIT_AUTHOR_DATE, process.env.GIT_COMMITTER_DATE]
+  process.env.GIT_AUTHOR_DATE = process.env.GIT_COMMITTER_DATE = data
+  try {
+    return fn()
+  } finally {
+    for (const [i, k] of ['GIT_AUTHOR_DATE', 'GIT_COMMITTER_DATE'].entries())
+      if (antes[i] === undefined) delete process.env[k]
+      else process.env[k] = antes[i]
+  }
+}
+const empurrarEm = (data, repo, arquivos, mensagem) =>
+  comData(data, () => empurrar(repo, arquivos, mensagem))
+
 /** O cenário: `home` com a atividade arquivada (`para-documentar.md` com o bloco json) e os repositórios. */
 function montar({
   repos = ['Repo'],
@@ -1867,8 +1882,20 @@ await verificar(
         agora: AGORA,
         decisoes,
         rodarSessao: async (a) => {
+          // O conferente dá veredito às linhas dirigidas: sem ele elas ficariam pendentes, e linha pendente É trabalho (a passada do card 777
+          // abriria o escritor de novo, que não é o que este caso prova).
           if (a.papel === 'conferente')
-            return { resultado: confere('docs/.IA/verdade/api.md'), custoUsd: 0 }
+            return {
+              resultado: conferenteDasDirigidas(a, () => ({}), [
+                {
+                  arquivo: 'docs/.IA/verdade/api.md',
+                  trecho: 'x',
+                  veredito: 'confere',
+                  porque: 'ok'
+                }
+              ]),
+              custoUsd: 0
+            }
           lotes++
           // Um item chega no meio da passada: o corredor tem de pegá-lo na volta, sem outra trava.
           if (!enfileirouNoMeio) {
@@ -2513,16 +2540,17 @@ const paginaIbs = (linha101 = FRASE_FALSA) =>
   }).join('\n')
 
 /** O cenário do caso real: o PHP sem o repasse na marca, com ele na ponta (commit de fora: a atividade só tocou `src/outra.ts`). */
-function casoReal({ pagina = paginaIbs() } = {}) {
-  const c = montar()
+function casoReal({ pagina = paginaIbs(), datas = null } = {}) {
+  // `datas` ({ base, repasse }, ISO): só o `redirigir` olha a data dos commits (o `--desde`); os demais casos seguem no relógio de verdade.
+  const c = datas ? comData(datas.base, () => montar()) : montar()
   writeFileSync(join(c.ia, 'verdade', 'ibs-cbs-no-movimento.md'), pagina, 'utf8')
-  empurrar(c.repo, { [ARQ_PHP]: PHP_V1, 'src/outra.ts': 'export const algumaCoisa = 0\n' }, 'base')
+  const empurra = (arquivos, mensagem) =>
+    datas
+      ? empurrarEm(mensagem === 'base' ? datas.base : datas.repasse, c.repo, arquivos, mensagem)
+      : empurrar(c.repo, arquivos, mensagem)
+  empurra({ [ARQ_PHP]: PHP_V1, 'src/outra.ts': 'export const algumaCoisa = 0\n' }, 'base')
   gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
-  empurrar(
-    c.repo,
-    { [ARQ_PHP]: PHP_V2, 'src/outra.ts': 'export const algumaCoisa = 1\n' },
-    'repasse'
-  )
+  empurra({ [ARQ_PHP]: PHP_V2, 'src/outra.ts': 'export const algumaCoisa = 1\n' }, 'repasse')
   const cab = {
     slug: SLUG,
     titulo: 'Busca de peça',
@@ -3617,6 +3645,519 @@ await verificar(
     await B.rodarBaseAndou({ home: '/x', aplicar: true }, deps(false))
     await B.rodarBaseAndou({ home: '/x', aplicar: false }, deps(true))
     assert(rodados.join() === 'a', `rodou sem fila parada ou em ensaio: ${rodados.join()}`)
+  }
+)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Reconferir um intervalo (22/12): `redirigir` e a linha pendente como trabalho
+// ---------------------------------------------------------------------------------------------------------------------
+
+const PAG_OUTRA = 'docs/.IA/verdade/outra.md'
+const LINHA_OUTRA = 'A constante `algumaCoisa` vale zero (em `src/outra.ts`).'
+/**
+ * Três commits com data marcada: o `base` (01/12), o `A` (10/12: muda `src/rota.ts`, que `api.md` cita) e o `B` (18/12: muda `src/outra.ts`,
+ * que `outra.md` cita). `--desde 2026-12-15` deixa o A de fora (é o `de`) e põe o B no diff; `--desde 2026-12-05` põe os dois.
+ */
+function cenarioDoIntervalo({ repos = ['Repo'] } = {}) {
+  const c = comData('2026-12-01T12:00:00-03:00', () => montar({ repos }))
+  for (const r of c.repos) {
+    empurrarEm('2026-12-10T12:00:00-03:00', r, { 'src/rota.ts': CODIGO_V2 }, 'A')
+    writeFileSync(join(r.clone, 'docs/.IA/verdade/outra.md'), `# Outra\n\n${LINHA_OUTRA}\n`, 'utf8')
+    empurrarEm(
+      '2026-12-18T12:00:00-03:00',
+      r,
+      { 'src/outra.ts': 'export const algumaCoisa = 1\n' },
+      'B'
+    )
+  }
+  conhecer(c)
+  const sha = (r, rev) => g(r.clone, ['rev-parse', rev])
+  return { c, sha }
+}
+const redirigido = (c, extra = {}) =>
+  P.redirigir({
+    home: c.home,
+    apelido: APELIDO,
+    agora: AGORA,
+    env: CHAVE_LIGADA,
+    tetos: { fetchEsperaMs: 0 },
+    ...extra
+  })
+
+await verificar(
+  '(52) redirigir: data inválida recusada; projeto sem a chave não faz nada; `contar` não grava; o commit anterior à data é o `de`, o posterior entra no diff e o anterior não; sem commit antes sai com motivo',
+  () => {
+    const { c, sha } = cenarioDoIntervalo()
+    try {
+      for (const ruim of ['15/12/2026', '2026-12-5', '2026-02-31', '', undefined]) {
+        const r = redirigido(c, { desde: ruim })
+        assert(!r.ok && /AAAA-MM-DD/.test(r.erro) && !r.repositorios.length, JSON.stringify(r))
+      }
+      const semChave = redirigido(c, { desde: '2026-12-15', env: {} })
+      assert(
+        semChave.ok && !semChave.repositorios.length && /não ligou/.test(semChave.motivo),
+        JSON.stringify(semChave)
+      )
+      const conta = redirigido(c, { desde: '2026-12-15', contar: true })
+      const rp = conta.repositorios[0]
+      // O A (10/12) é anterior à data: é o `de`, e a mudança dele em `rota.ts` NÃO entra; só o B (18/12) entra.
+      assert(
+        conta.ok &&
+          conta.desde === '2026-12-15' &&
+          rp.nome === 'Repo' &&
+          rp.de === sha(c.repo, 'HEAD~1') &&
+          rp.ponta === sha(c.repo, 'HEAD') &&
+          rp.arquivosNoDiff === 1 &&
+          rp.linhas === 1 &&
+          rp.paginas === 1 &&
+          rp.novas === 1 &&
+          rp.jaPendentes === 0 &&
+          !rp.motivo &&
+          conta.total === 1 &&
+          !conta.enfileirado,
+        JSON.stringify(conta)
+      )
+      assert(
+        !existsSync(join(c.doc, 'dirigidas-pendentes.json')) &&
+          P.lerFila(c.home, APELIDO).length === 0,
+        '`contar` não podia gravar nem enfileirar'
+      )
+      // Desde 05/12 o `de` é o commit de 01/12 e os dois commits entram: a linha de `api.md` (rota.ts) aparece também.
+      const larga = redirigido(c, { desde: '2026-12-05', contar: true }).repositorios[0]
+      assert(
+        larga.de === sha(c.repo, 'HEAD~2') &&
+          larga.arquivosNoDiff === 2 &&
+          larga.paginas === 2 &&
+          larga.linhas >= 2,
+        JSON.stringify(larga)
+      )
+      // Antes do primeiro commit do repositório não há ponto de partida.
+      const cedo = redirigido(c, { desde: '2026-11-01' })
+      assert(
+        cedo.ok &&
+          cedo.repositorios[0].de === null &&
+          /não tem commit antes/.test(cedo.repositorios[0].motivo) &&
+          cedo.repositorios[0].linhas === 0 &&
+          !cedo.enfileirado &&
+          !existsSync(join(c.doc, 'dirigidas-pendentes.json')),
+        JSON.stringify(cedo)
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(53) redirigir grava as linhas do intervalo como pendentes `redirigir` (mantém as que já estavam, sem repetir), e enfileira UM `redirigir-<AAAAMMDDHHMM>` só se houve linha nova e não há fila nem trava',
+  () => {
+    const { c } = cenarioDoIntervalo()
+    try {
+      const r1 = redirigido(c, { desde: '2026-12-15' })
+      const fila = P.lerFila(c.home, APELIDO)
+      assert(
+        r1.ok &&
+          r1.enfileirado === true &&
+          r1.slug === 'redirigir-202612211200' &&
+          fila.length === 1 &&
+          fila[0].origem === 'redirigir' &&
+          fila[0].slug === r1.slug,
+        JSON.stringify([r1, fila])
+      )
+      const pend = lerPendentes(c).Repo
+      assert(
+        pend?.length === 1 &&
+          pend[0].pagina === PAG_OUTRA &&
+          pend[0].texto === LINHA_OUTRA &&
+          pend[0].origem === 'redirigir' &&
+          pend[0].intervaloDesde === '2026-12-15' &&
+          pend[0].desde === '2026-12-21T12:00:00.000Z' &&
+          pend[0].deFora === false &&
+          pend[0].nome === 'algumaCoisa',
+        JSON.stringify(pend)
+      )
+      // A mesma chamada de novo: nada é novo, nada se repete, nada se enfileira.
+      for (const i of P.lerFila(c.home, APELIDO)) rmSync(i.arquivo)
+      const r2 = redirigido(c, { desde: '2026-12-15' })
+      assert(
+        r2.ok &&
+          r2.repositorios[0].novas === 0 &&
+          r2.repositorios[0].jaPendentes === 1 &&
+          !r2.enfileirado &&
+          lerPendentes(c).Repo.length === 1 &&
+          P.lerFila(c.home, APELIDO).length === 0,
+        JSON.stringify([r2, lerPendentes(c)])
+      )
+      // Intervalo maior: a de `outra.md` já estava (fica como estava), a de `api.md` é nova. Com fila, grava mas não enfileira.
+      P.enfileirar({ home: c.home, apelido: APELIDO, card: '4321', agora: AGORA })
+      const r3 = redirigido(c, { desde: '2026-12-05' })
+      assert(
+        r3.ok &&
+          r3.repositorios[0].jaPendentes === 1 &&
+          r3.repositorios[0].novas >= 1 &&
+          !r3.enfileirado &&
+          /fila/.test(r3.motivo) &&
+          lerPendentes(c).Repo.length === 1 + r3.repositorios[0].novas &&
+          lerPendentes(c).Repo[0].intervaloDesde === '2026-12-15',
+        JSON.stringify([r3, lerPendentes(c)])
+      )
+      // Com passada rodando (trava viva) também não enfileira.
+      for (const i of P.lerFila(c.home, APELIDO)) rmSync(i.arquivo)
+      writeFileSync(join(c.doc, 'dirigidas-pendentes.json'), '{}', 'utf8')
+      const trava = P.pegarTrava({ home: c.home, apelido: APELIDO, agora: AGORA })
+      assert(trava.ok, 'a trava devia ser nossa')
+      const r4 = redirigido(c, { desde: '2026-12-15' })
+      assert(
+        r4.ok &&
+          r4.repositorios[0].novas === 1 &&
+          !r4.enfileirado &&
+          /rodando/.test(r4.motivo) &&
+          lerPendentes(c).Repo.length === 1 &&
+          P.lerFila(c.home, APELIDO).length === 0,
+        JSON.stringify(r4)
+      )
+      trava.soltar()
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(54) redirigir --so: só o repositório dito é lido e gravado; nome que não existe é recusado; `contar` por repositório',
+  () => {
+    const { c } = cenarioDoIntervalo({ repos: ['Repo', 'Outro'] })
+    try {
+      const todos = redirigido(c, { desde: '2026-12-15', contar: true })
+      assert(
+        todos.repositorios.map((x) => x.nome).join() === 'Repo,Outro' && todos.total === 2,
+        JSON.stringify(todos)
+      )
+      const so = redirigido(c, { desde: '2026-12-15', so: 'Outro' })
+      assert(
+        so.ok &&
+          so.repositorios.length === 1 &&
+          so.repositorios[0].nome === 'Outro' &&
+          Object.keys(lerPendentes(c)).join() === 'Outro',
+        JSON.stringify([so, lerPendentes(c)])
+      )
+      const errado = redirigido(c, { desde: '2026-12-15', so: 'NaoExiste' })
+      assert(!errado.ok && /NaoExiste/.test(errado.erro), JSON.stringify(errado))
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(55) o CASO REAL com a marca JÁ NA PONTA: o item `redirigir` não é "sem trabalho" por ter pendente; o conferente recebe a linha 101 como "reconferência pedida", diz `nao-confere`, o escritor corrige, a rodada 2 confere, publica, e a pendente some',
+  async () => {
+    const c = casoReal({
+      datas: { base: '2026-12-01T12:00:00-03:00', repasse: '2026-12-18T12:00:00-03:00' }
+    })
+    try {
+      conhecer(c)
+      // A passada antiga já "viu" o commit: a marca está na ponta e o diff dela é vazio.
+      const ponta = g(c.repo.clone, ['rev-parse', 'HEAD'])
+      gravarMarca(c, c.repo, ponta)
+      // Controle: sem pendente, o item `redirigir` é "sem trabalho", sem sessão, e a marca fica.
+      P.enfileirar({ home: c.home, apelido: APELIDO, origem: 'redirigir', agora: AGORA })
+      const sem = await rodar(c, { itens: P.lerFila(c.home, APELIDO) })
+      assert(
+        sem.chamadas.length === 0 &&
+          sem.resumo.repositorios[0].estado === 'sem-trabalho' &&
+          sem.resumo.itens[0].origem === 'redirigir',
+        JSON.stringify([sem.resumo.repositorios, sem.resumo.itens, sem.chamadas.length])
+      )
+      for (const i of P.lerFila(c.home, APELIDO)) rmSync(i.arquivo)
+
+      const pedido = redirigido(c, { desde: '2026-12-10' })
+      const pend = lerPendentes(c).Repo ?? []
+      assert(
+        pedido.ok &&
+          pedido.enfileirado === true &&
+          pend.some((x) => x.pagina === PAG_IBS && x.texto === FRASE_FALSA) &&
+          pend.every((x) => x.origem === 'redirigir'),
+        JSON.stringify([pedido, pend])
+      )
+      const item = P.lerFila(c.home, APELIDO)
+      assert(item.length === 1 && item[0].origem === 'redirigir', JSON.stringify(item))
+
+      const prompts = []
+      const { resumo, chamadas } = await rodar(c, {
+        itens: item,
+        escritor: (a, n) =>
+          n === 1
+            ? escritorQueNaoMexe()
+            : escritorQueMexe(a, { n: 101, de: FRASE_FALSA, para: FRASE_CERTA }),
+        conferente: (a, n) => {
+          prompts.push(a.prompt)
+          return n === 1 ? conferenteDasDirigidas(a, veredicto) : confere(PAG_IBS)
+        }
+      })
+      const r = resumo.repositorios[0]
+      assert(
+        chamadas.map((x) => x.papel).join() === 'escritor,conferente,escritor,conferente',
+        `${chamadas.map((x) => x.papel)} ${JSON.stringify(r)}`
+      )
+      assert(
+        prompts[0].includes(
+          `\`${PAG_IBS}\`:101 — cita \`mostrarIbsCbs\` (identificador, em \`${ARQ_PHP}\`)`
+        ) &&
+          prompts[0].includes('— reconferência pedida para o intervalo desde 2026-12-10') &&
+          !prompts[0].includes('ficou sem veredito numa passada anterior') &&
+          prompts[0].includes(`  > ${FRASE_FALSA}`),
+        prompts[0].slice(prompts[0].indexOf('## Linhas'), prompts[0].indexOf('## Linhas') + 1500)
+      )
+      assert(
+        resumo.ok &&
+          r.estado === 'documentado' &&
+          r.commit &&
+          r.dirigidas.naoConfere === 1 &&
+          r.dirigidas.semVeredito === 0 &&
+          resumo.itens[0].origem === 'redirigir',
+        JSON.stringify([resumo.falhas, r.estado, r.dirigidas])
+      )
+      assert(
+        !readFileSync(join(c.ia, 'verdade/ibs-cbs-no-movimento.md'), 'utf8').includes(
+          'não é repassado'
+        ),
+        'a frase falsa continua na base'
+      )
+      assert(!lerPendentes(c).Repo, `a pendente devia sumir: ${JSON.stringify(lerPendentes(c))}`)
+      assert(
+        P.saudeDaDocumentacao(c.home, APELIDO, { agora: AGORA }).dirigidas.pendentes === 0 &&
+          lerMarca(c).Repo.commit === ponta,
+        'saúde zerada e a marca na ponta'
+      )
+      assert(
+        JSON.stringify(commitsDaDoc(c)).includes('reconferência dirigida'),
+        JSON.stringify(commitsDaDoc(c))
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+/** Grava `n` linhas pendentes de mentira para o `Repo` (a base parada na marca não olha se a frase ainda está na página). */
+const pendentesFalsas = (c, n) => {
+  mkdirSync(c.doc, { recursive: true })
+  writeFileSync(
+    join(c.doc, 'dirigidas-pendentes.json'),
+    JSON.stringify({
+      Repo: Array.from({ length: n }, (_, i) => ({
+        pagina: 'docs/.IA/verdade/api.md',
+        texto: `linha ${i + 1}`,
+        nome: 'x',
+        arquivo: 'src/rota.ts',
+        tipo: 'identificador',
+        deFora: true,
+        desde: '2026-12-21T11:00:00.000Z',
+        origem: 'redirigir'
+      }))
+    }),
+    'utf8'
+  )
+}
+const freioDe = (c) => JSON.parse(readFileSync(join(c.doc, 'base-andou.json'), 'utf8'))
+
+await verificar(
+  '(56) baseAndou com a base parada e linhas pendentes enfileira `redirigir`; sem diminuir 3 vezes para (parados e saúde); diminuindo, a conta zera; o ensaio e a fila não gravam',
+  () => {
+    const c = montar()
+    try {
+      conhecer(c)
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      const esvaziarFila = () => {
+        for (const i of P.lerFila(c.home, APELIDO)) rmSync(i.arquivo)
+      }
+      pendentesFalsas(c, 3)
+      const ensaio = olhar(c, { enfileirarSe: false })
+      assert(
+        ensaio.ok &&
+          !ensaio.enfileirado &&
+          /ensaio/.test(ensaio.motivo) &&
+          !existsSync(join(c.doc, 'base-andou.json')) &&
+          P.lerFila(c.home, APELIDO).length === 0,
+        JSON.stringify(ensaio)
+      )
+      for (let n = 1; n <= P.TENTATIVAS_DA_BASE_ANDOU; n++) {
+        const r = olhar(c)
+        const fila = P.lerFila(c.home, APELIDO)
+        assert(
+          r.ok &&
+            r.enfileirado === true &&
+            r.andou.length === 0 &&
+            r.parados.length === 0 &&
+            r.motivo === 'há 3 linha(s) dirigida(s) pendente(s)' &&
+            /^redirigir-\d{12}$/.test(r.slug) &&
+            fila.length === 1 &&
+            fila[0].origem === 'redirigir' &&
+            freioDe(c)['Repo#pendentes'].tentativas === n &&
+            freioDe(c)['Repo#pendentes'].linhas === 3,
+          `tentativa ${n}: ${JSON.stringify([r, fila])}`
+        )
+        // Com o item ainda na fila, olhar de novo não enfileira nem conta tentativa.
+        if (n === 1) {
+          const comFila = olhar(c)
+          assert(
+            !comFila.enfileirado &&
+              comFila.filaParada === true &&
+              /fila/.test(comFila.motivo) &&
+              freioDe(c)['Repo#pendentes'].tentativas === 1,
+            JSON.stringify(comFila)
+          )
+        }
+        esvaziarFila()
+      }
+      const parado = olhar(c)
+      assert(
+        parado.ok &&
+          !parado.enfileirado &&
+          parado.parados.length === 1 &&
+          parado.parados[0].repositorio === 'Repo' &&
+          parado.parados[0].pendentes === 3 &&
+          parado.parados[0].tentativas === 3 &&
+          /precisa de uma pessoa/.test(parado.motivo) &&
+          P.lerFila(c.home, APELIDO).length === 0,
+        JSON.stringify(parado)
+      )
+      const saude = P.saudeDaDocumentacao(c.home, APELIDO, { agora: AGORA })
+      assert(
+        saude.baseParada.length === 1 &&
+          saude.baseParada[0].repositorio === 'Repo' &&
+          saude.baseParada[0].pendentes === 3 &&
+          saude.baseParada[0].tentativas === 3,
+        JSON.stringify(saude.baseParada)
+      )
+      // Um commit novo: a base andou, o item é `base-andou` e o freio das pendentes continua onde estava.
+      empurrar(c.repo, { 'src/outra.ts': 'export const algumaCoisa = 1\n' })
+      const andou = olhar(c)
+      assert(
+        andou.enfileirado === true &&
+          andou.slug.startsWith('base-andou-') &&
+          freioDe(c)['Repo#pendentes'].tentativas === 3 &&
+          typeof freioDe(c).Repo?.ponta === 'string',
+        JSON.stringify([andou, freioDe(c)])
+      )
+      esvaziarFila()
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      // O número diminuiu (3 -> 2): a conta zera e o temporizador volta a enfileirar.
+      pendentesFalsas(c, 2)
+      const diminuiu = olhar(c)
+      assert(
+        diminuiu.enfileirado === true &&
+          diminuiu.parados.length === 0 &&
+          diminuiu.motivo === 'há 2 linha(s) dirigida(s) pendente(s)' &&
+          freioDe(c)['Repo#pendentes'].tentativas === 1 &&
+          freioDe(c)['Repo#pendentes'].linhas === 2 &&
+          P.saudeDaDocumentacao(c.home, APELIDO, { agora: AGORA }).baseParada.length === 0,
+        JSON.stringify([diminuiu, freioDe(c)])
+      )
+      esvaziarFila()
+      // Sem pendente nenhuma, a base parada volta a ser só "não andou" e a conta some do arquivo.
+      writeFileSync(join(c.doc, 'dirigidas-pendentes.json'), '{}', 'utf8')
+      const limpa = olhar(c)
+      assert(
+        !limpa.enfileirado &&
+          /não andou/.test(limpa.motivo) &&
+          !('Repo#pendentes' in freioDe(c)) &&
+          P.lerFila(c.home, APELIDO).length === 0,
+        JSON.stringify([limpa, freioDe(c)])
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(57) linha pendente que SUMIU da página não é trabalho: a passada a tira do arquivo (senão o temporizador a contaria para sempre) e dá "sem trabalho", sem sessão',
+  async () => {
+    const c = montar()
+    try {
+      conhecer(c)
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      pendentesFalsas(c, 2)
+      P.enfileirar({ home: c.home, apelido: APELIDO, origem: 'redirigir', agora: AGORA })
+      const { resumo, chamadas } = await rodar(c, { itens: P.lerFila(c.home, APELIDO) })
+      assert(
+        chamadas.length === 0 &&
+          resumo.repositorios[0].estado === 'sem-trabalho' &&
+          !lerPendentes(c).Repo,
+        JSON.stringify([resumo.repositorios, lerPendentes(c)])
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(58) CLI `redirigir`: aceita --desde, --so e --contar (sem valor), imprime UMA linha JSON; sem --desde ou com --contar em outro comando sai com 2',
+  () => {
+    const { c } = cenarioDoIntervalo()
+    try {
+      const cli = (...args) =>
+        spawnSync(
+          process.execPath,
+          [join(process.cwd(), 'ponte/passada-de-documentacao.mjs'), ...args],
+          { encoding: 'utf8', env: { ...process.env, ...CHAVE_LIGADA } }
+        )
+      const r = cli(
+        'redirigir',
+        '--projeto',
+        APELIDO,
+        '--home',
+        c.home,
+        '--desde',
+        '2026-12-15',
+        '--so',
+        'Repo',
+        '--contar'
+      )
+      const saida = JSON.parse(r.stdout)
+      assert(
+        r.status === 0 &&
+          r.stdout.trim().split('\n').length === 1 &&
+          saida.ok &&
+          saida.repositorios[0].novas === 1 &&
+          !saida.enfileirado &&
+          !existsSync(join(c.doc, 'dirigidas-pendentes.json')),
+        `${r.stdout}${r.stderr}`
+      )
+      const grava = cli(
+        'redirigir',
+        '--projeto',
+        APELIDO,
+        '--home',
+        c.home,
+        '--desde',
+        '2026-12-15'
+      )
+      assert(
+        grava.status === 0 &&
+          JSON.parse(grava.stdout).enfileirado === true &&
+          P.lerFila(c.home, APELIDO).length === 1,
+        `${grava.stdout}${grava.stderr}`
+      )
+      assert(
+        cli('redirigir', '--projeto', APELIDO, '--home', c.home).status === 2,
+        'sem --desde devia sair com 2'
+      )
+      assert(
+        cli('base-andou', '--projeto', APELIDO, '--home', c.home, '--contar').status === 2,
+        '--contar fora de `redirigir` devia sair com 2'
+      )
+      assert(
+        cli('redirigir', '--projeto', APELIDO, '--home', c.home, '--desde', '15/12/2026').status ===
+          1,
+        'data torta devia sair com 1 (o comando falhou)'
+      )
+    } finally {
+      c.limpar()
+    }
   }
 )
 

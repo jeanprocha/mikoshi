@@ -38,6 +38,7 @@ chave vale nas duas pistas.
 | Conferir todas as páginas contra o código | `node passada-de-documentacao.mjs varredura --projeto <apelido>` (`--so <repositório>` para um só) |
 | Documentar as decisões que faltam | `node passada-de-documentacao.mjs rodar --projeto <apelido> --pendentes` |
 | Pedir a passada de um card ou de uma atividade | `node passada-de-documentacao.mjs enfileirar --projeto <apelido> --card <N>` (ou `--atividade <slug>`) e depois `rodar` |
+| Reconferir um intervalo que já passou | `node passada-de-documentacao.mjs redirigir --projeto <apelido> --desde <AAAA-MM-DD>` (`--contar` só conta; veja "Reconferir um intervalo") |
 
 `conciliar`, `varredura` e `rodar` aceitam `--ensaio <pasta>`: trabalham numa cópia da documentação, não commitam, não
 movem marca e não mexem no registro. O diff e o resumo ficam na pasta. Com `--pendentes` o ensaio roda uma passada só (o registro não
@@ -70,7 +71,9 @@ unidades estão em `ponte/`; a instalação é manual e está no cabeçalho do `
 `base-andou-da-documentacao.mjs --aplicar`. Em cada projeto com a chave ligada ele faz o `git fetch` dos repositórios que a
 passada documenta e compara `origin/<base>` com a marca. Se algum andou e não há fila nem passada rodando, enfileira um item
 `base-andou` e roda o corredor na própria execução. Repositório sem marca (primeira passada) não conta. Commit de fora que não
-toca página dá "sem trabalho" e só move a marca; com página que cita o que mudou, abre escritor e conferente.
+toca página dá "sem trabalho" e só move a marca; com página que cita o que mudou, abre escritor e conferente. Se a base NÃO andou mas
+há linha em `dirigidas-pendentes.json` (a sobra do teto de 60, o que ficou sem veredito ou o que um `redirigir` pediu), ele enfileira um
+item `redirigir`, que se comporta como o `base-andou` (sem atividade, sem card).
 
 Para ver sem enfileirar nada: `node ~/mikoshi-ponte/base-andou-da-documentacao.mjs` (sem `--aplicar` é ensaio) ou, de um projeto
 só, `node passada-de-documentacao.mjs base-andou --projeto <apelido>` (este enfileira, mas não roda). As unidades estão em
@@ -111,10 +114,30 @@ alterada, identificador de linha alterada, caminho ou nome do arquivo), até 60 
 trecho do diff e a marca "OUTRA EQUIPE" quando o arquivo veio de commit de fora. Cada linha volta com `confere` (com prova) ou `nao-confere`; o
 `nao-confere` vira correção pedida ao escritor, mesmo que ele não tenha tocado a página, e a que a correção não tocar vai a "precisa de pessoa".
 O que não recebeu veredito (sem resposta, `confere` sem prova, ou acima do teto) fica em `~/tasks/<apelido>/documentacao/dirigidas-pendentes.json`
-(`{ "<repositório>": [{ pagina, texto, nome, arquivo, tipo, deFora, desde }] }`), entra primeiro na passada seguinte e aparece na saúde
+(`{ "<repositório>": [{ pagina, texto, nome, arquivo, tipo, deFora, desde, origem? }] }`), entra primeiro na passada seguinte e aparece na saúde
 (`dirigidas`). A vistoria de um repositório limpa as pendentes dele. Para zerar à mão, apague a chave do repositório no arquivo.
 A página que tem linha dirigida conta como afetada: commit só de outra equipe que muda código citado por uma página abre o escritor e o
-conferente, em vez de dar "sem trabalho".
+conferente, em vez de dar "sem trabalho". Linha pendente também conta como trabalho (só a que ainda está na página): repositório com
+pendente não cai em "sem trabalho", e a que sumiu da página é tirada do arquivo.
+
+## Reconferir um intervalo
+
+Serve para olhar de novo commits que a marca já passou: as passadas de antes da conferência dirigida (21/12) "viram" esses commits e deixaram
+frase velha na base, que nenhum diff novo vai trazer de volta. O comando acha, sem modelo, as linhas das páginas de hoje que citam código
+alterado entre o último commit de `origin/<base>` antes da data (meia-noite de Brasília) e a ponta, e as grava como pendentes
+(`origem: "redirigir"`). `--contar` só conta e não grava nada; `--so` limita a um repositório.
+
+```
+node passada-de-documentacao.mjs redirigir --projeto <apelido> --desde 2026-12-15 --contar
+node passada-de-documentacao.mjs redirigir --projeto <apelido> --desde 2026-12-15 [--so <repositório>]
+```
+
+Sem `--contar`, se entrou linha nova e não há fila nem passada rodando, ele enfileira um item `redirigir` e quem dispara o corredor é o
+condutor do temporizador (o comando em si não roda a passada). Cada passada confere até 60 linhas; o resto o temporizador (`base-andou`, de hora
+em hora) esvazia sozinho, enfileirando um `redirigir` enquanto o número de pendentes diminui. Se o número não diminui em 3 vezes seguidas, ele
+para e o repositório aparece em `baseParada` da saúde (`pendentes`, `tentativas`): aí é uma pessoa. Para ver quantas faltam: `saude_da_documentacao`
+(ou `saude.json`), campo `dirigidas.pendentes` e `dirigidas.porRepositorio`; o resumo do comando diz quantas linhas são novas e quantas já
+estavam pendentes, por repositório.
 
 ## Quando um teste contradiz a base
 
