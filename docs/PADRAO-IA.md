@@ -319,15 +319,16 @@ documentação: o executor escreve código, testes e comentários, e relata no f
 2. **Junta.** O diff desde a marca; o card de cada atividade, lido na hora; o registro das atividades do intervalo.
 3. **Acha as páginas.** Cruza, sem modelo, os arquivos e os nomes do diff com as citações de código que as páginas já têm. Soma a busca por texto e as páginas que citam o card.
 4. **Escreve.** Lê o código. Corrige, apaga e junta antes de acrescentar. A missão é deixar a base verdadeira depois desta mudança.
-5. **Confere.** Outro agente, de contexto limpo: cada afirmação alterada contra o código, cada decisão contra a citação. Mais a conferência mecânica: ponteiro, tetos, corpo de
-   ADR, índice e origem presente.
+5. **Confere.** Outro agente, de contexto limpo: cada afirmação alterada e cada linha que cita código alterado, mexida ou não, contra o código; cada decisão contra a
+   citação. Mais a conferência mecânica: ponteiro, tetos, corpo de ADR, índice e origem presente.
    O que o conferente não prova no código leva um tipo, e a plataforma confere o tipo: "fora do código" não vale para frase que cita código; dado do banco de teste sai da base e vira
    recado ao chat do projeto; regra do ambiente só fica com a origem na linha.
 6. **Publica.** Um commit com a lista "página, o que mudou, por quê, origem". Move a marca.
 7. **Avisa.** As atividades em andamento recebem as páginas que mudaram. O que precisa de pessoa vira cartão (§14). O que falhou vira pendência.
 
 **Regras.**
-- Página que cita código alterado recebe um "confere" ou uma correção. Nunca silêncio.
+- Página que cita código alterado recebe um "confere" ou uma correção. Nunca silêncio. A plataforma manda ao conferente cada linha que cita o que mudou e marca o que veio de
+  commit de outra equipe. O que ficar sem veredito aparece na saúde e segue para a passada seguinte.
 - Commit de outra equipe só corrige o que ele tornou falso. Não vira página nova.
 - **Antes de dizer que o código contraria uma decisão,** a passada procura em todos os repositórios do projeto e olha o estado do card. Decisão de card ainda não concluído que
   não está no código é trabalho por vir: fica "aguarda implementação", não entra na base e volta à passada quando o card for entregue. Só é divergência a decisão de card

@@ -77,3 +77,14 @@ Afirmação sobre o código que o conferente não prova não entra na base: ela 
 O tipo que o conferente dá ao que não prova também é conferido pela plataforma: "fora do código" em frase que cita código volta ao
 escritor; dado de banco sai da base (`dadosDeBanco` no resumo; vai ao chat do projeto, se ele existe); regra do ambiente só fica com
 a origem na linha. O que entra assim fica no resumo (`naoDaParaConferir`, com o tipo) e na saúde (`semConferencia`, últimos 7 dias).
+
+Conferência dirigida: o conferente só julgaria linha alterada, e a frase velha de uma página que o escritor tocou em outro ponto passava sem
+ser olhada. Por isso a plataforma, sem modelo, acha em todas as páginas (menos ADR) as linhas que citam código que mudou no diff (definição
+alterada, identificador de linha alterada, caminho ou nome do arquivo), até 60 por passada, e as manda ao conferente na primeira rodada, com o
+trecho do diff e a marca "OUTRA EQUIPE" quando o arquivo veio de commit de fora. Cada linha volta com `confere` (com prova) ou `nao-confere`; o
+`nao-confere` vira correção pedida ao escritor, mesmo que ele não tenha tocado a página, e a que a correção não tocar vai a "precisa de pessoa".
+O que não recebeu veredito (sem resposta, `confere` sem prova, ou acima do teto) fica em `~/tasks/<apelido>/documentacao/dirigidas-pendentes.json`
+(`{ "<repositório>": [{ pagina, texto, nome, arquivo, tipo, deFora, desde }] }`), entra primeiro na passada seguinte e aparece na saúde
+(`dirigidas`). A vistoria de um repositório limpa as pendentes dele. Para zerar à mão, apague a chave do repositório no arquivo.
+A página que tem linha dirigida conta como afetada: commit só de outra equipe que muda código citado por uma página abre o escritor e o
+conferente, em vez de dar "sem trabalho".

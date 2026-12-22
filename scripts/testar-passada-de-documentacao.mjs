@@ -241,6 +241,29 @@ const ESCRITOR_QUE_ATUALIZA = (a) => {
   return `Atualizei.\n${bloco({ paginas: [{ arquivo: 'docs/.IA/verdade/api.md', oQueMudou: 'a função recebe a filial', porQue: 'o código mudou', origem: 'diff' }], decisoes: [], conferidas: [{ arquivo: 'docs/.IA/verdade/api.md', resultado: 'corrigida' }], precisaDePessoa: [], naoDocumentei: 'nada' })}`
 }
 
+/** Os ids das linhas dirigidas do pedido do conferente: `[{ id, pagina, linha }]`. */
+const dirigidasDoPedido = (prompt) =>
+  [...String(prompt).matchAll(/^- \[(d\d+)\] `([^`]+)`:(\d+) /gm)].map((m) => ({
+    id: m[1],
+    pagina: m[2],
+    linha: Number(m[3])
+  }))
+/** O conferente dublê da conferência dirigida: `decide(d)` devolve `{ veredito, prova, porque }` (padrão: confere com prova). */
+const conferenteDasDirigidas = (a, decide = () => ({}), afirmacoes = []) =>
+  bloco({
+    afirmacoes,
+    decisoes: [],
+    dirigidas: dirigidasDoPedido(a.prompt)
+      .map((d) => ({
+        id: d.id,
+        veredito: 'confere',
+        prova: 'src/rota.ts:1',
+        porque: 'o código diz isto',
+        ...decide(d)
+      }))
+      .filter((x) => x.veredito !== 'omitir')
+  })
+
 // ---------------------------------------------------------------------------------------------------------------------
 await verificar('(1) a chave: variável, ficha (qualquer ambiente) e desligada', () => {
   const raiz = mkdtempSync(join(tmpdir(), 'passada-chave-'))
@@ -1181,11 +1204,13 @@ await verificar(
             precisaDePessoa: [],
             naoDocumentei: ''
           })
-        }
+        },
+        // A página voltou ao que era e ainda cita código que mudou (`src/rota.ts`): a conferência dirigida chama o conferente só para ela.
+        conferente: (a) => conferenteDasDirigidas(a)
       })
       assert(
-        chamadas.map((x) => x.papel).join() === 'escritor,escritor',
-        `sem conferente: ${chamadas.map((x) => x.papel)}`
+        chamadas.map((x) => x.papel).join() === 'escritor,escritor,conferente',
+        `só as dirigidas ao conferente: ${chamadas.map((x) => x.papel)}`
       )
       assert(
         readFileSync(join(c.ia, 'verdade/api.md'), 'utf8') === PAGINA &&
@@ -2303,6 +2328,731 @@ await verificar(
       )
     } finally {
       c.limpar()
+    }
+  }
+)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Conferência dirigida (22/12): a linha que cita código que mudou é conferida mesmo que o escritor não a tenha tocado.
+// ---------------------------------------------------------------------------------------------------------------------
+
+const ARQ_PHP = 'includes/classes/movimentofinalizado.class.php'
+// Sintético: só os NOMES são os do caso real (21/12, Ctrl-e). O resto é inventado.
+const PHP_V1 = `<?php
+class MovimentoFinalizado {
+    public function areaTributosProdutos($mostrarIbsCbs, $linhas) {
+        $html = $this->layout->montar("produtos", array(
+            "linhas"=>$linhas,
+        ));
+        return $html;
+    }
+}
+`
+const PHP_V2 = PHP_V1.replace(
+  '"linhas"=>$linhas,\n',
+  '"linhas"=>$linhas,\n            "mostrarIbsCbs"=>$mostrarIbsCbs,\n'
+)
+const PAG_IBS = 'docs/.IA/verdade/ibs-cbs-no-movimento.md'
+const FRASE_FALSA =
+  'Em `movimentofinalizado::areaTributosProdutos` o parâmetro `mostrarIbsCbs` existe mas não é repassado ao layout, então a linha ainda sai também em Produto, sem a coluna do IS.'
+const FRASE_CERTA =
+  'Em `movimentofinalizado::areaTributosProdutos` o parâmetro `mostrarIbsCbs` é repassado ao layout, então a linha sai também em Produto.'
+/** A página do caso real: a frase falsa na linha 101 e o caminho do arquivo na 20. */
+const paginaIbs = (linha101 = FRASE_FALSA) =>
+  Array.from({ length: 130 }, (_, i) => {
+    const n = i + 1
+    if (n === 1) return 'Status: vigente'
+    if (n === 3) return '# IBS e CBS no movimento'
+    if (n === 20) return `A classe fica em \`${ARQ_PHP}\`.`
+    if (n === 101) return linha101
+    return n === 2 || n % 7 === 0 ? '' : `Contexto ${n} do movimento fiscal.`
+  }).join('\n')
+
+/** O cenário do caso real: o PHP sem o repasse na marca, com ele na ponta (commit de fora: a atividade só tocou `src/outra.ts`). */
+function casoReal({ pagina = paginaIbs() } = {}) {
+  const c = montar()
+  writeFileSync(join(c.ia, 'verdade', 'ibs-cbs-no-movimento.md'), pagina, 'utf8')
+  empurrar(c.repo, { [ARQ_PHP]: PHP_V1, 'src/outra.ts': 'export const algumaCoisa = 0\n' }, 'base')
+  gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+  empurrar(
+    c.repo,
+    { [ARQ_PHP]: PHP_V2, 'src/outra.ts': 'export const algumaCoisa = 1\n' },
+    'repasse'
+  )
+  const cab = {
+    slug: SLUG,
+    titulo: 'Busca de peça',
+    repositorios: [{ nome: 'Repo', pasta: c.repo.clone, base: 'develop' }],
+    fases: [{ numero: 1, nome: 'x', repositorio: 'Repo', arquivosTocados: ['Repo/src/outra.ts'] }]
+  }
+  writeFileSync(
+    join(c.pasta, 'observacoes', 'para-documentar.md'),
+    `## Notas da Arquiteta\n\n\n\`\`\`json\n${JSON.stringify(cab)}\n\`\`\`\n`,
+    'utf8'
+  )
+  return c
+}
+/** Muda uma linha da página (no cwd do escritor) e devolve o JSON do escritor, declarando a página conferida. */
+const escritorQueMexe = (a, { n, de, para, pagina = PAG_IBS }) => {
+  const arq = join(a.cwd, pagina)
+  const linhas = readFileSync(arq, 'utf8').split('\n')
+  linhas[n - 1] = linhas[n - 1].replace(de, para)
+  writeFileSync(arq, linhas.join('\n'), 'utf8')
+  return bloco({
+    paginas: [{ arquivo: pagina, oQueMudou: 'ajuste', porQue: 'teste', origem: '' }],
+    decisoes: [],
+    conferidas: [{ arquivo: pagina, resultado: 'confere' }],
+    precisaDePessoa: [],
+    naoDocumentei: ''
+  })
+}
+const escritorQueNaoMexe = () =>
+  bloco({ paginas: [], decisoes: [], conferidas: [], precisaDePessoa: [], naoDocumentei: '' })
+const veredicto = (d) =>
+  d.linha === 101
+    ? {
+        veredito: 'nao-confere',
+        prova: `${ARQ_PHP}:5`,
+        porque: 'o código passa mostrarIbsCbs ao layout'
+      }
+    : {}
+const lerPendentes = (c) => {
+  try {
+    return JSON.parse(readFileSync(join(c.doc, 'dirigidas-pendentes.json'), 'utf8'))
+  } catch {
+    return {}
+  }
+}
+
+await verificar('(40) identificadoresAlterados: só token com forma de identificador', () => {
+  const diff = [
+    `diff --git a/${ARQ_PHP} b/${ARQ_PHP}`,
+    '--- a/x',
+    '+++ b/x',
+    '+            "mostrarIbsCbs"=>$mostrarIbsCbs,',
+    '-    $nfe_item = produto + calcula(1) + ValorTotal + __construct;',
+    '+    return static::default($ab_c, $curto, $parametroOpcional);',
+    ' contexto nenhum_nome ignorado',
+    'diff --git a/src/b.ts b/src/b.ts',
+    '+const maiusculaDepois = outraCoisa'
+  ].join('\n')
+  const m = P.identificadoresAlterados(diff)
+  const a = [...(m.get(ARQ_PHP) ?? [])].sort()
+  assert(
+    a.join() === 'ValorTotal,mostrarIbsCbs,nfe_item,parametroOpcional',
+    `forma de identificador: ${a.join()}`
+  )
+  assert(
+    !a.includes('produto') &&
+      !a.includes('calcula') &&
+      !a.includes('nenhum_nome') &&
+      !a.includes('ab_c'),
+    'palavra comum, forma curta e linha de contexto não contam'
+  )
+  assert(
+    [...(m.get('src/b.ts') ?? [])].join() === 'maiusculaDepois,outraCoisa' ||
+      [...(m.get('src/b.ts') ?? [])].join() === 'maiusculaDepois',
+    JSON.stringify([...(m.get('src/b.ts') ?? [])])
+  )
+  assert(P.identificadoresAlterados('').size === 0, 'diff vazio')
+})
+
+await verificar(
+  '(41) linhasDirigidas: pesos, ordem, ids, teto e sobraram, pendente que sumiu, sem duplicar',
+  () => {
+    const diff = [
+      'diff --git a/src/rota.ts b/src/rota.ts',
+      '+export function buscarPecaPorCodigo(codigo, filial) {',
+      '+  return filial_atual',
+      `diff --git a/${ARQ_PHP} b/${ARQ_PHP}`,
+      '+            "mostrarIbsCbs"=>$mostrarIbsCbs,'
+    ].join('\n')
+    const paginas = {
+      'docs/.IA/b.md': [
+        'sem citação',
+        'A rota `src/rota.ts` existe.',
+        '',
+        'Chama buscarPecaPorCodigo.',
+        'Usa filial_atual e mostrarIbsCbs.'
+      ].join('\n'),
+      'docs/.IA/a.md':
+        'produto calcula tudo\nO valor mostrarIbsCbs não vai.\nSó o rota.ts solto não conta (menos de 8 letras).'
+    }
+    const r = P.linhasDirigidas({
+      paginas,
+      diff,
+      arquivosDeFora: [ARQ_PHP]
+    })
+    const texto = (d) => `${d.pagina}:${d.linha}:${d.citacoes[0].tipo}:${d.peso}:${d.deFora}`
+    const ordem = r.enviadas.map(texto)
+    // Peso 4 (identificador de fora = 3 + 1; definição = 4), por página e linha; o caminho (2) por último.
+    assert(
+      ordem.join('|') ===
+        'docs/.IA/a.md:2:identificador:4:true|docs/.IA/b.md:4:definicao:4:false|docs/.IA/b.md:5:identificador:4:true|docs/.IA/b.md:2:caminho:2:false',
+      ordem.join('|')
+    )
+    assert(
+      r.enviadas.map((d) => d.id).join() === 'd1,d2,d3,d4' && r.sobraram.length === 0,
+      'ids na ordem'
+    )
+    // A linha 5 de b.md cita DUAS coisas (`filial_atual`, de src/rota.ts, e `mostrarIbsCbs`, de fora): vale a maior e ela é de fora.
+    const l5 = r.enviadas.find((d) => d.pagina === 'docs/.IA/b.md' && d.linha === 5)
+    assert(l5.citacoes.length >= 2 && l5.deFora === true, JSON.stringify(l5))
+    // Teto: 2 enviadas, o resto em `sobraram`.
+    const t = P.linhasDirigidas({ paginas, diff, arquivosDeFora: [ARQ_PHP], teto: 2 })
+    assert(
+      t.enviadas.length === 2 && t.sobraram.length === 2 && t.enviadas[1].id === 'd2',
+      JSON.stringify(t)
+    )
+    // Pendente: pesa 10 (vai à frente), entra se o texto ainda existe e não duplica a mesma (página, texto).
+    const pend = [
+      {
+        pagina: 'docs/.IA/b.md',
+        texto: 'Chama buscarPecaPorCodigo.',
+        nome: 'x',
+        arquivo: 'y',
+        deFora: false,
+        desde: 'ontem'
+      },
+      {
+        pagina: 'docs/.IA/b.md',
+        texto: 'Linha que sumiu da página.',
+        nome: 'x',
+        arquivo: 'y',
+        deFora: false,
+        desde: 'ontem'
+      },
+      {
+        pagina: 'docs/.IA/b.md',
+        texto: 'sem citação',
+        nome: 'nada',
+        arquivo: 'src/z.ts',
+        tipo: 'identificador',
+        deFora: true,
+        desde: 'anteontem'
+      },
+      {
+        pagina: 'docs/.IA/nao-existe.md',
+        texto: 'x',
+        nome: 'x',
+        arquivo: 'y',
+        deFora: false,
+        desde: 'ontem'
+      }
+    ]
+    const q = P.linhasDirigidas({ paginas, diff, arquivosDeFora: [ARQ_PHP], pendentes: pend })
+    const dup = q.enviadas.filter((d) => d.pagina === 'docs/.IA/b.md' && d.linha === 4)
+    assert(dup.length === 1 && dup[0].pendente && dup[0].peso === 10, JSON.stringify(dup))
+    assert(
+      !q.enviadas.some((d) => d.texto === 'Linha que sumiu da página.') &&
+        !q.enviadas.some((d) => d.pagina === 'docs/.IA/nao-existe.md'),
+      'a pendente que sumiu da página não volta'
+    )
+    const so = q.enviadas.find((d) => d.texto === 'sem citação')
+    assert(
+      so && so.pendente && so.linha === 1 && so.deFora === true && so.desde === 'anteontem',
+      JSON.stringify(so)
+    )
+    assert(
+      q.enviadas[0].peso === 10 && q.enviadas[1].peso === 10 && q.enviadas.length === 5,
+      q.enviadas.map(texto).join('|')
+    )
+  }
+)
+
+await verificar('(42) trechoDoDiffDe: o pedaço de um arquivo, cortado no teto com aviso', () => {
+  const diff = `diff --git a/src/a.ts b/src/a.ts\n+um\n+dois\ndiff --git a/src/b.ts b/src/b.ts\n+${'x'.repeat(100)}\n`
+  const a = P.trechoDoDiffDe(diff, 'src/a.ts')
+  assert(a.startsWith('diff --git a/src/a.ts') && a.includes('+dois') && !a.includes('src/b.ts'), a)
+  const b = P.trechoDoDiffDe(diff, 'src/b.ts', { teto: 60 })
+  assert(b.includes('cortado em 60 caracteres') && b.length < 200 && b.includes('src/b.ts'), b)
+  assert(P.trechoDoDiffDe(diff, 'src/nao.ts') === '', 'arquivo fora do diff')
+})
+
+await verificar(
+  '(43) o papel e o pedido do conferente: a regra das dirigidas, o formato e a seção (sem "por amostragem")',
+  () => {
+    const papel = P.PAPEL_DO_CONFERENTE('Repo', 'docs/.IA')
+    assert(
+      /8\. Linhas DIRIGIDAS/.test(papel) &&
+        /"dirigidas": \[\{ "id", "veredito": "confere" \| "nao-confere", "prova", "porque" \}\]/.test(
+          papel
+        ) &&
+        /OUTRA EQUIPE" quer dizer commit de fora/.test(papel) &&
+        /Aqui não existe `nao-da-para-conferir`/.test(papel),
+      papel.slice(0, 600)
+    )
+    const base = {
+      repositorio: 'Repo',
+      clone: '/x',
+      prefixoIA: 'docs/.IA',
+      diffDaDocumentacao: '',
+      decisoes: [],
+      rodada: 1
+    }
+    const d = {
+      id: 'd1',
+      pagina: PAG_IBS,
+      linha: 101,
+      texto: FRASE_FALSA,
+      citacoes: [{ tipo: 'identificador', nome: 'mostrarIbsCbs', arquivo: ARQ_PHP, deFora: true }],
+      deFora: true,
+      pendente: true
+    }
+    const com = P.promptDoConferente({
+      ...base,
+      dirigidas: [d],
+      trechosDoCodigo: [{ arquivo: ARQ_PHP, trecho: 'diff --git a/x b/x\n+linha' }]
+    })
+    assert(
+      com.includes(
+        '## Linhas que citam código que MUDOU nesta passada (confira TODAS, alteradas ou não)'
+      ) &&
+        com.includes(
+          `- [d1] \`${PAG_IBS}\`:101 — cita \`mostrarIbsCbs\` (identificador, em \`${ARQ_PHP}\`) — OUTRA EQUIPE mudou este arquivo: a frase pode ter ficado velha — ficou sem veredito numa passada anterior\n  > ${FRASE_FALSA}`
+        ) &&
+        com.includes('### O que mudou no código') &&
+        com.includes('+linha'),
+      com
+    )
+    assert(!/amostragem/.test(com), 'a amostragem saiu')
+    assert(
+      !P.promptDoConferente({ ...base, dirigidas: [], trechosDoCodigo: [] }).includes(
+        'Linhas que citam'
+      ),
+      'sem dirigidas, sem a seção'
+    )
+    // O orçamento de 40 KB: o que não cabe diz quantos ficaram de fora.
+    const muitas = Array.from({ length: 20 }, (_, i) => ({
+      arquivo: `src/arq${i}.ts`,
+      trecho: `diff --git a/src/arq${i}.ts b/src/arq${i}.ts\n${'+x'.repeat(1500)}`
+    }))
+    const grande = P.promptDoConferente({ ...base, dirigidas: [d], trechosDoCodigo: muitas })
+    assert(
+      /\[\.\.\. \d+ arquivo\(s\) sem trecho aqui: o orçamento de 40 KB acabou/.test(grande),
+      grande.slice(-300)
+    )
+  }
+)
+
+await verificar(
+  '(44) o CASO REAL de 21/12: a frase velha da linha 101, de uma página que o escritor tocou em outro ponto, é conferida e corrigida',
+  async () => {
+    const c = casoReal()
+    try {
+      const prompts = { conferente: [], correcao: null }
+      const { resumo, chamadas } = await rodar(c, {
+        escritor: (a, n) => {
+          if (n === 1)
+            return escritorQueMexe(a, { n: 50, de: 'Contexto 50', para: 'Contexto revisado 50' })
+          prompts.correcao = a.prompt
+          return escritorQueMexe(a, { n: 101, de: FRASE_FALSA, para: FRASE_CERTA })
+        },
+        conferente: (a, n) => {
+          prompts.conferente.push(a.prompt)
+          return n === 1 ? conferenteDasDirigidas(a, veredicto) : confere(PAG_IBS)
+        }
+      })
+      assert(
+        chamadas.map((x) => x.papel).join() === 'escritor,conferente,escritor,conferente',
+        chamadas.map((x) => x.papel).join()
+      )
+      const p1 = prompts.conferente[0]
+      assert(
+        p1.includes(
+          `\`${PAG_IBS}\`:101 — cita \`mostrarIbsCbs\` (identificador, em \`${ARQ_PHP}\`)`
+        ) &&
+          p1.includes('OUTRA EQUIPE mudou este arquivo') &&
+          p1.includes(`  > ${FRASE_FALSA}`) &&
+          p1.includes('### O que mudou no código') &&
+          p1.includes('+            "mostrarIbsCbs"=>$mostrarIbsCbs,') &&
+          !/amostragem/.test(p1),
+        p1.slice(p1.indexOf('## Linhas'), p1.indexOf('## Linhas') + 1500)
+      )
+      // A linha 20 (caminho do arquivo) também é dirigida, e a 101 vem antes dela (identificador de fora pesa mais).
+      assert(
+        p1.indexOf(':101 —') > 0 && p1.indexOf(':101 —') < p1.indexOf(':20 —'),
+        'a 101 devia vir antes da 20'
+      )
+      assert(
+        !prompts.conferente[1].includes('## Linhas que citam'),
+        'a rodada 2 não leva a seção das dirigidas'
+      )
+      assert(
+        prompts.correcao.includes(
+          `${PAG_IBS}, linha 101: "${FRASE_FALSA}" cita código que mudou nesta passada (mostrarIbsCbs, em ${ARQ_PHP}, por commit de outra equipe) e não confere mais (o código passa mostrarIbsCbs ao layout; prova: ${ARQ_PHP}:5). Corrija a frase pelo código de hoje ou apague-a, mesmo que você não a tenha alterado.`
+        ),
+        prompts.correcao.slice(0, 800)
+      )
+      const r = resumo.repositorios[0]
+      assert(resumo.ok && r.commit && r.estado === 'documentado', JSON.stringify(r))
+      assert(
+        !readFileSync(join(c.ia, 'verdade/ibs-cbs-no-movimento.md'), 'utf8').includes(
+          'não é repassado'
+        ),
+        'a frase falsa continua na base'
+      )
+      assert(
+        r.dirigidas.naoConfere === 1 &&
+          r.dirigidas.confere === r.dirigidas.enviadas - 1 &&
+          r.dirigidas.semVeredito === 0 &&
+          r.dirigidas.deFora >= 1 &&
+          resumo.dirigidas.naoConfere === 1,
+        JSON.stringify([r.dirigidas, resumo.dirigidas])
+      )
+      const rep = resumo.reprovacoesDoConferente.filter((x) => x.dirigida)
+      assert(
+        rep.length === 1 && rep[0].situacao === 'corrigida' && rep[0].arquivo === PAG_IBS,
+        JSON.stringify(resumo.reprovacoesDoConferente)
+      )
+      assert(!lerPendentes(c).Repo, `nada pendente: ${JSON.stringify(lerPendentes(c))}`)
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(45) a dirigida que o escritor não corrige vai a precisaDePessoa (página não tocada, ou tocada em outro ponto) e não some',
+  async () => {
+    // (a) A página das dirigidas não foi tocada; outra página (api.md) entra em questão e é corrigida: a linha 101 não pode sumir.
+    const c = casoReal()
+    try {
+      const { resumo, chamadas } = await rodar(c, {
+        escritor: (a, n) =>
+          n === 1
+            ? escritorQueMexe(a, {
+                n: 5,
+                de: 'buscarPecaPorCodigo',
+                para: 'buscarPecaPorCodigo (alterada)',
+                pagina: 'docs/.IA/verdade/api.md'
+              })
+            : escritorQueMexe(a, {
+                n: 5,
+                de: ' (alterada)',
+                para: ' corrigida',
+                pagina: 'docs/.IA/verdade/api.md'
+              }),
+        conferente: (a, n) =>
+          n === 1
+            ? conferenteDasDirigidas(a, veredicto, [
+                {
+                  arquivo: 'docs/.IA/verdade/api.md',
+                  trecho: 'alterada',
+                  veredito: 'nao-confere',
+                  porque: 'o código não diz isso'
+                }
+              ])
+            : confere('docs/.IA/verdade/api.md')
+      })
+      assert(
+        chamadas.map((x) => x.papel).join() === 'escritor,conferente,escritor,conferente',
+        chamadas.map((x) => x.papel).join()
+      )
+      const r = resumo.repositorios[0]
+      assert(
+        r.estado === 'precisa-de-pessoa' &&
+          resumo.precisaDePessoa.some(
+            (x) => x.includes('linha 101') && x.includes('mostrarIbsCbs')
+          ),
+        JSON.stringify([r.estado, resumo.precisaDePessoa])
+      )
+      const dd = resumo.reprovacoesDoConferente.find((x) => x.dirigida)
+      assert(dd?.situacao === 'foi-para-pessoa', JSON.stringify(resumo.reprovacoesDoConferente))
+      assert(
+        resumo.reprovacoesDoConferente.find((x) => !x.dirigida)?.situacao === 'corrigida',
+        'a outra reprovação foi corrigida de verdade'
+      )
+    } finally {
+      c.limpar()
+    }
+    // (b) A página foi mexida em outro ponto, na passada e na correção, mas a frase falsa ficou: também vai a pessoa.
+    const d = casoReal()
+    try {
+      const { resumo } = await rodar(d, {
+        escritor: (a, n) =>
+          escritorQueMexe(
+            a,
+            n === 1
+              ? { n: 50, de: 'Contexto 50', para: 'Contexto A 50' }
+              : { n: 60, de: 'Contexto 60', para: 'Contexto B 60' }
+          ),
+        conferente: (a, n) => (n === 1 ? conferenteDasDirigidas(a, veredicto) : confere(PAG_IBS))
+      })
+      assert(
+        resumo.repositorios[0].estado === 'precisa-de-pessoa' &&
+          resumo.precisaDePessoa.some((x) => x.includes('linha 101')) &&
+          resumo.reprovacoesDoConferente.find((x) => x.dirigida)?.situacao === 'foi-para-pessoa',
+        JSON.stringify([resumo.precisaDePessoa, resumo.reprovacoesDoConferente])
+      )
+    } finally {
+      d.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(46) sem veredito (id omitido ou "confere" sem prova): grava em dirigidas-pendentes.json, aparece na saúde e volta marcada na passada seguinte; passada só com dirigidas ainda chama o conferente',
+  async () => {
+    const c = casoReal()
+    try {
+      const { resumo, chamadas } = await rodar(c, {
+        // O escritor não muda nada e não há decisão: sobra só a conferência dirigida.
+        escritor: () => escritorQueNaoMexe(),
+        conferente: (a) =>
+          conferenteDasDirigidas(a, (d) =>
+            d.linha === 101 ? { veredito: 'omitir' } : d.linha === 20 ? { prova: '' } : {}
+          )
+      })
+      assert(
+        chamadas.map((x) => x.papel).join() === 'escritor,conferente',
+        `o conferente devia rodar só com dirigidas: ${chamadas.map((x) => x.papel)}`
+      )
+      const r = resumo.repositorios[0]
+      assert(
+        resumo.ok &&
+          r.dirigidas.semVeredito === 2 &&
+          r.dirigidas.naoConfere === 0 &&
+          r.dirigidas.enviadas === 2 &&
+          !r.commit,
+        JSON.stringify([resumo.falhas, r.dirigidas])
+      )
+      const pend = lerPendentes(c).Repo
+      assert(
+        pend?.length === 2 &&
+          pend.every((x) => x.pagina === PAG_IBS && x.desde === '2026-12-21T12:00:00.000Z') &&
+          pend.some(
+            (x) =>
+              x.texto === FRASE_FALSA &&
+              x.nome === 'mostrarIbsCbs' &&
+              x.arquivo === ARQ_PHP &&
+              x.deFora === true
+          ),
+        JSON.stringify(pend)
+      )
+      const saude = P.saudeDaDocumentacao(c.home, APELIDO, { agora: AGORA })
+      assert(
+        saude.dirigidas.pendentes === 2 &&
+          saude.dirigidas.porRepositorio.Repo === 2 &&
+          saude.dirigidas.maisAntigaDesde === '2026-12-21T12:00:00.000Z' &&
+          saude.dirigidas.ultimaPassada?.semVeredito === 2,
+        JSON.stringify(saude.dirigidas)
+      )
+      // Passada seguinte: um commit qualquer; as duas voltam primeiro, marcadas, e agora recebem veredito: saem do arquivo.
+      empurrar(c.repo, { 'src/outra.ts': 'export const algumaCoisa = 2\n' }, 'outra')
+      const prompts = []
+      const r2 = await rodar(c, {
+        escritor: () => escritorQueNaoMexe(),
+        conferente: (a) => {
+          prompts.push(a.prompt)
+          return conferenteDasDirigidas(a)
+        }
+      })
+      assert(
+        prompts.length === 1 &&
+          (prompts[0].match(/ficou sem veredito numa passada anterior/g) ?? []).length === 2 &&
+          prompts[0].includes(`\`${PAG_IBS}\`:101`),
+        prompts[0]?.slice(0, 1200)
+      )
+      assert(
+        r2.resumo.repositorios[0].dirigidas.confere === 2 && !lerPendentes(c).Repo,
+        JSON.stringify([r2.resumo.repositorios[0].dirigidas, lerPendentes(c)])
+      )
+      assert(
+        P.saudeDaDocumentacao(c.home, APELIDO, { agora: AGORA }).dirigidas.pendentes === 0,
+        'a saúde devia zerar'
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(47) acima do teto de 60: as que sobram vão para o arquivo, e a pendente antiga não enviada fica; ensaio não grava',
+  async () => {
+    const muitas = Array.from({ length: 70 }, (_, i) => `Item ${i + 1} usa mostrarIbsCbs.`).join(
+      '\n'
+    )
+    const c = casoReal({ pagina: `Status: vigente\n\n${muitas}\n` })
+    try {
+      const { resumo } = await rodar(c, {
+        escritor: () => escritorQueNaoMexe(),
+        conferente: (a) => conferenteDasDirigidas(a)
+      })
+      const r = resumo.repositorios[0]
+      assert(
+        r.dirigidas.total === 70 &&
+          r.dirigidas.enviadas === 60 &&
+          r.dirigidas.sobraram === 10 &&
+          r.dirigidas.confere === 60,
+        JSON.stringify(r.dirigidas)
+      )
+      const pend = lerPendentes(c).Repo
+      assert(
+        pend?.length === 10 && pend[0].texto === 'Item 61 usa mostrarIbsCbs.',
+        JSON.stringify(pend?.slice(0, 2))
+      )
+      // Passada seguinte: as 10 pendentes entram primeiro (peso 10) e saem do arquivo quando julgadas.
+      empurrar(c.repo, { 'src/outra.ts': 'export const algumaCoisa = 3\n' }, 'outra')
+      const r2 = await rodar(c, {
+        escritor: () => escritorQueNaoMexe(),
+        conferente: (a) => conferenteDasDirigidas(a)
+      })
+      assert(
+        r2.resumo.repositorios[0].dirigidas.enviadas === 10 &&
+          r2.resumo.repositorios[0].dirigidas.sobraram === 0 &&
+          !lerPendentes(c).Repo,
+        JSON.stringify([r2.resumo.repositorios[0].dirigidas, lerPendentes(c)])
+      )
+    } finally {
+      c.limpar()
+    }
+    // Em ensaio o que sobrou não é gravado.
+    const d = casoReal({ pagina: `Status: vigente\n\n${muitas}\n` })
+    try {
+      const pasta = join(d.raiz, 'ensaio')
+      mkdirSync(pasta, { recursive: true })
+      await rodar(d, {
+        ensaio: { pasta },
+        escritor: () => escritorQueNaoMexe(),
+        conferente: (a) => conferenteDasDirigidas(a, () => ({ veredito: 'omitir' }))
+      })
+      assert(!existsSync(join(d.doc, 'dirigidas-pendentes.json')), 'ensaio não grava as pendentes')
+    } finally {
+      d.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(48) palavra comum só conta entre crases; página com linha dirigida é afetada (commit só de fora não dá "sem trabalho"); a frase que a rodada 2 desfaz vai dita a uma pessoa',
+  async () => {
+    // (a) Nome sem forma de identificador (arquivo `faturamento.class.php`, função `fechamento`) é também palavra comum: a prosa não vira linha dirigida.
+    const diff = [
+      'diff --git a/app/faturamento.class.php b/app/faturamento.class.php',
+      '+function fechamento($mes) {',
+      `diff --git a/${ARQ_PHP} b/${ARQ_PHP}`,
+      '+            "mostrarIbsCbs"=>$mostrarIbsCbs,'
+    ].join('\n')
+    const paginas = {
+      'docs/.IA/a.md': [
+        'O faturamento mensal passa pelo fechamento no dia 5.',
+        'A classe `faturamento` chama `fechamento($mes)`.',
+        'A tela usa `movimentofinalizado::areaTributosProdutos`.'
+      ].join('\n')
+    }
+    const { enviadas } = P.linhasDirigidas({ paginas, diff })
+    assert(
+      !enviadas.some((d) => d.linha === 1),
+      `a prosa virou dirigida: ${JSON.stringify(enviadas)}`
+    )
+    const l2 = enviadas.find((d) => d.linha === 2)
+    assert(
+      l2?.citacoes.some((c) => c.tipo === 'arquivo' && c.nome === 'faturamento') &&
+        l2.citacoes.some((c) => c.tipo === 'definicao' && c.nome === 'fechamento'),
+      JSON.stringify(l2)
+    )
+    // As duas extensões caem: `movimentofinalizado.class.php` é citado como `movimentofinalizado`.
+    const l3 = enviadas.find((d) => d.linha === 3)
+    assert(
+      l3?.citacoes.some((c) => c.tipo === 'arquivo' && c.nome === 'movimentofinalizado'),
+      JSON.stringify(l3)
+    )
+
+    // (b) A página que só cita o identificador de uma linha alterada entra nas afetadas; ADR não; a que já estava não repete.
+    const textos = {
+      'docs/.IA/verdade/x.md': 'O parâmetro `mostrarIbsCbs` não é repassado.',
+      'docs/.IA/verdade/ja.md': 'Usa mostrarIbsCbs.',
+      'docs/.IA/decisoes/2026-01-01-x.md': 'Cita mostrarIbsCbs.',
+      'docs/.IA/verdade/decisoes/y.md': 'Cita mostrarIbsCbs.'
+    }
+    const ja = [{ arquivo: 'docs/.IA/verdade/ja.md', motivos: ['cita o card 1'] }]
+    const juntas = P.juntarPaginasDirigidas(ja, { textos, prefixoIA: 'docs/.IA', diff })
+    assert(
+      juntas.map((x) => x.arquivo).join() === 'docs/.IA/verdade/ja.md,docs/.IA/verdade/x.md' &&
+        juntas[0].motivos.join() === 'cita o card 1' &&
+        /mostrarIbsCbs/.test(juntas[1].motivos[0]),
+      JSON.stringify(juntas)
+    )
+
+    // (c) Commit SÓ de outra equipe que muda o corpo de uma função citada pela página (sem o caminho do arquivo): antes dava "sem trabalho".
+    const c = montar()
+    try {
+      writeFileSync(
+        join(c.ia, 'verdade', 'ibs-cbs-no-movimento.md'),
+        ['Status: vigente', '', '# IBS e CBS no movimento', '', FRASE_FALSA, ''].join('\n'),
+        'utf8'
+      )
+      empurrar(c.repo, { [ARQ_PHP]: PHP_V1 }, 'base')
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      empurrar(c.repo, { [ARQ_PHP]: PHP_V2 }, 'repasse')
+      mkdirSync(c.doc, { recursive: true })
+      writeFileSync(
+        join(c.doc, 'repositorios.json'),
+        JSON.stringify({
+          em: 'x',
+          repositorios: [{ nome: 'Repo', pasta: c.repo.clone, base: 'develop' }]
+        }),
+        'utf8'
+      )
+      let pedido = ''
+      const { resumo, chamadas } = await rodar(c, {
+        itens: [{ slug: 'proj-sem-pasta', origem: 'atividade', em: '2026-12-21T12:00:00.000Z' }],
+        escritor: () => escritorQueNaoMexe(),
+        conferente: (a) => {
+          pedido = a.prompt
+          return conferenteDasDirigidas(a)
+        }
+      })
+      const r = resumo.repositorios[0]
+      assert(
+        chamadas.map((x) => x.papel).join() === 'escritor,conferente' &&
+          r.estado !== 'sem-trabalho',
+        JSON.stringify([chamadas.map((x) => x.papel), r.estado, r.motivo])
+      )
+      assert(
+        r.paginasAfetadas.includes(PAG_IBS) &&
+          r.dirigidas.enviadas >= 1 &&
+          r.dirigidas.deFora >= 1 &&
+          pedido.includes('OUTRA EQUIPE mudou este arquivo'),
+        JSON.stringify([r.paginasAfetadas, r.dirigidas])
+      )
+    } finally {
+      c.limpar()
+    }
+
+    // (d) O escritor corrige a linha 101, a rodada 2 reprova a página e ela é desfeita: a frase falsa volta e tem de ir DITA a uma pessoa.
+    const d = casoReal()
+    try {
+      const { resumo } = await rodar(d, {
+        escritor: (a, n) =>
+          n === 1
+            ? escritorQueMexe(a, { n: 50, de: 'Contexto 50', para: 'Contexto A 50' })
+            : escritorQueMexe(a, { n: 101, de: FRASE_FALSA, para: FRASE_CERTA }),
+        conferente: (a, n) =>
+          n === 1
+            ? conferenteDasDirigidas(a, veredicto)
+            : bloco({
+                afirmacoes: [
+                  { arquivo: PAG_IBS, trecho: 'x', veredito: 'nao-confere', porque: 'ainda errado' }
+                ],
+                decisoes: []
+              })
+      })
+      assert(
+        readFileSync(join(d.ia, 'verdade/ibs-cbs-no-movimento.md'), 'utf8').includes(
+          'não é repassado'
+        ),
+        'a página devia ter sido desfeita'
+      )
+      assert(
+        resumo.repositorios[0].estado === 'precisa-de-pessoa' &&
+          resumo.precisaDePessoa.some((x) => x.includes('linha 101')),
+        JSON.stringify(resumo.precisaDePessoa)
+      )
+    } finally {
+      d.limpar()
     }
   }
 )

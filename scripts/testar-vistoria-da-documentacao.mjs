@@ -4114,5 +4114,63 @@ await verificar(
   }
 )
 
+await verificar(
+  '(41) a vistoria de um repositório limpa as linhas dirigidas pendentes dele (confere todas as páginas) e deixa as dos outros; não leva a seção das dirigidas',
+  async () => {
+    const c = montar({
+      repos: [
+        { nome: 'A', paginas: 2, grande: false },
+        { nome: 'B', paginas: 2, grande: false }
+      ]
+    })
+    try {
+      const pendente = (pagina) => ({
+        pagina,
+        texto: 'Linha antiga.',
+        nome: 'mostrarIbsCbs',
+        arquivo: 'src/x.php',
+        tipo: 'identificador',
+        deFora: true,
+        desde: '2026-12-20T12:00:00.000Z'
+      })
+      const arquivo = join(c.doc, 'dirigidas-pendentes.json')
+      writeFileSync(
+        arquivo,
+        JSON.stringify({
+          A: [pendente('docs/.IA/verdade/p01.md')],
+          B: [pendente('docs/.IA/verdade/p01.md')]
+        }),
+        'utf8'
+      )
+      assert(
+        P.lerDirigidasPendentes(c.home, APELIDO, 'A').length === 1 &&
+          P.lerDirigidasPendentes(c.home, APELIDO, 'Nao').length === 0,
+        'leitura por repositório'
+      )
+      const { chamadas } = await varrer(c, { extra: { so: 'A' } })
+      assert(
+        chamadas.every((x) => !/Linhas que citam código que MUDOU/.test(x.prompt)),
+        'a vistoria não leva a seção das dirigidas'
+      )
+      const depois = JSON.parse(readFileSync(arquivo, 'utf8'))
+      assert(!depois.A && depois.B?.length === 1, JSON.stringify(depois))
+    } finally {
+      c.limpar()
+    }
+    // Leitura e gravação nunca lançam: arquivo torto é lista vazia.
+    const d = montar({ repos: [{ nome: 'A', paginas: 1, grande: false }] })
+    try {
+      writeFileSync(join(d.doc, 'dirigidas-pendentes.json'), '{torto', 'utf8')
+      assert(P.lerDirigidasPendentes(d.home, APELIDO, 'A').length === 0, 'arquivo torto')
+      assert(
+        P.saudeDaDocumentacao(d.home, APELIDO, { agora: AGORA }).dirigidas.pendentes === 0,
+        'a saúde com o arquivo torto'
+      )
+    } finally {
+      d.limpar()
+    }
+  }
+)
+
 console.log(falhou ? `\n${falhou} falha(s)` : '\nTodos os cenários passaram.')
 process.exit(falhou ? 1 : 0)
