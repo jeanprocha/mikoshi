@@ -34,6 +34,7 @@
 import { createInterface } from 'readline'
 import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync } from 'fs'
 import { execFileSync } from 'child_process'
+import { createHash } from 'crypto'
 import { dirname, join, resolve as resolverCaminho, sep } from 'path'
 import { fileURLToPath } from 'url'
 import { query } from '@anthropic-ai/claude-agent-sdk'
@@ -44,7 +45,7 @@ import { executorDe } from './chave-da-sessao.mjs'
 import { iniciarDocumentador } from './documentador.mjs'
 import { documentacaoPorPassada, enfileirarEDispararPassada } from './passada-de-documentacao.mjs'
 import { lerCardPelaWeb } from './mcp-web.mjs'
-import { abreComCardNaAbertura, blocoDoCardNaAbertura, passoDoCardNaAbertura } from './card-na-abertura.mjs'
+import { abreComCardNaAbertura, blocoDoCardNaAbertura, ehArquitetaQueEscreveASpec, passoDoCardNaAbertura } from './card-na-abertura.mjs'
 import { lerCardPelaVps } from './ambiente-por-procuracao.mjs'
 // G.28 E8/E6 (docs/G28-EVOLUCAO-DO-FLUXO-DA-ARQUITETA.md §3/§6) — o índice
 // consultável sobre o log e o juiz de trajetória, os dois em segundo plano,
@@ -1283,6 +1284,16 @@ export async function abrirPelaPassagemDaSpec({ agentes, texto, projeto, estadoD
             }
           }
         } else specGravada = true
+      }
+    }
+    // 22/12: a marca de que a SPEC gravada é a do Jean e ninguém mexeu nela (hash do SPEC.md). A guarda das decisões do time do gate (`aprovar_spec`/`aprovar_plano`)
+    // a dispensa enquanto o hash bate: cobrar citação da Arquiteta sobre o texto do Jean seria fazê-la reescrever o que ele já decidiu.
+    if (specGravada) {
+      try {
+        const pastaDaSpec = pastaDaViva()
+        if (pastaDaSpec) writeFileSync(join(pastaDaSpec, 'passagem-da-spec.json'), `${JSON.stringify({ aguardando: false, em: new Date().toISOString(), semPo: true, specMdSha256: createHash('sha256').update(readFileSync(join(pastaDaSpec, 'SPEC.md'), 'utf8'), 'utf8').digest('hex') }, null, 2)}\n`, 'utf8')
+      } catch {
+        // sem a marca só falta a dispensa: a Arquiteta cita as decisões (ou diz "nenhuma") como em qualquer SPEC dela
       }
     }
     emitir({ event: 'spec-de-passagem', resultado: 'aberta-sem-po', tipo: leitura.abertura.tipo, porte: leitura.abertura.porte, specGravada, ...(porque ? { porque: porque.slice(0, 300) } : {}), ...(leitura.ignorados?.length ? { ignorados: leitura.ignorados.length } : {}) })
@@ -5633,7 +5644,8 @@ export async function main({
 
   // 21/12: a MESMA leitura do card serve ao fecho da atividade (`concluir_atividade`) e à abertura da PO (`passoDoCardNaAbertura`, mais abaixo).
   const lerCardDaPonte = process.env.MIKOSHI_EXECUTOR
-    ? lerCardPelaVps({ casa: home, slug: (apelidoDoPedido) => atividadeViva(home, apelidoDoPedido)?.slug })
+    ? // Abertura de uma registrada na instância: ela ainda não é "viva" (`registrada` fica fora de `atividadeViva`), mas a pasta dela é onde o retrato tem de chegar.
+      lerCardPelaVps({ casa: home, slug: (apelidoDoPedido) => atividadeViva(home, apelidoDoPedido)?.slug ?? (slugParaAssumir({ slug: process.env.MIKOSHI_ASSUMIR_SLUG }) || undefined) })
     : lerCardPelaWeb({ casa: home })
   const servidor = criar({
     home,
@@ -5947,7 +5959,11 @@ export async function main({
    */
   const abrirComOCard = async () => {
     try {
-      const viva = projeto?.apelido ? atividadeViva(home, projeto.apelido) : null
+      // A registrada que esta abertura assume na instância (`assumir.slug` do pedido) ainda não é "viva", mas é nela que o retrato e as decisões do time
+      // têm de ficar: depois do `assumir_atividade` ela é a atividade, e a guarda de `aprovar_spec` as lê da pasta dela.
+      const slugAssumido = slugParaAssumir({ slug: process.env.MIKOSHI_ASSUMIR_SLUG })
+      const pastaDaRegistrada = slugAssumido && process.env.MIKOSHI_EXECUTOR && existsSync(join(home, 'atividades', slugAssumido, 'atividade.json')) ? join(home, 'atividades', slugAssumido) : null
+      const viva = projeto?.apelido ? (atividadeViva(home, projeto.apelido) ?? (pastaDaRegistrada ? { pasta: pastaDaRegistrada } : null)) : null
       const ficha = viva?.pasta ? lerJsonSeguro(join(viva.pasta, 'atividade.json')) : null
       let card = null
       if (ficha) {
@@ -5972,7 +5988,7 @@ export async function main({
       return null
     }
   }
-  const promptDaPernaNova = (perna, { lancamento = false, anterior = null } = {}) => {
+  const promptDaPernaNova = (perna, { lancamento = false, anterior = null, semOCard = false } = {}) => {
     const literal = pedidoDoGate(home, projeto?.apelido, mensagemDoJean)?.texto ?? ''
     // Item 3: o plano traz o material inline, e o índice da `.IA` vem de cada repositório do projeto (ou da pasta, se for de um só).
     const repositorios = projeto?.repositorios?.length ? projeto.repositorios : projeto?.pasta ? [{ nome: projeto.apelido ?? 'projeto', pasta: projeto.pasta }] : []
@@ -5989,7 +6005,12 @@ export async function main({
     // 14/11 (ponto 6): o legado hoje (parâmetros lidos e fatos de ambiente) na abertura da PO e da Arquiteta do plano.
     const assumirNaAbertura = perna.papel === 'po' && lancamento ? blocoDeAssumirNaAbertura(process.env.MIKOSHI_ASSUMIR_SLUG) : ''
     // 21/12: o card do Azure e as decisões do time (e, se a documentação estava atrasada, o aviso) vão no bloco de abertura, não no system prompt.
-    const cardNaAberturaDaPo = perna.papel === 'po' && lancamento ? blocoDoCardNaAbertura(cardNaAbertura, cardNaAbertura?.pasta ?? perna.pasta) : ''
+    // 22/12: também a Arquiteta sem PO, que escreve a SPEC (`ehArquitetaQueEscreveASpec`). No arranque ela recebe o passo que acabou de rodar; quando a PO abriu a
+    // atividade e passou a bola (o perfil dispensa a PO só depois de `iniciar_atividade`), o resultado do passo da PO, já em mãos, vai à sessão nova dela, sem reler
+    // o card. A SPEC que a passagem leu do Jean (`semOCard`) não leva o bloco: é o texto dele. A Arquiteta do plano de uma atividade COM PO não o recebe.
+    const escreveASpecSemPo = ehArquitetaQueEscreveASpec(perna)
+    const recebeOCard = (perna.papel === 'po' && lancamento) || (escreveASpecSemPo && !semOCard && (lancamento || anterior?.papel === 'po'))
+    const cardNaAberturaDaPo = recebeOCard ? blocoDoCardNaAbertura(cardNaAbertura, cardNaAbertura?.pasta ?? perna.pasta, { papel: perna.papel }) : ''
     return comOCaderno(comOQueAcompanhou(`${abertura}${blocoDoLegadoNaAbertura(perna, home, projeto?.apelido)}${assumirNaAbertura}${cardNaAberturaDaPo}`, { lancamento, literal }), perna)
   }
   /** Avaliação de 30/10 (triagem): a sessão NOVA da triagem leva as decisões do gate do plano (jsonl) e os complementos do Jean nos cartões. */
@@ -6107,8 +6128,8 @@ ${lancado}` : abertura
   }
 
   /** O prompt de abertura da perna conforme a sessão que `escolherSessao` decidiu. A retomada da MESMA perna segue com o texto do lançador (`pedido`). */
-  const promptDaSessao = (perna, d, { anterior = null, lancamento = false } = {}) => {
-    if (d.sessao === 'nova') return promptDaPernaNova(perna, { lancamento, anterior })
+  const promptDaSessao = (perna, d, { anterior = null, lancamento = false, semOCard = false } = {}) => {
+    if (d.sessao === 'nova') return promptDaPernaNova(perna, { lancamento, anterior, semOCard })
     if (d.mesmaPerna) return pedido
     const literal = pedidoDoGate(home, projeto?.apelido, mensagemDoJean)?.texto ?? ''
     let abertura
@@ -6332,7 +6353,7 @@ ${lancado}` : abertura
           trocasDePerna++
           const anterior = pernaCorrente
           const d = escolherSessao(alvo, { anterior })
-          promptCorrente = promptDaSessao(alvo, d, { anterior }) + (passagem.blocoParaArquiteta ? `\n\n---\n\n${passagem.blocoParaArquiteta}` : '')
+          promptCorrente = promptDaSessao(alvo, d, { anterior, semOCard: true }) + (passagem.blocoParaArquiteta ? `\n\n---\n\n${passagem.blocoParaArquiteta}` : '')
           motivoDaPerna = 'troca'
           pernaPendente = alvo
           continue

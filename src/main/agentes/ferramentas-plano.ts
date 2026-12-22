@@ -12,7 +12,7 @@ import { juntarProblemas, textoDoContrato, TITULO_DA_SECAO_DO_CONTRATO, validarC
 import { LOGIN_DO_PREVIEW } from '../navegador'
 import { lerPlano, lerSpec, marcarPlanoAprovado } from './estado'
 import { TETOS_DOS_AGENTES } from './descricoes'
-import { TETOS_DA_SPEC_ESTRUTURADA } from './ferramentas-spec'
+import { arquivoComTodasAsDecisoes, conferirDecisoesDoTime, decisoesQueExigemCitacao, ESQUEMA_DECISOES_DO_TIME_NO_GATE, specDaPassagemSemPoIntacta, TETOS_DA_SPEC_ESTRUTURADA, textoDaRecusaDeDecisoesNaoCitadas } from './ferramentas-spec'
 import { avisosDeAtravessa, blocoDosTestesAntigos, problemasDeAtravessa } from './atravessa-o-sistema'
 import { blocoDoPlanoComCriteriosSemProva, problemasDeDocumentacaoSemFase, problemasDeProvaExecutada } from './prova-executada'
 import { recusaDeFasesSoDeDocumentacao } from './documentacao'
@@ -422,6 +422,7 @@ export function esquemaAprovarPlano(c: CamposDosGates) {
           contrato: c.contrato,
           conferencia: c.conferencia,
           fraseParaOJean: c.fraseParaOJean,
+          decisoesDoTime: ESQUEMA_DECISOES_DO_TIME_NO_GATE,
           branch: c.renomearBranch
   }
 }
@@ -432,7 +433,7 @@ export async function aprovarPlano(g: GanchosDosGates, args: ArgsAprovarPlano): 
   const { opts, atividades, texto, erro, primeiraVez, comSituacional, recusaDosComandosDeAmbienteDoPlano } = g
   const { problemaFraseParaOJean, validarTetos, exigeContrato, renomearBranchDaAtividade, objetivoParaOCartao, preparoDaConferencia, textoDaDevolucaoDoChat } = g
   const { procurarConsumidoresPelaPlataforma, hostsDoPreviewVivo, completarContratoNoSpecJson, semASecaoDoContrato, arvoresSujasAntesDoPlano, avisoDePublicacaoNoOk, criarBranchDaAtividade } = g
-  const { resumo, decisoes, decisoes_da_spec, dentro_da_spec, fora_da_spec, contrato, fraseParaOJean, branch, conferencia } = args
+  const { resumo, decisoes, decisoes_da_spec, dentro_da_spec, fora_da_spec, contrato, fraseParaOJean, branch, conferencia, decisoesDoTime } = args
       // AJ (REIN, 28/10): os problemas do pedido (frase, tetos, contrato) voltam numa recusa só. Cada recusa custa à
       // Arquiteta regerar o pedido inteiro (~10 mil caracteres, ~35 s de Opus), e a primeira atividade real levou três
       // voltas, uma por campo. O estado da atividade continua recusando sozinho: sem ele, o resto não faz sentido.
@@ -480,6 +481,16 @@ export async function aprovarPlano(g: GanchosDosGates, args: ArgsAprovarPlano): 
       // 05/12: o escopo da SPEC que vai junto é campo, não prosa (ver `escopoDaSpecJunta`); a falta dele volta na mesma recusa dos outros campos (AJ).
       const escopoDaSpec = fundida ? escopoDaSpecJunta(dentro_da_spec, fora_da_spec) : null
       if (escopoDaSpec) recusas.push(...escopoDaSpec.problemas)
+      // 22/12: a SPEC que vai junto com o plano é da Arquiteta (a da PO já foi aprovada em `aprovar_spec`), então a citação das decisões do time vale aqui, com a
+      // mesma régua. Só sem PO (`comPo !== true`): atividade com PO não muda. A SPEC da passagem sem PO, intacta, segue dispensada.
+      const doTimeDaSpec = fundida && a.comPo !== true ? conferirDecisoesDoTime(decisoesDoTime) : null
+      if (doTimeDaSpec) {
+        recusas.push(...doTimeDaSpec.problemas)
+        if (!specDaPassagemSemPoIntacta(a.pasta)) {
+          const exigidas = decisoesQueExigemCitacao(a.pasta)
+          if (exigidas.length && !doTimeDaSpec.itens.length) recusas.push(textoDaRecusaDeDecisoesNaoCitadas(exigidas, arquivoComTodasAsDecisoes(a.pasta), 'aprovar_plano'))
+        }
+      }
       // Item 4 da reavaliação (2026-10-25): quando a SPEC vai ao Jean JUNTO com o plano (spec_trivial, ou o gate único do
       // desenvolvimento pequeno), este é o único gate dela — a declaração de contrato é exigida aqui, e não só em
       // aprovar_spec. Quando a SPEC já foi aprovada à parte, a declaração foi dada lá e o campo é ignorado.
@@ -537,7 +548,7 @@ export async function aprovarPlano(g: GanchosDosGates, args: ArgsAprovarPlano): 
         nomeDaBranch = `\n\n**Branch da atividade:** \`${branch}\` (renomeada antes do seu ok).`
       }
       const specJunto = fundida
-        ? `**A SPEC vai junto com o plano** (${gateUnico(a) ? `atividade de ${a.tipo}, porte ${a.porte}: um ok só` : 'é trivial'}: aprovar marca as duas, devolver volta para a SPEC).\n\n**Objetivo:** ${objetivoParaOCartao(a)}\n\n**Dentro do escopo:**\n${(escopoDaSpec?.dentro ?? []).map((x) => `- ${x}`).join('\n')}\n\n**Fora do escopo:**\n${escopoDaSpec?.fora.length ? escopoDaSpec.fora.map((x) => `- ${x}`).join('\n') : '- nada'}\n\n**Como saber que ficou certo:**\n${(a.criterios ?? []).map((c) => `- ${c.id}: ${c.texto}`).join('\n')}${declarado?.ok ? `\n\n**Contrato e consumidores nos outros repositórios:**\n${textoDoContrato(declarado.contrato)}` : ''}${gateUnico(a) && decisoesDaSpec.itens.length ? `\n\n**O que eu decidi sozinha na SPEC:**${decisoesDaSpec.itens.length === 1 ? ` ${decisoesDaSpec.itens[0]}` : `\n${decisoesDaSpec.itens.map((x) => `- ${x}`).join('\n')}`}` : ''}\n\n---\n\n`
+        ? `**A SPEC vai junto com o plano** (${gateUnico(a) ? `atividade de ${a.tipo}, porte ${a.porte}: um ok só` : 'é trivial'}: aprovar marca as duas, devolver volta para a SPEC).\n\n**Objetivo:** ${objetivoParaOCartao(a)}\n\n**Dentro do escopo:**\n${(escopoDaSpec?.dentro ?? []).map((x) => `- ${x}`).join('\n')}\n\n**Fora do escopo:**\n${escopoDaSpec?.fora.length ? escopoDaSpec.fora.map((x) => `- ${x}`).join('\n') : '- nada'}\n\n**Como saber que ficou certo:**\n${(a.criterios ?? []).map((c) => `- ${c.id}: ${c.texto}`).join('\n')}${declarado?.ok ? `\n\n**Contrato e consumidores nos outros repositórios:**\n${textoDoContrato(declarado.contrato)}` : ''}${doTimeDaSpec?.itens.length ? `\n\n**Decisões do time que valem aqui:**\n${doTimeDaSpec.itens.map((d) => `- ${d.origem} ${d.texto}`).join('\n')}` : ''}${gateUnico(a) && decisoesDaSpec.itens.length ? `\n\n**O que eu decidi sozinha na SPEC:**${decisoesDaSpec.itens.length === 1 ? ` ${decisoesDaSpec.itens[0]}` : `\n${decisoesDaSpec.itens.map((x) => `- ${x}`).join('\n')}`}` : ''}\n\n---\n\n`
         : ''
       // D5: a SPEC mudou depois do ok (o Jean devolveu o plano e ela voltou
       // ao discovery) — o que entrou no SPEC.md depois vai junto, à vista.
@@ -671,6 +682,7 @@ export async function aprovarPlano(g: GanchosDosGates, args: ArgsAprovarPlano): 
               fora: escopoDaSpec?.fora ?? [],
               decisoes: decisoesDaSpec.itens,
               contrato: declarado?.ok ? { muda: declarado.contrato.muda, oQue: declarado.contrato.oQue } : null,
+              ...(doTimeDaSpec?.itens.length ? { decisoesDoTime: doTimeDaSpec.itens } : {}),
               aprovadaEm: comSpec.specAprovadaEm ?? new Date().toISOString()
             }
           )

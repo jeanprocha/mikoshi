@@ -1,4 +1,4 @@
-// O CARD E AS DECISÕES DO TIME NA ABERTURA DA PO (21/12/2026).
+// O CARD E AS DECISÕES DO TIME NA ABERTURA DE QUEM ESCREVE A SPEC (21/12/2026; a Arquiteta sem PO, 22/12).
 //
 // No fim da atividade a plataforma já lê o card do Azure (`passoDoCardNoFecho`, src/main/agentes/cardDoFecho.ts). A PO, que é quem escreve a SPEC,
 // abria sem saber o que o time decidiu ali. Este passo, SEM modelo da atividade, roda ANTES do primeiro turno da PO de uma atividade nova:
@@ -158,7 +158,19 @@ export async function classificarEListarDecisoes({ home, apelido, card, textoDoR
  * contexto grande) nunca espera nem relê o card. `d` é o que `escolherSessao` decidiu; `lancamento` é o arranque do processo.
  */
 export function abreComCardNaAbertura({ perna, d, modo, lancamento }) {
-  return !!perna && !perna.legado && perna.papel === 'po' && !modo && lancamento === true && d?.sessao === 'nova' && d?.mesmaPerna !== true
+  return !!perna && !perna.legado && (perna.papel === 'po' || ehArquitetaQueEscreveASpec(perna)) && !modo && lancamento === true && d?.sessao === 'nova' && d?.mesmaPerna !== true
+}
+
+/** Os estados em que a SPEC ainda não foi escrita e aprovada: é neles que a Arquiteta sem PO a escreve (`spec`; `recebida` e `registrada` antes de abrir/assumir). */
+const ESTADOS_EM_QUE_A_SPEC_SE_ESCREVE = ['recebida', 'registrada', 'spec']
+
+/**
+ * 22/12: a Arquiteta de uma atividade SEM PO (gate único: tipo diferente de desenvolvimento, ou desenvolvimento pequeno) que ainda vai escrever a SPEC. É ela
+ * quem precisa das decisões do time, como a PO tem nas outras atividades. Só no momento do plano e antes da SPEC pronta: a Arquiteta do plano de uma atividade COM
+ * PO não relê o card (ele já chegou à PO, e a SPEC cita as decisões), e a do fechamento, da triagem e da revisão não escreve SPEC. Sem `atividade` não há como saber: falso.
+ */
+export function ehArquitetaQueEscreveASpec(perna) {
+  return !!perna && !perna.legado && perna.papel === 'arquiteta' && perna.momento === 'plano' && !!perna.atividade && perna.atividade.comPo !== true && ESTADOS_EM_QUE_A_SPEC_SE_ESCREVE.includes(String(perna.atividade.estado ?? ''))
 }
 
 /** A decisão em vigor de tipo regra, escopo ou processo (peso de decisão) que o bloco lista. */
@@ -302,7 +314,7 @@ export async function passoDoCardNaAbertura({
  * O bloco de abertura da PO (fora do system prompt). Vazio sem card e sem documentação atrasada. Com card sem leitura, a frase do motivo.
  * `pasta` é a da atividade (o caminho do retrato que a PO lê).
  */
-export function blocoDoCardNaAbertura(r, pasta) {
+export function blocoDoCardNaAbertura(r, pasta, { papel = 'po' } = {}) {
   if (!r) return ''
   const partes = []
   if (r.card !== null && r.card !== undefined) {
@@ -324,7 +336,15 @@ export function blocoDoCardNaAbertura(r, pasta) {
         } else linhas.push('', 'Decisões do time registradas neste card: nenhuma em vigor.')
         if (propostas.length) linhas.push(`Propostas ainda sem confirmação: ${propostas.length}`)
         if (r.classificacao?.ok === false) linhas.push(`(A leitura dos comentários mais novos falhou: ${r.classificacao.motivo}. Podem faltar decisões na lista.)`)
-        if (decisoes.length) linhas.push('', 'Na SPEC, cite em `decisoesDoTime` as que valem para esta atividade, com a origem como está acima. Pedido, SPEC ou plano que contradiz uma decisão: pergunte ao Jean antes de seguir, citando a decisão.')
+        // A PO cita por `escrever_spec`; a Arquiteta sem PO não o tem: o campo é o do gate em que a SPEC dela vai ao Jean (a recusa dele diz o mesmo).
+        if (decisoes.length) {
+          linhas.push(
+            '',
+            papel === 'arquiteta'
+              ? 'Ao pedir o ok da SPEC, cite em `decisoesDoTime` (de `aprovar_spec`; se a SPEC vai junto com o plano, o de `aprovar_plano`) as que valem para esta atividade, com a origem como está acima; nenhuma valendo, UM item de origem "nenhuma" e, em `texto`, o porquê. Pedido, SPEC ou plano que contradiz uma decisão: pergunte ao Jean antes de seguir, citando a decisão.'
+              : 'Na SPEC, cite em `decisoesDoTime` as que valem para esta atividade, com a origem como está acima. Pedido, SPEC ou plano que contradiz uma decisão: pergunte ao Jean antes de seguir, citando a decisão.'
+          )
+        }
       }
       partes.push(linhas.join('\n'))
     }

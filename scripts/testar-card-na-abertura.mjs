@@ -10,10 +10,13 @@
  *      projeto sem a passada e instância sem card não esperam;
  *  (5) `decisoesDoTime` em `escrever_spec`: esquema, SPEC.md, spec-proposta.json, spec.json, cartão do ok e validação;
  *  (6) a guarda do `aprovar_spec` (cita, "nenhuma", sem arquivo, só propostas) e o pedido do revisor final;
- *  (7) o aviso da plataforma não se passa pelo Jean (o rótulo do recado).
+ *  (7) o aviso da plataforma não se passa pelo Jean (o rótulo do recado);
+ *  (8) a Arquiteta de atividade SEM PO (gate único) também recebe o card (quem recebe, o bloco dela) e a citação das decisões vale para a SPEC dela
+ *      (`aprovar_spec` e `aprovar_plano` com a SPEC junto), com o spec.json guardando o que ela declarou; a PO e a SPEC de passagem seguem como eram;
+ *  (9) a atividade registrada por pendência herda o card da origem (`registrar_sub_atividade`) e, ao ser assumida, procura o da origem e o da casca.
  */
 import { buildSync } from 'esbuild'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
@@ -357,7 +360,7 @@ const CITADAS = [
   { origem: origem('Bia Souza', '05'), texto: 'só o perfil de gestão arquiva' }
 ]
 const GATE = { dentro: ['o botão Arquivar'], fora: ['nada'], decisoes: ['nada'], discovery_lido: ['README do projeto'], discovery_nao_verificado: ['nada'] }
-const lab = (respostas = []) => {
+const lab = (respostas = [], papel = { papel: 'po' }) => {
   const base = mkdtempSync(join(dir, 'lab-'))
   mkdirSync(join(base, '.IA'), { recursive: true })
   writeFileSync(join(base, 'ponte-trabalho.mjs'), 'process.exit(0)\n', 'utf8')
@@ -366,7 +369,7 @@ const lab = (respostas = []) => {
   const servidor = A.criarFerramentasArquiteta({
     home: base, base, projeto: { apelido: 'lab-card', pasta: base, host: 'local' }, contratoExecutor: '', contratoRevisor: '', emitir: () => {},
     perguntar: async (p) => { perguntas.push(p); return fila.shift() ?? { texto: 'pode ir', aprovado: true } },
-    avisar: () => {}, papelAtual: () => ({ papel: 'po' })
+    avisar: () => {}, papelAtual: () => papel
   })
   const chamar = async (nome, args = {}) => (await servidor.instance._registeredTools[nome].handler(args, {})).content[0].text
   const pasta = () => { const d = join(base, 'atividades'); return join(d, readdirSync(d)[0]) }
@@ -475,6 +478,170 @@ console.log('\n(7) o aviso da plataforma não se passa pelo Jean')
   ok('sem autor (objeto): "Recado do Jean", como hoje, e o evento sem `autor`', j.texto.includes('📩 **Recado do Jean, chegado agora:** use a empresa 3') && !('autor' in j.eventos.find((e) => e.event === 'recado-entregue')), j.texto.slice(-200))
   const s = await entregar('texto puro de uma ponte antiga')
   ok('texto puro (ponte antiga): "Recado do Jean"', s.texto.includes('📩 **Recado do Jean, chegado agora:** texto puro de uma ponte antiga'))
+}
+
+// =================================================================================================================================
+console.log('\n(8) a Arquiteta de atividade sem PO: o card na abertura e a citação das decisões na SPEC dela')
+{
+  const pernaArq = (extra = {}, atividade = {}) => ({ papel: 'arquiteta', momento: 'plano', legado: false, atividade: { estado: 'spec', comPo: false, tipo: 'verificacao', porte: 'pequeno', ...atividade }, ...extra })
+  const nova = { sessao: 'nova', mesmaPerna: false }
+  const abre = (perna, extra = {}) => N.abreComCardNaAbertura({ perna, d: nova, modo: undefined, lancamento: true, ...extra })
+  ok('a Arquiteta que escreve a SPEC sem PO (momento plano, comPo falso, antes da SPEC) recebe o passo no lançamento, em sessão nova', abre(pernaArq()) === true && N.ehArquitetaQueEscreveASpec(pernaArq()) === true)
+  ok('...em `recebida`, `registrada` e `spec` (ainda vai escrever a SPEC); depois dela (`aguardando-ok`, `executando`) não', ['recebida', 'registrada', 'spec'].every((estado) => abre(pernaArq({}, { estado }))) && ['plano', 'aguardando-ok', 'executando', 'qa', 'revisao', 'concluida'].every((estado) => !abre(pernaArq({}, { estado }))))
+  ok('a Arquiteta do plano de atividade COM PO não relê o card (ele já chegou à PO)', !abre(pernaArq({}, { comPo: true })) && !N.ehArquitetaQueEscreveASpec(pernaArq({}, { comPo: true })))
+  ok('a Arquiteta do fechamento, da triagem e da revisão, sem atividade, legada ou do modo antigo: não', ['fechamento', 'triagem', 'revisao', undefined].every((momento) => !abre(pernaArq({ momento }))) && !abre(pernaArq({ atividade: null })) && !abre(pernaArq({ legado: true })) && !abre(pernaArq(), { modo: 'consulta' }))
+  ok('as guardas de hoje valem para ela: retomada, mesma perna e relançamento (lancamento falso) não rodam o passo', !abre(pernaArq(), { d: { sessao: 'retomada' } }) && !abre(pernaArq(), { d: { sessao: 'nova', mesmaPerna: true } }) && !abre(pernaArq(), { lancamento: false }))
+  ok('a PO continua como era (papel po, sessão nova, lançamento)', abre({ papel: 'po', legado: false, atividade: null }) === true && !abre({ papel: 'po', legado: false, atividade: null }, { lancamento: false }))
+
+  // o bloco dela: o mesmo conteúdo, e a orientação de citar diz a ferramenta e o campo
+  const c = cenario()
+  const decisoes = [decisao(1), decisao(2, { tipo: 'escopo', origem: origem('Bia Souza', '05'), resumo: 'só vale para o Laboratório' })]
+  const r = await N.passoDoCardNaAbertura({ home: c.casa, apelido: 'lab', pasta: c.pasta, card: CARD, lerCard: async () => c.leituraOk, estadoDaDocumentacao: async () => EM_DIA, classificar: classificadorQueDevolve(decisoes), emitir: c.emitir })
+  const blocoArq = N.blocoDoCardNaAbertura(r, c.pasta, { papel: 'arquiteta' })
+  const blocoPo = N.blocoDoCardNaAbertura(r, c.pasta)
+  ok('o bloco da Arquiteta traz as decisões e o retrato como o da PO', blocoArq.includes('Decisões do time registradas neste card (2):') && blocoArq.includes(`- ${origem('Ana Lima', '02')} resumo da decisão 1`) && blocoArq.includes(join(c.pasta, 'card', `${CARD}.md`)))
+  ok('...e diz a ela, exatamente, o que chamar e com qual campo (aprovar_spec ou, com a SPEC junto, aprovar_plano), e o item "nenhuma"', blocoArq.includes('Ao pedir o ok da SPEC, cite em `decisoesDoTime` (de `aprovar_spec`; se a SPEC vai junto com o plano, o de `aprovar_plano`) as que valem para esta atividade, com a origem como está acima; nenhuma valendo, UM item de origem "nenhuma" e, em `texto`, o porquê.') && !blocoArq.includes('Na SPEC, cite em'), blocoArq)
+  ok('o bloco da PO não mudou (mesma frase, `escrever_spec` implícito)', blocoPo.includes('Na SPEC, cite em `decisoesDoTime` as que valem para esta atividade, com a origem como está acima.') && !blocoPo.includes('aprovar_spec'))
+  console.log(`\n--- trecho do bloco da Arquiteta ---\n${blocoArq.split('\n').slice(-3).join('\n')}\n--- fim ---\n`)
+
+  // a guarda no aprovar_spec da Arquiteta
+  const exigidas = [decisao(1), decisao(2, { tipo: 'escopo', origem: origem('Bia Souza', '05'), resumo: 'só para o Laboratório' })]
+  const SPEC_DELA = '## Objetivo\n\nconferir a versão que a tela mostra\n\n### Como saber que ficou certo\n\n- C1: quando abro o rodapé, vejo a versão do web e a da api\n'
+  const PAPEL_ARQ = { papel: 'arquiteta', momento: 'plano' }
+  const arquiteta = async (decisoesNoCard) => {
+    const l = lab([], PAPEL_ARQ)
+    await l.chamar('iniciar_atividade', { tipo: 'verificacao', porte: 'pequeno', titulo: 'Conferir a versão', objetivo: 'conferir a versão que a tela mostra' })
+    await l.chamar('registrar_atividade', { secao: 'SPEC', texto: SPEC_DELA })
+    if (decisoesNoCard) {
+      mkdirSync(join(l.pasta(), 'card'), { recursive: true })
+      writeFileSync(join(l.pasta(), 'card', `${CARD}.decisoes.json`), JSON.stringify({ card: CARD, decisoes: decisoesNoCard }))
+    }
+    return l
+  }
+  const a = await arquiteta(exigidas)
+  const recusada = await a.chamar('aprovar_spec', GATE)
+  ok('aprovar_spec da Arquiteta com decisão em vigor e a SPEC sem citar: RECUSA, com a lista, e diz a ELA o que chamar e com qual campo; nada vai ao Jean', recusada.includes('a SPEC não cita nenhuma decisão do time') && recusada.includes(`- ${origem('Ana Lima', '02')} resumo da decisão 1`) && recusada.includes('Chame aprovar_spec de novo com o campo `decisoesDoTime` citando as que valem para esta atividade (origem como está acima), ou com UM item de origem "nenhuma" e, em `texto`, por que nenhuma decisão do card se aplica a esta atividade.') && !recusada.includes('escrever_spec') && a.perguntas.length === 0, recusada)
+  console.log(`\n--- recusa da Arquiteta ---\n${recusada}\n--- fim ---\n`)
+  ok('o esquema de aprovar_spec ganhou `decisoesDoTime`, com a orientação na propriedade', !!a.ferramentas.aprovar_spec.inputSchema?.shape?.decisoesDoTime && /nenhuma/.test(a.ferramentas.aprovar_spec.inputSchema.shape.decisoesDoTime.description) && /sem PO/.test(a.ferramentas.aprovar_spec.inputSchema.shape.decisoesDoTime.description))
+  const dita = await a.chamar('aprovar_spec', { ...GATE, decisoesDoTime: CITADAS })
+  ok('citando as que valem: passa, o cartão leva as decisões e o spec.json guarda o que ela declarou (e é válido)', dita.includes('O Jean aprovou a SPEC') && JSON.stringify(a.perguntas[0]?.spec?.decisoesDoTime) === JSON.stringify(CITADAS) && a.perguntas[0].texto.includes('**Decisões do time que valem aqui:**') && JSON.stringify(a.lerSpecJson().decisoesDoTime) === JSON.stringify(CITADAS) && ES.validarSpec(a.lerSpecJson()).ok, dita)
+  const b = await arquiteta(exigidas)
+  const nenhuma = await b.chamar('aprovar_spec', { ...GATE, decisoesDoTime: [{ origem: 'nenhuma', texto: 'o card é sobre a impressão e esta atividade não toca nela' }] })
+  ok('"nenhuma" sozinho, com o porquê: passa, e o spec.json guarda o item', nenhuma.includes('O Jean aprovou a SPEC') && b.lerSpecJson().decisoesDoTime?.[0]?.origem === 'nenhuma', nenhuma)
+  const c2 = await arquiteta(exigidas)
+  const mista = await c2.chamar('aprovar_spec', { ...GATE, decisoesDoTime: [{ origem: 'nenhuma', texto: 'x' }, ...CITADAS] })
+  const longa = await (await arquiteta(exigidas)).chamar('aprovar_spec', { ...GATE, decisoesDoTime: [{ origem: 'x'.repeat(161), texto: 'y'.repeat(401) }] })
+  const treze = await (await arquiteta(exigidas)).chamar('aprovar_spec', { ...GATE, decisoesDoTime: Array.from({ length: 13 }, (_, i) => ({ origem: origem('Ana', String(i + 1).padStart(2, '0')), texto: `d${i + 1}` })) })
+  ok('os mesmos tetos e a mesma regra do "nenhuma" de escrever_spec: junto de outra, 161/401 caracteres e 13 itens são recusados antes de acordar o Jean', mista.includes('o item com origem "nenhuma" vai sozinho') && longa.includes('decisoesDoTime[0].origem: 161') && longa.includes('decisoesDoTime[0].texto: 401') && treze.includes('13 itens; o teto é 12') && c2.perguntas.length === 0, `${mista}\n${longa}\n${treze}`)
+  const semCard = await (await arquiteta(null)).chamar('aprovar_spec', GATE)
+  const soProposta = await (await arquiteta([decisao(1, { peso: 'proposta', estado: 'proposta' }), decisao(2, { tipo: 'processo' }), decisao(3, { estado: 'sem-efeito' })])).chamar('aprovar_spec', GATE)
+  ok('sem arquivo de decisões, ou só proposta/processo/sem-efeito: sem guarda (como a PO)', semCard.includes('O Jean aprovou a SPEC') && soProposta.includes('O Jean aprovou a SPEC'), `${semCard}\n${soProposta}`)
+  // SPEC de passagem sem PO (a plataforma a leu do Jean): dispensada enquanto o SPEC.md é o gravado; mexeu, vale a régua
+  const dispensada = await arquiteta(exigidas)
+  const specMd = readFileSync(join(dispensada.pasta(), 'SPEC.md'), 'utf8')
+  const marca = (sha) => writeFileSync(join(dispensada.pasta(), 'passagem-da-spec.json'), JSON.stringify({ aguardando: false, em: new Date().toISOString(), semPo: true, specMdSha256: sha }))
+  const { createHash } = await import('node:crypto')
+  marca(createHash('sha256').update(specMd, 'utf8').digest('hex'))
+  ok('SPEC de passagem sem PO, intacta: segue dispensada da citação', FS.specDaPassagemSemPoIntacta(dispensada.pasta()) === true && (await dispensada.chamar('aprovar_spec', GATE)).includes('O Jean aprovou a SPEC'))
+  const mexida = await arquiteta(exigidas)
+  writeFileSync(join(mexida.pasta(), 'passagem-da-spec.json'), JSON.stringify({ aguardando: false, em: new Date().toISOString(), semPo: true, specMdSha256: createHash('sha256').update('outro texto', 'utf8').digest('hex') }))
+  ok('...mas com o SPEC.md diferente do que a plataforma gravou (a SPEC passou a ser dela), a guarda volta', FS.specDaPassagemSemPoIntacta(mexida.pasta()) === false && (await mexida.chamar('aprovar_spec', GATE)).includes('a SPEC não cita nenhuma decisão do time'))
+
+  // a PO não muda: o campo no aprovar_spec é ignorado na perna dela (ela cita por escrever_spec)
+  const po = lab()
+  await abrir(po)
+  mkdirSync(join(po.pasta(), 'card'), { recursive: true })
+  writeFileSync(join(po.pasta(), 'card', `${CARD}.decisoes.json`), JSON.stringify({ card: CARD, decisoes: exigidas }))
+  await po.chamar('escrever_spec', ENTRADA)
+  const daPo = await po.chamar('aprovar_spec', { ...GATE, decisoesDoTime: CITADAS })
+  ok('a PO que passa `decisoesDoTime` no aprovar_spec (sem ter citado em escrever_spec) continua recusada, com o texto de sempre (`escrever_spec`)', daPo.includes('a SPEC não cita nenhuma decisão do time') && daPo.includes('Chame escrever_spec de novo com `decisoesDoTime`') && po.perguntas.length === 0, daPo)
+
+  // aprovar_plano com a SPEC junto (o ok único do gate único)
+  const comPlano = async (decisoesNoCard) => {
+    const l = await arquiteta(decisoesNoCard)
+    const plano = await l.chamar('definir_fases', { fases: [{ nome: 'Conferir a versão', instrucao: 'Ler a versão mostrada no rodapé do web e a da api e comparar; só leitura.', teste: 'as duas versões são anotadas', depende: [], atende: ['C1'] }], escopo_de_teste: 'nenhum', teste_final: 'as versões foram comparadas', criterios_aceite: 'a comparação está registrada', spec_trivial: true })
+    return { l, plano }
+  }
+  const APROVAR_PLANO = { resumo: 'Uma fase: conferir a versão do web e a da api e registrar a comparação, só leitura.', decisoes: 'nada', decisoes_da_spec: 'nada', dentro_da_spec: ['conferir a versão'], fora_da_spec: [] }
+  const p1 = await comPlano(exigidas)
+  const semCitar = await p1.l.chamar('aprovar_plano', APROVAR_PLANO)
+  ok('aprovar_plano com a SPEC junto e decisão em vigor sem citar: RECUSA dizendo `aprovar_plano` e o campo; nada vai ao Jean', p1.plano.includes('plano') && semCitar.includes('a SPEC não cita nenhuma decisão do time') && semCitar.includes('Chame aprovar_plano de novo com o campo `decisoesDoTime`') && semCitar.includes('NADA foi enviado ao Jean') && p1.l.perguntas.length === 0, `${p1.plano}\n${semCitar}`)
+  const citou = await p1.l.chamar('aprovar_plano', { ...APROVAR_PLANO, decisoesDoTime: CITADAS })
+  ok('...citando: passa, o cartão traz as decisões e o spec.json fica com elas', citou.includes('O Jean aprovou') && p1.l.perguntas[0].texto.includes('**Decisões do time que valem aqui:**') && p1.l.perguntas[0].texto.includes(CITADAS[0].texto) && JSON.stringify(p1.l.lerSpecJson().decisoesDoTime) === JSON.stringify(CITADAS) && ES.validarSpec(p1.l.lerSpecJson()).ok, citou)
+  const p2 = await comPlano(exigidas)
+  const nen = await p2.l.chamar('aprovar_plano', { ...APROVAR_PLANO, decisoesDoTime: [{ origem: 'nenhuma', texto: 'o card é sobre a impressão e esta atividade não toca nela' }] })
+  ok('...e "nenhuma" com o porquê também passa', nen.includes('O Jean aprovou') && p2.l.lerSpecJson().decisoesDoTime?.[0]?.origem === 'nenhuma', nen)
+  const p3 = await comPlano(null)
+  ok('sem card/decisões, o aprovar_plano da Arquiteta segue como era', (await p3.l.chamar('aprovar_plano', APROVAR_PLANO)).includes('O Jean aprovou') && p3.l.lerSpecJson().decisoesDoTime === undefined)
+}
+
+// =================================================================================================================================
+console.log('\n(9) a registrada por pendência herda o card da atividade de origem')
+{
+  const ler = (l, slug, onde = 'atividades') => JSON.parse(readFileSync(join(l.base, onde, slug, 'atividade.json'), 'utf8'))
+  const escrever = (l, slug, mudar, onde = 'atividades') => {
+    const j = ler(l, slug, onde)
+    writeFileSync(join(l.base, onde, slug, 'atividade.json'), JSON.stringify(mudar(j), null, 2))
+  }
+  const origemDoLab = async (extra = {}, titulo = 'Conferir a versão') => {
+    const l = lab([], { papel: 'arquiteta' })
+    await l.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo, objetivo: 'conferir a versão que a tela mostra' })
+    const mae = readdirSync(join(l.base, 'atividades'))[0]
+    if (Object.keys(extra).length) escrever(l, mae, (j) => ({ ...j, ...extra }))
+    return { l, mae }
+  }
+  const registrar = async (l, titulo = 'Corrigir o achado do rodapé') => {
+    const antes = new Set(readdirSync(join(l.base, 'atividades')))
+    const r = await l.chamar('registrar_sub_atividade', { titulo, objetivo: 'corrigir o que apareceu no rodapé da tela', motivo: 'achado no review, é outro objetivo', entrega_o_pedido: false })
+    const filha = readdirSync(join(l.base, 'atividades')).find((n) => !antes.has(n))
+    return { r, filha }
+  }
+  const { l, mae } = await origemDoLab({ card: 22686 })
+  const { filha } = await registrar(l)
+  ok('a filha registrada copia o campo `card` da atividade de origem', ler(l, filha).card === 22686 && ler(l, filha).estado === 'registrada' && ler(l, filha).origem?.slug === mae, JSON.stringify(ler(l, filha)).slice(0, 300))
+  const sem = await origemDoLab({})
+  const semFilha = (await registrar(sem.l)).filha
+  ok('origem sem card (e sem número no título): a filha fica sem card', !('card' in ler(sem.l, semFilha)))
+  const doTitulo = await origemDoLab({}, 'Task 22143: conferir a versão')
+  const filhaDoTitulo = (await registrar(doTitulo.l)).filha
+  ok('origem que só tem o número do card no título: a filha herda o mesmo card que a plataforma enxerga na origem (`cardDaAtividade`)', ler(doTitulo.l, filhaDoTitulo).card === 22143, JSON.stringify(ler(doTitulo.l, filhaDoTitulo)).slice(0, 200))
+  const solta = lab([], { papel: 'arquiteta' })
+  await solta.chamar('registrar_sub_atividade', { titulo: 'Anotar para depois a versão', objetivo: 'anotar para depois a versão', motivo: 'sem atividade em curso nenhuma', entrega_o_pedido: false })
+  ok('"anota para depois" sem atividade em curso (sem origem): sem card', !('card' in ler(solta, readdirSync(join(solta.base, 'atividades'))[0])))
+
+  // assumir: a registrada de antes da regra (sem o campo) acha o card da origem; o campo dela vale mais; sem origem com card, nada se inventa
+  const fechar = (x, mae) => {
+    escrever(x, mae, (j) => ({ ...j, estado: 'concluida' }))
+    mkdirSync(join(x.base, 'backlog'), { recursive: true })
+    renameSync(join(x.base, 'atividades', mae), join(x.base, 'backlog', mae))
+  }
+  const assumir = (x, slug) => x.chamar('assumir_atividade', { slug, tipo: 'desenvolvimento', porte: 'medio' })
+  escrever(l, filha, (j) => { delete j.card; return j })
+  fechar(l, mae)
+  const dito = await assumir(l, filha)
+  ok('assumir_atividade: a registrada sem card herda o da origem, mesmo com a origem já no backlog', ler(l, filha).card === 22686 && ler(l, filha).estado === 'spec', `${dito.slice(0, 200)} ${JSON.stringify(ler(l, filha)).slice(0, 200)}`)
+  const propria = await origemDoLab({ card: 22686 })
+  const filhaPropria = (await registrar(propria.l)).filha
+  escrever(propria.l, filhaPropria, (j) => ({ ...j, card: 31000 }))
+  fechar(propria.l, propria.mae)
+  await assumir(propria.l, filhaPropria)
+  ok('...o campo da própria registrada vale mais que o da origem', ler(propria.l, filhaPropria).card === 31000)
+  const nenhum = await origemDoLab({})
+  const filhaNenhum = (await registrar(nenhum.l)).filha
+  fechar(nenhum.l, nenhum.mae)
+  await assumir(nenhum.l, filhaNenhum)
+  ok('...sem card na origem nem na casca, nada se inventa', !('card' in ler(nenhum.l, filhaNenhum)) && ler(nenhum.l, filhaNenhum).estado === 'spec')
+  // a casca `recebida` que a web abre para o assumir (VPS) e que a ponte fecha: o card dela e a pasta `card/` passam para a registrada
+  const x = lab([], { papel: 'arquiteta' })
+  await x.chamar('registrar_sub_atividade', { titulo: 'Anotar a versão para depois', objetivo: 'anotar a versão para depois', motivo: 'sem atividade em curso nenhuma', entrega_o_pedido: false })
+  const reg = readdirSync(join(x.base, 'atividades'))[0]
+  const casca = 'lab-card-2026-12-22-assuma-a-atividade-registrada'
+  mkdirSync(join(x.base, 'atividades', casca, 'card'), { recursive: true })
+  writeFileSync(join(x.base, 'atividades', casca, 'atividade.json'), JSON.stringify({ apelido: 'lab-card', slug: casca, titulo: 'Assuma a atividade registrada "Anotar a versão para depois"', objetivo: 'x', estado: 'recebida', card: CARD, fases: [], criadaEm: new Date().toISOString(), custoFasesUsd: 0 }))
+  writeFileSync(join(x.base, 'atividades', casca, 'historico.md'), '# x\n')
+  writeFileSync(join(x.base, 'atividades', casca, 'card', `${CARD}.decisoes.json`), JSON.stringify({ card: CARD, decisoes: [decisao(1)] }))
+  await assumir(x, reg)
+  ok('casca `recebida` fechada pelo assumir: a registrada fica com o card dela e com `card/` (a guarda de aprovar_spec passa a achar as decisões)', ler(x, reg).card === CARD && existsSync(join(x.base, 'atividades', reg, 'card', `${CARD}.decisoes.json`)) && FS.decisoesQueExigemCitacao(join(x.base, 'atividades', reg)).length === 1, JSON.stringify(ler(x, reg)).slice(0, 200))
 }
 
 rmSync(dir, { recursive: true, force: true })

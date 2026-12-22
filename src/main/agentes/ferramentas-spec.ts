@@ -48,7 +48,7 @@ export const ARQUIVO_SPEC_PROPOSTA = 'spec-proposta.json'
  *    passa a ser dela e vale a régua inteira.
  */
 export const ARQUIVO_DA_PASSAGEM = 'passagem-da-spec.json'
-export type MarcaDaPassagem = { aguardando: boolean; em: string; specMdSha256?: string }
+export type MarcaDaPassagem = { aguardando: boolean; em: string; specMdSha256?: string; /** A passagem que abriu a atividade SEM PO (SPEC e plano da Arquiteta): o hash é o do `SPEC.md` gravado pela plataforma. */ semPo?: boolean }
 
 export function lerMarcaDaPassagem(pasta: string): MarcaDaPassagem | null {
   try {
@@ -69,6 +69,21 @@ export function specVeioPronta(pasta: string): boolean {
   const marca = lerMarcaDaPassagem(pasta)
   if (!marca || marca.aguardando || !marca.specMdSha256) return false
   return lerPropostaDaSpec(pasta)?.specMd?.sha256 === marca.specMdSha256
+}
+
+/**
+ * 22/12: a SPEC que a passagem gravou numa atividade SEM PO (documentação, verificação, investigação, desenvolvimento pequeno) e que ninguém mexeu
+ * desde então. É o `specVeioPronta` da Arquiteta: sem `spec-proposta.json` (ela não passa por `escrever_spec`), a marca guarda o hash do próprio
+ * `SPEC.md`, e a guarda das decisões do time deixa de valer assim que ela o muda (a SPEC passa a ser dela). A ponte grava a marca com `semPo: true`.
+ */
+export function specDaPassagemSemPoIntacta(pasta: string): boolean {
+  const marca = lerMarcaDaPassagem(pasta)
+  if (!marca || marca.aguardando || marca.semPo !== true || !marca.specMdSha256) return false
+  try {
+    return sha256(readFileSync(join(pasta, ARQUIVO_SPEC), 'utf8')) === marca.specMdSha256
+  } catch {
+    return false
+  }
 }
 
 const recusa = (texto: string): Resposta => ({ ok: false, texto })
@@ -154,6 +169,18 @@ export const ESQUEMA_ESCREVER_SPEC = {
     )
 }
 
+/**
+ * 22/12: a Arquiteta sem PO não tem `escrever_spec`: ela cita as decisões do time no gate em que a SPEC dela vai ao Jean (`aprovar_spec`, ou
+ * `aprovar_plano` quando a SPEC vai junto). Mesma forma e mesmos tetos de `escrever_spec`; a orientação mora na propriedade (a descrição da
+ * ferramenta já está no teto que o teste mede). A PO não o usa: ignorado na perna dela.
+ */
+export const ESQUEMA_DECISOES_DO_TIME_NO_GATE = z
+  .array(z.object({ origem: z.string().describe('Como está no bloco de abertura: "(decisão de <nome>, card <número>, DD/MM/AAAA)". Até 160 caracteres.'), texto: z.string().describe('O que a decisão manda para esta atividade, em uma frase. Até 400 caracteres.') }))
+  .optional()
+  .describe(
+    'Só quando a SPEC é sua (atividade sem PO): as decisões do time, registradas no card e listadas na abertura, que VALEM para esta atividade (até 12). Obrigatório quando o card tem decisão de regra ou escopo: a ferramenta recusa a SPEC que não cita nenhuma. Nenhuma vale: UM item com origem "nenhuma" e, em texto, por que nenhuma decisão do card se aplica. A fase do plano que existe por causa de uma delas cita a origem.'
+  )
+
 export type EntradaEscreverSpec = {
   objetivo: string
   contexto?: string
@@ -170,6 +197,22 @@ export type EntradaEscreverSpec = {
 const limpar = (lista: readonly string[] | undefined): string[] => (lista ?? []).map((s) => String(s).replace(/\s+/g, ' ').trim()).filter(Boolean)
 const decisoesLimpas = (lista: EntradaEscreverSpec['decisoesDoTime']): Array<{ origem: string; texto: string }> =>
   (Array.isArray(lista) ? lista : []).map((d) => ({ origem: String(d?.origem ?? '').replace(/\s+/g, ' ').trim(), texto: String(d?.texto ?? '').replace(/\s+/g, ' ').trim() })).filter((d) => d.origem || d.texto)
+/**
+ * Os tetos e a regra do item "nenhuma" das decisões do time, a MESMA para quem as cita em `escrever_spec` (a PO) e em `aprovar_spec`/`aprovar_plano`
+ * (a Arquiteta sem PO, que não tem `escrever_spec`): duas réguas dariam duas SPECs com regras diferentes. Pura.
+ */
+export function conferirDecisoesDoTime(lista: EntradaEscreverSpec['decisoesDoTime']): { itens: Array<{ origem: string; texto: string }>; problemas: string[] } {
+  const itens = decisoesLimpas(lista)
+  const problemas: string[] = []
+  if (itens.length > MAXIMO_DE_DECISOES_DO_TIME) problemas.push(`decisoesDoTime: ${itens.length} itens; o teto é ${MAXIMO_DE_DECISOES_DO_TIME} — cite só as que valem para esta atividade.`)
+  itens.forEach((d, i) => {
+    if (!d.origem || !d.texto) problemas.push(`decisoesDoTime[${i}]: origem e texto são obrigatórios.`)
+    if (d.origem.length > TETO_DA_ORIGEM_DA_DECISAO) problemas.push(`decisoesDoTime[${i}].origem: ${d.origem.length} caracteres; o teto é ${TETO_DA_ORIGEM_DA_DECISAO}.`)
+    if (d.texto.length > TETO_DO_TEXTO_DA_DECISAO) problemas.push(`decisoesDoTime[${i}].texto: ${d.texto.length} caracteres; o teto é ${TETO_DO_TEXTO_DA_DECISAO}.`)
+  })
+  if (itens.some((d) => ehNenhumaDecisao(d.origem)) && itens.length > 1) problemas.push('decisoesDoTime: o item com origem "nenhuma" vai sozinho (nenhuma decisão vale); se alguma vale, tire-o e cite só as que valem.')
+  return { itens, problemas }
+}
 const semNumero = (s: string): string => s.replace(/^\s*(?:\d+[.)]|[-*•])\s+/, '')
 const comAspas = (s: string): string => (/^["“«].*["”»]$/.test(s) ? s : `"${s}"`)
 
@@ -308,14 +351,9 @@ export function validarEntradaDaSpec(
     if (falta.length) problemas.push(`${idsDeTelaOuApi.join(', ')} se prova por tela ou API, então a experiência é obrigatória. Falta: ${falta.join('; ')}.`)
   }
   if (e.contrato && typeof e.contrato.muda !== 'boolean') problemas.push('contrato.muda: true ou false.')
-  const doTime = decisoesLimpas(e.decisoesDoTime)
-  if (doTime.length > MAXIMO_DE_DECISOES_DO_TIME) problemas.push(`decisoesDoTime: ${doTime.length} itens; o teto é ${MAXIMO_DE_DECISOES_DO_TIME} — cite só as que valem para esta atividade.`)
-  doTime.forEach((d, i) => {
-    if (!d.origem || !d.texto) problemas.push(`decisoesDoTime[${i}]: origem e texto são obrigatórios.`)
-    if (d.origem.length > TETO_DA_ORIGEM_DA_DECISAO) problemas.push(`decisoesDoTime[${i}].origem: ${d.origem.length} caracteres; o teto é ${TETO_DA_ORIGEM_DA_DECISAO}.`)
-    if (d.texto.length > TETO_DO_TEXTO_DA_DECISAO) problemas.push(`decisoesDoTime[${i}].texto: ${d.texto.length} caracteres; o teto é ${TETO_DO_TEXTO_DA_DECISAO}.`)
-  })
-  if (doTime.some((d) => ehNenhumaDecisao(d.origem)) && doTime.length > 1) problemas.push('decisoesDoTime: o item com origem "nenhuma" vai sozinho (nenhuma decisão vale); se alguma vale, tire-o e cite só as que valem.')
+  const conferidas = conferirDecisoesDoTime(e.decisoesDoTime)
+  const doTime = conferidas.itens
+  problemas.push(...conferidas.problemas)
 
   const entrada: EntradaEscreverSpec = {
     objetivo,
@@ -543,12 +581,12 @@ export function arquivoComTodasAsDecisoes(pastaDaAtividade: string): string | nu
 }
 
 /** A recusa de `aprovar_spec` quando o card tem decisões em vigor e a SPEC não cita nenhuma (nem diz "nenhuma"). */
-export function textoDaRecusaDeDecisoesNaoCitadas(decisoes: DecisaoDoCardNaAbertura[], arquivoComTodas?: string | null): string {
+export function textoDaRecusaDeDecisoesNaoCitadas(decisoes: DecisaoDoCardNaAbertura[], arquivoComTodas?: string | null, ferramenta: 'escrever_spec' | 'aprovar_spec' | 'aprovar_plano' = 'escrever_spec'): string {
   const linhas = decisoes.slice(0, 8).map((d) => `- ${d.origem} ${d.resumo.replace(/\s+/g, ' ').trim().slice(0, 200)}`)
   const mais = decisoes.length > 8 ? `\n- … e mais ${decisoes.length - 8} (a lista inteira está em card/*.decisoes.json, na pasta da atividade)` : ''
   return (
     `a SPEC não cita nenhuma decisão do time, e o card desta atividade registra ${decisoes.length} de regra ou escopo ainda em vigor:\n${linhas.join('\n')}${mais}\n${arquivoComTodas ? `Todas, com a citação literal, em ${arquivoComTodas}\n` : ''}` +
-    'Chame escrever_spec de novo com `decisoesDoTime` citando as que valem para esta atividade (origem como está acima), ou com UM item de origem "nenhuma" e, em `texto`, por que nenhuma decisão do card se aplica a esta atividade.'
+    `Chame ${ferramenta} de novo com ${ferramenta === 'escrever_spec' ? '`decisoesDoTime`' : 'o campo `decisoesDoTime`'} citando as que valem para esta atividade (origem como está acima), ou com UM item de origem "nenhuma" e, em \`texto\`, por que nenhuma decisão do card se aplica a esta atividade.`
   )
 }
 
@@ -628,7 +666,8 @@ export function esquemaAprovarSpec(c: CamposDosGates) {
             .optional()
             .describe('PENDENCIAS-V2 item 15 — até 3 perguntas que NÃO travam a SPEC (você já decidiu, com recomendação; o Jean confirma ou troca no mesmo clique do gate). Vão em spec.perguntas do cartão; as respostas voltam nesta ferramenta como respostas { id: texto }. O que trava a SPEC é perguntar_ao_jean, antes.'),
           conferencia: c.conferencia,
-          fraseParaOJean: c.fraseParaOJean
+          fraseParaOJean: c.fraseParaOJean,
+          decisoesDoTime: ESQUEMA_DECISOES_DO_TIME_NO_GATE
   }
 }
 export type ArgsAprovarSpec = z.infer<z.ZodObject<ReturnType<typeof esquemaAprovarSpec>>>
@@ -637,7 +676,7 @@ export type ArgsAprovarSpec = z.infer<z.ZodObject<ReturnType<typeof esquemaAprov
 export async function aprovarSpec(g: GanchosDosGates, args: ArgsAprovarSpec): Promise<BlocoDeResposta> {
   const { opts, atividades, texto, erro, papelDaPerna, ondeAPoOlhaAExperiencia, loginsDaFicha, primeiraVez, comSituacional } = g
   const { tetoComFolga, avisarTamanho, problemaFraseParaOJean, exigeContrato, declararContrato, objetivoParaOCartao, contratoParaOSpecJson, preparoDaConferencia, textoDaSpecNoGate, textoDaDevolucaoDoChat } = g
-  const { dentro, fora, decisoes, discovery_lido, discovery_nao_verificado, contrato, fraseParaOJean, criterios_prova, perguntas: perguntasDoGate, conferencia } = args
+  const { dentro, fora, decisoes, discovery_lido, discovery_nao_verificado, contrato, fraseParaOJean, criterios_prova, perguntas: perguntasDoGate, conferencia, decisoesDoTime } = args
       // 14/11 (ponto 5 da avaliação da semana): os problemas do pedido voltam juntos, numa recusa só. Na semana de 09/11, 15 de 27
       // atividades tiveram duas ou mais recusas seguidas do aprovar_spec, cada uma dizendo um problema.
       const recusas: string[] = []
@@ -716,13 +755,17 @@ export async function aprovarSpec(g: GanchosDosGates, args: ArgsAprovarSpec): Pr
       // e grava o contrato PENDENTE para a Arquiteta completar em `aprovar_plano`. A Arquiteta sem PO segue com a regra de sempre.
       const declarado = exigeContrato(opts, a) ? declararContrato(opts, atividades, contrato, { daPO }) : null
       if (declarado && !declarado.ok) recusas.push(declarado.mensagem)
+      // 22/12: a Arquiteta sem PO (que não tem `escrever_spec`) cita as decisões do time AQUI, com os mesmos tetos e a mesma regra do "nenhuma". Na perna da PO o
+      // campo é ignorado: ela cita por `escrever_spec`, e o que a PO passava a aceitar aqui mudaria uma atividade com PO.
+      const doTimeDaArquiteta = daPO ? null : conferirDecisoesDoTime(decisoesDoTime)
+      if (doTimeDaArquiteta) recusas.push(...doTimeDaArquiteta.problemas)
       const spec: SpecDoGate = {
         objetivo: doEscrever?.spec.objetivo ?? objetivoParaOCartao(a),
         dentro: semNada(dentro),
         fora: semNada(fora),
         criterios: criteriosDaSpec,
         decisoes: semNada(decisoes),
-        ...(doEscrever?.spec.decisoesDoTime?.length ? { decisoesDoTime: doEscrever.spec.decisoesDoTime } : {}),
+        ...(doEscrever?.spec.decisoesDoTime?.length ? { decisoesDoTime: doEscrever.spec.decisoesDoTime } : doTimeDaArquiteta?.itens.length ? { decisoesDoTime: doTimeDaArquiteta.itens } : {}),
         // 14/11 (ponto 6): o que a plataforma VIU a PO ler no legado (ler_legado) entra na lista sozinho — o Jean aprova sabendo se o
         // comportamento de hoje foi olhado, sem a PO precisar declarar.
         lido: [
@@ -748,6 +791,8 @@ export async function aprovarSpec(g: GanchosDosGates, args: ArgsAprovarSpec): Pr
             decisoes: spec.decisoes,
             contrato: declarado?.ok ? contratoParaOSpecJson(declarado.contrato) : a.contrato ? contratoParaOSpecJson(a.contrato) : (doEscrever?.spec.contrato ?? null),
             criteriosProva: criteriosProvaDaSpec,
+            // O que a Arquiteta declarou fica no spec.json: o plano e o review conferem por ele (a PO grava o dela mais abaixo, pelo `escrever_spec`).
+            ...(doTimeDaArquiteta?.itens.length ? { decisoesDoTime: doTimeDaArquiteta.itens } : {}),
             aprovadaEm: new Date().toISOString()
           })
         : null
@@ -801,6 +846,14 @@ export async function aprovarSpec(g: GanchosDosGates, args: ArgsAprovarSpec): Pr
       if (daPO && !veioPronta) {
         const exigidas = decisoesQueExigemCitacao(a.pasta)
         if (exigidas.length && !(doEscrever?.spec.decisoesDoTime?.length)) recusas.push(textoDaRecusaDeDecisoesNaoCitadas(exigidas, arquivoComTodasAsDecisoes(a.pasta)))
+      }
+      // 22/12: a mesma guarda vale para a SPEC que a Arquiteta escreve (atividade sem PO), por `decisoesDoTime` DESTA ferramenta. A SPEC que a passagem gravou
+      // sem PO, intacta, segue dispensada (é o texto do Jean).
+      // Só em atividade SEM PO (`comPo !== true`), como em `aprovar_plano`: na que tem PO a citação é dela, por `escrever_spec`, e uma chamada da Arquiteta a esta
+      // ferramenta não pode passar a ser recusada por uma regra que não é a dela.
+      if (!daPO && a.comPo !== true && !specDaPassagemSemPoIntacta(a.pasta)) {
+        const exigidas = decisoesQueExigemCitacao(a.pasta)
+        if (exigidas.length && !doTimeDaArquiteta?.itens.length) recusas.push(textoDaRecusaDeDecisoesNaoCitadas(exigidas, arquivoComTodasAsDecisoes(a.pasta), 'aprovar_spec'))
       }
       if (recusas.length) {
         const mensagem = juntarProblemas('neste pedido', recusas)

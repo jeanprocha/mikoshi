@@ -369,6 +369,9 @@ console.log('\nPerfil sem PO: a plataforma grava a SPEC do dono (22/11; a Arquit
     ok('só as chamadas esperadas: iniciar_atividade e uma registrar_atividade por seção, na ordem', lab.chamadas.join() === 'iniciar_atividade,registrar_atividade,registrar_atividade,registrar_atividade,registrar_atividade,registrar_atividade,registrar_atividade', lab.chamadas.join())
     ok('o destino é a bola (a Arquiteta), com o bloco de "SPEC já gravada"', r.destino === 'bola' && r.blocoParaArquiteta === agentes.BLOCO_DA_SPEC_JA_GRAVADA && /já está gravada como ele escreveu/.test(r.blocoParaArquiteta) && /Não regrave nem reescreva a SPEC/.test(r.blocoParaArquiteta), JSON.stringify(r))
     ok('o evento: aberta-sem-po com specGravada true e sem "porque"', ev?.resultado === 'aberta-sem-po' && ev.specGravada === true && !('porque' in ev), JSON.stringify(ev))
+    // 22/12: a marca que dispensa a guarda das decisões do time (`aprovar_spec`/`aprovar_plano`) enquanto o SPEC.md é o que a plataforma gravou do Jean.
+    const marcaSemPo = JSON.parse(lab.ler('passagem-da-spec.json'))
+    ok('a marca da passagem sem PO: `semPo`, `aguardando` falso e o hash do SPEC.md gravado', marcaSemPo.semPo === true && marcaSemPo.aguardando === false && marcaSemPo.specMdSha256 === (await import('node:crypto')).createHash('sha256').update(lab.ler('SPEC.md'), 'utf8').digest('hex'), JSON.stringify(marcaSemPo))
     const md = lab.ler('SPEC.md')
     const cab = [...md.matchAll(/^## (.+?)(?: \(\d\d:\d\d\))?$/gm)].map((m) => m[1]).join(' | ')
     ok('o SPEC.md tem as seções do caminho da Arquiteta, nessa ordem', cab === 'Objetivo | SPEC — escopo | SPEC — decisoes | SPEC — criterios | SPEC — experiencia | SPEC — contexto | SPEC — perguntas', cab)

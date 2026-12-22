@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-22 07:05
+Em atividade sem PO, a sua abertura agora traz o card do Azure e as decisões do time. Ao pedir o ok da SPEC (`aprovar_spec`, ou `aprovar_plano` quando ela vai junto), cite em `decisoesDoTime` as que valem, ou UM item de origem "nenhuma" com o porquê; sem isso a ferramenta recusa antes do cartão. Atividade registrada por pendência herda o card da atividade de origem.
+
 ## 2026-12-22 01:40
 A rodada extra da QA (`pedir_rodada_extra_da_qa`) não devolve mais à prova o critério com defeito já registrado como pendência: ele fica de fora e segue `falhou` no veredito. Para a QA prová-lo de novo, liste-o em `refazer`. Se só restarem esses critérios e você não listar nenhum, o pedido é recusado antes do cartão; o cartão mostra ao Jean o que fica fora e o que volta.
 

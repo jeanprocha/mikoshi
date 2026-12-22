@@ -1,5 +1,6 @@
 import {
   appendFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -6709,6 +6710,9 @@ export class AtividadeService {
       custoFasesUsd: 0,
       pasta,
       origem: { slug: origem.slug, titulo: origem.titulo, motivo, em: agora, entregaOPedido },
+      // 22/12: a pendência nasce do mesmo card da atividade onde foi achada. Sem isto a filha abria sem o card e sem as decisões do time, e a documentação
+      // do fim dela não achava o card. Só o que a origem TEM (campo ou o único número do título): nunca se inventa card.
+      ...(cardDaAtividade(origem) ? { card: cardDaAtividade(origem)!.card } : {}),
       ...(partirDeSugerido && Object.keys(partirDeSugerido).length ? { partirDeSugerido } : {})
     }
     const notaDeBranch = filha.partirDeSugerido
@@ -6760,6 +6764,8 @@ export class AtividadeService {
   assumir(slug: string): { ok: boolean; mensagem: string } {
     let ativa = this.obterAtiva()
     const a = this.lerEstado(join(this.raizAtividades, slug))
+    /** A casca `recebida` que este assumir fechou (a que a web abre com "Assuma a atividade registrada X"): dela só se aproveita o card e a pasta `card/`. */
+    let cascaFechada: Atividade | null = null
     // 24/10: "Assuma a atividade registrada X" chega como atividade `recebida` (a casca do pedido do Jean), e a Arquiteta tinha de
     // CANCELÁ-LA para poder assumir — uma "cancelada" com custo na Visão geral. A ponte já fecha a casca num hook antes desta
     // ferramenta (`fecharRecebidaAoAssumir`); isto é a garantia do lado do serviço: a casca fecha como respondida, vai para o
@@ -6775,6 +6781,7 @@ export class AtividadeService {
       ativa.concluidaEm = new Date().toISOString()
       this.salvar(ativa)
       this.arquivarPasta(ativa)
+      cascaFechada = ativa
       ativa = this.obterAtiva()
     }
     if (ativa) {
@@ -6794,6 +6801,23 @@ export class AtividadeService {
     }
     if (a.estado !== 'registrada') {
       return { ok: false, mensagem: `"${slug}" está no estado "${a.estado}", não "registrada"` }
+    }
+    // 22/12: o card da registrada. Já gravado no campo, vale. Sem ele (registrada de antes desta regra, ou criada por outro caminho), o da atividade de ORIGEM
+    // e, por último, o da casca `recebida` que a web abriu para este assumir (que o tirou do título): o mesmo card que a abertura da PO leu. Sem nenhum dos
+    // dois fica como estava (`cardDaAtividade` ainda procura o número no título): nunca se inventa card.
+    if (!cardValido(a.card)) {
+      const daOrigem = a.origem?.slug ? this.lerEstado(join(this.raizAtividades, a.origem.slug)) ?? this.lerEstado(join(this.raizBacklog, a.origem.slug)) : null
+      const card = (daOrigem ? cardDaAtividade(daOrigem)?.card : undefined) ?? (cardValido(cascaFechada?.card) ? cascaFechada!.card : undefined)
+      if (card !== undefined) a.card = card
+    }
+    // A casca guardou o retrato e as decisões do time lidos na abertura (`<pasta>/card/`) e a pasta dela foi para o backlog: sem levá-los para a registrada,
+    // a guarda de `aprovar_spec` não achava as decisões (e a PO lia o retrato num caminho que mudou). Só copia o que a registrada ainda não tem.
+    if (cascaFechada && existsSync(join(cascaFechada.pasta, 'card')) && !existsSync(join(a.pasta, 'card'))) {
+      try {
+        cpSync(join(cascaFechada.pasta, 'card'), join(a.pasta, 'card'), { recursive: true })
+      } catch {
+        // sem a cópia a atividade segue: a PO ainda vê o bloco da abertura, só não há guarda
+      }
     }
     a.estado = 'spec'
     // A SPEC de uma registrada foi escrita pela Arquiteta: passa pelo ok do Jean (docs/PLANO-GATE-SPEC.md §2.1).
