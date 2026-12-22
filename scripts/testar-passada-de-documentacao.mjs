@@ -4250,5 +4250,425 @@ await verificar(
   }
 )
 
+// ---------------------------------------------------------------------------------------------------------------------
+// (R) A decisão já documentada numa página que a passada MUDA é reavaliada (21/12: uma passada reescreveu a frase de uma decisão porque o código
+// mudou, e ela seguiu `documentada` com o motivo antigo; só a vistoria semanal as olhava).
+// ---------------------------------------------------------------------------------------------------------------------
+const FRASE_DA_DECISAO = 'O frete grátis só vale para pedidos acima de R$ 100.'
+const ORIGEM_ANA = '(decisão de Ana, card 4321, 15/12/2026)'
+const PAGINA_COM_DECISAO = `${PAGINA}\n${FRASE_DA_DECISAO} ${ORIGEM_ANA}\n`
+const PAGINA_SEM_A_FRASE = `${PAGINA}\nO frete passou a ser calculado por filial.\n`
+const documentadaEm = (chave = 'c4321-ana-1', extra = {}) => ({
+  ...decisaoDe(chave),
+  estado: 'documentada',
+  destino: 'Repo:verdade/api.md',
+  ...extra
+})
+/** A página com a decisão, a marca antes do código novo: a página cita `src/rota.ts`, então é afetada. */
+function cenarioDaReavaliacao({ pagina = PAGINA_COM_DECISAO, empurra = true } = {}) {
+  const c = montar()
+  writeFileSync(join(c.ia, 'verdade', 'api.md'), pagina, 'utf8')
+  gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+  if (empurra) empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+  return c
+}
+const SECAO_DAS_JA_CARREGADAS = '## Decisões que estas páginas já carregavam'
+/** O escritor que reescreve a frase da decisão (o código mudou) e NÃO responde nada sobre ela. */
+const escritorQueReescreve =
+  (prompts = []) =>
+  (a) => {
+    prompts.push(a.prompt)
+    writeFileSync(join(a.cwd, 'docs/.IA/verdade/api.md'), PAGINA_SEM_A_FRASE, 'utf8')
+    return bloco({
+      paginas: [
+        {
+          arquivo: 'docs/.IA/verdade/api.md',
+          oQueMudou: 'frete',
+          porQue: 'o código mudou',
+          origem: 'diff'
+        }
+      ],
+      decisoes: [],
+      conferidas: [{ arquivo: 'docs/.IA/verdade/api.md', resultado: 'corrigida' }],
+      precisaDePessoa: [],
+      naoDocumentei: ''
+    })
+  }
+/** O conferente dublê: `decide(chave)` dá o veredito da decisão; as afirmações e as dirigidas conferem. */
+const conferenteDaReavaliacao =
+  (decide, prompts = []) =>
+  (a) => {
+    prompts.push(a.prompt)
+    const chaves = [...a.prompt.matchAll(/^- chave `([^`]+)`/gm)].map((m) => m[1])
+    return conferenteDasDirigidas(a, () => ({}), [
+      { arquivo: 'docs/.IA/verdade/api.md', trecho: 'x', veredito: 'confere', porque: 'ok' }
+    ]).replace(
+      '"decisoes":[]',
+      `"decisoes":${JSON.stringify(chaves.map((k) => ({ chave: k, ...decide(k) })))}`
+    )
+  }
+
+await verificar(
+  '(R1) CASO REAL de 21/12: o escritor reescreve a frase da decisão sem dizer nada e o conferente diz que a página não a diz mais: vai a uma pessoa, sem correção, e a página nova é publicada',
+  async () => {
+    const c = cenarioDaReavaliacao()
+    try {
+      const registro = registroQueMuda([documentadaEm()])
+      const pedidos = []
+      const doConferente = []
+      const r = await rodar(c, {
+        escritor: escritorQueReescreve(pedidos),
+        conferente: conferenteDaReavaliacao(
+          () => ({ fiel: false, porque: 'a página fala de filial e não de valor mínimo' }),
+          doConferente
+        ),
+        decisoes: registro
+      })
+      assert(r.resumo.ok, JSON.stringify(r.resumo.falhas))
+      // O escritor recebeu a decisão na seção própria (e não na lista das a documentar).
+      assert(
+        pedidos[0].includes('## Decisões que estas páginas já carregam') &&
+          pedidos[0].includes('chave `c4321-ana-1`') &&
+          pedidos[0].includes('página: `docs/.IA/verdade/api.md`') &&
+          pedidos[0].includes('## Decisões do time a documentar\n\n(nenhuma)'),
+        pedidos[0].slice(pedidos[0].indexOf('## Decisões do time'), 3000)
+      )
+      // O conferente a recebeu na seção própria, com destino e citação.
+      assert(
+        doConferente[0].includes(
+          `${SECAO_DAS_JA_CARREGADAS} (a página mudou: ela AINDA diz o que a citação diz?)`
+        ) &&
+          doConferente[0].includes(
+            '- chave `c4321-ana-1` — destino `docs/.IA/verdade/api.md`\n  citação literal: "Só vale para pedidos acima de R$ 100."'
+          ),
+        doConferente[0].slice(0, 2500)
+      )
+      // Sem segunda sessão do escritor (não é reprovação) e sem rodada 2.
+      assert(
+        r.chamadas.map((x) => x.papel).join() === 'escritor,conferente',
+        r.chamadas.map((x) => x.papel).join()
+      )
+      const m = registro.marcados.filter((x) => x.chave === 'c4321-ana-1')
+      assert(
+        m.length === 1 &&
+          m[0].estado === 'precisa-de-pessoa' &&
+          m[0].destino === 'Repo:verdade/api.md' &&
+          m[0].porque ===
+            'a página docs/.IA/verdade/api.md deixou de dizer esta decisão na passada de 2026-12-21 (a página fala de filial e não de valor mínimo)',
+        JSON.stringify(registro.marcados)
+      )
+      const rr = r.resumo.repositorios[0]
+      assert(
+        rr.precisaDePessoa.length === 1 &&
+          rr.precisaDePessoa[0] ===
+            'A decisão (decisão de Ana, card 4321, 15/12/2026) estava em docs/.IA/verdade/api.md e a página deixou de dizê-la (a página fala de filial e não de valor mínimo). Ela foi substituída? Responda com a decisão no card do Azure, ou peça à conversa para resolver a decisão c4321-ana-1.',
+        JSON.stringify(rr.precisaDePessoa)
+      )
+      assert(
+        rr.commit &&
+          readFileSync(join(c.ia, 'verdade/api.md'), 'utf8') === PAGINA_SEM_A_FRASE &&
+          !rr.reprovacoesDoConferente &&
+          !r.resumo.reprovacoesDoConferente.length,
+        JSON.stringify(rr)
+      )
+      assert(
+        JSON.stringify(rr.decisoesReavaliadas) ===
+          JSON.stringify({
+            enviadasAoEscritor: 1,
+            perguntadasAoConferente: 1,
+            fieis: 0,
+            paraPessoa: 1,
+            substituidas: 0
+          }) && r.resumo.decisoes['precisa-de-pessoa'] === 1,
+        JSON.stringify([rr.decisoesReavaliadas, r.resumo.decisoes])
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(R2) o conferente confirma que a página AINDA diz a decisão: ela segue `documentada` e não é regravada',
+  async () => {
+    const c = cenarioDaReavaliacao()
+    try {
+      const registro = registroQueMuda([documentadaEm()])
+      const r = await rodar(c, {
+        escritor: escritorQueReescreve(),
+        conferente: conferenteDaReavaliacao(() => ({ fiel: true, porque: 'a página ainda diz' })),
+        decisoes: registro
+      })
+      assert(r.resumo.ok, JSON.stringify(r.resumo.falhas))
+      assert(
+        registro.marcados.length === 0 && !r.resumo.decisoes.documentada,
+        `regravou: ${JSON.stringify(registro.marcados)}`
+      )
+      const rr = r.resumo.repositorios[0]
+      assert(!rr.precisaDePessoa && rr.commit, JSON.stringify(rr))
+      assert(
+        rr.decisoesReavaliadas.perguntadasAoConferente === 1 &&
+          rr.decisoesReavaliadas.fieis === 1 &&
+          rr.decisoesReavaliadas.paraPessoa === 0,
+        JSON.stringify(rr.decisoesReavaliadas)
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(R3) o escritor responde `substituida` com a origem da mais nova: o conferente confirma e vira `substituida`; sem confirmação vai a uma pessoa, com o destino que tinha',
+  async () => {
+    const escritor = (a) => {
+      writeFileSync(join(a.cwd, 'docs/.IA/verdade/api.md'), PAGINA_SEM_A_FRASE, 'utf8')
+      return bloco({
+        paginas: [
+          {
+            arquivo: 'docs/.IA/verdade/api.md',
+            oQueMudou: 'frete',
+            porQue: 'nova regra',
+            origem: ''
+          }
+        ],
+        decisoes: [
+          {
+            chave: 'c4321-ana-1',
+            estado: 'substituida',
+            destino: '(decisão de Bia, card 4400, 18/12/2026)',
+            porque: 'a da Bia tomou o lugar'
+          }
+        ],
+        conferidas: [],
+        precisaDePessoa: [],
+        naoDocumentei: ''
+      })
+    }
+    for (const confirma of [true, false]) {
+      const c = cenarioDaReavaliacao()
+      try {
+        const registro = registroQueMuda([documentadaEm()])
+        const doConferente = []
+        const r = await rodar(c, {
+          escritor,
+          conferente: conferenteDaReavaliacao(
+            () => ({
+              fiel: confirma,
+              porque: confirma ? 'a data é posterior' : 'a página não cita a da Bia'
+            }),
+            doConferente
+          ),
+          decisoes: registro
+        })
+        assert(r.resumo.ok, JSON.stringify(r.resumo.falhas))
+        assert(
+          doConferente[0].includes('## Decisões substituídas') &&
+            !doConferente[0].includes(SECAO_DAS_JA_CARREGADAS),
+          'a substituída vai pela seção dela, e o escritor tinha respondido'
+        )
+        const m = registro.marcados.filter((x) => x.chave === 'c4321-ana-1')
+        assert(m.length === 1, JSON.stringify(registro.marcados))
+        if (confirma)
+          assert(
+            m[0].estado === 'substituida' &&
+              m[0].destino === '(decisão de Bia, card 4400, 18/12/2026)',
+            JSON.stringify(m)
+          )
+        else
+          assert(
+            m[0].estado === 'precisa-de-pessoa' &&
+              m[0].destino === 'Repo:verdade/api.md' &&
+              /a substituição de c4321-ana-1 não foi confirmada/.test(m[0].porque),
+            JSON.stringify(m)
+          )
+        const d = r.resumo.repositorios[0].decisoesReavaliadas
+        assert(
+          d.perguntadasAoConferente === 0 &&
+            d.substituidas === (confirma ? 1 : 0) &&
+            d.paraPessoa === (confirma ? 0 : 1),
+          JSON.stringify(d)
+        )
+      } finally {
+        c.limpar()
+      }
+    }
+  }
+)
+
+await verificar(
+  '(R4) página afetada que o escritor NÃO mudou: a decisão dela não vai ao conferente e não muda; sem mais nada a conferir, ele nem roda',
+  async () => {
+    // A página só é afetada pelo NOME do arquivo alterado (sem caminho nem identificador na frase), então não há linha dirigida.
+    const pagina = `Status: vigente\n\n# Frete\n\nO módulo frete-calculado cuida do valor mínimo.\n${FRASE_DA_DECISAO} ${ORIGEM_ANA}\n`
+    const c = montar()
+    try {
+      writeFileSync(join(c.ia, 'verdade', 'api.md'), pagina, 'utf8')
+      empurrar(c.repo, { 'src/frete-calculado.ts': 'export const frete = 1\n' }, 'base')
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      empurrar(c.repo, { 'src/frete-calculado.ts': 'export const frete = 2\n' }, 'muda')
+      const registro = registroQueMuda([documentadaEm()])
+      const pedidos = []
+      const r = await rodar(c, {
+        escritor: (a) => {
+          pedidos.push(a.prompt)
+          return escritorQueNaoMexe()
+        },
+        decisoes: registro
+      })
+      assert(r.resumo.ok, JSON.stringify(r.resumo.falhas))
+      assert(
+        pedidos[0].includes('## Decisões que estas páginas já carregam') &&
+          pedidos[0].includes('chave `c4321-ana-1`'),
+        'a decisão devia ir ao escritor, que não a mudou'
+      )
+      assert(
+        r.chamadas.map((x) => x.papel).join() === 'escritor',
+        `o conferente rodou: ${r.chamadas.map((x) => x.papel).join()}`
+      )
+      assert(registro.marcados.length === 0, JSON.stringify(registro.marcados))
+      const rr = r.resumo.repositorios[0]
+      assert(
+        rr.decisoesReavaliadas.enviadasAoEscritor === 1 &&
+          rr.decisoesReavaliadas.perguntadasAoConferente === 0 &&
+          !rr.precisaDePessoa,
+        JSON.stringify(rr)
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(R5) a página afetada que o escritor não mudou NÃO vai ao conferente nem quando ele roda por outro motivo; só a de página mudada vai',
+  async () => {
+    const c = cenarioDaReavaliacao()
+    try {
+      // Duas decisões em páginas diferentes (as duas afetadas por citar `src/rota.ts`): o escritor só mexe numa.
+      writeFileSync(
+        join(c.ia, 'verdade', 'outra.md'),
+        `Status: vigente\n\n# Outra\n\nVeja \`src/rota.ts\`.\nA entrega é feita em até 2 dias. (decisão de Bia, card 4400, 16/12/2026)\n`,
+        'utf8'
+      )
+      const registro = registroQueMuda([
+        documentadaEm(),
+        {
+          ...documentadaEm('c4400-bia-1', { card: '4400', autor: 'Bia' }),
+          destino: 'Repo:verdade/outra.md'
+        }
+      ])
+      const doConferente = []
+      const r = await rodar(c, {
+        escritor: escritorQueReescreve(),
+        conferente: conferenteDaReavaliacao(() => ({ fiel: true, porque: 'ok' }), doConferente),
+        decisoes: registro
+      })
+      assert(r.resumo.ok, JSON.stringify(r.resumo.falhas))
+      const p = doConferente[0]
+      const secao = p.slice(p.indexOf(SECAO_DAS_JA_CARREGADAS))
+      assert(
+        p.includes(SECAO_DAS_JA_CARREGADAS) &&
+          secao.includes('c4321-ana-1') &&
+          !secao
+            .slice(0, secao.indexOf('\n## ', 10) > 0 ? secao.indexOf('\n## ', 10) : undefined)
+            .includes('c4400-bia-1'),
+        secao.slice(0, 800)
+      )
+      assert(
+        r.resumo.repositorios[0].decisoesReavaliadas.enviadasAoEscritor === 2,
+        'as duas vão ao escritor'
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(R6) teto de 12 decisões já documentadas por repositório, as de página com mais motivos primeiro; o que passa do teto vira aviso',
+  async () => {
+    const c = cenarioDaReavaliacao()
+    try {
+      const entradas = Array.from({ length: 14 }, (_, i) =>
+        documentadaEm(`c4321-ana-${i + 1}`, {
+          destino: i < 13 ? 'Repo:verdade/api.md' : 'Repo:verdade/outra.md'
+        })
+      )
+      // A `api.md` só cita o caminho (1 motivo); a `outra.md` cita também a função definida na linha alterada (2): ela vem primeiro.
+      writeFileSync(
+        join(c.ia, 'verdade', 'api.md'),
+        'Status: vigente\n\nVeja `src/rota.ts`.\n',
+        'utf8'
+      )
+      writeFileSync(
+        join(c.ia, 'verdade', 'outra.md'),
+        'Status: vigente\n\nVeja `src/rota.ts` e a função buscarPecaPorCodigo.\n',
+        'utf8'
+      )
+      const pedidos = []
+      const r = await rodar(c, {
+        escritor: (a) => {
+          pedidos.push(a.prompt)
+          return escritorQueNaoMexe()
+        },
+        // As páginas citam `src/rota.ts`: o conferente roda pelas linhas dirigidas, e só por elas.
+        conferente: conferenteDaReavaliacao(() => ({ fiel: true })),
+        decisoes: registroQueMuda(entradas)
+      })
+      assert(r.resumo.ok, JSON.stringify(r.resumo.falhas))
+      const enviadas = [...pedidos[0].matchAll(/^- chave `(c4321-ana-\d+)`/gm)].map((m) => m[1])
+      assert(enviadas.length === 12, `foram ${enviadas.length}: ${enviadas.join()}`)
+      assert(
+        enviadas.includes('c4321-ana-14'),
+        'a da página com mais motivos devia ir primeiro, e portanto estar entre as 12'
+      )
+      assert(
+        r.resumo.repositorios[0].decisoesReavaliadas.enviadasAoEscritor === 12 &&
+          r.resumo.avisos.some((x) =>
+            /14 decisões já documentadas nas páginas afetadas; só as 12/.test(x)
+          ),
+        JSON.stringify(r.resumo.avisos)
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(R7) sem decisão documentada nas páginas afetadas a passada não muda: o pedido não tem a seção, o conferente não recebe a dele e o item não traz `decisoesReavaliadas`',
+  async () => {
+    const c = cenarioDaReavaliacao({ pagina: PAGINA })
+    try {
+      const pedidos = []
+      const doConferente = []
+      const r = await rodar(c, {
+        escritor: (a) => {
+          pedidos.push(a.prompt)
+          return ESCRITOR_QUE_ATUALIZA(a)
+        },
+        conferente: (a) => {
+          doConferente.push(a.prompt)
+          return confere('docs/.IA/verdade/api.md')
+        },
+        // Decisão documentada em OUTRO repositório e em página não afetada: nenhuma conta.
+        decisoes: registroQueMuda([
+          documentadaEm('c1-x-1', { destino: 'Outro:verdade/api.md' }),
+          documentadaEm('c2-x-1', { destino: 'Repo:verdade/solta.md' })
+        ])
+      })
+      assert(r.resumo.ok, JSON.stringify(r.resumo.falhas))
+      assert(
+        !pedidos[0].includes('já carregam') && !doConferente[0].includes(SECAO_DAS_JA_CARREGADAS),
+        'apareceu a seção'
+      )
+      assert(!r.resumo.repositorios[0].decisoesReavaliadas, 'apareceu o resumo')
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
 console.log(falhou ? `\n${falhou} falha(s)` : '\nTodos os cenários passaram.')
 process.exit(falhou ? 1 : 0)

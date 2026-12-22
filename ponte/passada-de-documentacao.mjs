@@ -87,6 +87,11 @@ export const ESPERA_ENTRE_FETCHES_MS = 3_000
 export const TRAVA_VELHA_MS = 45 * 60_000
 export const TETO_DO_DIFF_BYTES = 400 * 1024
 export const MAXIMO_DE_DECISOES = 40
+/**
+ * Na passada comum, quantas decisões `documentada` das páginas afetadas voltam ao escritor: o pedido não cresce sem limite numa página que
+ * carrega dezenas delas (as de página com mais motivos primeiro; o que passa do teto avisa e fica para a próxima passada que a tocar).
+ */
+export const TETO_DE_DECISOES_REAVALIADAS = 12
 /** Respostas do escritor que não mudam página: o conferente só confirma o que foi dito (a substituição, o card aberto, o código no outro repositório). */
 export const ESTADOS_SEM_PAGINA = ['substituida', 'aguarda-implementacao', 'outro-repositorio']
 /** A vistoria confere a base inteira; sem lotes o contexto do escritor estouraria. Página acima do limite de linhas vai sozinha. */
@@ -1114,7 +1119,7 @@ export const PAPEL_DO_ESCRITOR = (repositorio, prefixoIA) =>
     '  "naoDocumentei": "..." }',
     '```',
     '',
-    '- `decisoes`: uma entrada para CADA decisão do pedido. `documentada` = está na base agora (`destino` é o arquivo, e ele tem `card <N>` na linha); `aguarda-implementacao` = o card não foi concluído e a decisão ainda não está no código (`destino` é o card; regra 15); `outro-repositorio` = está no código de outro repositório (`destino` é o nome dele; regra 15); `substituida` = a página já cita uma decisão mais nova sobre o mesmo ponto (`destino` é a origem dela; regra 11); `sem-efeito` = não muda nada neste repositório (diga por quê); `precisa-de-pessoa` = há conflito ou falta fonte.',
+    '- `decisoes`: uma entrada para CADA decisão do pedido (as da seção "já carregam" só se você mudar a frase delas). `documentada` = está na base agora (`destino` é o arquivo, e ele tem `card <N>` na linha); `aguarda-implementacao` = o card não foi concluído e a decisão ainda não está no código (`destino` é o card; regra 15); `outro-repositorio` = está no código de outro repositório (`destino` é o nome dele; regra 15); `substituida` = a página já cita uma decisão mais nova sobre o mesmo ponto (`destino` é a origem dela; regra 11); `sem-efeito` = não muda nada neste repositório (diga por quê); `precisa-de-pessoa` = há conflito ou falta fonte.',
     '- `conferidas`: as páginas afetadas que você leu e conferiu, mudando ou não.',
     '- `precisaDePessoa`: o que só uma pessoa resolve (norma que você não tem, decisões que se contradizem).'
   ].join('\n')
@@ -1132,6 +1137,7 @@ export const PAPEL_DO_CONFERENTE = (repositorio, prefixoIA) =>
     '7. Decisões que AGUARDAM IMPLEMENTAÇÃO (seção própria): confira só que o card NÃO está concluído, pelo estado que o pedido dá. Decisões em OUTRO REPOSITÓRIO (seção própria): confira que o código dela existe mesmo naquele repositório, lendo a worktree indicada. Se não for, `fiel: false`.',
     '6. Decisões SUBSTITUÍDAS (seção própria do pedido): o escritor não mudou a página e diz que ela já cita uma decisão mais nova sobre o mesmo ponto. Confira só isto: a página cita mesmo essa decisão mais nova (a origem dada) a respeito do mesmo ponto, e a data dela é POSTERIOR à da decisão substituída. Se não for, `fiel: false`.',
     '8. Linhas DIRIGIDAS (seção própria do pedido, só na primeira rodada): são linhas da base que citam código que MUDOU nesta passada, mexidas ou não pelo escritor; a frase pode ter ficado velha sem que ninguém a tenha tocado. Para CADA id, abra o código de HOJE na worktree e devolva em "dirigidas" o veredito "confere" ou "nao-confere", com `prova` (arquivo:linha do código que sustenta ou desmente) e `porque`. Aqui não existe `nao-da-para-conferir`: leia o código até poder dizer. "OUTRA EQUIPE" quer dizer commit de fora das nossas atividades. Id sem veredito, ou "confere" sem `prova`, não vale.',
+    '9. Decisões que a PÁGINA JÁ CARREGAVA (seção própria do pedido, só na primeira rodada): a página mudou nesta passada e o escritor não disse nada da decisão. Leia a página de HOJE (no clone indicado) e responda `fiel: true` só se ela AINDA diz o que a citação literal diz, sem aumentar nem diminuir o alcance. `fiel: false`, com o porquê, se a frase sumiu ou passou a dizer outra coisa. Isto não é reprovação e a página não será corrigida por causa disso: ela já diz o que o código faz hoje, e quem sabe se a decisão caiu é uma pessoa.',
     `5. Você não escreve nada e não corrige: só julga. O caminho das páginas fica em \`${prefixoIA}/\` do clone indicado no pedido; o CÓDIGO deste repositório você lê aqui, na pasta de trabalho; o dos outros repositórios, nas worktrees que o pedido lista.`,
     '',
     '## Como terminar',
@@ -1187,6 +1193,9 @@ export function promptDoEscritor({
   achados = [],
   candidatas = []
 }) {
+  // Na passada comum, a decisão que a página já carrega tem seção própria; na vistoria ela segue na lista de sempre (o lote 1 as traz juntas).
+  const jaCarregadas = vistoria ? [] : decisoes.filter((d) => d.jaDocumentada)
+  decisoes = vistoria ? decisoes : decisoes.filter((d) => !d.jaDocumentada)
   return [
     `# Passada de documentação — ${repositorio}`,
     '',
@@ -1239,6 +1248,19 @@ export function promptDoEscritor({
       ? 'Cada decisão entra com a origem na própria linha, exatamente na forma `(decisão de <autor>, card <N>, DD/MM/AAAA)` dada acima, e responda a TODAS no bloco JSON. Decisão que não muda nada NESTE repositório é `sem-efeito`.'
       : '',
     '',
+    jaCarregadas.length
+      ? [
+          '## Decisões que estas páginas já carregam (só se você mudar a frase delas)',
+          '',
+          'Estas decisões já estão ditas nas páginas afetadas. Se você MUDAR a frase que diz uma delas, responda em `decisoes` o que houve com ela: `documentada` (a página continua dizendo a decisão; `destino` é o arquivo), `substituida` (uma decisão mais nova do mesmo ponto tomou o lugar; `destino` é a origem da mais nova, como está na página) ou `precisa-de-pessoa` (a página deixou de dizê-la sem decisão nova, por exemplo porque o código mudou; diga o porquê). Se não mexer na frase, não responda. Se mudar e não disser nada, um conferente confere se a página ainda a diz, e o que ele não confirmar vai a uma pessoa.',
+          '',
+          ...jaCarregadas.map(
+            (d) =>
+              `- chave \`${d.chave}\` — origem: ${d.origem}${d.destinoDaIA ? ` — página: \`${d.destinoDaIA}\`` : ''}\n  resumo: ${curto(d.resumo, 400)}\n  citação literal: "${curto(d.citacao, 600)}"`
+          ),
+          ''
+        ].join('\n')
+      : '',
     origensAAcrescentar.length
       ? [
           '## Origens a acrescentar nesta página',
@@ -1591,6 +1613,7 @@ export function promptDoConferente({
   trechosDoCodigo = [],
   rodada,
   substituidas = [],
+  reavaliar = [],
   outras = []
 }) {
   return [
@@ -1624,6 +1647,18 @@ export function promptDoConferente({
           .join('\n')
       : '(nenhuma)',
     '',
+    reavaliar.length
+      ? [
+          '## Decisões que estas páginas já carregavam (a página mudou: ela AINDA diz o que a citação diz?)',
+          '',
+          'Responda cada uma em "decisoes" (`fiel` e `porque`, regra 9): o escritor mudou a página e não disse o que houve com a decisão.',
+          ...reavaliar.map(
+            (d) =>
+              `- chave \`${d.chave}\` — destino \`${d.destino}\`\n  citação literal: "${curto(d.citacao, 800)}"`
+          ),
+          ''
+        ].join('\n')
+      : '',
     substituidas.some((d) => d.estado === 'substituida')
       ? [
           '## Decisões substituídas (confira só: a página cita a mais nova e a data dela é posterior)',
@@ -2546,6 +2581,55 @@ async function corpoDaPassada(ctx, itens, resumo, temporarios) {
       // ---- Vistoria: TODAS as páginas são afetadas (motivo "vistoria"), em lotes; as decisões já documentadas aqui voltam para conferência.
       let lotes = null
       let jaDocumentadas = []
+      // ---- Passada comum: as decisões que as páginas afetadas JÁ carregam voltam ao escritor. Em 21/12 uma passada reescreveu a frase de uma
+      // decisão (o código mudou) e ela seguiu `documentada` com o motivo antigo: só a vistoria semanal as reavaliava.
+      if (!vistoria && dec?.lerRegistro) {
+        try {
+          const doLote = new Set([...paraEste, ...candidatasAqui].map((d) => d.chave))
+          const motivosDe = new Map(paginas.map((x) => [x.arquivo, x.motivos.length]))
+          const carregadas = []
+          for (const e of dec.lerRegistro(home, apelido).values()) {
+            if (
+              e.estado !== 'documentada' ||
+              typeof e.destino !== 'string' ||
+              // `Repo/caminho` (a passada) e `Repo:caminho` (a conciliação), como a vistoria filtra.
+              !(e.destino.startsWith(`${r.nome}/`) || e.destino.startsWith(`${r.nome}:`)) ||
+              doLote.has(e.chave)
+            )
+              continue
+            const rel = normalizarDestino(e.destino, { repositorio: r.nome, prefixoIA })
+            const pagina = rel ? `${prefixoIA}/${rel}` : null
+            if (!pagina || !motivosDe.has(pagina)) continue
+            carregadas.push({ e, pagina })
+          }
+          carregadas.sort((a, b) => motivosDe.get(b.pagina) - motivosDe.get(a.pagina))
+          if (carregadas.length > TETO_DE_DECISOES_REAVALIADAS)
+            resumo.avisos.push(
+              `${r.nome}: ${carregadas.length} decisões já documentadas nas páginas afetadas; só as ${TETO_DE_DECISOES_REAVALIADAS} das páginas com mais motivos foram ao escritor (${carregadas
+                .slice(TETO_DE_DECISOES_REAVALIADAS)
+                .map((x) => x.e.chave)
+                .join(', ')} ficaram de fora)`
+            )
+          jaDocumentadas = carregadas
+            .slice(0, TETO_DE_DECISOES_REAVALIADAS)
+            .map(({ e, pagina }) => {
+              entradaDe.set(e.chave, e)
+              return {
+                chave: e.chave,
+                card: String(e.card),
+                origem: dec.origemDaDecisao(e),
+                resumo: e.resumo,
+                citacao: e.citacao,
+                respondeA: e.respondeA ?? null,
+                jaDocumentada: true,
+                // O arquivo da `.IA` que a diz hoje: é onde o conferente a procura e o que o registro guarda se ela for a uma pessoa.
+                destinoDaIA: pagina
+              }
+            })
+        } catch (e) {
+          resumo.avisos.push(`${r.nome}: não consegui ler as decisões já documentadas (${msg(e)})`)
+        }
+      }
       if (vistoria) {
         const motivosDe = new Map(paginas.map((x) => [x.arquivo, x.motivos]))
         const todas = Object.entries(textosDasPaginas).map(([arquivo, texto]) => ({
@@ -2985,12 +3069,26 @@ async function documentarRepositorio(ctx, p) {
       if (x && x.arquivo) relatorio.paginas.push(x)
     for (const x of Array.isArray(o.decisoes) ? o.decisoes : [])
       if (x && x.chave) {
+        // Decisão que a página já carregava e que a passada comum devolveu ao escritor só admite três respostas; qualquer outra vale como
+        // silêncio (a decisão não "some" por um `sem-efeito`: se a página mudou, o conferente é quem diz se ela ainda a diz).
+        const ja = p.vistoria
+          ? null
+          : p.decisoes.find((d) => d.chave === x.chave && d.jaDocumentada)
+        if (ja && !['documentada', 'substituida', 'precisa-de-pessoa'].includes(x.estado)) continue
         // O destino chega do modelo como quiser (parêntese no fim, sem prefixo da `.IA`, com o nome do repositório): vira caminho da `.IA`.
         const rel =
           !ESTADOS_SEM_PAGINA.includes(x.estado) && x.destino
             ? normalizarDestino(x.destino, { repositorio: r.nome, prefixoIA })
             : null
-        relatorio.decisoes.set(x.chave, rel ? { ...x, destino: `${prefixoIA}/${rel}` } : x)
+        relatorio.decisoes.set(
+          x.chave,
+          rel
+            ? { ...x, destino: `${prefixoIA}/${rel}` }
+            : // A que continua dita (ou vai a uma pessoa) sem destino na resposta fica onde o registro a tem.
+              ja && !ESTADOS_SEM_PAGINA.includes(x.estado) && ja.destinoDaIA
+              ? { ...x, destino: ja.destinoDaIA }
+              : x
+        )
       }
     for (const x of Array.isArray(o.conferidas) ? o.conferidas : [])
       if (x && x.arquivo) relatorio.conferidas.push(x)
@@ -3069,6 +3167,10 @@ async function documentarRepositorio(ctx, p) {
     })
   let loteDetalhes = []
   let corrigiuNoLote = false
+  // As decisões que a página já carregava e que o conferente reavalia (ver `decisoesAReavaliar`), e o que ele disse delas.
+  let reavaliar = []
+  const reavaliacao = { perguntadas: 0, fieis: 0 }
+  const dataDaPassada = agora().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' })
   // A conferência dirigida (só passada comum; a vistoria já olha todas as páginas): as linhas enviadas ao conferente e o que ele devolveu.
   const dirigidasItem = {
     total: 0,
@@ -3288,7 +3390,22 @@ async function documentarRepositorio(ctx, p) {
       deFora: enviadas.filter((d) => d.deFora).length
     })
   }
+  /**
+   * Decisão `documentada` que a passada comum devolveu ao escritor, cuja página MUDOU e sobre a qual ele não respondeu (resposta inválida vale
+   * como silêncio): ela vai ao conferente, que diz se a página AINDA a diz. Página afetada que o escritor não mexeu não entra: nada mudou nela.
+   */
+  const decisoesAReavaliar = () =>
+    p.vistoria
+      ? []
+      : p.decisoes.filter(
+          (d) =>
+            d.jaDocumentada &&
+            !relatorio.decisoes.has(d.chave) &&
+            mudados.includes(relativoAoRepositorio(d.destinoDaIA, { cwd, prefixoIA }))
+        )
   const rodarConferente = async (rodada, restritoA = null) => {
+    // As decisões que a página já carregava, a página mudou e o escritor não disse nada: só na primeira rodada (na 2 só vai o que a correção tocou).
+    const paraReavaliar = rodada === 1 && !restritoA ? reavaliar : []
     const docs = documentadas().filter(
       (d) => !restritoA || decisoesDosArquivos(restritoA).some((x) => x.chave === d.chave)
     )
@@ -3317,6 +3434,11 @@ async function documentarRepositorio(ctx, p) {
       prefixoIA,
       outras: p.outras ?? [],
       diffDaDocumentacao: diffDaDoc(),
+      reavaliar: paraReavaliar.map((d) => ({
+        chave: d.chave,
+        destino: d.destinoDaIA,
+        citacao: citacaoDe(d.chave)
+      })),
       decisoes: docs.map((d) => ({
         chave: d.chave,
         destino: d.destino,
@@ -3461,14 +3583,36 @@ async function documentarRepositorio(ctx, p) {
     // Substituição que o conferente não confirma não tem página a corrigir: a decisão volta para uma pessoa.
     const semConfirmar = subs.filter((d) => veredictosDecisao.get(d.chave)?.fiel !== true)
     for (const d of semConfirmar) {
+      const pedida = p.decisoes.find((x) => x.chave === d.chave)
       const motivo = `${d.estado === 'substituida' ? 'a substituição' : d.estado === 'aguarda-implementacao' ? 'a espera da implementação' : 'o código no outro repositório'} de ${d.chave} não foi confirmad${d.estado === 'outro-repositorio' ? 'o' : 'a'} (${curto(veredictosDecisao.get(d.chave)?.porque ?? 'sem veredito', 160)}); destino dito: ${curto(d.destino, 120)}`
       relatorio.decisoes.set(d.chave, {
         ...d,
         estado: 'precisa-de-pessoa',
-        destino: null,
+        // A decisão que a página já carregava não perde o destino por a substituição não ter sido confirmada: ela só deixa de valer como dita.
+        destino: pedida?.jaDocumentada && !p.vistoria ? (pedida.destinoDaIA ?? null) : null,
         porque: motivo
       })
       relatorio.precisaDePessoa.push(motivo)
+    }
+    // A página mudou e o escritor não disse nada da decisão: o veredito do conferente a mantém ou a leva a uma pessoa. Não é reprovação: a página
+    // já diz o que o código faz hoje, e quem sabe se a decisão caiu é uma pessoa, não o escritor (por isso não há correção).
+    for (const d of paraReavaliar) {
+      const v = veredictosDecisao.get(d.chave)
+      if (v?.fiel === true) {
+        reavaliacao.fieis++
+        continue
+      }
+      const arquivo = relativoAoRepositorio(d.destinoDaIA, { cwd, prefixoIA }) ?? d.destinoDaIA
+      const motivo = curto(v?.porque ?? 'sem veredito', 200)
+      relatorio.decisoes.set(d.chave, {
+        chave: d.chave,
+        estado: 'precisa-de-pessoa',
+        destino: d.destinoDaIA,
+        porque: `a página ${arquivo} deixou de dizer esta decisão na passada de ${dataDaPassada} (${motivo})`
+      })
+      relatorio.precisaDePessoa.push(
+        `A decisão ${d.origem} estava em ${arquivo} e a página deixou de dizê-la (${motivo}). Ela foi substituída? Responda com a decisão no card do Azure, ou peça à conversa para resolver a decisão ${d.chave}.`
+      )
     }
     const detalhesDeRuins = ruins.map((a) => ({
       tipo: 'afirmacao',
@@ -3669,12 +3813,15 @@ async function documentarRepositorio(ctx, p) {
 
     // As linhas que citam código que mudou, olhadas sobre o texto de AGORA das páginas (o que o escritor deixou), mexidas por ele ou não.
     if (!p.vistoria) calcularDirigidas()
+    reavaliar = decisoesAReavaliar()
     if (
       mudados.length ||
       documentadas().length ||
       substituidas().length ||
-      dirigidasEnviadas.length
+      dirigidasEnviadas.length ||
+      reavaliar.length
     ) {
+      reavaliacao.perguntadas += reavaliar.length
       let v = await rodarConferente(1)
       if (v.erro) {
         // Sem conferência nada é publicado: quem escreve não confere a si mesmo.
@@ -3856,7 +4003,8 @@ async function documentarRepositorio(ctx, p) {
     if (item.estado === 'documentado') item.estado = 'precisa-de-pessoa'
   }
   item.estado = item.estado === 'documentado' && !mudados.length ? 'sem-mudanca' : item.estado
-  // Decisão que a vistoria só REVISOU (já era `documentada`) responde `documentada` (continua) ou `precisa-de-pessoa`; o resto não a muda.
+  // Decisão que só foi REVISADA (já era `documentada`: a vistoria, ou a passada comum numa página afetada) continua `documentada`, foi
+  // `substituida` ou vai a uma pessoa (`precisa-de-pessoa`); o resto não a muda.
   const jaDocumentadas = new Set(p.decisoes.filter((x) => x.jaDocumentada).map((x) => x.chave))
   const decisoes = [...relatorio.decisoes.values()]
     .filter(
@@ -3865,7 +4013,8 @@ async function documentarRepositorio(ctx, p) {
         ['documentada', ...ESTADOS_SEM_PAGINA, 'sem-efeito', 'precisa-de-pessoa'].includes(
           d.estado
         ) &&
-        (!jaDocumentadas.has(d.chave) || ['documentada', 'precisa-de-pessoa'].includes(d.estado))
+        (!jaDocumentadas.has(d.chave) ||
+          ['documentada', 'substituida', 'precisa-de-pessoa'].includes(d.estado))
     )
     .map((d) => ({
       chave: d.chave,
@@ -3882,6 +4031,16 @@ async function documentarRepositorio(ctx, p) {
             : null,
       porque: curto(d.porque, 300)
     }))
+  if (!p.vistoria && jaDocumentadas.size) {
+    const finaisDelas = decisoes.filter((d) => d.jaDocumentada)
+    item.decisoesReavaliadas = {
+      enviadasAoEscritor: jaDocumentadas.size,
+      perguntadasAoConferente: reavaliacao.perguntadas,
+      fieis: reavaliacao.fieis,
+      paraPessoa: finaisDelas.filter((d) => d.estado === 'precisa-de-pessoa').length,
+      substituidas: finaisDelas.filter((d) => d.estado === 'substituida').length
+    }
+  }
   // A decisão contestada por teste sai do lote como `contestada`, com o que o teste viu: o registro a tira de vigor até uma pessoa responder.
   const jaContestadas = new Set()
   for (const c of contestacoes) {

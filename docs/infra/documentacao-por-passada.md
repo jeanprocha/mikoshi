@@ -97,6 +97,8 @@ volta à passada quando o card for entregue. A saúde lista à parte as que agua
 A passada nunca decide sozinha o que não consegue provar. Esses casos ficam no resumo da passada (`passadas/`), em
 `saude.json` e numa pendência do projeto por passada. São, em geral: decisão que substitui outra sem data clara, regra
 que não está no código e não tem decisão, e ponto confirmado no card sem dizer o quê.
+Também: a decisão já documentada numa página que a passada mudou e que a página deixou de dizer (o código mudou e a frase foi
+reescrita) sai `precisa-de-pessoa`, com o destino que tinha; o conferente é quem diz, e não há correção.
 
 Afirmação sobre o código que o conferente não prova não entra na base: ela volta ao escritor, que prova citando o arquivo ou a tira.
 O tipo que o conferente dá ao que não prova também é conferido pela plataforma: "fora do código" em frase que cita código volta ao
