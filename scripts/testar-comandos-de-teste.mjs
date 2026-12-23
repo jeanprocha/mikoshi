@@ -74,6 +74,18 @@ caso('dotnet test', 'dotnet test', [], true)
 caso('php artisan test', 'php artisan test', [], true)
 caso('cargo test', 'cargo test', [], true)
 
+// Corredor PHP sem artisan (o revisor de uma atividade teve `vendor/bin/phpunit` recusado). Só o corredor, com argumentos:
+// prefixo `VAR=valor` e cauda de shell continuam recusados.
+console.log('\nvendor/bin/phpunit')
+caso('vendor/bin/phpunit', 'vendor/bin/phpunit', [], true)
+caso('./vendor/bin/phpunit com arquivo', './vendor/bin/phpunit tests/Unit/X.php', [], true)
+caso('vendor/bin/phpunit --filter', 'vendor/bin/phpunit --filter=Caso tests/Unit/X.php', [], true)
+casoCom('cd <repositório do projeto> && vendor/bin/phpunit', 'cd dashboard-api && vendor/bin/phpunit', [], { cwd: '/p', pastasDoProjeto: ['/p', '/p/dashboard-api'] }, true)
+caso('prefixo VAR=valor continua recusado', 'DB_CONNECTION=pgsql vendor/bin/phpunit', [], false)
+caso('cauda ; rm continua recusada', 'vendor/bin/phpunit; rm -rf x', [], false)
+caso('cauda && rm continua recusada', 'vendor/bin/phpunit && rm -rf x', [], false)
+caso('outro binário do vendor não entra', 'vendor/bin/pint', [], false)
+
 console.log('\nEspaços múltiplos e pontas normalizam antes de julgar')
 caso('espaços múltiplos e trim colapsam para um corredor válido', '   npm   test  ', [], true)
 

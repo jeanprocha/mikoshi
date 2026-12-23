@@ -223,7 +223,7 @@ try {
   }
 
   console.log(
-    '\n6) Projeto que NÃO é de deploy autônomo: a atividade não herda ambiente, e nada muda'
+    '\n6) Projeto SEM ficha de acessos (Laboratório, evals, simulação): a atividade não herda ambiente, e nada muda'
   )
   {
     const p = novoProjetoComProducaoNaPadrao(raiz, 'do-jean', { homologacao: HOMOLOGACAO })
@@ -232,12 +232,62 @@ try {
       'sem ficha de acessos: sem base para a abertura',
       branchBaseDaAbertura(opcoes(p), a) === undefined
     )
-    ok(
-      'deploy do Jean: sem base para a abertura',
-      branchBaseDaAbertura(opcoes(p, 'jean'), a) === undefined
-    )
-    const linhas = atualizarClonesDoProjeto(opcoes(p, 'jean'), a)
+    const linhas = atualizarClonesDoProjeto(opcoes(p), a)
     ok('o clone vai para a branch padrão do remoto', naBranch(p) === 'master', linhas.join('\n'))
+  }
+
+  // Nível "branch da atividade" (`deploy: jean`): a plataforma publica a branch, o PR e o merge são do dono. Sem ambiente a branch
+  // nascia local e o concluir_atividade não publicava; com UM ambiente que não é produção, ela herda como no deploy autônomo.
+  const servicoDe = (a) => ({ gravarAmbiente: (amb) => (a.ambiente = amb), gravarBranch: (b) => (a.branch = b) })
+  console.log('\n6b) deploy do Jean com UM ambiente que não é produção: herda (base da abertura e branch concordam)')
+  {
+    const p = novoProjetoComProducaoNaPadrao(raiz, 'jean-um', { homologacao: HOMOLOGACAO })
+    const a = { slug: 'jean-um-x', titulo: 'x' }
+    ok('a base da abertura é a do ambiente', branchBaseDaAbertura(opcoes(p, 'jean'), a) === 'develop')
+    const linhas = atualizarClonesDoProjeto(opcoes(p, 'jean'), a)
+    ok('o clone fica na develop', naBranch(p) === 'develop', linhas.join('\n'))
+    const lido = g(p, ['rev-parse', 'HEAD'])
+    const r = criarBranchDaAtividade(opcoes(p, 'jean'), servicoDe(a), a)
+    ok(
+      'a branch nasce do ambiente herdado (a.ambiente gravado), do commit que a abertura leu',
+      r.ok && a.ambiente === 'homologacao' && !!a.branch && naBranch(p) === a.branch && g(p, ['rev-parse', 'HEAD']) === lido,
+      JSON.stringify({ r, a })
+    )
+    ok('a mensagem não diz que o projeto publica em produção sozinho', !String(r.mensagem).includes('produção sozinho'), r.mensagem)
+  }
+
+  console.log('\n6c) deploy do Jean com um ambiente que parece produção: não herda (como antes)')
+  {
+    const p = novoProjetoComProducaoNaPadrao(raiz, 'jean-prod', {
+      producao: { host: 'sem-ssh', pasta: '/var/www', branchBase: 'master' }
+    })
+    const a = { slug: 'jean-prod-x', titulo: 'x' }
+    ok('sem base para a abertura', branchBaseDaAbertura(opcoes(p, 'jean'), a) === undefined)
+    const r = criarBranchDaAtividade(opcoes(p, 'jean'), servicoDe(a), a)
+    ok('a branch nasce local, sem ambiente gravado', r.ok && a.ambiente === undefined && !!a.branch, JSON.stringify({ r, a }))
+  }
+
+  console.log('\n6d) deploy do Jean com DOIS ambientes: não herda e não recusa (cai na branch local, como antes)')
+  {
+    const p = novoProjetoComProducaoNaPadrao(raiz, 'jean-dois', {
+      homologacao: HOMOLOGACAO,
+      staging: { host: 'sem-ssh', pasta: '/var/www', branchBase: 'develop' }
+    })
+    const a = { slug: 'jean-dois-x', titulo: 'x' }
+    ok('sem base para a abertura', branchBaseDaAbertura(opcoes(p, 'jean'), a) === undefined)
+    const r = criarBranchDaAtividade(opcoes(p, 'jean'), servicoDe(a), a)
+    ok('não recusa, e a branch nasce local sem ambiente', r.ok && a.ambiente === undefined && !!a.branch, JSON.stringify({ r, a }))
+  }
+
+  console.log('\n6e) deploy autônomo com UM ambiente de nome "producao": continua herdando (sem filtro de produção)')
+  {
+    const p = novoProjetoComProducaoNaPadrao(raiz, 'auto-prod', {
+      producao: { host: 'sem-ssh', pasta: '/var/www', branchBase: 'develop' }
+    })
+    const a = { slug: 'auto-prod-x', titulo: 'x' }
+    ok('a base da abertura é a do único ambiente', branchBaseDaAbertura(opcoes(p, 'autonomo'), a) === 'develop')
+    const r = criarBranchDaAtividade(opcoes(p, 'autonomo'), servicoDe(a), a)
+    ok('herda e grava o ambiente', r.ok && a.ambiente === 'producao' && !!a.branch, JSON.stringify({ r, a }))
   }
 
   console.log(

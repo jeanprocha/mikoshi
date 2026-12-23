@@ -3487,7 +3487,7 @@ function criarBranchDaAtividadeSemAConta(
   atividades.gravarBranch(branch)
   return {
     ok: true,
-    mensagem: `\n\nBranch da atividade criada: \`${branch}\`, a partir de ${origem}${continua ? ` — ela JÁ EXISTIA no remoto com ${existente.aFrenteDaBase} commit(s) fora da \`${amb.branchBase}\`, e a atividade continua a partir dela (não foi recriada da base)` : ''} (ambiente: ${nomeAmbiente}${herdado ? ', herdado — o único do projeto, que publica em produção sozinho' : ''}).${checkout.aviso ? `\n\n${checkout.aviso}` : ''}`
+    mensagem: `\n\nBranch da atividade criada: \`${branch}\`, a partir de ${origem}${continua ? ` — ela JÁ EXISTIA no remoto com ${existente.aFrenteDaBase} commit(s) fora da \`${amb.branchBase}\`, e a atividade continua a partir dela (não foi recriada da base)` : ''} (ambiente: ${nomeAmbiente}${herdado ? (opts.integracoes?.politica.deploy === 'autonomo' ? ', herdado — o único do projeto, que publica em produção sozinho' : ', herdado — o único do projeto') : ''}).${checkout.aviso ? `\n\n${checkout.aviso}` : ''}`
   }
 }
 
@@ -3542,13 +3542,10 @@ export function conferirBranchAntesDoPlano(opts: OpcoesArquiteta, a: Atividade):
     return { ok: true, avisos }
   }
   let nomeAmbiente = a.ambiente
-  if (!nomeAmbiente && opts.integracoes?.politica.deploy === 'autonomo') {
-    let nomes: string[] = []
-    try {
-      nomes = Object.keys(lerAmbientes(opts.projeto.pasta))
-    } catch {
-      nomes = []
-    }
+  // A mesma lista da criação da branch e da abertura (`ambientesQueAAtividadeHerda`): as três pontas não podem divergir. A recusa
+  // com mais de um ambiente é só do deploy autônomo; o `jean` com vários devolve lista vazia e cai no `criarBranchSemAmbiente`.
+  if (!nomeAmbiente) {
+    const nomes = ambientesQueAAtividadeHerda(opts)
     if (nomes.length === 1) nomeAmbiente = nomes[0]
     else if (nomes.length > 1) return { ok: false, mensagem: `este projeto publica em produção sozinho (deploy autônomo) e tem mais de um ambiente (${nomes.join(', ')}) — sem saber a base, a branch da atividade não nasce. Declare o ambiente em iniciar_atividade e chame aprovar_plano de novo.` }
   }
@@ -3968,17 +3965,29 @@ export function branchBaseDaAtividade(opts: OpcoesArquiteta, a: Atividade): stri
 }
 
 /**
- * Os ambientes que uma atividade SEM `ambiente` pode herdar: só em projeto de deploy autônomo (G.22). Um só: é ele; mais de um:
- * ninguém adivinha. Mora num lugar só porque duas pontas precisam concordar: a abertura (de qual base o clone lê,
- * `branchBaseDaAbertura`) e a criação da branch (`criarBranchDaAtividadeSemAConta`).
+ * Os ambientes que uma atividade SEM `ambiente` pode herdar. Um só: é ele; mais de um: ninguém adivinha. Mora num lugar só
+ * porque três pontas precisam concordar: a abertura (de qual base o clone lê, `branchBaseDaAbertura`), a criação da branch
+ * (`criarBranchDaAtividadeSemAConta`) e a conferência antes do plano (`conferirBranchAntesDoPlano`).
+ *
+ * Duas regras, de propósito diferentes:
+ *  - `deploy: autonomo` (G.22): todos os ambientes do `ambientes.json`, sem filtro; com mais de um, quem chama recusa.
+ *  - `deploy: jean` (nível "branch da atividade"): o nível promete "push só da branch da atividade", e sem ambiente a branch
+ *    nascia LOCAL por `criarBranchSemAmbiente` e o `concluir_atividade` não publicava ("sem ambiente, nada é publicado"). Por isso
+ *    herda também, mas só com EXATAMENTE um ambiente e que não pareça produção: aqui a herança só escolhe a base da branch, e
+ *    adivinhar entre dois (ou herdar produção) é pior que não ter branch publicada. Zero ou vários: `[]`, sem recusa — cai em
+ *    `criarBranchSemAmbiente`, como antes. Sem ficha (Laboratório, evals, simulação): nada muda.
  */
 function ambientesQueAAtividadeHerda(opts: OpcoesArquiteta): string[] {
-  if (opts.integracoes?.politica.deploy !== 'autonomo') return []
+  const deploy = opts.integracoes?.politica.deploy
+  if (deploy !== 'autonomo' && deploy !== 'jean') return []
+  let nomes: string[]
   try {
-    return Object.keys(lerAmbientes(opts.projeto.pasta))
+    nomes = Object.keys(lerAmbientes(opts.projeto.pasta))
   } catch {
     return []
   }
+  if (deploy === 'jean') return nomes.length === 1 && !/prod/i.test(nomes[0]!) ? nomes : []
+  return nomes
 }
 
 /**

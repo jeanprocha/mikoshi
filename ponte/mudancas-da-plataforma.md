@@ -15,6 +15,10 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-23 17:35
+Projeto no nível "branch da atividade" com um ambiente só no `ambientes.json` (que não seja produção): a atividade aberta sem `ambiente` passa a herdá-lo. A branch nasce de `origin/<base>` e o `concluir_atividade` a publica; antes ficava local e nada era publicado. PR e merge continuam do Jean.
+`vendor/bin/phpunit` agora é comando de teste aceito (sem variável de ambiente na frente).
+
 ## 2026-12-23 10:06
 No `consultar_ambiente` com `sql`, a recusa "há 2 bancos neste ambiente" acabou: `HML_` (ou `homologacao`) é o banco principal, e um segundo banco da ficha tem nome próprio, como o contexto do projeto lista (ex.: `HML_CORE_`). O segundo banco é só leitura, também no console do chat.
 

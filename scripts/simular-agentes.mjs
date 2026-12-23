@@ -683,14 +683,21 @@ function resumirEPararSePreciso(estourou) {
       fases.some((f) => f.origem === 'triagem' && f.estado === 'ok'),
     ''
   )
+  // 23/12/2026: o lab tem ficha `deploy: jean`, um ambiente só e remoto, então a atividade HERDA o ambiente
+  // (`ambientesQueAAtividadeHerda`): a branch é publicada e o clone volta à base no fechamento. O README escrito
+  // pela documentação fica na branch da atividade, não mais na árvore de trabalho; é lá que se confere.
+  const readmeNaBranch = ativ?.branch
+    ? (spawnSync('git', ['-C', lab.pasta, 'show', `${ativ.branch}:README.md`], { encoding: 'utf8' }).stdout ?? '')
+    : existsSync(join(lab.pasta, 'README.md'))
+      ? readFileSync(join(lab.pasta, 'README.md'), 'utf8')
+      : ''
   ok(
-    'a documentação não é fase: documentacoes com 1 item, fases/doc-1.diff, nenhuma fase `documentacao: true` e o README escrito',
+    'a documentação não é fase: documentacoes com 1 item, fases/doc-1.diff, nenhuma fase `documentacao: true` e o README escrito na branch da atividade',
     (ativ?.documentacoes ?? []).length === 1 &&
       existsSync(join(pasta ?? '', 'fases', 'doc-1.diff')) &&
       !fases.some((f) => f.documentacao === true) &&
-      existsSync(join(lab.pasta, 'README.md')) &&
-      readFileSync(join(lab.pasta, 'README.md'), 'utf8').includes('## Tarefas vencidas'),
-    JSON.stringify(ativ?.documentacoes?.map((d) => [d.id, d.arquivos, d.diff]))
+      readmeNaBranch.includes('## Tarefas vencidas'),
+    JSON.stringify({ documentacoes: ativ?.documentacoes?.map((d) => [d.id, d.arquivos, d.diff]), branch: ativ?.branch ?? null })
   )
   const reviews = sim.chamadas.filter((c) => c.nome === 'revisar_mudanca')
   ok(

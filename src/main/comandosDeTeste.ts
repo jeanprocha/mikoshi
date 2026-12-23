@@ -110,6 +110,8 @@ const CORREDORES: readonly RegExp[] = [
   /^go test(?:\s.+)?$/,
   /^dotnet test(?:\s.+)?$/,
   /^php artisan test(?:\s.+)?$/,
+  // `./` na frente é a mesma coisa; sem prefixo `VAR=valor` (nada além do corredor, e a cauda já foi barrada antes).
+  /^(?:\.\/)?vendor\/bin\/phpunit(?:\s.+)?$/,
   /^cargo test(?:\s.+)?$/
 ]
 
