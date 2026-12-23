@@ -32,6 +32,7 @@ ponte/ambientes.bundle.mjs
 # A parte pura da ferramenta de navegador da Arquiteta (testar_na_tela), gerada de src/main/navegador.ts.
 # `ponte/navegador.mjs` (o Playwright, em processo filho) é hand-written e VERSIONADO.
 ponte/navegador.bundle.mjs
+ponte/api.bundle.mjs
 
 # nunca versionar segredos nem dados de execução da Mikoshi
 .env

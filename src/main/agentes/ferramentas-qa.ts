@@ -1189,7 +1189,19 @@ function credencialDoLogin(ctx: ContextoDeAgentes, nome: string): { ok: true; us
  * porta-tokens guarda, POR ATIVIDADE e só na memória do servidor, o que a QA pediu para guardar (`guardar_como`); `usar` o manda
  * no cabeçalho. Em disco vai só `provas/qa/tokens.json` com os NOMES (nunca o valor): a prova de que a QA encadeou.
  */
-type TokenGuardado = { tipo: 'bearer' | 'cookie'; valor: string; origem: string; guardadoEm: string }
+export type TokenGuardado = { tipo: 'bearer' | 'cookie'; valor: string; origem: string; guardadoEm: string }
+
+/**
+ * Onde o porta-tokens guarda. O padrão é a memória do processo (a pista da VPS e a das instâncias de hoje); o roteador da VPS que atende uma
+ * atividade de INSTÂNCIA (`ponte/api-pela-vps.mjs`) roda um processo por chamada e guarda em arquivo, senão o `guardar_como` de uma chamada
+ * morreria antes do `usar` da seguinte.
+ */
+export type PortaDeTokens = {
+  obter(pastaDaAtividade: string, nome: string): TokenGuardado | undefined
+  guardar(pastaDaAtividade: string, nome: string, token: TokenGuardado): void
+  /** Os tokens guardados da atividade, na ordem em que foram guardados. */
+  entradas(pastaDaAtividade: string): Array<[string, TokenGuardado]>
+}
 
 /** O caminho de entrar na Api do sistema (7.4 da REIN, 11/11): a resposta de um 401 e a recusa do veredito o dizem. */
 export const DICA_DE_LOGIN_NA_API =
@@ -1222,6 +1234,16 @@ export function registrarMotivoDaSessaoDoPreview(pastaDaAtividade: string, motiv
 /** O porquê de um critério de API dado como impossível por falta de sessão. */
 export const RE_SEM_SESSAO = /\b401\b|unauthenticated|sem sess[ãa]o|n[ãa]o (tem|h[áa]) sess[ãa]o|sess[ãa]o s[óo] (existe|nasce)|autenticar/i
 const PORTA_TOKENS = new Map<string, Map<string, TokenGuardado>>()
+/** O porta-tokens de sempre: em memória, por pasta de atividade. */
+export const PORTA_DE_TOKENS_EM_MEMORIA: PortaDeTokens = {
+  obter: (pasta, nome) => PORTA_TOKENS.get(pasta)?.get(nome),
+  guardar: (pasta, nome, token) => {
+    const daAtividade = PORTA_TOKENS.get(pasta) ?? new Map<string, TokenGuardado>()
+    daAtividade.set(nome, token)
+    PORTA_TOKENS.set(pasta, daAtividade)
+  },
+  entradas: (pasta) => [...(PORTA_TOKENS.get(pasta)?.entries() ?? [])]
+}
 const RE_NOME_DE_TOKEN = /^[a-z0-9][\w-]{0,40}$/i
 /** Os nomes dos tokens guardados nesta atividade (para a resposta e para o teste). */
 export function tokensGuardados(pastaDaAtividade: string): string[] {
@@ -1372,8 +1394,8 @@ export function extrairTokenDaResposta(corpo: string, cabecalhos: Readonly<Recor
   return null
 }
 
-function gravarNomesDosTokens(pastaDaAtividade: string): void {
-  const nomes = [...(PORTA_TOKENS.get(pastaDaAtividade)?.entries() ?? [])].map(([nome, t]) => ({ nome, tipo: t.tipo, origem: t.origem, guardadoEm: t.guardadoEm }))
+function gravarNomesDosTokens(pastaDaAtividade: string, porta: PortaDeTokens): void {
+  const nomes = porta.entradas(pastaDaAtividade).map(([nome, t]) => ({ nome, tipo: t.tipo, origem: t.origem, guardadoEm: t.guardadoEm }))
   const pasta = join(pastaDaAtividade, 'provas', 'qa')
   mkdirSync(pasta, { recursive: true })
   writeFileSync(join(pasta, 'tokens.json'), JSON.stringify({ aviso: 'só os nomes: o valor fica na memória do servidor e nunca é gravado', tokens: nomes }, null, 2) + '\n', 'utf8')
@@ -1480,7 +1502,7 @@ export function hostsDeProvaDoProjeto(
 }
 
 /** O próximo `provas/qa/<n>`: o maior número que já existe, mais um (a pasta de uma chamada nunca é reaproveitada). */
-function proximaPastaDeProva(pastaDaAtividade: string): {
+function proximaPastaDeProva(pastaDaAtividade: string, piso = 1): {
   n: number
   pasta: string
   relativa: string
@@ -1491,7 +1513,9 @@ function proximaPastaDeProva(pastaDaAtividade: string): {
     (m, nome) => (/^\d+$/.test(nome) ? Math.max(m, Number(nome)) : m),
     0
   )
-  const n = maior + 1
+  // O piso: quem roda a chamada FORA da pasta da atividade (o roteador da VPS, numa pasta de saída vazia) recebe de lá o próximo número livre,
+  // para a prova e o texto devolvido citarem o mesmo `provas/qa/<n>` que vai existir na atividade. A repetição depois da VPN cai em `maior + 1`.
+  const n = Math.max(maior + 1, Math.floor(piso) || 1)
   const pasta = join(base, String(n))
   mkdirSync(pasta, { recursive: true })
   return { n, pasta, relativa: `provas/qa/${n}` }
@@ -1523,6 +1547,10 @@ export type DependenciasDaApi = {
   sessaoDoPreview?: (renovar: boolean) => Promise<{ ok: true; token: string } | { ok: false; motivo: string }>
   /** 05/12: a VPN da atividade para esta URL (ver `VpnDaChamada`). `arquiteta.ts` liga; sem ela nada muda. */
   vpn?: VpnDaChamada
+  /** Onde o porta-tokens guarda (ver `PortaDeTokens`). Sem ele, a memória do processo. */
+  portaTokens?: PortaDeTokens
+  /** O número mínimo da primeira pasta `provas/qa/<n>` desta chamada (ver `proximaPastaDeProva`). Sem ele, o próximo livre. */
+  primeiraPasta?: number
 }
 
 /**
@@ -1606,9 +1634,10 @@ async function chamarApiUmaVez(
   const nomeParaGuardar = args.guardar_como?.trim() || undefined
   if (nomeParaGuardar && !RE_NOME_DE_TOKEN.test(nomeParaGuardar)) return recusa(`guardar_como "${nomeParaGuardar}": o nome só aceita letras, números, "-" e "_" (até 41). Nada foi enviado.`)
   const nomeParaUsar = args.usar?.trim() || undefined
-  const tokenParaUsar = nomeParaUsar ? PORTA_TOKENS.get(a.pasta)?.get(nomeParaUsar) : undefined
+  const porta = deps.portaTokens ?? PORTA_DE_TOKENS_EM_MEMORIA
+  const tokenParaUsar = nomeParaUsar ? porta.obter(a.pasta, nomeParaUsar) : undefined
   if (nomeParaUsar && !tokenParaUsar) {
-    const nomes = tokensGuardados(a.pasta)
+    const nomes = porta.entradas(a.pasta).map(([nome]) => nome)
     return recusa(`usar "${nomeParaUsar}": não há token guardado com esse nome nesta atividade (${nomes.length ? `guardados: ${nomes.join(', ')}` : 'nenhum guardado — a chamada que devolve o token leva guardar_como'}). Nada foi enviado.`)
   }
   // G.29 melhorias por agente, bloco 4 (item 16): a PO usa esta ferramenta para saber como o produto se comporta HOJE, antes de escrever o que
@@ -1693,7 +1722,7 @@ async function chamarApiUmaVez(
     corpoEnviado = corpo.split('{{usuario}}').join(emJson(c.usuario)).split('{{senha}}').join(emJson(c.senha))
   }
 
-  const prova = proximaPastaDeProva(a.pasta)
+  const prova = proximaPastaDeProva(a.pasta, deps.primeiraPasta)
   const em = new Date().toISOString()
   // A requisição fica gravada ANTES de ir: se a conexão falhar, a prova da tentativa existe.
   const requisicaoMascarada = {
@@ -1772,12 +1801,10 @@ async function chamarApiUmaVez(
   if (nomeParaGuardar) {
     const achado = extrairTokenDaResposta(texto, todosOsCabecalhos)
     if (achado) {
-      const daAtividade = PORTA_TOKENS.get(a.pasta) ?? new Map<string, TokenGuardado>()
-      daAtividade.set(nomeParaGuardar, { ...achado, guardadoEm: new Date().toISOString() })
-      PORTA_TOKENS.set(a.pasta, daAtividade)
+      porta.guardar(a.pasta, nomeParaGuardar, { ...achado, guardadoEm: new Date().toISOString() })
       segredos.push(achado.valor)
       try {
-        gravarNomesDosTokens(a.pasta)
+        gravarNomesDosTokens(a.pasta, porta)
       } catch {
         // a lista de nomes é rastro, não condição
       }
