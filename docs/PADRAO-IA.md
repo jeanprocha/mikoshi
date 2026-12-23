@@ -331,7 +331,9 @@ documentação: o executor escreve código, testes e comentários, e relata no f
 - Página que cita código alterado recebe um "confere" ou uma correção. Nunca silêncio. A plataforma manda ao conferente cada linha que cita o que mudou e marca o que veio de
   commit de outra equipe. O que ficar sem veredito aparece na saúde e segue para a passada seguinte.
 - Commit de outra equipe só corrige o que ele tornou falso. Não vira página nova.
-- A decisão já documentada numa página que a passada muda é reavaliada: continua dita, foi substituída por outra, ou vai a uma pessoa.
+- A decisão já documentada numa página que a passada muda é reavaliada: continua dita, foi substituída por outra, ou vai a uma pessoa. Antes de ir a uma pessoa a plataforma a procura nas
+  outras páginas da base (um conferente confirma o que ela achar); se a decisão está em outra página, o registro passa a apontar para ela. Só um "não é fiel" explícito do conferente
+  manda decisão a uma pessoa: se ele não julga uma decisão, ela fica como estava e a passada a conta (`semVeredito` na saúde). A espera de um card que a plataforma sabe aberto dispensa o conferente.
 - **Antes de dizer que o código contraria uma decisão,** a passada procura em todos os repositórios do projeto e olha o estado do card. Decisão de card ainda não concluído que
   não está no código é trabalho por vir: fica "aguarda implementação", não entra na base e volta à passada quando o card for entregue. Só é divergência a decisão de card
   concluído que não está em nenhum repositório. Essa vai a uma pessoa, com o que o código faz e o que foi procurado.

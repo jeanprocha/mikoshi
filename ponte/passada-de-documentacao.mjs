@@ -540,6 +540,90 @@ export function paginasDirigiveis(arquivos, prefixoIA) {
   return saida
 }
 
+/** Minúsculas, sem acento e com um espaço só entre as palavras: a forma em que a decisão e a página são comparadas. */
+const normalizarParaComparar = (t) =>
+  String(t ?? '')
+    .normalize('NFD')
+    .replace(/\p{M}+/gu, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim()
+
+/**
+ * ONDE MAIS a base diz uma decisão, SEM modelo (23/12): a decisão `documentada` cuja página mudou e que o conferente não viu mais ali muitas vezes
+ * continuava na base, em OUTRA página ou em outra linha; mandá-la a uma pessoa por isso era ruído. `paginas`: `{ 'docs/.IA/x.md': texto }` (as da
+ * conferência dirigida, `paginasDirigiveis`); `destinoAtual` fica de fora (é a que deixou de dizer). Uma página é candidata se tem um trecho
+ * literal da citação ou do resumo (frases de 25 letras ou mais, sem acento nem caixa, espaços normalizados) ou um termo forte da decisão (o que vem
+ * entre crases, identificador com forma de código, código de rejeição) ou a origem `card <N>` dela. Devolve `{ procuradas, candidatas }`, as
+ * `teto` melhores: `[{ pagina, linhas: [n], trecho }]`. Pura.
+ */
+export function acharDecisaoEmOutrasPaginas({ paginas, decisao, destinoAtual = null, teto = 3 }) {
+  const outras = Object.entries(paginas ?? {}).filter(([k]) => k !== destinoAtual)
+  const frases = new Set()
+  for (const fonte of [decisao?.citacao, decisao?.resumo]) {
+    const inteira = normalizarParaComparar(fonte)
+    if (inteira.length >= 25) frases.add(inteira)
+    for (const pedaco of String(fonte ?? '').split(/[.!?;\n]+/)) {
+      const f = normalizarParaComparar(pedaco)
+      if (f.length >= 25) frases.add(f)
+    }
+  }
+  const listaDeFrases = [...frases].slice(0, 16)
+  const termos = termosDoAchado({ criterio: decisao?.citacao, esperava: decisao?.resumo })
+  const numero = String(decisao?.card ?? '').replace(/^#/, '')
+  const daOrigem = /^\d+$/.test(numero) ? new RegExp(`\\bcard\\s*#?${numero}\\b`, 'i') : null
+  const candidatas = []
+  for (const [pagina, texto] of outras) {
+    const linhasOriginais = String(texto ?? '').split('\n')
+    // O texto normalizado da página inteira, com o começo de cada linha, para a frase que quebra de linha também ser achada.
+    let junto = ''
+    const comeco = []
+    linhasOriginais.forEach((l, i) => {
+      const n = normalizarParaComparar(l)
+      if (!n) return
+      comeco.push({ i, de: junto.length })
+      junto += `${n} `
+    })
+    const acertos = new Set()
+    let literais = 0
+    for (const f of listaDeFrases) {
+      let de = junto.indexOf(f)
+      if (de < 0) continue
+      literais++
+      while (de >= 0 && acertos.size < 12) {
+        const l = [...comeco].reverse().find((x) => x.de <= de)
+        if (l) acertos.add(l.i)
+        de = junto.indexOf(f, de + f.length)
+      }
+    }
+    const termosAchados = termos.filter((t) => citaTermo(texto, t))
+    for (const t of termosAchados)
+      linhasOriginais.forEach((l, i) => {
+        if (acertos.size < 12 && citaTermo(l, t)) acertos.add(i)
+      })
+    const citaOrigem = daOrigem ? linhasOriginais.some((l) => daOrigem.test(l)) : false
+    if (citaOrigem)
+      linhasOriginais.forEach((l, i) => {
+        if (acertos.size < 12 && daOrigem.test(l)) acertos.add(i)
+      })
+    if (!literais && !termosAchados.length && !citaOrigem) continue
+    const linhas = [...acertos].sort((a, b) => a - b).slice(0, 5)
+    candidatas.push({
+      pagina,
+      pontos: literais * 10 + termosAchados.length + (citaOrigem ? 1 : 0),
+      linhas: linhas.map((i) => i + 1),
+      trecho: linhas.map((i) => `${i + 1}: ${curto(linhasOriginais[i].trim(), 240)}`).join('\n')
+    })
+  }
+  candidatas.sort((a, b) => b.pontos - a.pontos)
+  return {
+    procuradas: outras.length,
+    candidatas: candidatas
+      .slice(0, teto)
+      .map((c) => ({ pagina: c.pagina, linhas: c.linhas, trecho: c.trecho }))
+  }
+}
+
 /**
  * As LINHAS DIRIGIDAS, SEM modelo: toda linha de página que cita código que mudou nesta passada, mexida ou não pelo escritor. Existe porque o
  * conferente só julga linha ADICIONADA ou alterada do diff da documentação, e a frase velha de uma página que o escritor tocou em outro ponto
@@ -1140,7 +1224,7 @@ export const PAPEL_DO_ESCRITOR = (repositorio, prefixoIA) =>
     '   Entre duas decisões do próprio pedido sobre o mesmo ponto vale a mais nova de quem tem a palavra final; a antiga volta como `substituida`, com `destino` igual à origem da mais nova.',
     '15. Antes de dizer que uma decisão NÃO está no código: procure nos OUTROS repositórios do projeto (as worktrees da seção "Código dos outros repositórios do projeto") e veja o estado do card (está no pedido, junto com o que o time disse sobre o escopo). Depois escolha UM caso:',
     '   a) Está no código de outro repositório: responda `outro-repositorio`, com `destino` igual ao nome dele. Não escreva sobre ela aqui.',
-    '   b) Não está em nenhum repositório e o card NÃO está concluído (ou o que o time disse sobre o escopo mostra que o trabalho foi para outro card ainda aberto): responda `aguarda-implementacao`, com o card em `destino`. Não escreva na base e não ponha em "precisaDePessoa".',
+    '   b) Não está em nenhum repositório e o card NÃO está concluído (ou o que o time disse sobre o escopo mostra que o trabalho foi para outro card ainda aberto): responda `aguarda-implementacao`, com o card em `destino`. Não escreva na base e não ponha em "precisaDePessoa". Com o card aberto a plataforma confirma a espera sozinha.',
     '   c) Não está em nenhum repositório e o card ESTÁ concluído: é divergência. Responda `precisa-de-pessoa` e descreva em "precisaDePessoa" a decisão (origem e citação), o que o código faz (arquivo e trecho) e os termos que você procurou em cada repositório.',
     '   d) Estado do card desconhecido (sem retrato): trate como concluído.',
     '12. ADR que já existe NÃO é editada, nem para ganhar as linhas `Decidido por:`, `Origem:` e `Citação:`: o formato novo da ADR vale para ADR NOVA. Numa ADR antiga só muda a linha `Status:`, e só quando uma decisão nova a substitui. Não ponha em "precisaDePessoa" o fato de uma ADR antiga não ter as linhas novas.',
@@ -1182,6 +1266,7 @@ export const PAPEL_DO_CONFERENTE = (repositorio, prefixoIA) =>
     '6. Decisões SUBSTITUÍDAS (seção própria do pedido): o escritor não mudou a página e diz que ela já cita uma decisão mais nova sobre o mesmo ponto. Confira só isto: a página cita mesmo essa decisão mais nova (a origem dada) a respeito do mesmo ponto, e a data dela é POSTERIOR à da decisão substituída. Se não for, `fiel: false`.',
     '8. Linhas DIRIGIDAS (seção própria do pedido, só na primeira rodada): são linhas da base que citam código que MUDOU nesta passada, mexidas ou não pelo escritor; a frase pode ter ficado velha sem que ninguém a tenha tocado. Para CADA id, abra o código de HOJE na worktree e devolva em "dirigidas" o veredito "confere" ou "nao-confere", com `prova` (arquivo:linha do código que sustenta ou desmente) e `porque`. Aqui não existe `nao-da-para-conferir`: leia o código até poder dizer. "OUTRA EQUIPE" quer dizer commit de fora das nossas atividades. Id sem veredito, ou "confere" sem `prova`, não vale.',
     '9. Decisões que a PÁGINA JÁ CARREGAVA (seção própria do pedido, só na primeira rodada): a página mudou nesta passada e o escritor não disse nada da decisão. Leia a página de HOJE (no clone indicado) e responda `fiel: true` só se ela AINDA diz o que a citação literal diz, sem aumentar nem diminuir o alcance. `fiel: false`, com o porquê, se a frase sumiu ou passou a dizer outra coisa. Isto não é reprovação e a página não será corrigida por causa disso: ela já diz o que o código faz hoje, e quem sabe se a decisão caiu é uma pessoa.',
+    '10. Decisões PROCURADAS EM OUTRAS PÁGINAS (um pedido à parte, só com isto): a página de destino deixou de dizer a decisão e a plataforma achou páginas e linhas candidatas na base. Leia cada candidata (no clone indicado) e responda em "decisoes" `fiel: true` com `pagina` (a candidata que a diz) só se ELA diz o que a citação literal diz, sem aumentar nem diminuir o alcance; `fiel: false`, com o porquê, se nenhuma diz. Não responda o que não leu. Devolva "afirmacoes" e "dirigidas" vazias.',
     `5. Você não escreve nada e não corrige: só julga. O caminho das páginas fica em \`${prefixoIA}/\` do clone indicado no pedido; o CÓDIGO deste repositório você lê aqui, na pasta de trabalho; o dos outros repositórios, nas worktrees que o pedido lista.`,
     '',
     '## Como terminar',
@@ -1296,7 +1381,7 @@ export function promptDoEscritor({
       ? [
           '## Decisões que estas páginas já carregam (só se você mudar a frase delas)',
           '',
-          'Estas decisões já estão ditas nas páginas afetadas. Se você MUDAR a frase que diz uma delas, responda em `decisoes` o que houve com ela: `documentada` (a página continua dizendo a decisão; `destino` é o arquivo), `substituida` (uma decisão mais nova do mesmo ponto tomou o lugar; `destino` é a origem da mais nova, como está na página) ou `precisa-de-pessoa` (a página deixou de dizê-la sem decisão nova, por exemplo porque o código mudou; diga o porquê). Se não mexer na frase, não responda. Se mudar e não disser nada, um conferente confere se a página ainda a diz, e o que ele não confirmar vai a uma pessoa.',
+          'Estas decisões já estão ditas nas páginas afetadas. Se você MUDAR a frase que diz uma delas, responda em `decisoes` o que houve com ela: `documentada` (a página continua dizendo a decisão; `destino` é o arquivo), `substituida` (uma decisão mais nova do mesmo ponto tomou o lugar; `destino` é a origem da mais nova, como está na página) ou `precisa-de-pessoa` (a página deixou de dizê-la sem decisão nova, por exemplo porque o código mudou; diga o porquê). Se não mexer na frase, não responda. Se mudar e não disser nada, um conferente confere se a página ainda a diz (procurando também nas outras páginas da base), e só o que ele disser que a base não diz vai a uma pessoa: o silêncio dele não muda a decisão.',
           '',
           ...jaCarregadas.map(
             (d) =>
@@ -1743,6 +1828,34 @@ export function promptDoConferente({
         ].join('\n')
       : '',
     secaoDasDirigidas(dirigidas, trechosDoCodigo)
+  ].join('\n')
+}
+
+/**
+ * O pedido curto e à parte do conferente para a decisão `documentada` cuja página deixou de dizê-la (ver `acharDecisaoEmOutrasPaginas`): só as
+ * decisões que têm página candidata, com os trechos. `decisoes`: `[{ chave, destinoAntigo, citacao, candidatas: [{ pagina, linhas, trecho }] }]`.
+ */
+export function promptDaProcuraDeDecisoes({ repositorio, clone, prefixoIA, decisoes }) {
+  return [
+    `# Conferência (procura da decisão em outras páginas) — ${repositorio}`,
+    '',
+    `As páginas ficam em \`${clone}/${prefixoIA}/\`. Aqui não há diff nem linha dirigida: só as decisões abaixo (regra 10).`,
+    '',
+    '## Decisões que a página de destino deixou de dizer, com as páginas candidatas',
+    '',
+    ...decisoes.flatMap((d) => [
+      `- chave \`${d.chave}\` — a página de antes: \`${d.destinoAntigo}\``,
+      `  citação literal: "${curto(d.citacao, 800)}"`,
+      ...d.candidatas.map(
+        (c) =>
+          `  candidata \`${c.pagina}\` (linhas ${c.linhas.join(', ') || '?'}):\n${String(c.trecho)
+            .split('\n')
+            .map((l) => `    > ${l}`)
+            .join('\n')}`
+      )
+    ]),
+    '',
+    'Responda com o bloco JSON de sempre: "decisoes" com `{ "chave", "fiel", "pagina", "porque" }` para cada chave, e "afirmacoes" e "dirigidas" vazias.'
   ].join('\n')
 }
 
@@ -2831,8 +2944,18 @@ async function corpoDaPassada(ctx, itens, resumo, temporarios) {
   }
 
   // Decisão que ficou sem resposta em todos os repositórios não é marcada: segue `a-documentar` para a próxima passada.
+  // As que o conferente não julgou têm aviso próprio (`decisoesSemVeredito`): o escritor respondeu, não é silêncio dele.
+  const semVereditoDoConferente = new Set(
+    resumo.repositorios.flatMap((x) => x.decisoesSemVeredito ?? [])
+  )
   const semResposta = decisoesPendentes
-    .filter((d) => enviadas.has(d.chave) && !finais.has(d.chave) && !reroteadas.has(d.chave))
+    .filter(
+      (d) =>
+        enviadas.has(d.chave) &&
+        !finais.has(d.chave) &&
+        !reroteadas.has(d.chave) &&
+        !semVereditoDoConferente.has(d.chave)
+    )
     .map((d) => d.chave)
   if (
     semResposta.length &&
@@ -3236,7 +3359,9 @@ async function documentarRepositorio(ctx, p) {
   let corrigiuNoLote = false
   // As decisões que a página já carregava e que o conferente reavalia (ver `decisoesAReavaliar`), e o que ele disse delas.
   let reavaliar = []
-  const reavaliacao = { perguntadas: 0, fieis: 0 }
+  const reavaliacao = { perguntadas: 0, fieis: 0, mudaramDePagina: 0 }
+  // As decisões que o conferente não julgou (a chave não veio no JSON dele, ou a chamada falhou): ficam no estado do registro, nunca vão a uma pessoa.
+  const semVeredito = []
   const dataDaPassada = agora().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' })
   // A conferência dirigida (só passada comum; a vistoria já olha todas as páginas): as linhas enviadas ao conferente e o que ele devolveu.
   const dirigidasItem = {
@@ -3284,10 +3409,17 @@ async function documentarRepositorio(ctx, p) {
         !jaConferidas.has(d.chave) &&
         p.decisoes.some((x) => x.chave === d.chave)
     )
+  // A espera da implementação de card que a plataforma sabe ABERTO ela mesma confirma: o conferente só repetiria o estado do retrato (23/12: 18
+  // decisões de cards sem relação com a atividade iam a uma pessoa porque o conferente não as citava). Card concluído, ou sem retrato (tratado como
+  // concluído), segue ao conferente.
+  const esperaConfirmadaPelaMaquina = (d) =>
+    d.estado === 'aguarda-implementacao' &&
+    p.decisoes.find((x) => x.chave === d.chave)?.cardInfo?.situacao === 'aberto'
   const substituidas = () =>
     [...relatorio.decisoes.values()].filter(
       (d) =>
         ESTADOS_SEM_PAGINA.includes(d.estado) &&
+        !esperaConfirmadaPelaMaquina(d) &&
         !jaConferidas.has(d.chave) &&
         p.decisoes.some((x) => x.chave === d.chave)
     )
@@ -3641,11 +3773,19 @@ async function documentarRepositorio(ctx, p) {
     )
     // Decisão documentada sem veredito do conferente não é "fiel": o silêncio dele não vale como conferência.
     const infieis = docs.filter((d) => veredictosDecisao.get(d.chave)?.fiel !== true)
-    // Substituição que o conferente não confirma não tem página a corrigir: a decisão volta para uma pessoa.
-    const semConfirmar = subs.filter((d) => veredictosDecisao.get(d.chave)?.fiel !== true)
+    // Só um "não é fiel" EXPLÍCITO manda decisão a uma pessoa. A ausência de veredito (chave que o conferente não trouxe) não prova nada: a
+    // decisão fica como estava no registro e a passada a conta (23/12: 18 esperas de uma vez foram a "precisa de pessoa" por silêncio dele).
+    const foiJulgada = (chave) => typeof veredictosDecisao.get(chave)?.fiel === 'boolean'
+    // Substituição que o conferente nega não tem página a corrigir: a decisão volta para uma pessoa.
+    const semConfirmar = subs.filter((d) => veredictosDecisao.get(d.chave)?.fiel === false)
+    for (const d of subs) {
+      if (foiJulgada(d.chave)) continue
+      relatorio.decisoes.delete(d.chave)
+      semVeredito.push(d.chave)
+    }
     for (const d of semConfirmar) {
       const pedida = p.decisoes.find((x) => x.chave === d.chave)
-      const motivo = `${d.estado === 'substituida' ? 'a substituição' : d.estado === 'aguarda-implementacao' ? 'a espera da implementação' : 'o código no outro repositório'} de ${d.chave} não foi confirmad${d.estado === 'outro-repositorio' ? 'o' : 'a'} (${curto(veredictosDecisao.get(d.chave)?.porque ?? 'sem veredito', 160)}); destino dito: ${curto(d.destino, 120)}`
+      const motivo = `${d.estado === 'substituida' ? 'a substituição' : d.estado === 'aguarda-implementacao' ? 'a espera da implementação' : 'o código no outro repositório'} de ${d.chave} não foi confirmad${d.estado === 'outro-repositorio' ? 'o' : 'a'} (${curto(veredictosDecisao.get(d.chave)?.porque ?? 'sem motivo dito', 160)}); destino dito: ${curto(d.destino, 120)}`
       relatorio.decisoes.set(d.chave, {
         ...d,
         estado: 'precisa-de-pessoa',
@@ -3657,23 +3797,96 @@ async function documentarRepositorio(ctx, p) {
     }
     // A página mudou e o escritor não disse nada da decisão: o veredito do conferente a mantém ou a leva a uma pessoa. Não é reprovação: a página
     // já diz o que o código faz hoje, e quem sabe se a decisão caiu é uma pessoa, não o escritor (por isso não há correção).
+    // Antes de mandar a uma pessoa, a plataforma procura a decisão nas OUTRAS páginas da base (23/12: ela continuava lá, em outra página ou outra
+    // linha, e o `destino` nunca era atualizado): com candidata, UMA chamada a mais do conferente, só com elas.
+    const aProcurar = []
     for (const d of paraReavaliar) {
-      const v = veredictosDecisao.get(d.chave)
-      if (v?.fiel === true) {
+      if (veredictosDecisao.get(d.chave)?.fiel === true) {
         reavaliacao.fieis++
         continue
       }
-      const arquivo = relativoAoRepositorio(d.destinoDaIA, { cwd, prefixoIA }) ?? d.destinoDaIA
-      const motivo = curto(v?.porque ?? 'sem veredito', 200)
-      relatorio.decisoes.set(d.chave, {
-        chave: d.chave,
-        estado: 'precisa-de-pessoa',
-        destino: d.destinoDaIA,
-        porque: `a página ${arquivo} deixou de dizer esta decisão na passada de ${dataDaPassada} (${motivo})`
-      })
-      relatorio.precisaDePessoa.push(
-        `A decisão ${d.origem} estava em ${arquivo} e a página deixou de dizê-la (${motivo}). Ela foi substituída? Responda com a decisão no card do Azure, ou peça à conversa para resolver a decisão ${d.chave}.`
-      )
+      aProcurar.push(d)
+    }
+    if (aProcurar.length) {
+      const paginasDaBase = paginasDirigiveis(arquivosDaIA(cwd, prefixoIA), prefixoIA)
+      const buscas = aProcurar.map((d) => ({
+        d,
+        ...acharDecisaoEmOutrasPaginas({
+          paginas: paginasDaBase,
+          decisao: p.decisoes.find((x) => x.chave === d.chave) ?? d,
+          destinoAtual: d.destinoDaIA
+        })
+      }))
+      const comCandidata = buscas.filter((b) => b.candidatas.length)
+      const vistasNasOutras = new Map()
+      // O teto de custo que a passada já tem (a vistoria e o laço das pendentes o dão): estourado, a chamada a mais não acontece e a decisão fica como estava.
+      const estourou = ctx.tetoUsd > 0 && resumo.custoUsd >= ctx.tetoUsd
+      if (comCandidata.length && !estourou) {
+        const y = await conferir(
+          promptDaProcuraDeDecisoes({
+            repositorio: r.nome,
+            clone: cwd,
+            prefixoIA,
+            decisoes: comCandidata.map((b) => ({
+              chave: b.d.chave,
+              destinoAntigo: b.d.destinoDaIA,
+              citacao: citacaoDe(b.d.chave),
+              candidatas: b.candidatas
+            }))
+          })
+        )
+        const w = y.erro ? null : ultimoBlocoJson(y.resultado)
+        for (const e of Array.isArray(w?.decisoes) ? w.decisoes : [])
+          if (e && typeof e.chave === 'string') vistasNasOutras.set(e.chave, e)
+      }
+      for (const b of buscas) {
+        const d = b.d
+        const v1 = veredictosDecisao.get(d.chave)
+        const v2 = vistasNasOutras.get(d.chave)
+        const arquivo = relativoAoRepositorio(d.destinoDaIA, { cwd, prefixoIA }) ?? d.destinoDaIA
+        const paginaNova =
+          v2?.fiel === true
+            ? (b.candidatas.find(
+                (c) => c.pagina === relativoAoRepositorio(v2.pagina, { cwd, prefixoIA })
+              ) ?? (b.candidatas.length === 1 ? b.candidatas[0] : null))
+            : null
+        if (paginaNova) {
+          // Continua dita, em outra página: o registro passa a apontar para ela (o fecho deixa passar o destino novo).
+          relatorio.decisoes.set(d.chave, {
+            chave: d.chave,
+            estado: 'documentada',
+            destino: paginaNova.pagina,
+            mudouDePagina: true,
+            porque: curto(
+              `a página ${arquivo} deixou de dizê-la; ${paginaNova.pagina} a diz (${curto(v2.porque, 160)})`,
+              300
+            )
+          })
+          reavaliacao.mudaramDePagina++
+          resumo.avisos.push(
+            `${r.nome}: a decisão ${d.chave} mudou de página: de ${d.destinoDaIA} para ${paginaNova.pagina}`
+          )
+          continue
+        }
+        // Só um "não é fiel" explícito (da primeira chamada, sem candidata a salvar, ou da segunda) manda à pessoa.
+        const negouNaPrimeira = v1?.fiel === false
+        const negouNaSegunda = v2?.fiel === false
+        if (!(negouNaSegunda || (negouNaPrimeira && !b.candidatas.length))) {
+          semVeredito.push(d.chave)
+          continue
+        }
+        const motivo = curto(negouNaSegunda ? v2.porque : (v1?.porque ?? 'sem motivo dito'), 200)
+        const procura = `procurei em ${b.procuradas} outra${b.procuradas === 1 ? '' : 's'} página${b.procuradas === 1 ? '' : 's'} da base${b.candidatas.length ? ` (candidatas: ${b.candidatas.map((c) => c.pagina).join(', ')})` : ''} e nenhuma a diz`
+        relatorio.decisoes.set(d.chave, {
+          chave: d.chave,
+          estado: 'precisa-de-pessoa',
+          destino: d.destinoDaIA,
+          porque: `a página ${arquivo} deixou de dizer esta decisão na passada de ${dataDaPassada} (${motivo}); ${procura}`
+        })
+        relatorio.precisaDePessoa.push(
+          `A decisão ${d.origem} estava em ${arquivo} e a página deixou de dizê-la (${motivo}); ${procura}. Ela foi substituída? Responda com a decisão no card do Azure, ou peça à conversa para resolver a decisão ${d.chave}.`
+        )
+      }
     }
     const detalhesDeRuins = ruins.map((a) => ({
       tipo: 'afirmacao',
@@ -4080,6 +4293,7 @@ async function documentarRepositorio(ctx, p) {
     .map((d) => ({
       chave: d.chave,
       ...(jaDocumentadas.has(d.chave) ? { jaDocumentada: true } : {}),
+      ...(d.mudouDePagina ? { mudouDePagina: true } : {}),
       estado: d.estado,
       // Na `substituida` o destino NÃO é arquivo: é a origem da decisão mais nova, como está na página.
       destino:
@@ -4099,9 +4313,11 @@ async function documentarRepositorio(ctx, p) {
       perguntadasAoConferente: reavaliacao.perguntadas,
       fieis: reavaliacao.fieis,
       paraPessoa: finaisDelas.filter((d) => d.estado === 'precisa-de-pessoa').length,
-      substituidas: finaisDelas.filter((d) => d.estado === 'substituida').length
+      substituidas: finaisDelas.filter((d) => d.estado === 'substituida').length,
+      ...(reavaliacao.mudaramDePagina ? { mudaramDePagina: reavaliacao.mudaramDePagina } : {})
     }
   }
+  if (semVeredito.length) item.decisoesSemVeredito = [...new Set(semVeredito)]
   // A decisão contestada por teste sai do lote como `contestada`, com o que o teste viu: o registro a tira de vigor até uma pessoa responder.
   const jaContestadas = new Set()
   for (const c of contestacoes) {
@@ -4225,7 +4441,8 @@ function fecharPassada(ctx, itens, resumo) {
       repo?.estado === 'sem-mudanca' ||
       repo?.estado === 'precisa-de-pessoa'
     // A vistoria que só reconfirmou uma decisão já `documentada` não a marca de novo nem a conta como documentada agora.
-    if (d.jaDocumentada && d.estado === 'documentada') continue
+    // ...salvo a que mudou de página: o registro guarda o destino NOVO (antes ele nunca era atualizado).
+    if (d.jaDocumentada && d.estado === 'documentada' && !d.mudouDePagina) continue
     if (!ensaio && dec && gravou && repo?.estado !== 'falhou') {
       const m = dec.marcar({
         home,
@@ -4241,6 +4458,16 @@ function fecharPassada(ctx, itens, resumo) {
     resumo.decisoes[d.estado] = (resumo.decisoes[d.estado] ?? 0) + 1
   }
   delete resumo.decisoesFinais
+  // As decisões que o conferente não julgou seguem como estavam no registro; a lista fica no resumo e a saúde as soma nos últimos 7 dias.
+  const semVereditoDoResumo = [
+    ...new Set(resumo.repositorios.flatMap((x) => x.decisoesSemVeredito ?? []))
+  ]
+  if (semVereditoDoResumo.length) {
+    resumo.decisoesSemVeredito = semVereditoDoResumo
+    resumo.avisos.push(
+      `decisões sem veredito do conferente, seguem como estavam: ${semVereditoDoResumo.length} (${semVereditoDoResumo.join(', ')})`
+    )
+  }
   // O que entrou na base sem conferência (por tipo) e o que o tipo recusado devolveu ao escritor, por repositório e no total da passada.
   resumo.semConferencia = { 'fora-do-codigo': 0, ambiente: 0 }
   resumo.recusados = { 'fora-do-codigo': 0, ambiente: 0, banco: 0 }
@@ -4767,6 +4994,32 @@ function semConferenciaDaSaude(doc, t) {
 }
 
 /**
+ * As decisões que o conferente não julgou nos últimos 7 dias (`decisoesSemVeredito` de cada passada): seguiram como estavam no registro, e esta
+ * conta é o único sinal de que ele anda calado. `total` soma ocorrências (a mesma chave numa passada seguinte conta de novo); `chaves` são as distintas.
+ */
+function semVereditoDaSaude(doc, t) {
+  const desde = new Date(t.getTime() - 7 * 24 * 3_600_000).toISOString()
+  const saida = { desde, passadas: 0, total: 0, chaves: [] }
+  try {
+    const nomes = readdirSync(join(doc, 'passadas')).filter(
+      (n) => n.endsWith('.json') && n.slice(0, -5) >= desde
+    )
+    for (const n of nomes) {
+      const r = lerJson(join(doc, 'passadas', n))
+      if (!r || typeof r !== 'object' || r.ensaio) continue
+      saida.passadas++
+      for (const k of Array.isArray(r.decisoesSemVeredito) ? r.decisoesSemVeredito : []) {
+        saida.total++
+        if (!saida.chaves.includes(k) && saida.chaves.length < 40) saida.chaves.push(k)
+      }
+    }
+  } catch {
+    /* sem passadas ainda */
+  }
+  return saida
+}
+
+/**
  * As linhas dirigidas que ficaram sem veredito (`dirigidas-pendentes.json`), por repositório, com a mais antiga; e o resumo da última passada.
  * Linha que o conferente não julgou é frase que pode estar falsa na base: por isso aparece aqui e não só no arquivo.
  */
@@ -4941,6 +5194,7 @@ function montarSaude(home, apelido, { agora, lerRegistro = lerRegistroReal }) {
     baseParada: baseParadaDaSaude(doc),
     ultimaConciliacao: conciliacaoDaSaude(doc),
     semConferencia: semConferenciaDaSaude(doc, t),
+    semVeredito: semVereditoDaSaude(doc, t),
     dirigidas: dirigidasDaSaude(doc, ultima?.r?.dirigidas),
     // As decisões que um teste contestou: não valem como regra até uma pessoa responder (`decisoes-do-time.mjs resolver`).
     contestadas,

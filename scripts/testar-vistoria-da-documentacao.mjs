@@ -2938,10 +2938,11 @@ await verificar(
       )
       const caminhoB = /- B: `([^`]+)`/.exec(deA.prompt)[1]
       assert(!existsSync(caminhoB), 'a worktree devia ter sido removida no fim')
+      // 23/12: a espera de card que o retrato diz ABERTO a plataforma confirma sozinha; o conferente nem é chamado por causa dela (o texto da seção
+      // dele segue valendo para o card concluído).
       assert(
-        conferentes[0].prompt.includes('## Decisões que aguardam implementação') &&
-          conferentes[0].prompt.includes('estado Active (não concluído)'),
-        conferentes[0].prompt.slice(-700)
+        conferentes.length === 0 && resumo.decisoes['aguarda-implementacao'] === 1,
+        JSON.stringify([conferentes.length, resumo.decisoes])
       )
       // A guarda: o clone é recusado; a worktree do outro repositório, não.
       const guarda = P.guardaDeLeitura({

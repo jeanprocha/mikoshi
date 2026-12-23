@@ -4895,14 +4895,14 @@ await verificar(
           m[0].estado === 'precisa-de-pessoa' &&
           m[0].destino === 'Repo:verdade/api.md' &&
           m[0].porque ===
-            'a página docs/.IA/verdade/api.md deixou de dizer esta decisão na passada de 2026-12-21 (a página fala de filial e não de valor mínimo)',
+            'a página docs/.IA/verdade/api.md deixou de dizer esta decisão na passada de 2026-12-21 (a página fala de filial e não de valor mínimo); procurei em 1 outra página da base e nenhuma a diz',
         JSON.stringify(registro.marcados)
       )
       const rr = r.resumo.repositorios[0]
       assert(
         rr.precisaDePessoa.length === 1 &&
           rr.precisaDePessoa[0] ===
-            'A decisão (decisão de Ana, card 4321, 15/12/2026) estava em docs/.IA/verdade/api.md e a página deixou de dizê-la (a página fala de filial e não de valor mínimo). Ela foi substituída? Responda com a decisão no card do Azure, ou peça à conversa para resolver a decisão c4321-ana-1.',
+            'A decisão (decisão de Ana, card 4321, 15/12/2026) estava em docs/.IA/verdade/api.md e a página deixou de dizê-la (a página fala de filial e não de valor mínimo); procurei em 1 outra página da base e nenhuma a diz. Ela foi substituída? Responda com a decisão no card do Azure, ou peça à conversa para resolver a decisão c4321-ana-1.',
         JSON.stringify(rr.precisaDePessoa)
       )
       assert(
@@ -5263,6 +5263,363 @@ await verificar(
     } finally {
       c.limpar()
     }
+  }
+)
+
+// ===== LOTE 1 (23/12/2026): lista "precisa de pessoa" sem ruído =====
+// Espera de card aberto confirmada pela máquina; silêncio do conferente nunca manda decisão a uma pessoa; a decisão que mudou de página continua
+// documentada (com o destino novo no registro) e só vai a uma pessoa depois de procurada na base inteira.
+// ---------------------------------------------------------------------------------------------------------------------
+const FRASE_NA_OUTRA_PAGINA = `Frete grátis: SÓ vale para pedidos acima de R$ 100. ${ORIGEM_ANA}\n`
+/** O registro dublê com o retrato do card: `situacao` é 'aberto', 'concluido' ou 'desconhecido' (sem retrato). */
+function registroComCard(entradas, situacao) {
+  const reg = registroQueMuda(entradas)
+  reg.estadoDoCard = (h, a, card) => ({
+    card: String(card),
+    titulo: 'Frete grátis',
+    estado: situacao === 'aberto' ? 'Active' : situacao === 'concluido' ? 'Closed' : null,
+    mudouEm: null,
+    concluido: situacao === 'concluido',
+    situacao
+  })
+  return reg
+}
+const escritorQueAguarda = () =>
+  bloco({
+    paginas: [],
+    decisoes: [
+      {
+        chave: 'c4321-ana-1',
+        estado: 'aguarda-implementacao',
+        destino: 'card 4321',
+        porque: 'ainda não foi implementado'
+      }
+    ],
+    conferidas: [],
+    precisaDePessoa: [],
+    naoDocumentei: 'o card segue aberto'
+  })
+/** O conferente que não diz nada das decisões (JSON válido, lista vazia). */
+const conferenteCalado =
+  (prompts = []) =>
+  (a) => {
+    prompts.push(a.prompt)
+    return confere('docs/.IA/verdade/api.md')
+  }
+const aviso = (r, trecho) => r.resumo.avisos.some((x) => x.includes(trecho))
+const papeis = (r) => r.chamadas.map((x) => x.papel).join()
+
+await verificar(
+  '(L1a) a espera de card ABERTO é confirmada pela máquina: o conferente nem é chamado e a decisão vira `aguarda-implementacao`',
+  async () => {
+    const c = cenarioDaReavaliacao({ empurra: false })
+    try {
+      const registro = registroComCard([decisaoDe()], 'aberto')
+      const r = await rodar(c, { escritor: escritorQueAguarda, decisoes: registro })
+      assert(r.resumo.ok, JSON.stringify(r.resumo.falhas))
+      assert(papeis(r) === 'escritor', `chamou o conferente: ${papeis(r)}`)
+      assert(
+        registro.marcados.length === 1 &&
+          registro.marcados[0].estado === 'aguarda-implementacao' &&
+          registro.marcados[0].destino === 'card 4321' &&
+          !r.resumo.precisaDePessoa.length &&
+          !r.resumo.decisoesSemVeredito,
+        JSON.stringify([registro.marcados, r.resumo.precisaDePessoa])
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+for (const situacao of ['concluido', 'desconhecido']) {
+  await verificar(
+    `(L1b) a espera com card ${situacao === 'concluido' ? 'concluído' : 'sem retrato (tratado como concluído)'} segue ao conferente; calado, a decisão fica como estava (a-documentar), entra no aviso e na saúde, e não vai a uma pessoa`,
+    async () => {
+      const c = cenarioDaReavaliacao({ empurra: false })
+      try {
+        const registro = registroComCard([decisaoDe()], situacao)
+        const doConferente = []
+        const r = await rodar(c, {
+          escritor: escritorQueAguarda,
+          conferente: conferenteCalado(doConferente),
+          decisoes: registro
+        })
+        assert(r.resumo.ok, JSON.stringify(r.resumo.falhas))
+        assert(
+          papeis(r) === 'escritor,conferente' &&
+            doConferente[0].includes('## Decisões que aguardam implementação'),
+          papeis(r)
+        )
+        assert(
+          registro.marcados.length === 0 &&
+            !r.resumo.precisaDePessoa.length &&
+            !r.resumo.decisoes['precisa-de-pessoa'] &&
+            JSON.stringify(r.resumo.decisoesSemVeredito) === '["c4321-ana-1"]' &&
+            aviso(r, 'decisões sem veredito do conferente, seguem como estavam: 1 (c4321-ana-1)') &&
+            !aviso(r, 'sem resposta do escritor'),
+          JSON.stringify([registro.marcados, r.resumo.precisaDePessoa, r.resumo.avisos])
+        )
+        const saude = P.saudeDaDocumentacao(c.home, APELIDO, { agora: AGORA })
+        assert(
+          saude.semVeredito.total === 1 &&
+            JSON.stringify(saude.semVeredito.chaves) === '["c4321-ana-1"]' &&
+            saude.semVeredito.passadas === 1,
+          JSON.stringify(saude.semVeredito)
+        )
+      } finally {
+        c.limpar()
+      }
+    }
+  )
+}
+
+await verificar(
+  '(L1c) só o "não é fiel" EXPLÍCITO do conferente manda a espera (card concluído) a uma pessoa, com o motivo dele',
+  async () => {
+    const c = cenarioDaReavaliacao({ empurra: false })
+    try {
+      const registro = registroComCard([decisaoDe()], 'concluido')
+      const r = await rodar(c, {
+        escritor: escritorQueAguarda,
+        conferente: conferenteDaReavaliacao(() => ({
+          fiel: false,
+          porque: 'o card está concluído'
+        })),
+        decisoes: registro
+      })
+      assert(r.resumo.ok, JSON.stringify(r.resumo.falhas))
+      assert(
+        registro.marcados.length === 1 &&
+          registro.marcados[0].estado === 'precisa-de-pessoa' &&
+          /a espera da implementação de c4321-ana-1 não foi confirmada \(o card está concluído\)/.test(
+            registro.marcados[0].porque
+          ) &&
+          !r.resumo.decisoesSemVeredito,
+        JSON.stringify(registro.marcados)
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+/** O conferente da procura: a primeira chamada (a da reavaliação) e a segunda (a que procura a decisão em outras páginas) têm vereditos próprios. */
+const conferenteDaProcura =
+  ({ primeira, segunda }, prompts = []) =>
+  (a) => {
+    prompts.push(a.prompt)
+    const chaves = [...a.prompt.matchAll(/^- chave `([^`]+)`/gm)].map((m) => m[1])
+    if (a.prompt.includes('(procura da decisão em outras páginas)'))
+      return bloco({
+        afirmacoes: [],
+        dirigidas: [],
+        decisoes: segunda ? chaves.map((k) => ({ chave: k, ...segunda(k) })) : []
+      })
+    return conferenteDasDirigidas(a, () => ({}), [
+      { arquivo: 'docs/.IA/verdade/api.md', trecho: 'x', veredito: 'confere', porque: 'ok' }
+    ]).replace(
+      '"decisoes":[]',
+      `"decisoes":${JSON.stringify(primeira ? chaves.map((k) => ({ chave: k, ...primeira(k) })) : [])}`
+    )
+  }
+const naoDiz = () => ({ fiel: false, porque: 'a página fala de filial e não de valor mínimo' })
+
+await verificar(
+  '(L2a) a decisão que mudou de página continua `documentada`, com o destino NOVO no registro e uma linha no resumo; a segunda chamada do conferente leva só as candidatas',
+  async () => {
+    const c = cenarioDaReavaliacao()
+    try {
+      writeFileSync(
+        join(c.ia, 'verdade', 'frete.md'),
+        `# Frete\n\n${FRASE_NA_OUTRA_PAGINA}`,
+        'utf8'
+      )
+      const registro = registroQueMuda([documentadaEm()])
+      const prompts = []
+      const r = await rodar(c, {
+        escritor: escritorQueReescreve(),
+        conferente: conferenteDaProcura(
+          {
+            primeira: naoDiz,
+            segunda: () => ({
+              fiel: true,
+              pagina: 'docs/.IA/verdade/frete.md',
+              porque: 'a linha 3 diz'
+            })
+          },
+          prompts
+        ),
+        decisoes: registro
+      })
+      assert(r.resumo.ok, JSON.stringify(r.resumo.falhas))
+      assert(papeis(r) === 'escritor,conferente,conferente', papeis(r))
+      assert(
+        prompts[1].includes('chave `c4321-ana-1`') &&
+          prompts[1].includes('candidata `docs/.IA/verdade/frete.md` (linhas 3)') &&
+          prompts[1].includes('3: Frete grátis: SÓ vale') &&
+          !prompts[1].includes('## Diff da documentação'),
+        prompts[1]
+      )
+      const m = registro.marcados.filter((x) => x.chave === 'c4321-ana-1')
+      assert(
+        m.length === 1 &&
+          m[0].estado === 'documentada' &&
+          m[0].destino === 'Repo:verdade/frete.md' &&
+          !r.resumo.precisaDePessoa.length &&
+          !r.resumo.decisoesSemVeredito,
+        JSON.stringify(registro.marcados)
+      )
+      assert(
+        aviso(
+          r,
+          'a decisão c4321-ana-1 mudou de página: de docs/.IA/verdade/api.md para docs/.IA/verdade/frete.md'
+        ) && r.resumo.repositorios[0].decisoesReavaliadas.mudaramDePagina === 1,
+        JSON.stringify([r.resumo.avisos, r.resumo.repositorios[0].decisoesReavaliadas])
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(L2b) a decisão que SUMIU da base vai a uma pessoa dizendo em quantas páginas procurou; sem candidata não há chamada extra do conferente',
+  async () => {
+    const c = cenarioDaReavaliacao()
+    try {
+      const registro = registroQueMuda([documentadaEm()])
+      const r = await rodar(c, {
+        escritor: escritorQueReescreve(),
+        conferente: conferenteDaProcura({ primeira: naoDiz }),
+        decisoes: registro
+      })
+      assert(r.resumo.ok, JSON.stringify(r.resumo.falhas))
+      assert(papeis(r) === 'escritor,conferente', `chamada extra sem candidata: ${papeis(r)}`)
+      assert(
+        registro.marcados.length === 1 &&
+          registro.marcados[0].estado === 'precisa-de-pessoa' &&
+          /procurei em 1 outra página da base e nenhuma a diz/.test(registro.marcados[0].porque) &&
+          /procurei em 1 outra página da base e nenhuma a diz/.test(r.resumo.precisaDePessoa[0]),
+        JSON.stringify([registro.marcados, r.resumo.precisaDePessoa])
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(L2c) há candidata mas o conferente diz que ela NÃO diz a decisão: vai a uma pessoa, com as candidatas no motivo',
+  async () => {
+    const c = cenarioDaReavaliacao()
+    try {
+      writeFileSync(
+        join(c.ia, 'verdade', 'frete.md'),
+        `# Frete\n\nO frete grátis tem regras. ${ORIGEM_ANA}\n`,
+        'utf8'
+      )
+      const registro = registroQueMuda([documentadaEm()])
+      const r = await rodar(c, {
+        escritor: escritorQueReescreve(),
+        conferente: conferenteDaProcura({
+          primeira: naoDiz,
+          segunda: () => ({ fiel: false, pagina: null, porque: 'só cita o card, não diz o valor' })
+        }),
+        decisoes: registro
+      })
+      assert(r.resumo.ok, JSON.stringify(r.resumo.falhas))
+      assert(
+        papeis(r) === 'escritor,conferente,conferente' &&
+          registro.marcados.length === 1 &&
+          registro.marcados[0].estado === 'precisa-de-pessoa' &&
+          registro.marcados[0].destino === 'Repo:verdade/api.md' &&
+          /só cita o card/.test(registro.marcados[0].porque) &&
+          /candidatas: docs\/\.IA\/verdade\/frete\.md/.test(registro.marcados[0].porque),
+        JSON.stringify([papeis(r), registro.marcados])
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(L2d) conferente calado na reavaliação (sem candidata, ou com candidata e calado na segunda): a decisão continua `documentada` no registro (nada é marcado), entra no aviso e na saúde, e não vai a uma pessoa',
+  async () => {
+    for (const comCandidata of [false, true]) {
+      const c = cenarioDaReavaliacao()
+      try {
+        if (comCandidata)
+          writeFileSync(
+            join(c.ia, 'verdade', 'frete.md'),
+            `# Frete\n\n${FRASE_NA_OUTRA_PAGINA}`,
+            'utf8'
+          )
+        const registro = registroQueMuda([documentadaEm()])
+        const r = await rodar(c, {
+          escritor: escritorQueReescreve(),
+          conferente: conferenteDaProcura({ primeira: null, segunda: null }),
+          decisoes: registro
+        })
+        assert(r.resumo.ok, JSON.stringify(r.resumo.falhas))
+        assert(
+          papeis(r) === (comCandidata ? 'escritor,conferente,conferente' : 'escritor,conferente'),
+          papeis(r)
+        )
+        assert(
+          registro.marcados.length === 0 &&
+            !r.resumo.precisaDePessoa.length &&
+            JSON.stringify(r.resumo.decisoesSemVeredito) === '["c4321-ana-1"]' &&
+            aviso(r, 'decisões sem veredito do conferente, seguem como estavam: 1'),
+          JSON.stringify([comCandidata, registro.marcados, r.resumo.avisos])
+        )
+      } finally {
+        c.limpar()
+      }
+    }
+  }
+)
+
+await verificar(
+  '(L2e) `acharDecisaoEmOutrasPaginas`: trecho literal sem acento, caixa nem quebra de linha; termo forte; card; a página de antes fica de fora; pontua e limita',
+  () => {
+    const decisao = {
+      chave: 'k',
+      card: '4321',
+      citacao: 'Só vale para pedidos acima de R$ 100. A regra vale para todas as filiais.',
+      resumo: 'O frete grátis só vale acima de R$ 100'
+    }
+    const paginas = {
+      'docs/.IA/a.md': 'nada a ver\n',
+      'docs/.IA/destino.md': 'só vale para pedidos acima de R$ 100.\n',
+      'docs/.IA/b.md': '# B\n\nSO VALE   para pedidos\nACIMA de r$ 100, sempre.\n',
+      'docs/.IA/c.md': 'Veja o `freteGratis` no card 4321.\n',
+      'docs/.IA/d.md': 'Outro assunto, card 9999.\n'
+    }
+    const x = P.acharDecisaoEmOutrasPaginas({
+      paginas,
+      decisao,
+      destinoAtual: 'docs/.IA/destino.md'
+    })
+    assert(x.procuradas === 4, `procuradas ${x.procuradas}`)
+    assert(
+      x.candidatas.map((c) => c.pagina).join() === 'docs/.IA/b.md,docs/.IA/c.md',
+      JSON.stringify(x.candidatas)
+    )
+    assert(
+      x.candidatas[0].linhas.includes(3) && /^3: SO VALE/.test(x.candidatas[0].trecho),
+      JSON.stringify(x.candidatas[0])
+    )
+    assert(
+      P.acharDecisaoEmOutrasPaginas({ paginas, decisao, teto: 1 }).candidatas.length === 1,
+      'o teto não limitou'
+    )
+    assert(
+      P.acharDecisaoEmOutrasPaginas({ paginas: { 'docs/.IA/a.md': 'x\n' }, decisao }).candidatas
+        .length === 0,
+      'achou onde não há'
+    )
   }
 )
 

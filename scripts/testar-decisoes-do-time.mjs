@@ -573,5 +573,43 @@ console.log('\n[contestada: um teste viu o contrário] o estado, o `marcar` e o 
   ok(linhasDoRegistro(home).length === 2 + 4, 'cada mudança de estado é uma linha nova (2 entradas + 4 eventos)', String(linhasDoRegistro(home).length))
 }
 
+console.log('\n[LOTE 1 (23/12): desfazer ruído] `resolver` devolve a `a-documentar` / `aguarda-implementacao` e aceita `--chaves-de`')
+{
+  const home = novoHome()
+  const linha = (o) => `${JSON.stringify(o)}\n`
+  const base = { v: 1, tipo: 'regra', peso: 'decisao', citacao: 'manter o DFeReferenciado por item', respondeA: null, porque: null, temImagem: false, texto: 'x', autor: 'Rogério Rein', resumo: 'Manter o DFeReferenciado por item', estado: 'a-documentar', card: '22700', em: '2026-12-21T12:00:00Z' }
+  const ch = ['22700|2026-12-21T12:00:00Z|ana', '22700|2026-12-21T12:00:00Z|ana#2', '22700|2026-12-21T12:00:00Z|ana#3']
+  writeFileSync(registro(home), ch.map((chave, i) => linha({ ...base, chave, ...(i ? { item: i + 1 } : {}) })).join(''))
+  for (const chave of ch) D.marcar({ home, apelido: 'rein', chave, estado: 'precisa-de-pessoa', destino: null, porque: 'a espera não foi confirmada (sem veredito)', agora })
+  const chamar = async (args) => {
+    const r = await D.executarCli(['resolver', '--projeto', 'rein', '--home', home, ...args], { agora })
+    return { ...r, json: JSON.parse(r.saida.trim().split('\n').pop()) }
+  }
+  const porqueBom = 'a passada mandou por engano: o card segue aberto, volta a esperar'
+  const um = await chamar(['--chave', ch[0], '--estado', 'aguarda-implementacao', '--porque', porqueBom, '--destino', 'card 22700'])
+  const e0 = D.lerRegistro(home, 'rein').get(ch[0])
+  ok(um.codigo === 0 && e0.estado === 'aguarda-implementacao' && e0.porque === `à mão: ${porqueBom}` && e0.destino === 'card 22700', '`resolver` aceita `aguarda-implementacao` com o registro "à mão: "', j({ um, e0 }))
+  const dois = await chamar(['--chave', ch[1], '--estado', 'a-documentar', '--porque', porqueBom])
+  ok(dois.codigo === 0 && D.lerRegistro(home, 'rein').get(ch[1]).estado === 'a-documentar' && D.pendentes(home, 'rein').some((e) => e.chave === ch[1]), '`resolver` aceita `a-documentar` e a decisão volta à fila', j(dois))
+  const curto = await chamar(['--chave', ch[2], '--estado', 'a-documentar', '--porque', 'curto'])
+  ok(curto.codigo === 1 && /20 a 400/.test(curto.json.erro) && D.lerRegistro(home, 'rein').get(ch[2]).estado === 'precisa-de-pessoa', 'os estados novos têm as mesmas validações (porquê de 20 a 400)', j(curto))
+  // --chaves-de: um arquivo com uma chave por linha (linha em branco e chave repetida não contam; a que não existe vai no resumo).
+  const arq = join(home, 'chaves.txt')
+  writeFileSync(arq, `${ch[1]}\n\n${ch[2]}\r\n${ch[2]}\nnao|existe|mesmo\n`)
+  const lote = await chamar(['--chaves-de', arq, '--estado', 'aguarda-implementacao', '--porque', porqueBom, '--destino', 'card 22700'])
+  ok(lote.json.estado === 'aguarda-implementacao' && JSON.stringify(lote.json.mudaram) === JSON.stringify([ch[1], ch[2]]) && JSON.stringify(lote.json.naoAchadas) === JSON.stringify(['nao|existe|mesmo']) && lote.codigo === 0 && lote.json.ok === true, '`--chaves-de` aplica o estado a várias e diz o que mudou e o que não achou', j(lote))
+  ok(ch.every((k) => D.lerRegistro(home, 'rein').get(k).estado === 'aguarda-implementacao' && D.lerRegistro(home, 'rein').get(k).porque === `à mão: ${porqueBom}`), 'cada chave do arquivo ficou com o estado e o porquê "à mão: "', j([...D.lerRegistro(home, 'rein').values()].map((e) => e.estado)))
+  const vazio = join(home, 'vazio.txt')
+  writeFileSync(vazio, '\n\n')
+  const v = await chamar(['--chaves-de', vazio, '--estado', 'a-documentar', '--porque', porqueBom])
+  ok(v.codigo === 1 && /vazio/.test(v.json.erro), '`--chaves-de` com arquivo vazio é recusado', j(v))
+  const nada = await chamar(['--chaves-de', join(home, 'nao-tem.txt'), '--estado', 'a-documentar', '--porque', porqueBom])
+  ok(nada.codigo === 1 && /não consegui ler/.test(nada.json.erro), '`--chaves-de` com arquivo que não existe é recusado', j(nada))
+  const os2 = await D.executarCli(['resolver', '--projeto', 'rein', '--home', home, '--chave', ch[0], '--chaves-de', arq, '--estado', 'a-documentar', '--porque', porqueBom], { agora })
+  ok(os2.codigo === 1 && /OU/.test(os2.saida), '`--chave` junto com `--chaves-de` é recusado', os2.saida)
+  const sem = await D.executarCli(['resolver', '--projeto', 'rein', '--home', home, '--estado', 'a-documentar', '--porque', porqueBom], { agora })
+  ok(sem.codigo === 2, 'sem `--chave` nem `--chaves-de` é erro de uso (2)', sem.saida)
+}
+
 console.log(falhas === 0 ? '\nTudo certo.' : `\n${falhas} FALHA(S).`)
 process.exit(falhas === 0 ? 0 : 1)

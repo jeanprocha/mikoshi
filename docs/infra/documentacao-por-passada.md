@@ -104,7 +104,15 @@ A passada nunca decide sozinha o que não consegue provar. Esses casos ficam no 
 `saude.json` e numa pendência do projeto por passada. São, em geral: decisão que substitui outra sem data clara, regra
 que não está no código e não tem decisão, e ponto confirmado no card sem dizer o quê.
 Também: a decisão já documentada numa página que a passada mudou e que a página deixou de dizer (o código mudou e a frase foi
-reescrita) sai `precisa-de-pessoa`, com o destino que tinha; o conferente é quem diz, e não há correção.
+reescrita) é procurada, sem modelo, nas OUTRAS páginas da base (trecho literal da citação e do resumo, termos fortes, o `card <N>`).
+Havendo candidata, UMA chamada a mais do conferente, só com elas: `fiel: true` mantém a decisão `documentada` com o destino NOVO no
+registro e uma linha no resumo ("mudou de página: de X para Y"). Sem candidata, ou com `fiel: false`, sai `precisa-de-pessoa`, com o
+destino que tinha e o motivo dizendo em quantas páginas a passada procurou. A chamada a mais respeita o teto de custo da passada.
+
+**Silêncio do conferente não manda ninguém a uma pessoa.** A decisão cuja chave ele não trouxe no JSON (espera de implementação com card
+concluído, substituição, código em outro repositório, reavaliação) fica no estado do registro; o resumo a lista no aviso "decisões sem veredito
+do conferente, seguem como estavam: N" (e em `decisoesSemVeredito`) e a saúde soma os últimos 7 dias em `semVeredito` (`total`, `chaves`). Só um
+`fiel: false` explícito manda a pessoa. A espera de card que o retrato diz ABERTO é confirmada pela própria plataforma, sem o conferente.
 
 Afirmação sobre o código que o conferente não prova não entra na base: ela volta ao escritor, que prova citando o arquivo ou a tira.
 O tipo que o conferente dá ao que não prova também é conferido pela plataforma: "fora do código" em frase que cita código volta ao
@@ -159,5 +167,13 @@ caracteres, gravado como "à mão: ..."); a chave está em `esperando_voce` ou e
 node ~/mikoshi-ponte/decisoes-do-time.mjs resolver --projeto <apelido> --chave "<chave>" --estado documentada --porque "<o que ficou decidido>"
 ```
 
-Estados aceitos: `documentada` (a decisão vale, o teste errou ou o código é que tem defeito), `substituida`, `sem-efeito` e `contestada`. Decidido
-que a página é que está errada, a próxima passada a corrige quando a decisão nova chegar ao card.
+Estados aceitos: `documentada` (a decisão vale, o teste errou ou o código é que tem defeito), `substituida`, `sem-efeito`, `contestada` e, para
+DESFAZER ruído (decisão que foi a "precisa de pessoa" por engano), `a-documentar` e `aguarda-implementacao`. Decidido que a página é que está errada, a
+próxima passada a corrige quando a decisão nova chegar ao card.
+
+Para aplicar o mesmo estado e o mesmo porquê a várias de uma vez, `--chaves-de <arquivo>` (uma chave por linha) no lugar de `--chave`; a saída diz
+as chaves que mudaram e as que não achou, e o resto do comando não muda:
+
+```
+node ~/mikoshi-ponte/decisoes-do-time.mjs resolver --projeto <apelido> --chaves-de chaves.txt --estado a-documentar --porque "<por que voltam>"
+```

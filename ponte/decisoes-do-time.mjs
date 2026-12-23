@@ -16,7 +16,7 @@
 // CLI (só quando o arquivo é executado direto; o implantador o importa de verdade e nada pode rodar nesse caso):
 //   node decisoes-do-time.mjs ler --projeto <apelido> (--card <N> | --todos) [--home <pasta>] [--max <n>] [--teto-usd <v>]
 //   node decisoes-do-time.mjs relatorio --projeto <apelido> [--home <pasta>]
-//   node decisoes-do-time.mjs resolver --projeto <apelido> --chave <chave> --estado <estado> --porque "<texto>" [--destino "<texto>"] [--home <pasta>]
+//   node decisoes-do-time.mjs resolver --projeto <apelido> (--chave <chave> | --chaves-de <arquivo, uma chave por linha>) --estado <estado> --porque "<texto>" [--destino "<texto>"] [--home <pasta>]
 //                                    a resposta de uma PESSOA a uma decisão contestada (ou a qualquer outra): grava pelo `marcar`, com o porquê começando por "à mão: ".
 // `ler` imprime UMA linha JSON no fim. Saída 0 se deu certo, 1 se algo falhou, 2 se faltou argumento.
 //
@@ -685,19 +685,48 @@ export async function classificarCard({ home, apelido, card, textoDoRetrato, rod
 
 const PORQUE_DA_PESSOA_MIN = 20
 const PORQUE_DA_PESSOA_MAX = 400
-const ESTADOS_QUE_UMA_PESSOA_DA = ['documentada', 'substituida', 'sem-efeito', 'contestada']
+// `a-documentar` e `aguarda-implementacao` existem para DESFAZER ruído (23/12): decisão que a passada mandou a "precisa de pessoa" por engano volta ao estado de antes.
+const ESTADOS_QUE_UMA_PESSOA_DA = ['documentada', 'substituida', 'sem-efeito', 'contestada', 'a-documentar', 'aguarda-implementacao']
 
 /**
  * `resolver`: a resposta de uma PESSOA (o Jean, pela conversa) a uma decisão que um teste contestou. Só a pessoa chega aqui: a passada nunca
  * chama este caminho, por isso o `porque` é obrigatório e fica marcado "à mão: " no registro. Chave que não existe é recusada dizendo as
  * chaves do mesmo card (a chave carrega o número do card), porque o erro típico é copiar a chave errada.
  */
-function resolverDecisao({ home, apelido, chave, estado, porque, destino, agora }) {
+function resolverDecisao({ home, apelido, chave, chavesDe, estado, porque, destino, agora }) {
   const falha = (erro) => ({ codigo: 1, saida: `${JSON.stringify({ ok: false, erro })}\n` })
   if (!ESTADOS_QUE_UMA_PESSOA_DA.includes(estado)) return falha(`estado inválido: ${JSON.stringify(estado)}. Uma pessoa resolve com: ${ESTADOS_QUE_UMA_PESSOA_DA.join(', ')}`)
   const motivo = semEspacosDuplos(porque)
   if (motivo.length < PORQUE_DA_PESSOA_MIN || motivo.length > PORQUE_DA_PESSOA_MAX) return falha(`o --porque precisa de ${PORQUE_DA_PESSOA_MIN} a ${PORQUE_DA_PESSOA_MAX} caracteres (veio com ${motivo.length}): diga o que a pessoa decidiu e por quê`)
   const registro = lerRegistro(home, apelido)
+  // `--chaves-de <arquivo>` (uma chave por linha): o mesmo estado e o mesmo porquê para várias de uma vez, com o resumo do que mudou e do que não achou.
+  // Sem o arquivo nada muda no comando. Uma chave que não existe não impede as outras: a lista vai no resumo.
+  if (chavesDe !== undefined) {
+    if (chave !== undefined) return falha('use --chave OU --chaves-de, não os dois')
+    let linhas
+    try {
+      linhas = readFileSync(chavesDe, 'utf8').replace(/\r/g, '').split('\n').map((l) => l.trim()).filter(Boolean)
+    } catch (e) {
+      return falha(`não consegui ler o arquivo de chaves (${e instanceof Error ? e.message : String(e)})`)
+    }
+    const chaves = [...new Set(linhas)]
+    if (!chaves.length) return falha('o arquivo de chaves está vazio')
+    const mudaram = []
+    const naoAchadas = []
+    const falhas = []
+    for (const k of chaves) {
+      if (!registro.has(k)) {
+        naoAchadas.push(k)
+        continue
+      }
+      const m = marcar({ home, apelido, chave: k, estado, destino: destino ?? registro.get(k).destino ?? null, porque: `à mão: ${motivo}`, agora })
+      if (m.ok) mudaram.push(k)
+      else falhas.push({ chave: k, erro: m.erro })
+    }
+    const ok = mudaram.length > 0 && !falhas.length
+    return { codigo: ok ? 0 : 1, saida: `${JSON.stringify({ ok, estado, mudaram, naoAchadas, ...(falhas.length ? { falhas } : {}) })}\n` }
+  }
+  if (chave === undefined) return { codigo: 2, saida: `${JSON.stringify({ ok: false, erro: 'faltou --chave ou --chaves-de' })}\n` }
   if (!registro.has(chave)) {
     const card = /^(\d{3,9})\|/.exec(chave)?.[1] ?? null
     const doCard = card ? [...registro.values()].filter((e) => e.card === card).sort(porData).map((e) => e.chave) : []
@@ -726,11 +755,11 @@ function lerArgumentos(lista, comValor, semValor) {
  */
 export async function executarCli(argv, { rodarModelo, agora, homePadrao } = {}) {
   const [sub, ...resto] = argv
-  const uso = { codigo: 2, saida: `${JSON.stringify({ ok: false, erro: 'uso: decisoes-do-time.mjs ler --projeto <apelido> (--card <N> | --todos) [--home <pasta>] [--max <n>] [--teto-usd <v>] | relatorio --projeto <apelido> [--home <pasta>] | resolver --projeto <apelido> --chave <chave> --estado documentada|substituida|sem-efeito|contestada --porque "<texto>" [--destino "<texto>"] [--home <pasta>]' })}\n` }
+  const uso = { codigo: 2, saida: `${JSON.stringify({ ok: false, erro: 'uso: decisoes-do-time.mjs ler --projeto <apelido> (--card <N> | --todos) [--home <pasta>] [--max <n>] [--teto-usd <v>] | relatorio --projeto <apelido> [--home <pasta>] | resolver --projeto <apelido> (--chave <chave> | --chaves-de <arquivo>) --estado documentada|substituida|sem-efeito|contestada|a-documentar|aguarda-implementacao --porque "<texto>" [--destino "<texto>"] [--home <pasta>]' })}\n` }
   if (sub === 'resolver') {
-    const r = lerArgumentos(resto, ['projeto', 'chave', 'estado', 'porque', 'destino', 'home'], [])
-    if (!r || typeof r.projeto !== 'string' || !APELIDO_VALIDO.test(r.projeto) || !r.chave || !r.estado || r.porque === undefined) return uso
-    return resolverDecisao({ home: r.home || homePadrao || process.env.MIKOSHI_HOME || homedir(), apelido: r.projeto, chave: r.chave, estado: r.estado, porque: r.porque, destino: r.destino, agora })
+    const r = lerArgumentos(resto, ['projeto', 'chave', 'chaves-de', 'estado', 'porque', 'destino', 'home'], [])
+    if (!r || typeof r.projeto !== 'string' || !APELIDO_VALIDO.test(r.projeto) || (!r.chave && !r['chaves-de']) || !r.estado || r.porque === undefined) return uso
+    return resolverDecisao({ home: r.home || homePadrao || process.env.MIKOSHI_HOME || homedir(), apelido: r.projeto, chave: r.chave, chavesDe: r['chaves-de'], estado: r.estado, porque: r.porque, destino: r.destino, agora })
   }
   if (sub !== 'ler' && sub !== 'relatorio') return uso
   const a = sub === 'ler' ? lerArgumentos(resto, ['projeto', 'card', 'home', 'max', 'teto-usd'], ['todos']) : lerArgumentos(resto, ['projeto', 'home'], [])
