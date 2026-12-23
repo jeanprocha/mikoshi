@@ -37,7 +37,7 @@
 //  - `tela` (lote C, a prova de tela com o navegador da VPS): `texto` é o JSON em texto de `{ url_inicial?, entrar_como?, passos, tetoMs? }` (só o que a
 //    Arquiteta pediu: hosts, login e sessão a VPS monta sozinha) e `destino` é a pasta `atividades/<slug>/provas/tela-<hora>` DESTA instância, relativa à
 //    casa. O executor roda `ponte/tela-pela-vps.mjs rodar` na VPS com a saída numa área de espera, copia o CONTEÚDO dela para `destino` e só então grava a
-//    resposta (`resultado`: `{ ok, saida, truncado, duracaoMs }`, como o roteador imprime). `timeoutMs` é 300 s: 120 s de prova + 90 s de VPN + 60 s de cópia;
+//    resposta (`resultado`: `{ ok, saida, truncado, duracaoMs }`, como o roteador imprime). `timeoutMs` é 780 s: até 480 s de fila do navegador da VPS + 120 s de prova (e 15 s de folga) + 90 s de VPN + 60 s de cópia + 15 s de sobra;
 //  - `card` (21/12/2026, a leitura do card do Azure no fim da atividade; o molde é o da `tela`): `texto` é o JSON em texto de `{ "card": N }` (3 a 9 dígitos) e
 //    `destino` é a pasta `atividades/<slug>/card` DESTA instância, relativa à casa (e só ela); o `ambiente` é `card`, sem `cartao` (ler não pede ok). O executor
 //    roda `ponte/card-pela-vps.mjs ler` na VPS com a saída numa área de espera, copia o CONTEÚDO dela (`<N>.md` e `anexos/`) para `destino` e só então grava a
@@ -80,8 +80,14 @@ export const TIMEOUT_DO_LEGADO_MS = 420_000
  * src/main/escritasNaVps.ts, e de `motivoDaOrigemDeEnvio`, executor/nucleo.mjs: com `[^/]+` uma pasta com espaço ou acento saía daqui e o executor a recusava).
  */
 const RE_ORIGEM_DO_ENVIO = /^(?:projetos\/[A-Za-z0-9_][A-Za-z0-9._-]*\/[A-Za-z0-9_][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)*|atividades\/[A-Za-z0-9_][A-Za-z0-9._-]*\/provas(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)*)$/
-/** A prova de tela: 120 s de navegador + 90 s para a VPN subir na VPS + 60 s para a cópia da pasta de volta à instância. */
-export const TIMEOUT_DA_TELA_MS = 300_000
+/**
+ * A prova de tela, a cadeia inteira (22/12): até 480 s na FILA do navegador da VPS (um por vez na máquina; é `ESPERA_MAXIMA_NA_FILA_DE_TELA_MS` de
+ * src/main/navegador.ts, e a suíte confere que são iguais) + 120 s de prova com 15 s de folga do pai + 90 s para a VPN subir na VPS + 60 s para a cópia
+ * da pasta de volta à instância + 15 s de sobra = 780 s. O executor aceita até 900 s para a tela (`ACAO.TIMEOUT_TELA_MAX_MS`, executor/nucleo.mjs, e o mesmo
+ * teto em `rodarTela`, executor/auxiliar-vps.mjs): um executor ANTIGO apara o pedido para 600 s e a prova, se a fila estiver cheia, pode ser
+ * encerrada por ele antes de a ponte desistir (a espera da ponte, abaixo, é este prazo + `FOLGA_DO_EXECUTOR_MS`).
+ */
+export const TIMEOUT_DA_TELA_MS = 780_000
 /** Onde a pasta da prova pode cair na instância: `atividades/<slug>/provas/<pasta>` (a `provas/tela-<hora>` que `criarPastaDeTela` cria). */
 const RE_DESTINO_DA_TELA = /^atividades\/[^/]+\/provas\/[^/]+$/
 /** A leitura do card: até 180 s de web (comentários e anexos) + a cópia do retrato e dos anexos de volta à instância. */

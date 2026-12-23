@@ -720,6 +720,11 @@ export const ACAO = {
   TIMEOUT_MAX_MS: 10 * 60_000,
   /** O plano de publicação (envia pastas e roda comandos no servidor do cliente) leva mais que qualquer outra função: só ele chega a 30 min. */
   TIMEOUT_PLANO_MAX_MS: 30 * 60_000,
+  /**
+   * A prova de tela espera a fila do navegador da VPS (até 8 min) antes de rodar (2 min) e de copiar a pasta de volta: a ponte pede 780 s
+   * (`TIMEOUT_DA_TELA_MS`), acima do teto comum de 10 min. O mesmo número está em `rodarTela` (auxiliar-vps.mjs), que roda sem importar este arquivo.
+   */
+  TIMEOUT_TELA_MAX_MS: 15 * 60_000,
   TIMEOUT_PADRAO_MS: 60_000,
   /** O ok do Jean no cartão de merge vale por este tempo, para os repositórios da sessão. */
   APROVACAO_VALE_MS: 30 * 60_000
@@ -983,7 +988,11 @@ export function validarPedidoDeAmbiente(p, apelido, slug = null) {
     texto: p.texto,
     timeoutMs: limitarTimeout(
       p.timeoutMs,
-      p.funcao === 'plano' ? ACAO.TIMEOUT_PLANO_MAX_MS : ACAO.TIMEOUT_MAX_MS
+      p.funcao === 'plano'
+        ? ACAO.TIMEOUT_PLANO_MAX_MS
+        : p.funcao === 'tela'
+          ? ACAO.TIMEOUT_TELA_MAX_MS
+          : ACAO.TIMEOUT_MAX_MS
     ),
     cartao: typeof p.cartao === 'string' ? p.cartao : null,
     ...tela,

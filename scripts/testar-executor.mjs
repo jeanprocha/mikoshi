@@ -10224,23 +10224,32 @@ await caso(
         'timeoutMs',
         'destino'
       ])
-      igual(pedido.timeoutMs, 300_000, 'sem opções do teste, a tela pede 300 s')
+      igual(pedido.timeoutMs, 780_000, 'sem opções do teste, a tela pede 780 s (fila de 480 s + prova + VPN + cópia)')
       igual(pedido.destino, DESTINO_REAL_DA_TELA)
       const v = validarPedidoDeAmbiente(pedido, 'laboratorio', SLUG_A)
       igual(v.ok, true, JSON.stringify(v))
       igual(
         [v.funcao, v.pasta, v.ambiente, v.destino, v.passos, v.timeoutMs],
-        ['tela', 'projetos/laboratorio', 'tela', DESTINO_REAL_DA_TELA, 0, 300_000]
+        ['tela', 'projetos/laboratorio', 'tela', DESTINO_REAL_DA_TELA, 0, 780_000]
       )
       igual(
-        limitarTimeout(TIMEOUT_DA_TELA_MS),
+        limitarTimeout(TIMEOUT_DA_TELA_MS, ACAO.TIMEOUT_TELA_MAX_MS),
         TIMEOUT_DA_TELA_MS,
-        'o executor não encurta os 300 s'
+        'o executor não encurta os 780 s da tela'
       )
-      // a conta dos tempos: prova (120 s + 15 s de folga do pai) + VPN (90 s) cabem nos 300 s do pedido, e a espera da ponte (360 s) deixa
-      // mais de 100 s para o ciclo do executor e a cópia da pasta de volta
-      assert.ok(TIMEOUT_DA_TELA_MS >= 120_000 + 15_000 + 90_000)
-      assert.ok(TIMEOUT_DA_TELA_MS + FOLGA_DO_EXECUTOR_MS - (120_000 + 15_000 + 90_000) >= 100_000)
+      // a conta dos tempos: fila (480 s) + prova (120 s + 15 s de folga do pai) + VPN (90 s) cabem nos 780 s do pedido e passam do teto comum de
+      // 10 min (por isso a tela tem teto próprio de 15 min), e a espera da ponte (840 s) deixa mais de 100 s para o ciclo do executor e a cópia
+      assert.ok(TIMEOUT_DA_TELA_MS >= 480_000 + 120_000 + 15_000 + 90_000)
+      assert.ok(TIMEOUT_DA_TELA_MS > ACAO.TIMEOUT_MAX_MS && TIMEOUT_DA_TELA_MS <= ACAO.TIMEOUT_TELA_MAX_MS)
+      assert.ok(TIMEOUT_DA_TELA_MS + FOLGA_DO_EXECUTOR_MS - (480_000 + 120_000 + 15_000 + 90_000) >= 100_000)
+      // o pedido da tela validado pelo executor mantém os 780 s; a mesma cifra em outra função é aparada nos 10 min de sempre
+      const pedidoLongo = validarPedidoDeAmbiente({ ...pedido, timeoutMs: TIMEOUT_DA_TELA_MS }, 'laboratorio', SLUG_A)
+      igual(pedidoLongo.timeoutMs, TIMEOUT_DA_TELA_MS, 'a tela passa dos 10 min comuns')
+      igual(
+        validarPedidoDeAmbiente({ ...pedido, timeoutMs: 99 * 60_000 }, 'laboratorio', SLUG_A).timeoutMs,
+        ACAO.TIMEOUT_TELA_MAX_MS,
+        'e é aparada nos 15 min da tela'
+      )
       const r = await espera
       assert.match(r.saida, new RegExp(`^${PREFIXO_VPS}: sem resposta`))
       // a forma que o roteador devolve (`rodar` em ponte/tela-pela-vps.mjs): número de trocas e lista de nomes

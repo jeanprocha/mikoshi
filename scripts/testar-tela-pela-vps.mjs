@@ -12,7 +12,7 @@
  * Nenhum navegador, VPN ou VPS de verdade: usa os bundles de `ponte/` (`npm test` os refaz; rodando só esta suíte, gere-os com `npm run build:ponte`).
  */
 import { buildSync } from 'esbuild'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -69,10 +69,15 @@ mkdirSync(PONTE, { recursive: true })
 for (const f of ['tela-pela-vps.mjs', 'ambiente.mjs', 'ambiente-por-procuracao.mjs', 'ambientes.bundle.mjs', 'navegador.bundle.mjs']) copyFileSync(join(process.cwd(), 'ponte', f), join(PONTE, f))
 writeFileSync(
   join(PONTE, 'navegador.mjs'),
-  `import { readFileSync, writeFileSync } from 'node:fs'
+  `import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 const entrada = JSON.parse(readFileSync(process.argv[2], 'utf8'))
 const modo = process.env.DUBLE_MODO ?? 'ok'
+// A fila do navegador (22/12): o dublê anota quando ENTROU e quando SAIU, e pode demorar, para a suíte provar que dois não se sobrepõem.
+const registro = process.env.DUBLE_REGISTRO
+if (registro) appendFileSync(registro, 'ini ' + entrada.pasta + ' ' + Date.now() + '\\n')
+if (process.env.DUBLE_DORME_MS) await new Promise((r) => setTimeout(r, Number(process.env.DUBLE_DORME_MS)))
+process.on('exit', () => { if (registro) appendFileSync(registro, 'fim ' + entrada.pasta + ' ' + Date.now() + '\\n') })
 if (modo === 'erro') {
   process.stderr.write('falhou com ' + process.env.DUBLE_SEGREDO + '\\n')
   process.exit(1)
@@ -386,7 +391,7 @@ console.log('\n(B) a instância pede a prova à VPS')
   delete process.env.MIKOSHI_ACAO_BASE
   const p = ex.vistos[0]
   ok('um pedido só, com os campos do contrato (e só eles)', ex.vistos.length === 1 && JSON.stringify(Object.keys(p)) === JSON.stringify(['id', 'em', 'tipo', 'funcao', 'pasta', 'ambiente', 'texto', 'timeoutMs', 'destino']), Object.keys(p ?? {}).join(','))
-  ok('tipo "ambiente", funcao "tela", ambiente "tela", pasta do projeto RELATIVA à casa, timeoutMs 300000', p.tipo === 'ambiente' && p.funcao === 'tela' && p.ambiente === 'tela' && p.pasta === 'projetos/lab' && p.timeoutMs === 300000, JSON.stringify(p))
+  ok('tipo "ambiente", funcao "tela", ambiente "tela", pasta do projeto RELATIVA à casa, timeoutMs 780000', p.tipo === 'ambiente' && p.funcao === 'tela' && p.ambiente === 'tela' && p.pasta === 'projetos/lab' && p.timeoutMs === 780000, JSON.stringify(p))
   ok('`destino` é a provas/tela-<hora> da atividade, relativa à casa, com "/"', /^atividades\/lab-\d+\/provas\/tela-\d{8}-\d{6}(-\d+)?$/.test(p.destino) && p.destino.startsWith(`atividades/${ativ.split('/').pop()}/provas/`), p.destino)
   const texto = JSON.parse(p.texto)
   ok('`texto` leva SÓ { url_inicial, entrar_como, passos, tetoMs } — passos como a Arquiteta os mandou, sem o `abrir` da url_inicial', JSON.stringify(Object.keys(texto)) === JSON.stringify(['url_inicial', 'entrar_como', 'passos', 'tetoMs']) && texto.url_inicial === `https://${HOST}/pagina` && texto.entrar_como === 'suporte' && JSON.stringify(texto.passos) === JSON.stringify([{ acao: 'ler' }]) && texto.tetoMs === 120000, p.texto)
@@ -483,7 +488,7 @@ console.log('\n(B) o canal: a função `tela`')
   await dormir(120)
   const p = existsSync(PEDIDO) ? JSON.parse(readFileSync(PEDIDO, 'utf8')) : null
   await preso
-  ok('o destino vai no pedido, relativo; o `timeoutMs` padrão da tela é 300000 e a espera da ponte passa disso (mais a folga)', p?.destino === 'atividades/x-1/provas/tela-20261218-231500' && p.timeoutMs === 300000 && cliente.TIMEOUT_DA_TELA_MS === 300000 && cliente.TIMEOUT_DA_TELA_MS + cliente.FOLGA_DO_EXECUTOR_MS > cliente.TIMEOUT_DA_TELA_MS, JSON.stringify(p))
+  ok('o destino vai no pedido, relativo; o `timeoutMs` padrão da tela é 780000 e a espera da ponte passa disso (mais a folga)', p?.destino === 'atividades/x-1/provas/tela-20261218-231500' && p.timeoutMs === 780000 && cliente.TIMEOUT_DA_TELA_MS === 780000 && cliente.TIMEOUT_DA_TELA_MS + cliente.FOLGA_DO_EXECUTOR_MS > cliente.TIMEOUT_DA_TELA_MS, JSON.stringify(p))
   limparCanal()
   const outras = await pedir({ funcao: 'sql', destino: undefined })
   ok('as outras funções não ganham o campo `destino`', !existsSync(PEDIDO) || !('destino' in JSON.parse(readFileSync(PEDIDO, 'utf8'))), JSON.stringify(outras))
@@ -519,6 +524,193 @@ console.log('\n(D) fora da instância o caminho de sempre é o usado')
   ok('o passos.json local tem o mesmo formato (sessao = a pasta da atividade, hosts e login da ficha local)', entrada.sessao === ativ.split('/').pop() && entrada.apelido === 'lab' && JSON.stringify(entrada.hosts) === JSON.stringify([HOST]) && entrada.login?.url === URL_DO_LOGIN && entrada.tetoMs === 120000, JSON.stringify(entrada).slice(0, 300))
   const preview = await nav.executarNaTela({ navegadorMjs: NAVEGADOR_MJS, pastaDaAtividade: ativ, apelido: 'lab', config: FICHA, urlInicial: 'http://127.0.0.1:47840/preview/abc/', passos: [{ acao: 'ler' }] })
   ok('fora da instância a URL do preview segue a regra de hosts de sempre (não a frase da instância)', preview.recusada === true && !preview.texto.includes('instância') && /não está entre os declarados/.test(preview.texto), preview.texto)
+}
+
+console.log('\n(F) a fila do navegador: um por vez na máquina, em ordem de chegada (22/12)')
+{
+  delete process.env.MIKOSHI_ACAO_BASE
+  const pastaFila = (n) => join(casa, `fila-${n}`)
+  const senhasEm = (dir) => (existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.json')) : [])
+  const nomeDeSenha = (pid, emMs, sufixo = 'aa') => `${String(emMs).padStart(15, '0')}-${pid}-${sufixo}.json`
+  const gravarSenha = (dir, pid, emMs, quem = 'outra-atividade') => {
+    mkdirSync(dir, { recursive: true })
+    const nome = nomeDeSenha(pid, emMs)
+    writeFileSync(join(dir, nome), JSON.stringify({ pid, em: new Date(emMs).toISOString(), quem }))
+    return nome
+  }
+  /** O roteador como processo assíncrono (vários ao mesmo tempo, como o executor os lança). */
+  const rodarRoteadorAsync = (pedido, { slug, dir, registro, env = {} }) =>
+    new Promise((fim) => {
+      const saida = novaSaida()
+      const f = spawn(process.execPath, [ROTEADOR, 'rodar', PROJ, slug, saida], {
+        env: { ...ENV_DA_VPS, MIKOSHI_FILA_DE_TELA_DIR: dir, MIKOSHI_FILA_DE_TELA_PASSO_MS: '40', DUBLE_REGISTRO: registro, ...env },
+        stdio: ['pipe', 'pipe', 'pipe']
+      })
+      let out = ''
+      f.stdout.on('data', (d) => (out += d))
+      f.on('close', (status) => {
+        let json = null
+        try {
+          json = JSON.parse(out.split('\n').filter(Boolean)[0] ?? 'null')
+        } catch {
+          json = null
+        }
+        fim({ status, json, saida })
+      })
+      f.stdin.end(JSON.stringify(pedido))
+    })
+  const lerRegistro = (arq) =>
+    readFileSync(arq, 'utf8').split('\n').filter(Boolean).map((l) => {
+      const [tipo, pasta, ms] = l.split(' ')
+      return { tipo, pasta, ms: Number(ms) }
+    })
+
+  // --- três roteadores ao mesmo tempo (processos diferentes): nunca dois navegadores juntos, e na ordem em que chegaram
+  {
+    const dir = pastaFila('tres')
+    const registro = join(casa, 'registro-tres.log')
+    const lancados = []
+    for (const [i, slug] of ['lab-fila-a', 'lab-fila-b', 'lab-fila-c'].entries()) {
+      lancados.push(rodarRoteadorAsync({ passos: PASSOS_BONS }, { slug, dir, registro, env: { DUBLE_DORME_MS: '1000' } }))
+      if (i < 2) await dormir(450) // o suficiente para a senha de quem chegou antes estar na pasta, e a vez dele ainda não ter acabado
+    }
+    const rs = await Promise.all(lancados)
+    ok('três roteadores simultâneos: os três rodam e passam', rs.every((r) => r.status === 0 && r.json?.ok === true), rs.map((r) => `${r.status} ${r.json?.saida}`).join(' | '))
+    const reg = lerRegistro(registro)
+    const entradas = reg.filter((x) => x.tipo === 'ini').sort((a, b) => a.ms - b.ms)
+    const saidas = reg.filter((x) => x.tipo === 'fim')
+    const intervalos = entradas.map((e) => ({ ini: e.ms, fim: saidas.find((x) => x.pasta === e.pasta)?.ms ?? Infinity, pasta: e.pasta }))
+    const sobrepoe = intervalos.some((a, i) => intervalos.some((b, j) => i < j && a.ini < b.fim && b.ini < a.fim))
+    ok('o navegador (dublê) de um nunca começa antes de o outro terminar', entradas.length === 3 && !sobrepoe, JSON.stringify(intervalos))
+    ok('ordem de chegada: A, depois B, depois C', JSON.stringify(entradas.map((e) => e.pasta)) === JSON.stringify(rs.map((r) => r.saida)), `${entradas.map((e) => e.pasta).join(',')} vs ${rs.map((r) => r.saida).join(',')}`)
+    const esperas = rs.map((r) => JSON.parse(readFileSync(join(r.saida, 'resultado.json'), 'utf8')).esperaNaFilaMs)
+    ok('o resultado leva esperaNaFilaMs: quem chegou primeiro não esperou, os outros esperaram a vez', esperas[0] < 500 && esperas[1] > 400 && esperas[2] > esperas[1], JSON.stringify(esperas))
+    ok('a espera acima de 5 s entra na saída do roteador; abaixo disso, silêncio (aqui só ~1-2 s)', rs.every((r) => !/fila do navegador/.test(r.json.saida)), rs.map((r) => r.json.saida).join(' | '))
+    ok('as senhas somem depois de rodar (a pasta da fila fica sem nenhuma)', senhasEm(dir).length === 0, senhasEm(dir).join(','))
+  }
+
+  // --- a espera longa aparece no texto: o roteador (via variável de relógio curta não há; o texto vem da função pura) e o resumo
+  {
+    ok('textoDaEsperaNaFila: 4,9 s não diz nada; 12 s diz "12 s"', nav.textoDaEsperaNaFila(4900) === '' && nav.textoDaEsperaNaFila(undefined) === '' && /Esperou 12 s na fila do navegador da VPS/.test(nav.textoDaEsperaNaFila(12_000)))
+    const base = { ok: true, geradoEm: new Date().toISOString(), pasta: '/x', ms: 3000, passos: [], fotos: [], rede: { total: 0, falhas: [], api: [], cortadas: { falhas: 0, api: 0 } }, console: { erros: 0, avisos: 0 }, navegacoesBloqueadas: [] }
+    ok('o resumo que o agente lê diz quanto esperou quando passou de 5 s, e só então', /Esperou 40 s na fila/.test(nav.montarResumo({ ...base, esperaNaFilaMs: 40_000 })) && !/Esperou/.test(nav.montarResumo({ ...base, esperaNaFilaMs: 1200 })) && !/Esperou/.test(nav.montarResumo(base)))
+  }
+
+  // --- o roteador com a fila de verdade esperando mais de 5 s: a `saida` e o resultado dizem (a espera de 5,5 s é de um bloqueador com o pid deste processo)
+  {
+    const dir = pastaFila('longa')
+    const bloqueio = gravarSenha(dir, process.pid, Date.now() - 100)
+    setTimeout(() => rmSync(join(dir, bloqueio), { force: true }), 5600)
+    const r = await rodarRoteadorAsync({ passos: PASSOS_BONS }, { slug: 'lab-fila-longa', dir, registro: join(casa, 'registro-longa.log') })
+    const res = JSON.parse(readFileSync(join(r.saida, 'resultado.json'), 'utf8'))
+    ok('espera de mais de 5 s: a `saida` do roteador diz quanto esperou e o resultado.json leva esperaNaFilaMs', r.status === 0 && /Esperou \d+ s na fila do navegador da VPS/.test(r.json?.saida) && res.esperaNaFilaMs >= 5000, `${r.status} ${r.json?.saida} ${res.esperaNaFilaMs}`)
+  }
+
+  // --- senha de processo morto e senha velha são lixo; senha de dono vivo à frente bloqueia
+  {
+    const dir = pastaFila('lixo')
+    const morto = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' })
+    const pidMorto = Number(morto.stdout)
+    const sMorta = gravarSenha(dir, pidMorto, Date.now() - 2000)
+    const sVelha = gravarSenha(dir, process.pid, Date.now() - 31 * 60_000)
+    const t0 = Date.now()
+    const r = await rodarRoteadorAsync({ passos: PASSOS_BONS }, { slug: 'lab-fila-lixo', dir, registro: join(casa, 'registro-lixo.log') })
+    ok('senha de processo morto e senha de mais de 30 min são puladas (e removidas): a prova roda sem esperar', r.status === 0 && r.json?.ok === true && Date.now() - t0 < 5000 && !existsSync(join(dir, sMorta)) && !existsSync(join(dir, sVelha)), `${r.status} ${r.json?.saida}`)
+
+    const dir2 = pastaFila('bloqueada')
+    const registro2 = join(casa, 'registro-bloqueada.log')
+    const vivo = gravarSenha(dir2, process.pid, Date.now() - 500)
+    const b = await rodarRoteadorAsync({ passos: PASSOS_BONS }, { slug: 'lab-fila-bloq', dir: dir2, registro: registro2, env: { MIKOSHI_FILA_DE_TELA_ESPERA_MS: '700' } })
+    ok('teto de espera: recusa clara, "N pedido(s) na frente", sem abrir o navegador (o dublê não registrou entrada) e sem pasta de saída', b.status === 1 && b.json?.ok === false && /^recusado: a fila do navegador da VPS não andou em 1 s; 1 pedido\(s\) na frente/.test(b.json.saida) && !existsSync(registro2) && !existsSync(b.saida), `${b.status} ${b.json?.saida}`)
+    ok('...e a senha de quem desistiu sai da pasta (só fica a do bloqueador)', JSON.stringify(senhasEm(dir2)) === JSON.stringify([vivo]), senhasEm(dir2).join(','))
+  }
+
+  // --- a senha também sai quando o navegador falha
+  {
+    const dir = pastaFila('falha')
+    const r = await rodarRoteadorAsync({ passos: PASSOS_BONS }, { slug: 'lab-fila-falha', dir, registro: join(casa, 'registro-falha.log'), env: { DUBLE_MODO: 'erro' } })
+    ok('navegador que falha: a prova falha (exit 1) e a senha sai do mesmo jeito', r.status === 1 && r.json?.ok === false && senhasEm(dir).length === 0, `${r.status} ${r.json?.saida} ${senhasEm(dir).join(',')}`)
+  }
+
+  // --- a pista da VPS (executarNaTela, em processo) usa a mesma fila; o prazo do filho só conta depois da vez
+  {
+    const dir = pastaFila('pista')
+    const ativ = novaAtividade()
+    const chamada = (extra = {}) => ({ navegadorMjs: NAVEGADOR_MJS, pastaDaAtividade: ativ, apelido: 'lab', pastaDoProjeto: PROJ, config: FICHA, urlInicial: `https://${HOST}/pagina`, passos: [{ acao: 'ler' }], entrarComo: 'suporte', ...extra })
+    const pastasDeTela = () => (existsSync(join(ativ, 'provas')) ? readdirSync(join(ativ, 'provas')).filter((f) => f.startsWith('tela-')) : [])
+
+    // prazo: tetoMs 1000 + margem 300 = o filho morre com 1,3 s; o bloqueador segura 1,8 s e o dublê dorme 0,5 s (< 1,3 s): se o prazo contasse desde o
+    // pedido (1,8 + 0,5 = 2,3 s), a prova seria morta. Passa, então o prazo começou na vez.
+    const bloqueio = gravarSenha(dir, process.pid, Date.now() - 50)
+    setTimeout(() => rmSync(join(dir, bloqueio), { force: true }), 1800)
+    process.env.DUBLE_DORME_MS = '500'
+    const t0 = Date.now()
+    const r = await nav.executarNaTela(chamada({ tetoMs: 1000, margemDoPaiMs: 300, fila: { pasta: dir, passoMs: 40 } }))
+    const total = Date.now() - t0
+    ok('o prazo do filho conta DEPOIS da vez: esperou ~1,8 s na fila e a prova de 0,5 s (teto do pai 1,3 s) passou', r.ok === true && total > 1700 && total > 1000 + 300 && r.resultado?.esperaNaFilaMs > 1500, `${r.ok} ${total} ms ${r.texto?.slice(0, 200)}`)
+    ok('executarNaTela grava esperaNaFilaMs no resultado.json e no resumo.md (espera < 5 s: o texto fica calado)', JSON.parse(readFileSync(join(r.pasta, 'resultado.json'), 'utf8')).esperaNaFilaMs === r.resultado.esperaNaFilaMs && !/Esperou/.test(readFileSync(join(r.pasta, 'resumo.md'), 'utf8')))
+
+    // o contraponto: dublê mais lento que o prazo do pai, sem fila nenhuma — morre no prazo (prova que o prazo existe)
+    process.env.DUBLE_DORME_MS = '2500'
+    const lento = await nav.executarNaTela(chamada({ tetoMs: 1000, margemDoPaiMs: 300, fila: { pasta: dir, passoMs: 40 } }))
+    ok('o contraponto: sem fila, um navegador que passa do prazo (1,3 s) é encerrado à força e a falha diz isso', lento.ok === false && /não terminou em 1 s e foi encerrado à força/.test(lento.texto), lento.texto)
+    delete process.env.DUBLE_DORME_MS
+    ok('a senha sai depois de rodar e depois de a prova morrer no prazo', senhasEm(dir).length === 0, senhasEm(dir).join(','))
+
+    // teto de espera na pista: recusa, nada aberto, sem pasta de prova
+    const antes = pastasDeTela().length
+    const bloq2 = gravarSenha(dir, process.pid, Date.now() - 50)
+    const registroP = join(casa, 'registro-pista.log')
+    process.env.DUBLE_REGISTRO = registroP
+    const e = await nav.executarNaTela(chamada({ fila: { pasta: dir, passoMs: 40, esperaMaximaMs: 500 } }))
+    delete process.env.DUBLE_REGISTRO
+    ok('pista da VPS, fila que não andou: "Recusado, nada foi aberto", N na frente, sem navegador e sem pasta tela-* nova', e.recusada === true && e.ok === false && /^Recusado, nada foi aberto: a fila do navegador da VPS não andou em 1 s; 1 pedido\(s\) na frente/.test(e.texto) && !existsSync(registroP) && pastasDeTela().length === antes, e.texto)
+    ok('...e a senha de quem desistiu sai (só fica a do bloqueador)', JSON.stringify(senhasEm(dir)) === JSON.stringify([bloq2]), senhasEm(dir).join(','))
+    rmSync(join(dir, bloq2), { force: true })
+  }
+
+  // --- sob a instância não há fila (o navegador lá não roda), e a senha também sai na saída do processo
+  {
+    const dir = pastaFila('instancia')
+    const bloq = gravarSenha(dir, process.pid, Date.now() - 50)
+    process.env.MIKOSHI_ACAO_BASE = join(casa, 'mikoshi-ponte', 'sessoes', 'chave-qualquer')
+    const v = await nav.entrarNaFilaDeTela({ pasta: dir, esperaMaximaMs: 300 })
+    delete process.env.MIKOSHI_ACAO_BASE
+    ok('sob a instância a fila não existe: a vez é imediata, sem senha gravada', v.ok === true && v.esperaMs === 0 && JSON.stringify(senhasEm(dir)) === JSON.stringify([bloq]), JSON.stringify(v))
+    v.sair()
+    rmSync(join(dir, bloq), { force: true })
+
+    const dir2 = pastaFila('saida-do-processo')
+    const sc = spawnSync(process.execPath, ['-e', `import(${JSON.stringify(pathToFileURL(join(dirBundle, 'navegador.mjs')).href)}).then(async (m) => { const v = await m.entrarNaFilaDeTela({ pasta: ${JSON.stringify(dir2)} }); process.stdout.write(v.ok ? 'entrou' : 'nao'); process.exit(0) })`], { encoding: 'utf8', timeout: 30_000 })
+    ok('o processo que sai sem passar pelo finally leva a senha dele embora (process.exit)', sc.stdout === 'entrou' && senhasEm(dir2).length === 0, `${sc.stdout} ${sc.stderr} ${senhasEm(dir2).join(',')}`)
+  }
+
+  // --- a corrida da hora tirada antes do rename: quem se vê na frente só ganha a vez se continuar nela numa segunda leitura (determinístico)
+  {
+    const dir = pastaFila('corrida')
+    let intruso = null
+    const v = nav.entrarNaFilaDeTela({
+      pasta: dir,
+      passoMs: 30,
+      assentamentoMs: 20,
+      esperaMaximaMs: 5000,
+      // entre a primeira e a segunda leitura aparece uma senha de dono vivo com hora ANTERIOR à nossa (o "B" da corrida)
+      aoAssentar: () => {
+        if (!intruso) intruso = gravarSenha(dir, process.pid, Date.now() - 60_000, 'chegou-no-meio')
+      }
+    })
+    await dormir(400)
+    const entrouAntes = await Promise.race([v.then(() => true), dormir(10).then(() => false)])
+    ok('a senha anterior que aparece entre as duas leituras tira a vez: o chamador NÃO a pega naquele instante e espera por ela', intruso !== null && entrouAntes === false)
+    rmSync(join(dir, intruso), { force: true })
+    const vez = await v
+    ok('...e pega a vez quando a senha da frente sai (e só então)', vez.ok === true && vez.esperaMs >= 400, JSON.stringify(vez))
+    vez.sair()
+    ok('o assentamento padrão é de 150 ms e a senha sai no fim', nav.ASSENTAMENTO_DA_FILA_DE_TELA_MS === 150 && senhasEm(dir).length === 0)
+  }
+
+  // --- os números da cadeia
+  ok('a espera máxima é de 8 min e a tela da ponte soma a ela os 300 s de antes (480 + 300 = 780 s)', nav.ESPERA_MAXIMA_NA_FILA_DE_TELA_MS === 480_000 && cliente.TIMEOUT_DA_TELA_MS === nav.ESPERA_MAXIMA_NA_FILA_DE_TELA_MS + 300_000 && nav.VALIDADE_DA_SENHA_DE_TELA_MS === 30 * 60_000)
 }
 
 console.log('\n(E) o fonte: o que não pode mudar sem ver')

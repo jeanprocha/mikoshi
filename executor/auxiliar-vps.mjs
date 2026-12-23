@@ -579,7 +579,8 @@ function rodarTela(a, texto) {
   mkdirSync(espera, { recursive: true, mode: 0o700 })
   // `mode` do mkdir recursivo passa pela umask: o modo 700 vale de `mikoshi-executor` para baixo, de propósito explícito.
   for (let d = espera; d !== join(HOME, '.cache'); d = dirname(d)) chmodSync(d, 0o700)
-  const teto = Math.min(600_000, Math.max(5_000, Number(a.timeoutMs) || 300_000))
+  // 15 min (ACAO.TIMEOUT_TELA_MAX_MS, nucleo.mjs): o pedido da tela inclui até 8 min de fila do navegador, e o teto de 10 min das outras funções o cortaria.
+  const teto = Math.min(900_000, Math.max(5_000, Number(a.timeoutMs) || 780_000))
   const r = spawnSync(process.execPath, [script, 'rodar', dir, slug, espera], {
     input: texto,
     encoding: 'utf8',

@@ -17,7 +17,8 @@
  *  - nada de `Authorization`, cookie, `X-Sessao`, senha ou token sai em rede, console, texto lido ou resumo.
  */
 import { spawn } from 'child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { randomBytes } from 'crypto'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
 import { basename, dirname, join, relative, resolve, sep } from 'path'
 import { pathToFileURL } from 'url'
@@ -863,6 +864,8 @@ export type ResultadoDeTela = {
   navegacoesBloqueadas: string[]
   /** A URL em que a página terminou (mascarada). */
   urlFinal?: string
+  /** Quanto esta prova esperou pela vez do navegador da VPS (a fila entre atividades). Não está em `ms`: o relógio da prova só começa depois da vez. */
+  esperaNaFilaMs?: number
 }
 
 /**
@@ -916,7 +919,10 @@ export function montarResumo(r: ResultadoDeTela): string {
   const cabeca = r.ok
     ? `Prova de tela: OK — ${feitos} passo(s) rodaram, ${(r.ms / 1000).toFixed(1)} s.`
     : `Prova de tela: FALHOU${falhou ? ` no ${rotuloFase(falhou)} (${falhou.acao})` : ''}${r.bloqueio ? ` — bloqueio: ${r.bloqueio === 'login' ? (diagnosticoDaApiFora(r.rede, r.urlFinal) ?? r.bloqueio) : r.bloqueio}` : ''} — ${feitos} passo(s) ok antes, ${(r.ms / 1000).toFixed(1)} s.`
-  linhas.push(cabeca, `Gravada em: ${r.pasta}`, '')
+  linhas.push(cabeca, `Gravada em: ${r.pasta}`)
+  const espera = textoDaEsperaNaFila(r.esperaNaFilaMs)
+  if (espera) linhas.push(espera)
+  linhas.push('')
   for (const p of r.passos) {
     const marca = p.estado === 'ok' ? 'ok' : p.estado === 'falhou' ? 'FALHOU' : 'não executado'
     linhas.push(`${rotuloFase(p)} · ${p.descricao} → ${marca}${p.detalhe ? ` — ${p.detalhe}` : ''}`)
@@ -1532,6 +1538,8 @@ export type ChamadaDeTela = {
   antesDeAbrir?: (passos: readonly PassoDeTela[]) => string | null
   /** Só o teste troca: o teto e o relógio da espera do ambiente que está subindo ou reiniciando. */
   esperaDoAmbiente?: { tetoMs?: number; dormir?: (ms: number) => Promise<void> }
+  /** Só o teste troca: a pasta e os tempos da fila do navegador (o padrão é o da VPS, `entrarNaFilaDeTela`). */
+  fila?: OpcoesDaFilaDeTela
 }
 
 export type RespostaDaTela = {
@@ -1813,24 +1821,43 @@ export async function executarNaTela(c: ChamadaDeTela): Promise<RespostaDaTela> 
   const limite = c.antesDeAbrir?.(passos) ?? null
   if (limite) return recusa(limite)
 
-  const agora = c.agora ?? new Date()
-  const pasta = criarPastaDeTela(c.pastaDaAtividade, agora)
   const tetoMs = c.tetoMs ?? TETO_DE_TELA_MS
-  if (instancia) return executarPelaVps(c, { pasta, passos, passosPedidos: v.passosPedidos, tetoMs })
-  const entrada = montarEntradaDoFilho({ apelido: c.apelido, pasta, passos, ...(c.entrarComo ? { entrarComo: c.entrarComo } : {}), login, hosts, tetoMs, slug: basename(c.pastaDaAtividade) })
-  writeFileSync(join(pasta, 'passos.json'), JSON.stringify(entrada, null, 2), 'utf8')
-
-  const prazoDoPai = tetoMs + (c.margemDoPaiMs ?? 15_000)
-  const saida = await rodarFilho(c.node ?? process.execPath, c.navegadorMjs, join(pasta, 'passos.json'), prazoDoPai)
-  // O filho grava `resultado.json` e `resumo.md` na pasta; o que ele imprime na última linha é o mesmo resultado.
-  const resultado = lerResultadoDaPasta(pasta)
-  if (!resultado) {
-    const motivo = saida.estourou
-      ? `o navegador não terminou em ${Math.round(prazoDoPai / 1000)} s e foi encerrado à força`
-      : `o processo do navegador saiu sem resultado (código ${saida.codigo})${saida.erro ? `: ${mascararTexto(saida.erro).slice(0, 400)}` : ''}`
-    return provaSemResultado(pasta, passos, motivo)
+  if (instancia) {
+    const pastaDaInstancia = criarPastaDeTela(c.pastaDaAtividade, c.agora ?? new Date())
+    return executarPelaVps(c, { pasta: pastaDaInstancia, passos, passosPedidos: v.passosPedidos, tetoMs })
   }
-  return { ok: resultado.ok, texto: montarResumo(resultado), pasta, resultado, passos }
+  // 22/12: um navegador por vez na máquina, em ordem de chegada, entre atividades (processos) diferentes. A vez vem ANTES de criar a pasta e de
+  // começar a contar o prazo do filho: quem esperou 3 min na fila não pode chegar ao navegador já com o teto gasto. Fila que não andou = recusa
+  // que não abriu nada (e que não gasta tentativa da rodada).
+  const vez = await entrarNaFilaDeTela({ quem: basename(c.pastaDaAtividade), ...c.fila })
+  if (!vez.ok) return recusa(vez.motivo)
+  try {
+    const pasta = criarPastaDeTela(c.pastaDaAtividade, c.agora ?? new Date())
+    const entrada = montarEntradaDoFilho({ apelido: c.apelido, pasta, passos, ...(c.entrarComo ? { entrarComo: c.entrarComo } : {}), login, hosts, tetoMs, slug: basename(c.pastaDaAtividade) })
+    writeFileSync(join(pasta, 'passos.json'), JSON.stringify(entrada, null, 2), 'utf8')
+
+    const prazoDoPai = tetoMs + (c.margemDoPaiMs ?? 15_000)
+    const saida = await rodarFilho(c.node ?? process.execPath, c.navegadorMjs, join(pasta, 'passos.json'), prazoDoPai)
+    // O filho grava `resultado.json` e `resumo.md` na pasta; o que ele imprime na última linha é o mesmo resultado.
+    const resultado = lerResultadoDaPasta(pasta)
+    if (!resultado) {
+      const motivo = saida.estourou
+        ? `o navegador não terminou em ${Math.round(prazoDoPai / 1000)} s e foi encerrado à força`
+        : `o processo do navegador saiu sem resultado (código ${saida.codigo})${saida.erro ? `: ${mascararTexto(saida.erro).slice(0, 400)}` : ''}`
+      return provaSemResultado(pasta, passos, motivo, vez.esperaMs)
+    }
+    // A espera fica no resultado e no resumo (o que o agente lê): sem isto ninguém entende uma prova que demorou minutos para voltar.
+    resultado.esperaNaFilaMs = vez.esperaMs
+    try {
+      writeFileSync(join(pasta, 'resultado.json'), JSON.stringify(resultado, null, 2), 'utf8')
+      writeFileSync(join(pasta, 'resumo.md'), montarResumo(resultado) + '\n', 'utf8')
+    } catch {
+      // sem gravar de novo, o resumo devolvido ao agente já leva a espera
+    }
+    return { ok: resultado.ok, texto: montarResumo(resultado), pasta, resultado, passos }
+  } finally {
+    vez.sair()
+  }
 }
 
 function lerResultadoDaPasta(pasta: string): ResultadoDeTela | undefined {
@@ -1842,8 +1869,9 @@ function lerResultadoDaPasta(pasta: string): ResultadoDeTela | undefined {
 }
 
 /** A prova que abriu o navegador mas não deixou resultado: falha que CONTA (o navegador rodou), com o `resumo.md` dizendo por quê. */
-function provaSemResultado(pasta: string, passos: PassoDeTela[], motivo: string): RespostaDaTela {
-  const texto = `Prova de tela: FALHOU — ${motivo}.\nGravada em: ${pasta}`
+function provaSemResultado(pasta: string, passos: PassoDeTela[], motivo: string, esperaNaFilaMs = 0): RespostaDaTela {
+  const espera = textoDaEsperaNaFila(esperaNaFilaMs)
+  const texto = `Prova de tela: FALHOU — ${motivo}.\nGravada em: ${pasta}${espera ? `\n${espera}` : ''}`
   try {
     writeFileSync(join(pasta, 'resumo.md'), texto + '\n', 'utf8')
   } catch {
@@ -1907,6 +1935,181 @@ async function executarPelaVps(c: ChamadaDeTela, a: { pasta: string; passos: Pas
     // sem `passos.json` (a roteiro só aceita o que andou, e então não aceita): o resultado já está certo
   }
   return { ok: resultado.ok, texto: montarResumo(resultado), pasta, resultado, passos }
+}
+
+// ------------------------------------------------------------------------------------------------ a fila do navegador (22/12)
+
+/**
+ * UM navegador por vez na máquina, em ordem de chegada, entre processos diferentes: a prova de tela roda na pista da VPS (o filho é lançado pela
+ * ponte da atividade) e a das atividades em instância (o executor chama `ponte/tela-pela-vps.mjs`), e a VPS tem 2 núcleos e 8 GB — cinco
+ * Chromium juntos derrubariam a máquina e todas as provas. Sem servidor: a fila é uma PASTA, e cada espera é um arquivo (a "senha").
+ *
+ * A senha se chama `<epoch ms com zeros>-<pid>-<aleatório>.json`: a ordem alfabética é a ordem de chegada. A vez é da senha mais antiga cujo
+ * dono está vivo; senha de dono morto (o processo caiu sem passar pelo `finally`) ou velha demais é lixo e QUALQUER um a remove, senão uma
+ * queda travaria a fila para sempre. Nada aqui é segredo: `quem` é só o nome da atividade, para a mensagem.
+ */
+export const ESPERA_MAXIMA_NA_FILA_DE_TELA_MS = 8 * 60_000
+/** Senha com mais que isto é lixo mesmo com o pid vivo (pid reaproveitado, processo pendurado): uma prova inteira não passa de poucos minutos. */
+export const VALIDADE_DA_SENHA_DE_TELA_MS = 30 * 60_000
+/** Acima disto a espera aparece no resumo que o agente lê (abaixo é ruído de quem pegou a vez de imediato). */
+export const ESPERA_QUE_APARECE_MS = 5_000
+const PASSO_DA_FILA_DE_TELA_MS = 500
+/** Quanto quem se vê na frente espera antes de reler a pasta e confirmar a vez (ver a corrida em `entrarNaFilaDeTela`). */
+export const ASSENTAMENTO_DA_FILA_DE_TELA_MS = 150
+const RE_SENHA_DE_TELA = /^(\d{15})-(\d+)-[0-9a-f]+\.json$/
+
+export type OpcoesDaFilaDeTela = {
+  /** O padrão: `MIKOSHI_FILA_DE_TELA_DIR`, senão `~/.cache/mikoshi/fila-de-tela`. */
+  pasta?: string
+  /** Só o teste troca (ou `MIKOSHI_FILA_DE_TELA_ESPERA_MS`, para a suíte que lança o roteador como processo). */
+  esperaMaximaMs?: number
+  /** Só o teste troca (ou `MIKOSHI_FILA_DE_TELA_PASSO_MS`). */
+  passoMs?: number
+  validadeMs?: number
+  /** Só o teste troca (ou `MIKOSHI_FILA_DE_TELA_ASSENTAMENTO_MS`). */
+  assentamentoMs?: number
+  /** Só o teste: roda depois do assentamento e antes da segunda leitura (para pôr na pasta, de forma determinística, quem chegou no meio). */
+  aoAssentar?: () => void
+  /** O nome da atividade, só para a mensagem de quem espera. */
+  quem?: string
+  /** Só o teste troca o relógio. */
+  agora?: () => number
+}
+
+export type VezNaFila = { ok: true; esperaMs: number; sair: () => void } | { ok: false; esperaMs: number; naFrente: number; motivo: string }
+
+/** O texto que o agente lê quando a espera passou de `ESPERA_QUE_APARECE_MS`; '' quando não há o que dizer. */
+export function textoDaEsperaNaFila(ms: number | undefined): string {
+  if (typeof ms !== 'number' || !(ms > ESPERA_QUE_APARECE_MS)) return ''
+  return `Esperou ${Math.round(ms / 1000)} s na fila do navegador da VPS (outra prova estava rodando); esse tempo não entra nos segundos da prova acima.`
+}
+
+/** 480000 -> "8 min"; 1500 -> "2 s" (só o teste usa tempos quebrados). */
+const duracaoCurta = (ms: number): string => (ms >= 60_000 && ms % 60_000 === 0 ? `${ms / 60_000} min` : `${Math.max(1, Math.round(ms / 1000))} s`)
+
+const numeroDoAmbiente = (nome: string): number | undefined => {
+  const n = Number(process.env[nome])
+  return Number.isFinite(n) && n > 0 ? n : undefined
+}
+
+export function pastaDaFilaDeTela(o: OpcoesDaFilaDeTela = {}): string {
+  return o.pasta ?? (process.env.MIKOSHI_FILA_DE_TELA_DIR || join(homedir(), '.cache', 'mikoshi', 'fila-de-tela'))
+}
+
+/** O processo existe? `EPERM` é de outro usuário, mas vivo: nunca o tratamos como morto (tiraríamos a vez de quem está rodando). */
+function processoVivo(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+/** As senhas da fila em ordem de chegada, já sem o lixo (dono morto ou senha velha demais), que esta chamada também apaga. */
+function senhasVivasDaFila(pasta: string, agora: number, validadeMs: number): string[] {
+  let nomes: string[] = []
+  try {
+    nomes = readdirSync(pasta).filter((n) => RE_SENHA_DE_TELA.test(n)).sort()
+  } catch {
+    return []
+  }
+  const vivas: string[] = []
+  for (const nome of nomes) {
+    const m = RE_SENHA_DE_TELA.exec(nome)!
+    const lixo = agora - Number(m[1]) > validadeMs || !processoVivo(Number(m[2]))
+    if (!lixo) vivas.push(nome)
+    else rmSync(join(pasta, nome), { force: true })
+  }
+  return vivas
+}
+
+/** As senhas que este processo ainda tem na pasta: a saída do processo (SIGTERM tratado, `process.exit`) as tira mesmo sem o `finally`. */
+const senhasDesteProcesso = new Set<string>()
+let saidaRegistrada = false
+function registrarSaidaDoProcesso(): void {
+  if (saidaRegistrada) return
+  saidaRegistrada = true
+  process.on('exit', () => {
+    for (const caminho of senhasDesteProcesso) {
+      try {
+        rmSync(caminho, { force: true })
+      } catch {
+        // melhor esforço: o dono morto já a torna lixo para o próximo
+      }
+    }
+  })
+}
+
+/**
+ * Entra na fila do navegador e espera a vez (passos de ~500 ms). `ok: true` devolve `sair`, que o chamador DEVE chamar num `finally` (é
+ * idempotente). Estourando `ESPERA_MAXIMA_NA_FILA_DE_TELA_MS` tira a própria senha e devolve a falha, sem abrir nada. Sob a instância do executor
+ * não há fila: lá o navegador não roda (a prova vai à VPS, onde a fila vale).
+ */
+export async function entrarNaFilaDeTela(o: OpcoesDaFilaDeTela = {}): Promise<VezNaFila> {
+  if (naInstancia()) return { ok: true, esperaMs: 0, sair: () => undefined }
+  const agora = o.agora ?? Date.now
+  const pasta = pastaDaFilaDeTela(o)
+  const esperaMaximaMs = o.esperaMaximaMs ?? numeroDoAmbiente('MIKOSHI_FILA_DE_TELA_ESPERA_MS') ?? ESPERA_MAXIMA_NA_FILA_DE_TELA_MS
+  const passoMs = o.passoMs ?? numeroDoAmbiente('MIKOSHI_FILA_DE_TELA_PASSO_MS') ?? PASSO_DA_FILA_DE_TELA_MS
+  const validadeMs = o.validadeMs ?? VALIDADE_DA_SENHA_DE_TELA_MS
+  const assentamentoMs = o.assentamentoMs ?? numeroDoAmbiente('MIKOSHI_FILA_DE_TELA_ASSENTAMENTO_MS') ?? ASSENTAMENTO_DA_FILA_DE_TELA_MS
+  const inicio = agora()
+  const nome = `${String(inicio).padStart(15, '0')}-${process.pid}-${randomBytes(4).toString('hex')}.json`
+  const caminho = join(pasta, nome)
+  try {
+    mkdirSync(pasta, { recursive: true, mode: 0o700 })
+    // `mode` do mkdir passa pela umask e não vale para pastas já existentes: a fila é só do dono.
+    chmodSync(pasta, 0o700)
+    // Atômica: quem lê a pasta nunca vê uma senha pela metade.
+    const tmp = join(pasta, `.${nome}.tmp`)
+    writeFileSync(tmp, JSON.stringify({ pid: process.pid, em: new Date(inicio).toISOString(), quem: o.quem ?? '' }), { encoding: 'utf8', mode: 0o600 })
+    renameSync(tmp, caminho)
+  } catch (e) {
+    return { ok: false, esperaMs: 0, naFrente: 0, motivo: `não consegui entrar na fila do navegador da VPS (${e instanceof Error ? e.message : String(e)})` }
+  }
+  senhasDesteProcesso.add(caminho)
+  registrarSaidaDoProcesso()
+  let saiu = false
+  const sair = (): void => {
+    if (saiu) return
+    saiu = true
+    senhasDesteProcesso.delete(caminho)
+    try {
+      rmSync(caminho, { force: true })
+    } catch {
+      // o dono morto (ou a validade) a recolhe
+    }
+  }
+  try {
+    for (;;) {
+      let vivas = senhasVivasDaFila(pasta, agora(), validadeMs)
+      let posicao = vivas.indexOf(nome)
+      if (posicao === 0) {
+        // A corrida: a hora (`inicio`) é tirada ANTES do rename da senha. B tira 1000, A tira 1001; A renomeia primeiro, lê a pasta, só vê a si
+        // mesmo e pega a vez; B renomeia depois, lê e, como 1000 vem antes de 1001, também se vê na frente: dois navegadores juntos. Por isso só
+        // ganha a vez quem continua na frente numa SEGUNDA leitura, depois de um pequeno assentamento (quem tirou a hora antes já renomeou).
+        // Isto encolhe a janela, não a zera: um processo parado por mais que o assentamento entre tirar a hora e renomear ainda passaria.
+        await new Promise<void>((r) => setTimeout(r, assentamentoMs))
+        o.aoAssentar?.()
+        vivas = senhasVivasDaFila(pasta, agora(), validadeMs)
+        posicao = vivas.indexOf(nome)
+        if (posicao === 0) return { ok: true, esperaMs: Math.max(0, agora() - inicio), sair }
+      }
+      // Alguém a apagou (limpeza da pasta): volta com o MESMO nome, que guarda a ordem de chegada.
+      if (posicao === -1) writeFileSync(caminho, JSON.stringify({ pid: process.pid, em: new Date(inicio).toISOString(), quem: o.quem ?? '' }), { encoding: 'utf8', mode: 0o600 })
+      const esperou = agora() - inicio
+      if (esperou >= esperaMaximaMs) {
+        sair()
+        const naFrente = posicao === -1 ? vivas.length : posicao
+        return { ok: false, esperaMs: esperou, naFrente, motivo: `a fila do navegador da VPS não andou em ${duracaoCurta(esperaMaximaMs)}; ${naFrente} pedido(s) na frente. Repita a prova daqui a pouco — esta recusa não conta nas tentativas da rodada.` }
+      }
+      await new Promise<void>((r) => setTimeout(r, Math.min(passoMs, Math.max(1, esperaMaximaMs - esperou))))
+    }
+  } catch (e) {
+    sair()
+    throw e
+  }
 }
 
 export function rodarFilho(node: string, script: string, entrada: string, tetoMs: number): Promise<{ codigo: number | null; estourou: boolean; erro: string }> {

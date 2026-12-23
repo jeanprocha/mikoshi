@@ -18,7 +18,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { apagarSessoesDeTela, chavesDeSegredo, lerConfigNavegador, lerSegredosEnv, mascararTexto, prepararTelaPedidaPelaVps, rodarFilho } from './navegador.bundle.mjs'
+import { apagarSessoesDeTela, chavesDeSegredo, entrarNaFilaDeTela, lerConfigNavegador, lerSegredosEnv, mascararTexto, prepararTelaPedidaPelaVps, rodarFilho, textoDaEsperaNaFila } from './navegador.bundle.mjs'
 import { apelidoDe, comVpn, ehVpnDeAtividade, vpnDoProjeto } from './ambiente.mjs'
 
 const AQUI = dirname(fileURLToPath(import.meta.url))
@@ -197,38 +197,55 @@ export async function rodar(pastaProjeto, slug, pastaDeSaida, textoDoPedido) {
   const emAlvo = urls.some((u) => hostDoEndereco(u) && (vpn.alvos ?? []).some((a) => hostDoEndereco(a) === hostDoEndereco(u)))
   const precisaDaVpn = ehVpnDeAtividade(vpn) && (emAlvo || (!!entrada.login && !entrada.login.url))
 
+  // 22/12: UM navegador por vez na VPS, em ordem de chegada, vindo de qualquer atividade (a pista da VPS usa a mesma fila, em `executarNaTela`). A vez
+  // vem ANTES da VPN (ela não fica de pé esperando) e do prazo do filho (só conta depois da vez). Fila que não andou = recusa, nada aberto.
+  const vez = await entrarNaFilaDeTela({ quem: slug })
+  if (!vez.ok) return recusa(vez.motivo)
   try {
-    mkdirSync(pasta, { recursive: true, mode: 0o700 })
-    // O resultado de uma prova anterior na mesma pasta não pode passar por este.
-    rmSync(join(pasta, 'resultado.json'), { force: true })
-    writeFileSync(join(pasta, 'passos.json'), JSON.stringify(entrada, null, 2), { encoding: 'utf8', mode: 0o600 })
-  } catch (e) {
-    return fim(false, `não consegui preparar a pasta de saída: ${e instanceof Error ? e.message : String(e)}`)
-  }
+    try {
+      mkdirSync(pasta, { recursive: true, mode: 0o700 })
+      // O resultado de uma prova anterior na mesma pasta não pode passar por este.
+      rmSync(join(pasta, 'resultado.json'), { force: true })
+      writeFileSync(join(pasta, 'passos.json'), JSON.stringify(entrada, null, 2), { encoding: 'utf8', mode: 0o600 })
+    } catch (e) {
+      return fim(false, `não consegui preparar a pasta de saída: ${e instanceof Error ? e.message : String(e)}`)
+    }
 
-  const prazoDoPai = entrada.tetoMs + MARGEM_DO_PAI_MS
-  const executar = async () => ({ ok: true, filho: await rodarFilho(process.execPath, NAVEGADOR_MJS, join(pasta, 'passos.json'), prazoDoPai) })
-  const r = precisaDaVpn ? await comVpn(pastaProjeto, executar) : await executar()
-  if (!r.filho) return recusa(`a tela fica atrás da VPN do projeto e ela não subiu (${String(r.saida ?? '').trim() || 'sem saída'})`)
+    const prazoDoPai = entrada.tetoMs + MARGEM_DO_PAI_MS
+    const executar = async () => ({ ok: true, filho: await rodarFilho(process.execPath, NAVEGADOR_MJS, join(pasta, 'passos.json'), prazoDoPai) })
+    const r = precisaDaVpn ? await comVpn(pastaProjeto, executar) : await executar()
+    if (!r.filho) return recusa(`a tela fica atrás da VPN do projeto e ela não subiu (${String(r.saida ?? '').trim() || 'sem saída'})`)
 
-  const filho = r.filho
-  // Antes de dizer qualquer coisa: a pasta vai ser copiada para a instância, que não recebe credencial.
-  const { valores: aMascarar, curtos } = segredosParaMascarar(apelido, entrada)
-  const { trocas: mascarados, curtosVistos } = mascararPasta(pasta, aMascarar, curtos)
-  const avisoCurto = curtosVistos.length ? ` Sem máscara por serem curtos (menos de ${MINIMO_PARA_MASCARAR} caracteres): ${curtosVistos.join(', ')}.` : ''
-  const extra = { mascarados, ...(curtosVistos.length ? { semMascara: curtosVistos } : {}) }
-  let resultadoOk = false
-  try {
-    JSON.parse(readFileSync(join(pasta, 'resultado.json'), 'utf8'))
-    resultadoOk = true
-  } catch {
-    resultadoOk = false
+    const filho = r.filho
+    // A espera da fila vai no `resultado.json` (é dele que o resumo da instância sai) e na `saida`: sem isto ninguém entende uma prova que demorou.
+    const espera = textoDaEsperaNaFila(vez.esperaMs)
+    try {
+      const caminhoDoResultado = join(pasta, 'resultado.json')
+      const resultadoDoFilho = JSON.parse(readFileSync(caminhoDoResultado, 'utf8'))
+      writeFileSync(caminhoDoResultado, JSON.stringify({ ...resultadoDoFilho, esperaNaFilaMs: vez.esperaMs }, null, 2), 'utf8')
+    } catch {
+      // sem resultado do filho não há onde pôr; a `saida` abaixo diz a espera de qualquer jeito
+    }
+    // Antes de dizer qualquer coisa: a pasta vai ser copiada para a instância, que não recebe credencial.
+    const { valores: aMascarar, curtos } = segredosParaMascarar(apelido, entrada)
+    const { trocas: mascarados, curtosVistos } = mascararPasta(pasta, aMascarar, curtos)
+    const avisoCurto = curtosVistos.length ? ` Sem máscara por serem curtos (menos de ${MINIMO_PARA_MASCARAR} caracteres): ${curtosVistos.join(', ')}.` : ''
+    const extra = { mascarados, ...(curtosVistos.length ? { semMascara: curtosVistos } : {}) }
+    let resultadoOk = false
+    try {
+      JSON.parse(readFileSync(join(pasta, 'resultado.json'), 'utf8'))
+      resultadoOk = true
+    } catch {
+      resultadoOk = false
+    }
+    if (resultadoOk) return fim(true, `a prova rodou na VPS; o resultado está na pasta de saída.${espera ? ` ${espera}` : ''}${avisoCurto}`, extra)
+    const motivo = filho.estourou
+      ? `o navegador não terminou em ${Math.round(prazoDoPai / 1000)} s e foi encerrado à força`
+      : `o processo do navegador saiu sem resultado (código ${filho.codigo})${filho.erro ? `: ${filho.erro.slice(0, 400)}` : ''}`
+    return fim(false, `${motivo}.${espera ? ` ${espera}` : ''}${avisoCurto}`, extra)
+  } finally {
+    vez.sair()
   }
-  if (resultadoOk) return fim(true, `a prova rodou na VPS; o resultado está na pasta de saída.${avisoCurto}`, extra)
-  const motivo = filho.estourou
-    ? `o navegador não terminou em ${Math.round(prazoDoPai / 1000)} s e foi encerrado à força`
-    : `o processo do navegador saiu sem resultado (código ${filho.codigo})${filho.erro ? `: ${filho.erro.slice(0, 400)}` : ''}`
-  return fim(false, `${motivo}.${avisoCurto}`, extra)
 }
 
 /** Apaga as sessões de login que a atividade guardou na VPS (no concluir e no cancelar). */
