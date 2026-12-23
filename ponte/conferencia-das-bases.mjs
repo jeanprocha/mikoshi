@@ -49,7 +49,7 @@ export function contarLinhas(texto) {
  * reescrever 400 linhas de uma vez (rodada 12 do modo teste: a poda geral estourou o teto de tempo e não gravou; por isso o pedido limita a poda ao
  * item novo mais uma folga pequena). Pura.
  */
-export function problemaDeTeto({ caminho, prefixoIA, linhasAntes, linhasDepois }) {
+export function problemaDeTeto({ caminho, prefixoIA, linhasAntes, linhasDepois, quem = 'documentador' }) {
   const tipo = tipoDoArquivo(caminho, prefixoIA)
   if (!tipo) return null
   const teto = TETOS[tipo]
@@ -58,8 +58,12 @@ export function problemaDeTeto({ caminho, prefixoIA, linhasAntes, linhasDepois }
   if (jaAcima && linhasDepois < linhasAntes) return null
   if (jaAcima) {
     const quadro = linhasDepois === linhasAntes ? `e não diminuiu (continua com ${linhasDepois})` : `e cresceu para ${linhasDepois}`
-    return `${norm(caminho)} já estava acima do teto (${linhasAntes} linhas, teto ${teto}) ${quadro}: arquivo acima do teto tem de terminar MENOR do que começou. Abra espaço só para o item novo (o tamanho dele mais uma folga pequena), sem reorganizar o arquivo: junte itens que dizem a mesma coisa ou tire os que esta atividade tornou obsoletos. O item novo só entra se o saldo do arquivo ficar menor; sem item novo, não mexa no arquivo.`
+    return `${norm(caminho)} já estava acima do teto (${linhasAntes} linhas, teto ${teto}) ${quadro}: arquivo acima do teto tem de terminar MENOR do que começou. Abra espaço só para o item novo (o tamanho dele mais uma folga pequena), sem reorganizar o arquivo: junte itens que dizem a mesma coisa ou tire os que esta atividade tornou obsoletos. O item novo só entra se o saldo do arquivo ficar menor; sem item novo, não mexa no arquivo.${quem === 'passada' ? ' Se o item novo não couber, não o escreva e declare-o em "naoCoube" ({ fato, porque }).' : ''}`
   }
+  // LOTE 2 (23/12): a passada NÃO tem o recado ao chat (só o documentador de fundo tem): mandar o fato para lá o fazia sumir. Na passada o que não cabe
+  // se declara em `naoCoube`, que vai ao resumo, à saúde e à pendência da passada.
+  if (quem === 'passada')
+    return `${norm(caminho)} passou do teto: ${linhasDepois} linhas, teto ${teto}. Tire um item pelas regras de saída antes de pôr outro (e declare o que tirou em "retirados"), ou, se o fato não cabe, não o escreva e declare-o em "naoCoube" ({ fato, porque }): ele vai ao resumo e a uma pessoa, não some.`
   return `${norm(caminho)} passou do teto: ${linhasDepois} linhas, teto ${teto}. Tire um item pelas regras de saída antes de pôr outro, ou deixe o fato para o recado ao chat.`
 }
 
@@ -130,7 +134,7 @@ export function corpoDaAdrMudou({ antes, depois }) {
 }
 
 /** Título de seção comparável: sem `#`, espaços duplicados juntos, sem caixa. Pura. */
-const chaveDeTitulo = (t) => String(t ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
+export const chaveDeTitulo = (t) => String(t ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
 
 /** Os títulos `##` e `###` do texto, sem os `#` e sem espaço nas pontas (na ordem, sem repetir pela chave). Pura. */
 function titulosDeSecao(texto) {
@@ -153,6 +157,188 @@ function titulosDeSecao(texto) {
 export function titulosQueSumiram({ antes, depois }) {
   const ficou = titulosDeSecao(depois)
   return [...titulosDeSecao(antes)].filter(([chave]) => !ficou.has(chave)).map(([, titulo]) => titulo)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// LOTE 2 (23/12/2026): nada some calado. A passada declara cada item que tira do ARMADILHAS.md e a máquina confere a declaração.
+// Casos reais (47 e 42 itens): para caber nos 250, o escritor tirou as linhas em branco entre os itens (a página perdeu a formatação),
+// removeu um item antigo sem dizer por quê, ou pôs a armadilha numa página da verdade só porque o ARMADILHAS estava cheio.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * As regras de SAÍDA de um item da `.IA` (padrão, §7), numa fonte só: o pedido do documentador de fundo e o da passada as dizem com estas mesmas
+ * palavras. `ondeEstaAVerdade` é o texto que nomeia a base da verdade ("`docs/.IA/verdade/`" ou "`docs/` fora da `.IA`"). Pura.
+ */
+export function regrasDeSaida(ondeEstaAVerdade) {
+  return [
+    '- Um teste passou a pegar o problema: o item vira uma linha, o título e "(Teste que pega: <caminho>)".',
+    '- O comentário com o porquê já está no código: apague o item.',
+    `- O fato já está na base da verdade (${ondeEstaAVerdade}): apague, ou deixe uma linha de ponteiro.`,
+    '- Item repetido: junte.'
+  ]
+}
+
+/** As quatro saídas que um item do ARMADILHAS.md pode ter, e o que cada uma diz em `para`. */
+export const REGRAS_DE_RETIRADA = {
+  'teste-pega': 'o teste que passou a pegar o problema',
+  'foi-para-a-verdade': 'a página da base da verdade onde o fato está',
+  juntado: 'o título do item que absorveu este',
+  'ficou-falso': 'o arquivo do código que prova que o item é falso hoje'
+}
+
+/** Os itens do ARMADILHAS: títulos `## ` (só o nível 2; o `#` é o título da página e `###` é detalhe de um item), sem repetir pela chave. Pura. */
+export function itensDaPagina(texto) {
+  const achados = new Map()
+  for (const linha of String(texto ?? '').replace(/\r\n/g, '\n').split('\n')) {
+    const m = /^##(?!#)[ \t]+(.+?)\s*$/.exec(linha)
+    if (!m) continue
+    const chave = chaveDeTitulo(m[1])
+    if (chave && !achados.has(chave)) achados.set(chave, m[1].trim())
+  }
+  return achados
+}
+
+/** Os títulos de item que havia em `antes` e não há em `depois` (só caixa ou espaço diferente é o mesmo título). Pura. */
+export function itensQueSairam({ antes, depois }) {
+  const ficou = itensDaPagina(depois)
+  return [...itensDaPagina(antes)].filter(([chave]) => !ficou.has(chave)).map(([, titulo]) => titulo)
+}
+
+/** O texto de um item (do `## ` dele até o próximo `## ` ou `# `), para o conferente ler o que saiu. `''` se não há. Pura. */
+export function secaoDoItem(texto, titulo) {
+  const alvo = chaveDeTitulo(titulo)
+  const linhas = String(texto ?? '').replace(/\r\n/g, '\n').split('\n')
+  let dentro = false
+  const saida = []
+  for (const l of linhas) {
+    const m = /^##(?!#)[ \t]+(.+?)\s*$/.exec(l)
+    if (m || /^#[ \t]+/.test(l)) {
+      if (dentro) break
+      dentro = !!m && chaveDeTitulo(m[1]) === alvo
+    }
+    if (dentro) saida.push(l)
+  }
+  return saida.join('\n').trim()
+}
+
+const naoVazias = (texto) =>
+  String(texto ?? '')
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+
+/**
+ * Quantas linhas NÃO vazias de `antes` não existem mais em `depois` (comparação de multiconjunto: linha movida de lugar não conta, linha repetida
+ * que perdeu uma cópia conta uma). Vale para qualquer página: é a medida do que a passada tirou. Pura.
+ */
+export function linhasNaoVaziasRemovidas({ antes, depois }) {
+  const resto = new Map()
+  for (const l of naoVazias(depois)) resto.set(l, (resto.get(l) ?? 0) + 1)
+  let removidas = 0
+  for (const l of naoVazias(antes)) {
+    const n = resto.get(l) ?? 0
+    if (n > 0) resto.set(l, n - 1)
+    else removidas++
+  }
+  return removidas
+}
+
+/** Os títulos de item que existem antes e depois e perderam a linha em branco que os separava do item de cima. Pura. */
+export function itensSemEspacamento({ antes, depois }) {
+  const comEspaco = (texto) => {
+    const linhas = String(texto ?? '').replace(/\r\n/g, '\n').split('\n')
+    const por = new Map()
+    linhas.forEach((l, i) => {
+      const m = /^##(?!#)[ \t]+(.+?)\s*$/.exec(l)
+      if (!m || i === 0) return
+      const chave = chaveDeTitulo(m[1])
+      if (!por.has(chave)) por.set(chave, { titulo: m[1].trim(), espaco: linhas[i - 1].trim() === '' })
+    })
+    return por
+  }
+  const antesPor = comEspaco(antes)
+  const depoisPor = comEspaco(depois)
+  return [...antesPor]
+    .filter(([chave, v]) => v.espaco && depoisPor.has(chave) && !depoisPor.get(chave).espaco)
+    .map(([, v]) => v.titulo)
+}
+
+export const semMarcas = (t) =>
+  String(t ?? '')
+    .trim()
+    .replace(/^`+|`+$/g, '')
+    .replace(/^#+\s*/, '')
+    .trim()
+
+/** A mesma página? A declaração pode dizer `ARMADILHAS.md`, `docs/.IA/ARMADILHAS.md` ou nada: vale o nome do arquivo. */
+function mesmaPagina(pagina, rel) {
+  const d = norm(pagina).toLowerCase()
+  if (!d) return true
+  const nome = (c) => c.split('/').pop()
+  return nome(d) === nome(rel.toLowerCase())
+}
+
+/**
+ * Confere o que saiu do ARMADILHAS.md contra o que o escritor DECLAROU (`retirados`: `[{ pagina, titulo, regra, para }]`). `[]` = tudo declarado e
+ * nenhuma declaração desmentida. `existePagina(caminho)` diz se a página de destino de `foi-para-a-verdade` existe. Problemas (voltam ao escritor):
+ * item sumido sem declaração; regra que não é uma das quatro; `para` vazio; destino que não existe; título absorvedor que não está na página; e o
+ * espaçamento entre itens tirado para caber (nenhum item saiu, nenhuma linha de texto saiu: só o respiro entre os `## `). Pura.
+ */
+export function problemasDeRetirada({ caminho, antes, depois, declarados, existePagina }) {
+  const rel = norm(caminho)
+  const problemas = []
+  const sumidos = itensQueSairam({ antes, depois })
+  const ficou = itensDaPagina(depois)
+  const deste = (declarados ?? []).filter((d) => d && typeof d === 'object' && mesmaPagina(d.pagina, rel))
+  const como = `declare-o em "retirados" com { pagina, titulo, regra, para }, regra = ${Object.entries(REGRAS_DE_RETIRADA).map(([k, v]) => `"${k}" (para: ${v})`).join(', ')}`
+  const semDeclaracao = []
+  for (const titulo of sumidos) {
+    const d = deste.find((x) => chaveDeTitulo(semMarcas(x.titulo)) === chaveDeTitulo(titulo))
+    if (!d) {
+      semDeclaracao.push(titulo)
+      continue
+    }
+    const para = semMarcas(d.para)
+    if (!Object.hasOwn(REGRAS_DE_RETIRADA, d.regra)) {
+      problemas.push(`${rel}: o item "${titulo}" saiu com a regra "${String(d.regra ?? '')}", que não é uma das quatro (${Object.keys(REGRAS_DE_RETIRADA).join(', ')}).`)
+    } else if (!para) {
+      problemas.push(`${rel}: o item "${titulo}" saiu pela regra "${d.regra}" sem dizer ${REGRAS_DE_RETIRADA[d.regra]} (campo "para").`)
+    } else if (d.regra === 'foi-para-a-verdade' && !existePagina?.(para.replace(/[#:].*$/, ''))) {
+      problemas.push(`${rel}: o item "${titulo}" foi declarado "foi-para-a-verdade", mas a página "${para}" não existe. Escreva o fato nela (ou diga a página certa) antes de tirar o item.`)
+    } else if (d.regra === 'juntado') {
+      if (!ficou.has(chaveDeTitulo(para)) || chaveDeTitulo(para) === chaveDeTitulo(titulo))
+        problemas.push(`${rel}: o item "${titulo}" foi declarado "juntado" em "${para}", mas não há item com esse título na página. Diga o título EXATO do item que absorveu este.`)
+    }
+  }
+  if (semDeclaracao.length)
+    problemas.push(
+      `${rel}: ${semDeclaracao.length === 1 ? 'o item' : 'os itens'} ${semDeclaracao.slice(0, 6).map((t) => `"${t}"`).join(', ')}${semDeclaracao.length > 6 ? ` e mais ${semDeclaracao.length - 6}` : ''} ${semDeclaracao.length === 1 ? 'saiu' : 'saíram'} sem declaração: nada some calado. Devolva o item ou ${como}.`
+    )
+  // O respiro entre itens só é problema se NENHUM item saiu e nenhuma linha de texto saiu: aí a única mudança foi enxugar a formatação para caber.
+  if (!sumidos.length && !linhasNaoVaziasRemovidas({ antes, depois })) {
+    const coladas = itensSemEspacamento({ antes, depois })
+    if (coladas.length)
+      problemas.push(`${rel}: ${coladas.length} item(ns) perderam a linha em branco que os separava (${coladas.slice(0, 3).map((t) => `"${t}"`).join(', ')}${coladas.length > 3 ? ', ...' : ''}). Não tire o espaçamento para caber: tire um item pelas regras de saída ou declare o que não coube em "naoCoube".`)
+  }
+  return problemas
+}
+
+/**
+ * O que saiu de uma página, sem modelo: `{ itens: [{ titulo, regra, para }], linhas }`. `itens` só existe para o ARMADILHAS (a regra e o destino vêm da
+ * declaração; `null` se não houve). `linhas` é quantas linhas não vazias saíram, em qualquer página. Pura.
+ */
+export function retiradoDaPagina({ caminho, prefixoIA, antes, depois, declarados }) {
+  const rel = norm(caminho)
+  const ehArmadilhas = tipoDoArquivo(rel, prefixoIA) === 'armadilhas'
+  const deste = (declarados ?? []).filter((d) => d && typeof d === 'object' && mesmaPagina(d.pagina, rel))
+  const itens = ehArmadilhas
+    ? itensQueSairam({ antes, depois }).map((titulo) => {
+        const d = deste.find((x) => chaveDeTitulo(semMarcas(x.titulo)) === chaveDeTitulo(titulo))
+        return { titulo, regra: d?.regra ?? null, para: d ? semMarcas(d.para) || null : null }
+      })
+    : []
+  return { itens, linhas: linhasNaoVaziasRemovidas({ antes, depois }) }
 }
 
 /** Títulos menores que isto dariam falso positivo na busca no repositório inteiro ("Uso", "Testes"). */
@@ -502,6 +688,9 @@ export function criarCaminhoIgnorado({ raizes, prefixoIA }) {
  * Junta tudo para a lista de caminhos mudados e devolve os problemas (vazio = ok). `lerAntes(caminho)` devolve o texto anterior
  * ou `null` (não existia); `lerDepois(caminho)` o atual ou `null` (apagado). `existe(caminhoCitado, de)` recebe o caminho como veio no
  * texto e o arquivo que o cita: quem chama decide onde procurar (ver `pastasDeQuemCita`). `raiz` fica na assinatura para quem chama; a conferência em si não toca o disco.
+ * LOTE 2 (23/12): `retirados` (opcional; só a passada o dá) liga a conferência do que saiu do ARMADILHAS.md contra o que o escritor declarou (ver
+ * `problemasDeRetirada`; `existePagina` diz se a página de destino de uma saída existe), e `quem: 'passada'` troca na mensagem do teto o "recado ao chat"
+ * (que a passada não tem) por `naoCoube`.
  * `lerArquivosDoRepositorio` (opcional, `() => [{ caminho, texto }]`) liga a checagem dos títulos removidos que outro arquivo cita;
  * sem ele essa checagem não roda.
  *
@@ -510,7 +699,7 @@ export function criarCaminhoIgnorado({ raizes, prefixoIA }) {
  * viraram problema, para a passada tratá-las como trata o dado de banco). Elas não entram em deepEqual nem em `.length`: quem só quer os problemas não muda.
  * `autoresDoCard(card)` (opcional) liga a barreira 2; `lerPaginasDaBase()` (opcional, `[{ caminho, texto }]`) liga a 4. Sem elas, não rodam.
  */
-export function conferirMudancas({ raiz, prefixoIA, mudados, lerAntes, lerDepois, existe, lerArquivosDoRepositorio, autoresDoCard, lerPaginasDaBase }) {
+export function conferirMudancas({ raiz, prefixoIA, mudados, lerAntes, lerDepois, existe, lerArquivosDoRepositorio, autoresDoCard, lerPaginasDaBase, retirados, existePagina, quem = 'documentador' }) {
   void raiz
   const problemas = []
   const repetidos = []
@@ -528,9 +717,12 @@ export function conferirMudancas({ raiz, prefixoIA, mudados, lerAntes, lerDepois
     if (depois == null) continue
     const tipo = tipoDoArquivo(rel, prefixo)
     if (tipo) {
-      const p = problemaDeTeto({ caminho: rel, prefixoIA: prefixo, linhasAntes: antes == null ? null : contarLinhas(antes), linhasDepois: contarLinhas(depois) })
+      const p = problemaDeTeto({ caminho: rel, prefixoIA: prefixo, linhasAntes: antes == null ? null : contarLinhas(antes), linhasDepois: contarLinhas(depois), quem })
       if (p) problemas.push(p)
     }
+    // LOTE 2: nada some calado. Só a passada declara (`retirados` é um array, vazio ou não); o documentador de fundo não o passa e nada muda para ele.
+    if (Array.isArray(retirados) && tipo === 'armadilhas' && antes != null)
+      problemas.push(...problemasDeRetirada({ caminho: rel, antes, depois, declarados: retirados, existePagina }))
     // 07/12: a decisão também pode morar em `<.IA>/verdade/decisoes/` (projeto com a base da verdade dentro da `.IA`); vale a mesma regra.
     const ehDecisao = [`${prefixo}/decisoes/`, `${prefixo}/verdade/decisoes/`].some((d) => rel.toLowerCase().startsWith(d.toLowerCase()))
     if (ehDecisao && antes != null && corpoDaAdrMudou({ antes, depois })) {

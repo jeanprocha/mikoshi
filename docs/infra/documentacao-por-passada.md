@@ -39,12 +39,44 @@ chave vale nas duas pistas.
 | Documentar as decisões que faltam | `node passada-de-documentacao.mjs rodar --projeto <apelido> --pendentes` |
 | Pedir a passada de um card ou de uma atividade | `node passada-de-documentacao.mjs enfileirar --projeto <apelido> --card <N>` (ou `--atividade <slug>`) e depois `rodar` |
 | Reconferir um intervalo que já passou | `node passada-de-documentacao.mjs redirigir --projeto <apelido> --desde <AAAA-MM-DD>` (`--contar` só conta; veja "Reconferir um intervalo") |
+| Enxugar uma página (poda) | `node passada-de-documentacao.mjs podar --projeto <apelido> --so <Repositório> [--pagina ARMADILHAS.md] [--alvo 200] [--ensaio <pasta>] [--teto-usd N]` (veja "Podar uma página") |
 
-`conciliar`, `varredura` e `rodar` aceitam `--ensaio <pasta>`: trabalham numa cópia da documentação, não commitam, não
+`conciliar`, `varredura`, `podar` e `rodar` aceitam `--ensaio <pasta>`: trabalham numa cópia da documentação, não commitam, não
 movem marca e não mexem no registro. O diff e o resumo ficam na pasta. Com `--pendentes` o ensaio roda uma passada só (o registro não
 muda, então o laço repetiria as mesmas decisões), e `--so` não vale com `--pendentes`. Todos têm `--teto-usd`.
 
 Pela conversa do Claude Code: `decisoes_do_time` e `saude_da_documentacao` (leitura).
+
+## O teto do ARMADILHAS.md e a poda
+
+O `ARMADILHAS.md` tem teto de 250 linhas (`docs/PADRAO-IA.md`, §7). Em 23/12 ele bateu no teto em dois repositórios (47 e 42 itens) e, para caber, o escritor tirava as
+linhas em branco, removia item antigo sem dizer por quê ou punha a armadilha numa página da verdade. O que a passada faz hoje:
+
+- **O pedido diz o teto.** A seção "A base hoje" traz `ARMADILHAS.md: N de 250 linhas (faltam K)` (e o README da `.IA`); a partir de 90% manda enxugar pelas regras de saída antes de acrescentar.
+- **Nada some calado.** Cada item (`## `) que o escritor tira vem em `retirados` do JSON dele: `{ pagina, titulo, regra, para }`, com `regra` = `teste-pega` (`para`: o teste),
+  `foi-para-a-verdade` (a página, que tem de existir), `juntado` (o título exato do item que absorveu) ou `ficou-falso` (o arquivo do código que prova). A máquina recusa item sumido
+  sem declaração, declaração desmentida e o espaçamento entre itens tirado para caber; volta ao escritor na correção que já existe e, se persistir, a página é desfeita.
+- **O que não cabe não se perde.** `naoCoube: [{ fato, porque }]` no JSON do escritor. Vai para o resumo, para a saúde e para a pendência da passada, com o fato inteiro.
+- **Onde aparece.** No resumo (`passadas/<data>.json`), por repositório: `retirados` (`[{ pagina, titulo, regra, para }]`), `linhasRemovidas` (`[{ pagina, linhas }]`, qualquer página)
+  e `naoCoube`; os mesmos no topo do resumo, com `repositorio`. Na saúde (`saude.json` e `saude_da_documentacao`), `retirados`: nos últimos 7 dias, `itens` por regra
+  (`porRegra`), `linhasRemovidas`, `naoCoube` e os primeiros itens de cada um.
+
+### Podar uma página
+
+```bash
+node passada-de-documentacao.mjs podar --projeto <apelido> --so <Repositório> [--pagina ARMADILHAS.md] [--alvo 200] [--ensaio <pasta>] [--teto-usd N]
+```
+
+O escritor roda em modo SÓ PODA sobre a página: junta itens repetidos, troca por ponteiro a regra que já está na `verdade/`, tira dado de teste, nota de pendência e item que o código de hoje
+desmente. Não acrescenta fato nem reescreve o que fica. A meta é `--alvo` linhas (padrão 200), sem inventar corte: se não chegar, para onde parou e diz (aviso no resumo).
+O conferente confere item por item o que saiu (`preservado`, com a página e a linha, ou a prova no código; ou `perdido`). Um `perdido` volta ao escritor uma vez; se persistir, ou se a
+máquina continuar recusando (item novo que não é junção declarada, página que cresceu, outra página tocada), a poda INTEIRA é desfeita e vira "precisa de pessoa".
+
+- Sai como as outras passadas: resumo com `origem: 'podar'` e `poda` (linhas e itens antes e depois, `alvoAtingido`, `retirados` com regra, destino e veredito, custo) e um commit
+  "poda: ..." no git da documentação. Respeita a trava e a fila como a `varredura`. **Não move a marca** do repositório.
+- **Ensaio, para ler antes de aplicar:** `podar --projeto <apelido> --so <Repositório> --ensaio /tmp/poda` trabalha numa cópia, não commita, não move marca nem mexe no registro e deixa na pasta
+  `documentacao.diff`, `resumo.json` e `ARMADILHAS.podada.md` (a página podada inteira). Para aplicar, rode o mesmo comando sem `--ensaio`.
+- Para desfazer uma poda, o commit dela está no git da documentação (abaixo).
 
 ## Voltar atrás
 

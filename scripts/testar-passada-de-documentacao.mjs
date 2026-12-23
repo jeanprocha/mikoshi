@@ -6522,5 +6522,440 @@ await verificar(
   }
 )
 
+// ===== LOTE 2 (23/12/2026): teto e poda =====
+// Nada some calado (2.1), o escritor sabe do teto e o que não cabe não se perde (2.2) e o comando `podar` (2.3). Os itens do ARMADILHAS têm 2 linhas de texto
+// (`## título` e o sintoma) separados por uma linha em branco: 3 linhas por item, menos a última.
+const ITEM_ARM = (t) => `## ${t}\nSintoma: ${t} quebra. Como evitar: confira ${t}.\n`
+const PAGINA_ARM = (titulos) => `# Armadilhas\n\n${titulos.map(ITEM_ARM).join('\n')}`
+const TITULOS_ARM = ['Item um', 'Item dois', 'Item tres', 'Item quatro', 'Item cinco', 'Item seis']
+const linhasDe = (t) => t.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n').length
+
+/** Um cenário com o ARMADILHAS.md já escrito, a marca atrás da ponta (a passada tem o que ler) e as tasks ativas (a pendência pode nascer). */
+async function cenarioArm(titulos = TITULOS_ARM) {
+  const c = montar({ notas: 'Armadilha nova: a rota mudou.' })
+  writeFileSync(join(c.ia, 'ARMADILHAS.md'), PAGINA_ARM(titulos), 'utf8')
+  const projetoPasta = join(c.raiz, 'projeto')
+  mkdirSync(join(projetoPasta, 'docs', '.IA'), { recursive: true })
+  mkdirSync(join(c.home, 'mikoshi-web'), { recursive: true })
+  writeFileSync(
+    join(c.home, 'mikoshi-web', 'projetos.json'),
+    JSON.stringify([{ apelido: APELIDO, pasta: projetoPasta, nome: 'Proj' }]),
+    'utf8'
+  )
+  const tasks = await import(url('ponte/tasks.mjs'))
+  const ativou = tasks.ativarSeVazio({ home: c.home, apelido: APELIDO, agora: AGORA() })
+  assert(ativou.ok && tasks.tasksAtivas({ home: c.home, apelido: APELIDO }), `não ativou as tasks: ${JSON.stringify(ativou)}`)
+  c.marca = g(c.repo.clone, ['rev-parse', 'HEAD'])
+  gravarMarca(c, c.repo, c.marca)
+  empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+  c.arm = () => readFileSync(join(c.ia, 'ARMADILHAS.md'), 'utf8')
+  return c
+}
+/** Escritor da passada: troca o ARMADILHAS por `titulos` e devolve o JSON com o que `por(n)` mandar (n = a vez da sessão). */
+const escritorArm = (titulos, por = () => ({}), onCall = () => {}) => (a, n) => {
+  onCall(a, n)
+  if (titulos) writeFileSync(join(a.cwd, 'docs/.IA/ARMADILHAS.md'), typeof titulos === 'function' ? titulos(n) : PAGINA_ARM(titulos), 'utf8')
+  return `feito\n${bloco({ paginas: [], decisoes: [], conferidas: [], precisaDePessoa: [], naoDocumentei: '', ...por(n) })}`
+}
+const saudeDoLote2 = (c) => P.saudeDaDocumentacao(c.home, APELIDO, { agora: AGORA, lerRegistro: () => new Map() })
+const procurarNoDisco = (pasta, texto) => {
+  for (const e of readdirSync(pasta, { withFileTypes: true })) {
+    const f = join(pasta, e.name)
+    if (e.isDirectory()) {
+      if (procurarNoDisco(f, texto)) return true
+    } else if (readFileSync(f, 'utf8').includes(texto)) return true
+  }
+  return false
+}
+
+await verificar('(L2-1) item retirado pelas QUATRO regras passa, aparece em `retirados` do repositório, do resumo e da saúde, e as linhas removidas são contadas', async () => {
+  const c = await cenarioArm()
+  try {
+    const declarados = [
+      { pagina: 'ARMADILHAS.md', titulo: 'Item tres', regra: 'teste-pega', para: 'tests/RotaTest.php' },
+      { pagina: 'docs/.IA/ARMADILHAS.md', titulo: 'Item quatro', regra: 'foi-para-a-verdade', para: 'verdade/api.md' },
+      { pagina: 'ARMADILHAS.md', titulo: 'Item cinco', regra: 'juntado', para: 'Item um' },
+      { pagina: 'ARMADILHAS.md', titulo: 'Item seis', regra: 'ficou-falso', para: 'src/rota.ts' }
+    ]
+    const { resumo } = await rodar(c, {
+      escritor: escritorArm(['Item um', 'Item dois'], () => ({ retirados: declarados })),
+      conferente: (a) => conferenteDasDirigidas(a)
+    })
+    const rep = resumo.repositorios[0]
+    assert(rep.estado === 'documentado' && rep.commit, JSON.stringify(rep))
+    assert(c.arm() === PAGINA_ARM(['Item um', 'Item dois']), 'a página devia ter ficado só com dois itens')
+    assert(
+      rep.retirados.length === 4 && rep.retirados.map((x) => x.regra).join() === 'teste-pega,foi-para-a-verdade,juntado,ficou-falso' && rep.retirados.every((x) => x.pagina === 'docs/.IA/ARMADILHAS.md' && x.para),
+      JSON.stringify(rep.retirados)
+    )
+    assert(rep.linhasRemovidas.length === 1 && rep.linhasRemovidas[0].linhas === 8, JSON.stringify(rep.linhasRemovidas))
+    assert(resumo.retirados.length === 4 && resumo.retirados[0].repositorio === 'Repo' && resumo.linhasRemovidas[0].linhas === 8, JSON.stringify(resumo.retirados))
+    const saude = saudeDoLote2(c)
+    assert(
+      saude.retirados.itens === 4 && saude.retirados.linhasRemovidas === 8 && saude.retirados.porRegra['ficou-falso'] === 1 && saude.retirados.porRegra.semRegra === 0 && saude.retirados.itensRetirados.length === 4,
+      JSON.stringify(saude.retirados)
+    )
+    const doDisco = JSON.parse(readFileSync(join(c.doc, 'saude.json'), 'utf8'))
+    assert(doDisco.retirados.itens === 4, 'o saude.json devia trazer os retirados')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(L2-2) item que some SEM declaração volta ao escritor na correção que já existe: declarado nela, passa; sem conserto, a página é desfeita', async () => {
+  const c = await cenarioArm()
+  try {
+    const prompts = []
+    const { resumo, chamadas } = await rodar(c, {
+      escritor: escritorArm(['Item um', 'Item dois', 'Item tres'], (n) => (n === 2 ? { retirados: [{ pagina: 'ARMADILHAS.md', titulo: 'Item quatro', regra: 'ficou-falso', para: 'src/rota.ts' }, { titulo: 'Item cinco', regra: 'juntado', para: 'Item um' }, { titulo: 'Item seis', regra: 'ficou-falso', para: 'src/rota.ts' }] } : {}), (a) => prompts.push(a.prompt)),
+      conferente: (a) => conferenteDasDirigidas(a)
+    })
+    assert(chamadas.filter((x) => x.papel === 'escritor').length === 2, 'a correção devia ser a segunda sessão do escritor')
+    assert(/Item quatro.*Item cinco.*Item seis.*saíram sem declaração/s.test(prompts[1]) && /"retirados"/.test(prompts[1]), prompts[1].slice(0, 900))
+    assert(resumo.repositorios[0].estado === 'documentado' && resumo.repositorios[0].retirados.length === 3, JSON.stringify(resumo.repositorios[0]))
+  } finally {
+    c.limpar()
+  }
+  const d = await cenarioArm()
+  try {
+    const original = d.arm()
+    const { resumo } = await rodar(d, { escritor: escritorArm(['Item um', 'Item dois', 'Item tres']), conferente: (a) => conferenteDasDirigidas(a) })
+    const rep = resumo.repositorios[0]
+    assert(rep.estado === 'precisa-de-pessoa' && !rep.commit, JSON.stringify(rep))
+    assert(d.arm() === original, 'a página devia voltar ao que era')
+    assert(/sem declaração/.test(resumo.precisaDePessoa[0]) && !rep.retirados, JSON.stringify(resumo.precisaDePessoa))
+  } finally {
+    d.limpar()
+  }
+})
+
+await verificar('(L2-3) declaração que a máquina desmente (página de destino inexistente, título absorvedor inexistente) é recusada e, sem conserto, a página é desfeita', async () => {
+  const c = await cenarioArm()
+  try {
+    const original = c.arm()
+    const { resumo } = await rodar(c, {
+      escritor: escritorArm(['Item um', 'Item dois', 'Item tres', 'Item quatro'], () => ({
+        retirados: [
+          { titulo: 'Item cinco', regra: 'foi-para-a-verdade', para: 'verdade/nao-existe.md' },
+          { titulo: 'Item seis', regra: 'juntado', para: 'Um título que não está na página' }
+        ]
+      })),
+      conferente: (a) => conferenteDasDirigidas(a)
+    })
+    const rep = resumo.repositorios[0]
+    assert(rep.estado === 'precisa-de-pessoa' && !rep.commit && c.arm() === original, JSON.stringify(rep))
+    const texto = resumo.precisaDePessoa.join(' | ')
+    assert(/"verdade\/nao-existe\.md" não existe/.test(texto) && /não há item com esse título/.test(texto), texto)
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(L2-4) tirar só as linhas em branco entre itens para caber é recusado ("não tire o espaçamento"); a página volta com a formatação', async () => {
+  const c = await cenarioArm()
+  try {
+    const original = c.arm()
+    const prompts = []
+    const { resumo } = await rodar(c, {
+      escritor: escritorArm((n) => original.replace(/\n\n## /g, '\n## '), () => ({}), (a) => prompts.push(a.prompt)),
+      conferente: (a) => conferenteDasDirigidas(a)
+    })
+    assert(/perderam a linha em branco/.test(prompts[1] ?? '') && /Não tire o espaçamento para caber/.test(prompts[1]), String(prompts[1]).slice(0, 700))
+    assert(resumo.repositorios[0].estado === 'precisa-de-pessoa' && c.arm() === original, JSON.stringify(resumo.repositorios[0]))
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(L2-5) o pedido diz "N de 250 (faltam K)" para cada página com teto; só a partir de 90% ganha a instrução de enxugar antes de acrescentar', async () => {
+  const pequeno = await cenarioArm()
+  try {
+    const prompts = []
+    await rodar(pequeno, { escritor: escritorArm(null, () => ({}), (a) => prompts.push(a.prompt)), conferente: (a) => conferenteDasDirigidas(a) })
+    const n = linhasDe(pequeno.arm())
+    assert(prompts[0].includes(`- ARMADILHAS.md: ${n} de 250 linhas (faltam ${250 - n})`), prompts[0].split('## A base hoje')[1]?.slice(0, 500))
+    assert(prompts[0].includes('- README.md da .IA: 3 de 40 linhas (faltam 37)'), 'o README também tem teto')
+    assert(!/Enxugue ANTES/.test(prompts[0]), 'abaixo de 90% não devia mandar enxugar')
+  } finally {
+    pequeno.limpar()
+  }
+  const cheio = await cenarioArm(Array.from({ length: 80 }, (_, i) => `Item ${i + 1}`))
+  try {
+    const prompts = []
+    await rodar(cheio, { escritor: escritorArm(null, () => ({}), (a) => prompts.push(a.prompt)), conferente: (a) => conferenteDasDirigidas(a) })
+    const n = linhasDe(cheio.arm())
+    assert(n >= 225 && n <= 250, `o cenário devia ficar entre 90% e o teto: ${n}`)
+    const base = prompts[0].split('## A base hoje')[1]
+    assert(base.includes(`- ARMADILHAS.md: ${n} de 250 linhas (faltam ${250 - n})`), base.slice(0, 400))
+    assert(/Enxugue ANTES de acrescentar/.test(base) && /Item repetido: junte\./.test(base) && /`retirados`/.test(base) && /`naoCoube`/.test(base) && /linhas em branco entre os itens/.test(base), base.slice(0, 1600))
+    // As regras de saída são as do padrão, numa fonte só (`regrasDeSaida`), as mesmas que o documentador de fundo diz.
+    const { regrasDeSaida } = await import(url('ponte/conferencia-das-bases.mjs'))
+    for (const regra of regrasDeSaida('`docs/.IA/verdade/`')) assert(base.includes(regra), `faltou a regra: ${regra}`)
+  } finally {
+    cheio.limpar()
+  }
+})
+
+await verificar('(L2-6) `naoCoube` chega ao resumo, à saúde e à pendência da passada, com o fato INTEIRO', async () => {
+  const c = await cenarioArm()
+  try {
+    const fato = `Ao mudar a rota de busca, o filtro por filial precisa vir antes da paginação, senão a segunda página repete peças da primeira. ${'Detalhe do caso real. '.repeat(14)}`
+    assert(fato.length > 300, 'o fato de teste devia passar de 300 caracteres')
+    const { resumo } = await rodar(c, {
+      escritor: escritorArm(null, () => ({ naoCoube: [{ fato, porque: 'o ARMADILHAS.md está em 246 de 250 linhas' }, { fato: '', porque: 'vazio não conta' }] })),
+      conferente: (a) => conferenteDasDirigidas(a)
+    })
+    const rep = resumo.repositorios[0]
+    assert(rep.naoCoube.length === 1 && rep.naoCoube[0].fato === fato.trim(), JSON.stringify(rep.naoCoube))
+    assert(resumo.naoCoube.length === 1 && resumo.naoCoube[0].repositorio === 'Repo' && resumo.naoCoube[0].porque.includes('246 de 250'), JSON.stringify(resumo.naoCoube))
+    const saude = saudeDoLote2(c)
+    assert(saude.retirados.naoCoube === 1 && saude.retirados.itensNaoCoube[0].texto.includes('filtro por filial'), JSON.stringify(saude.retirados))
+    assert(Array.isArray(resumo.pendencia) && resumo.pendencia.length === 1, `a pendência devia nascer: ${JSON.stringify(resumo.pendencia)}`)
+    assert(procurarNoDisco(join(c.home, 'tasks', APELIDO), fato.trim()), 'a pendência devia levar o texto do fato inteiro')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(L2-7) na passada a mensagem do teto manda declarar em `naoCoube` (e não o "recado ao chat", que a passada não tem)', async () => {
+  const c = await cenarioArm(Array.from({ length: 66 }, (_, i) => `Item ${i + 1}`))
+  try {
+    const prompts = []
+    const original = c.arm()
+    assert(linhasDe(original) === 199, `esperava 199 linhas, achei ${linhasDe(original)}`)
+    const { resumo } = await rodar(c, {
+      escritor: escritorArm(() => PAGINA_ARM(Array.from({ length: 84 }, (_, i) => `Item ${i + 1}`)), () => ({}), (a) => prompts.push(a.prompt)),
+      conferente: (a) => conferenteDasDirigidas(a)
+    })
+    assert(/passou do teto: 253 linhas, teto 250/.test(prompts[1]) && /naoCoube/.test(prompts[1]) && !/recado ao chat/.test(prompts[1]), String(prompts[1]).slice(0, 700))
+    assert(resumo.repositorios[0].estado === 'precisa-de-pessoa' && c.arm() === original, JSON.stringify(resumo.repositorios[0]))
+  } finally {
+    c.limpar()
+  }
+})
+
+// ---- 2.3: `podar`
+/** O repositório da poda: o ARMADILHAS com `titulos`, a lista de repositórios conhecida (a poda não vem de atividade) e a marca ATRÁS da ponta. */
+async function cenarioPoda(titulos = TITULOS_ARM) {
+  const c = await cenarioArm(titulos)
+  mkdirSync(c.doc, { recursive: true })
+  writeFileSync(join(c.doc, 'repositorios.json'), JSON.stringify({ em: AGORA().toISOString(), repositorios: [{ nome: 'Repo', pasta: c.repo.clone, base: c.repo.base }] }), 'utf8')
+  return c
+}
+const titulosDoPedido = (prompt) => [...String(prompt).matchAll(/^### "(.+)"$/gm)].map((m) => m[1])
+const conferenteDaPoda = (decide = () => ({}), quando = () => {}) => (a, n) => {
+  quando(a, n)
+  return bloco({ itens: titulosDoPedido(a.prompt).map((t) => ({ titulo: t, veredito: 'preservado', onde: 'docs/.IA/verdade/api.md:5', porque: 'o fato está lá', ...decide(t, n) })) })
+}
+const sessaoDaPoda = ({ escritor, conferente }) => async (a) => {
+  const n = (sessaoDaPoda.n[a.papel] = (sessaoDaPoda.n[a.papel] ?? 0) + 1)
+  const r = await (a.papel === 'escritor' ? escritor : conferente)(a, n)
+  return { resultado: r, custoUsd: 0.4 }
+}
+sessaoDaPoda.n = {}
+const RETIRADOS_DA_PODA = [
+  { pagina: 'ARMADILHAS.md', titulo: 'Item tres', regra: 'juntado', para: 'Item um' },
+  { pagina: 'ARMADILHAS.md', titulo: 'Item quatro', regra: 'foi-para-a-verdade', para: 'verdade/api.md' },
+  { pagina: 'ARMADILHAS.md', titulo: 'Item cinco', regra: 'ficou-falso', para: 'src/rota.ts' }
+]
+const escritorDaPoda = (titulos = ['Item um', 'Item dois', 'Item seis'], por = () => ({ retirados: RETIRADOS_DA_PODA }), onCall) => (a, n) => {
+  onCall?.(a, n)
+  writeFileSync(join(a.cwd, 'docs/.IA/ARMADILHAS.md'), typeof titulos === 'function' ? titulos(n) : PAGINA_ARM(titulos), 'utf8')
+  return `podei\n${bloco({ ...por(n) })}`
+}
+
+await verificar('(L2-8) `podar --ensaio`: trabalha numa cópia, não commita, não move a marca, não mexe na fila nem no registro, e deixa diff, resumo e a página podada', async () => {
+  const c = await cenarioPoda()
+  const pasta = join(c.raiz, 'ensaio-poda')
+  sessaoDaPoda.n = {}
+  try {
+    const original = c.arm()
+    const registro = registroDe()
+    const prompts = []
+    const r = await P.podar({
+      home: c.home,
+      apelido: APELIDO,
+      ensaio: pasta,
+      so: 'Repo',
+      alvo: 8,
+      agora: AGORA,
+      decisoes: registro,
+      rodarSessao: sessaoDaPoda({ escritor: escritorDaPoda(undefined, undefined, (a) => prompts.push(a.prompt)), conferente: conferenteDaPoda() })
+    })
+    assert(r.ok && r.passadas === 1, JSON.stringify(r))
+    assert(c.arm() === original, 'o ensaio escreveu no clone')
+    assert(commitsDaDoc(c).length === 0 && lerMarca(c).Repo.commit === c.marca, 'o ensaio commitou ou moveu a marca')
+    assert(P.lerFila(c.home, APELIDO).length === 0 && !existsSync(join(c.doc, 'passadas')) && registro.marcados.length === 0, 'o ensaio mexeu na fila, nas passadas ou no registro')
+    assert(/Item tres/.test(readFileSync(join(pasta, 'documentacao.diff'), 'utf8')), 'sem o diff')
+    assert(readFileSync(join(pasta, 'ARMADILHAS.podada.md'), 'utf8') === PAGINA_ARM(['Item um', 'Item dois', 'Item seis']), 'sem a página podada')
+    const resumo = JSON.parse(readFileSync(join(pasta, 'resumo.json'), 'utf8'))
+    assert(resumo.ensaio === true && resumo.origem === 'podar' && resumo.itens[0].origem === 'podar', JSON.stringify(resumo.itens))
+    assert(resumo.poda.linhasAntes === linhasDe(original) && resumo.poda.linhasDepois === linhasDe(PAGINA_ARM(['Item um', 'Item dois', 'Item seis'])) && resumo.poda.itensAntes === 6 && resumo.poda.itensDepois === 3 && resumo.poda.alvoAtingido === false, JSON.stringify(resumo.poda))
+    assert(prompts[0].includes('Meta: 8 linhas ou menos') && prompts[0].includes('"Item tres" (3 linhas)'), prompts[0].slice(0, 900))
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(L2-9) `podar` de verdade: commita no git da documentação ("poda: ..."), com os retirados no resumo (regra, destino, veredito), sem mover a marca e sem deixar fila', async () => {
+  const c = await cenarioPoda()
+  sessaoDaPoda.n = {}
+  try {
+    const r = await P.podar({
+      home: c.home,
+      apelido: APELIDO,
+      so: 'Repo',
+      alvo: 100,
+      tetoUsd: 5,
+      agora: AGORA,
+      decisoes: registroDe(),
+      rodarSessao: sessaoDaPoda({ escritor: escritorDaPoda(), conferente: conferenteDaPoda() })
+    })
+    assert(r.ok && r.passadas === 1 && /^podar-/.test(r.enfileirado), JSON.stringify(r))
+    assert(P.lerFila(c.home, APELIDO).length === 0 && !existsSync(join(c.doc, '.trava')), 'a fila ou a trava ficou')
+    assert(c.arm() === PAGINA_ARM(['Item um', 'Item dois', 'Item seis']), 'a página não foi podada')
+    const historico = commitsDaDoc(c)
+    assert(historico.some((h) => /^poda: ARMADILHAS\.md de \d+ para \d+ linhas \(3 item\(ns\) retirado\(s\)\)/.test(h.assunto)), JSON.stringify(historico))
+    assert(lerMarca(c).Repo.commit === c.marca, 'a poda moveu a marca')
+    const [arquivo] = readdirSync(join(c.doc, 'passadas'))
+    const resumo = JSON.parse(readFileSync(join(c.doc, 'passadas', arquivo), 'utf8'))
+    assert(resumo.itens[0].origem === 'podar' && resumo.origem === 'podar', JSON.stringify(resumo.itens))
+    const rep = resumo.repositorios[0]
+    assert(rep.estado === 'documentado' && rep.commit && rep.retirados.length === 3 && rep.retirados.every((x) => x.veredito === 'preservado' && x.regra && x.para), JSON.stringify(rep.retirados))
+    assert(rep.poda.alvoAtingido === true && resumo.poda.retirados.length === 3 && resumo.poda.custoUsd === 0.8, JSON.stringify(resumo.poda))
+    assert(saudeDoLote2(c).retirados.itens === 3, 'a saúde devia contar os retirados')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(L2-10) conferente que diz `perdido`: o item volta ao escritor UMA vez; se ele repõe o fato, passa; se persiste, a poda inteira é desfeita e vira "precisa de pessoa"', async () => {
+  const c = await cenarioPoda()
+  sessaoDaPoda.n = {}
+  try {
+    const original = c.arm()
+    // Conserto: na 2ª sessão o escritor devolve o item que o conferente não achou.
+    const r = await P.podar({
+      home: c.home,
+      apelido: APELIDO,
+      so: 'Repo',
+      agora: AGORA,
+      decisoes: registroDe(),
+      rodarSessao: sessaoDaPoda({
+        escritor: escritorDaPoda(undefined, undefined, undefined),
+        conferente: conferenteDaPoda((t) => (t === 'Item quatro' ? { veredito: 'perdido', onde: '', porque: 'nenhuma página diz isto' } : {}))
+      })
+    })
+    assert(r.ok, JSON.stringify(r))
+    // O escritor dublê não repõe nada na correção (ele reescreve a mesma página): persiste e desfaz.
+    assert(c.arm() === original, 'a poda devia ter sido desfeita inteira')
+    assert(!commitsDaDoc(c).some((h) => /^poda:/.test(h.assunto)), 'não devia commitar a poda')
+    const [arquivo] = readdirSync(join(c.doc, 'passadas'))
+    const resumo = JSON.parse(readFileSync(join(c.doc, 'passadas', arquivo), 'utf8'))
+    const rep = resumo.repositorios[0]
+    assert(rep.estado === 'precisa-de-pessoa' && rep.poda.desfeita === true && !rep.retirados, JSON.stringify(rep))
+    assert(/Item quatro/.test(resumo.precisaDePessoa.join(' ')) && /desfeita/.test(resumo.precisaDePessoa.join(' ')), JSON.stringify(resumo.precisaDePessoa))
+    assert(sessaoDaPoda.n.escritor === 2 && sessaoDaPoda.n.conferente === 2, `uma volta só: ${JSON.stringify(sessaoDaPoda.n)}`)
+  } finally {
+    c.limpar()
+  }
+  const d = await cenarioPoda()
+  sessaoDaPoda.n = {}
+  try {
+    const prompts = []
+    const r = await P.podar({
+      home: d.home,
+      apelido: APELIDO,
+      so: 'Repo',
+      agora: AGORA,
+      decisoes: registroDe(),
+      rodarSessao: sessaoDaPoda({
+        // 1ª sessão: tira três itens. Correção: repõe o "Item quatro" (declara só os outros dois).
+        escritor: escritorDaPoda((n) => (n === 1 ? PAGINA_ARM(['Item um', 'Item dois', 'Item seis']) : PAGINA_ARM(['Item um', 'Item dois', 'Item quatro', 'Item seis'])), (n) => ({ retirados: n === 1 ? RETIRADOS_DA_PODA : [] }), (a) => prompts.push(a.prompt)),
+        conferente: conferenteDaPoda((t) => (t === 'Item quatro' ? { veredito: 'perdido', onde: '', porque: 'nenhuma página diz isto' } : {}))
+      })
+    })
+    assert(r.ok, JSON.stringify(r))
+    assert(/Item quatro.*conferente não achou o fato/s.test(prompts[1]), String(prompts[1]).slice(0, 700))
+    assert(d.arm() === PAGINA_ARM(['Item um', 'Item dois', 'Item quatro', 'Item seis']), 'a poda corrigida devia ficar')
+    const [arquivo] = readdirSync(join(d.doc, 'passadas'))
+    const rep = JSON.parse(readFileSync(join(d.doc, 'passadas', arquivo), 'utf8')).repositorios[0]
+    assert(rep.estado === 'documentado' && rep.commit && rep.retirados.map((x) => x.titulo).join() === 'Item tres,Item cinco' && sessaoDaPoda.n.conferente === 1, JSON.stringify([rep.retirados, sessaoDaPoda.n]))
+  } finally {
+    d.limpar()
+  }
+})
+
+await verificar('(L2-11) poda que tenta ACRESCENTAR um item (título novo que não é junção declarada) ou crescer é recusada e desfeita, sem chamar o conferente', async () => {
+  const c = await cenarioPoda()
+  sessaoDaPoda.n = {}
+  try {
+    const original = c.arm()
+    const prompts = []
+    const r = await P.podar({
+      home: c.home,
+      apelido: APELIDO,
+      so: 'Repo',
+      agora: AGORA,
+      decisoes: registroDe(),
+      rodarSessao: sessaoDaPoda({
+        escritor: escritorDaPoda(['Item um', 'Item dois', 'Um fato novo que ninguém pediu'], () => ({ retirados: RETIRADOS_DA_PODA.concat([{ titulo: 'Item seis', regra: 'ficou-falso', para: 'src/rota.ts' }]) }), (a) => prompts.push(a.prompt)),
+        conferente: conferenteDaPoda()
+      })
+    })
+    assert(r.ok, JSON.stringify(r))
+    assert(/ganhou o título "Um fato novo que ninguém pediu"/.test(prompts[1] ?? ''), String(prompts[1]).slice(0, 700))
+    assert(c.arm() === original && !commitsDaDoc(c).some((h) => /^poda:/.test(h.assunto)), 'a poda devia ser desfeita')
+    assert(!sessaoDaPoda.n.conferente, 'sem poda válida não há o que conferir')
+    const [arquivo] = readdirSync(join(c.doc, 'passadas'))
+    const rep = JSON.parse(readFileSync(join(c.doc, 'passadas', arquivo), 'utf8')).repositorios[0]
+    assert(rep.estado === 'precisa-de-pessoa' && rep.poda.desfeita === true, JSON.stringify(rep))
+  } finally {
+    c.limpar()
+  }
+  // Junção declarada (o item novo é o absorvedor) NÃO é acréscimo.
+  const d = await cenarioPoda()
+  sessaoDaPoda.n = {}
+  try {
+    const r = await P.podar({
+      home: d.home,
+      apelido: APELIDO,
+      so: 'Repo',
+      agora: AGORA,
+      decisoes: registroDe(),
+      rodarSessao: sessaoDaPoda({
+        escritor: escritorDaPoda(['Item um e dois', 'Item tres', 'Item quatro', 'Item cinco', 'Item seis'], () => ({ retirados: [{ titulo: 'Item um', regra: 'juntado', para: 'Item um e dois' }, { titulo: 'Item dois', regra: 'juntado', para: 'Item um e dois' }] })),
+        conferente: conferenteDaPoda()
+      })
+    })
+    assert(r.ok && commitsDaDoc(d).some((h) => /^poda:/.test(h.assunto)), JSON.stringify(r))
+  } finally {
+    d.limpar()
+  }
+})
+
+await verificar('(L2-12) a poda só aceita `--so` e uma página `.md` da `.IA`; o CLI recusa o que não vale', () => {
+  const rodarCli = (...args) => spawnSync(process.execPath, ['ponte/passada-de-documentacao.mjs', ...args], { cwd: process.cwd(), encoding: 'utf8' })
+  const sem = rodarCli('podar', '--projeto', 'x')
+  assert(sem.status === 2 && /podar: diga --so/.test(sem.stdout), `${sem.status} ${sem.stdout}`)
+  const errada = rodarCli('rodar', '--projeto', 'x', '--alvo', '10')
+  assert(errada.status === 2 && /só valem com `podar`/.test(errada.stdout), errada.stdout)
+  const alvo = rodarCli('podar', '--projeto', 'x', '--so', 'R', '--alvo', 'zero')
+  assert(alvo.status === 2 && /--alvo/.test(alvo.stdout), alvo.stdout)
+})
+
+await verificar('(L2-13) `podar` com página que não é .md da .IA (`../x`) falha antes de qualquer sessão', async () => {
+  const c = await cenarioPoda()
+  try {
+    const r = await P.podar({ home: c.home, apelido: APELIDO, so: 'Repo', pagina: '../CLAUDE.md', agora: AGORA, decisoes: registroDe(), rodarSessao: () => { throw new Error('não devia abrir sessão') } })
+    assert(!r.ok && !commitsDaDoc(c).some((h) => /^poda:/.test(h.assunto)), JSON.stringify(r))
+    const [arquivo] = readdirSync(join(c.doc, 'passadas'))
+    const resumo = JSON.parse(readFileSync(join(c.doc, 'passadas', arquivo), 'utf8'))
+    assert(resumo.falhas.some((f) => /não é um \.md da \.IA/.test(f)), JSON.stringify(resumo.falhas))
+  } finally {
+    c.limpar()
+  }
+})
+
 console.log(falhou ? `\n${falhou} falha(s)` : '\nTodos os cenários passaram.')
 process.exit(falhou ? 1 : 0)

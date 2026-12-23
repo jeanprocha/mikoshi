@@ -442,5 +442,95 @@ verificar('barreira 5: caminho gerado que o git ignora passa; inexistente e não
   }
 })
 
+// ===== LOTE 2 (23/12/2026): teto e poda =====
+const L2 = await import(url('ponte/conferencia-das-bases.mjs'))
+const PAG = (...itens) => `# Armadilhas\n\n${itens.map((t) => `## ${t}\n\nSintoma: x. Como evitar: y.\n`).join('\n')}`
+function problemasDeRetirada_({ antes, depois, declarados, existePagina }) {
+  return L2.problemasDeRetirada({ caminho: 'docs/.IA/ARMADILHAS.md', antes, depois, declarados, existePagina })
+}
+
+verificar('LOTE 2: itensDaPagina e itensQueSairam olham só o `## `; caixa e espaço duplicado não contam como título novo', () => {
+  assert([...L2.itensDaPagina(PAG('A rota', 'B fila')).values()].join('|') === 'A rota|B fila', 'itens')
+  assert(L2.itensQueSairam({ antes: PAG('A rota', 'B fila'), depois: PAG('a  ROTA') }).join() === 'B fila', 'sumiu o B')
+  assert(L2.itensQueSairam({ antes: `${PAG('A')}### detalhe\n`, depois: PAG('A') }).length === 0, '### não é item')
+})
+
+verificar('LOTE 2: linhasNaoVaziasRemovidas conta o que saiu (multiconjunto), não o que só mudou de lugar nem as linhas em branco', () => {
+  assert(L2.linhasNaoVaziasRemovidas({ antes: 'a\n\nb\nc\n', depois: 'c\nb\na\n' }) === 0, 'só reordenou e tirou branco')
+  assert(L2.linhasNaoVaziasRemovidas({ antes: 'a\nb\nb\n', depois: 'a\nb\n' }) === 1, 'uma cópia de b saiu')
+  assert(L2.linhasNaoVaziasRemovidas({ antes: 'a\nb\n', depois: '' }) === 2, 'tudo')
+})
+
+verificar('LOTE 2: problemasDeRetirada: cada uma das quatro regras, bem declarada, passa', () => {
+  const antes = PAG('Item um', 'Item dois', 'Item tres', 'Item quatro', 'Item cinco', 'Item seis')
+  const depois = PAG('Item um', 'Item dois')
+  const declarados = [
+    { pagina: 'ARMADILHAS.md', titulo: 'Item tres', regra: 'teste-pega', para: 'tests/RotaTest.php' },
+    { pagina: 'docs/.IA/ARMADILHAS.md', titulo: 'Item quatro', regra: 'foi-para-a-verdade', para: '`verdade/produto/frete.md`' },
+    { titulo: 'ITEM CINCO', regra: 'juntado', para: 'Item um' },
+    { titulo: 'Item seis', regra: 'ficou-falso', para: 'src/rota.ts' }
+  ]
+  const existePagina = (c) => c === 'verdade/produto/frete.md'
+  const p = problemasDeRetirada_({ antes, depois, declarados, existePagina })
+  assert(p.length === 0, JSON.stringify(p))
+})
+
+verificar('LOTE 2: item que some sem declaração, regra inventada, `para` vazio, página inexistente e absorvedor que não existe são problemas que dizem o que fazer', () => {
+  const antes = PAG('A', 'B', 'C', 'D', 'E')
+  const depois = PAG('A')
+  const existePagina = () => false
+  const sem = problemasDeRetirada_({ antes, depois, declarados: [], existePagina })
+  assert(sem.length === 1 && /"B", "C", "D", "E" saíram sem declaração/.test(sem[0]) && /retirados/.test(sem[0]) && /ARMADILHAS\.md/.test(sem[0]), JSON.stringify(sem))
+  const ruins = problemasDeRetirada_({
+    antes,
+    depois,
+    existePagina,
+    declarados: [
+      { titulo: 'B', regra: 'sei-la', para: 'x' },
+      { titulo: 'C', regra: 'teste-pega', para: '  ' },
+      { titulo: 'D', regra: 'foi-para-a-verdade', para: 'verdade/nao-existe.md' },
+      { titulo: 'E', regra: 'juntado', para: 'Título que não existe' }
+    ]
+  })
+  assert(ruins.length === 4, JSON.stringify(ruins))
+  assert(/não é uma das quatro/.test(ruins[0]) && /sem dizer o teste/.test(ruins[1]) && /não existe/.test(ruins[2]) && /não há item com esse título/.test(ruins[3]), JSON.stringify(ruins))
+  // "juntado" em si mesmo não vale.
+  assert(problemasDeRetirada_({ antes: PAG('A', 'B'), depois: PAG('A'), declarados: [{ titulo: 'B', regra: 'juntado', para: 'B' }], existePagina }).length === 1, 'juntado em si mesmo')
+})
+
+verificar('LOTE 2: tirar só o espaçamento entre itens é recusado; se uma linha de texto saiu de fato, é outra conversa', () => {
+  const antes = PAG('A', 'B', 'C')
+  const colado = antes.replace(/\n\n## /g, '\n## ')
+  const p = problemasDeRetirada_({ antes, depois: colado, declarados: [], existePagina: () => true })
+  assert(p.length === 1 && /perderam a linha em branco/.test(p[0]) && /naoCoube/.test(p[0]), JSON.stringify(p))
+  assert(problemasDeRetirada_({ antes, depois: colado.replace('Sintoma: x. Como evitar: y.\n', ''), declarados: [], existePagina: () => true }).length === 0, 'texto também saiu')
+})
+
+verificar('LOTE 2: conferirMudancas só confere o que saiu quando quem chama passa `retirados`; o documentador (sem ele) segue como antes', () => {
+  const antes = PAG('A', 'B')
+  const depois = PAG('A')
+  const base = { raiz: '/x', prefixoIA: 'docs/.IA', mudados: ['docs/.IA/ARMADILHAS.md'], lerAntes: () => antes, lerDepois: () => depois, existe: () => true }
+  assert(conferirMudancas(base).length === 0, 'documentador de fundo: nada muda')
+  const p = conferirMudancas({ ...base, retirados: [], existePagina: () => true })
+  assert(p.length === 1 && /sem declaração/.test(p[0]), JSON.stringify(p))
+  assert(conferirMudancas({ ...base, retirados: [{ titulo: 'B', regra: 'ficou-falso', para: 'src/a.ts' }] }).length === 0, 'declarado passa')
+})
+
+verificar('LOTE 2: problemaDeTeto fala em `naoCoube` para a passada e mantém o "recado ao chat" para o documentador', () => {
+  const base = { caminho: 'docs/.IA/ARMADILHAS.md', prefixoIA: 'docs/.IA', linhasAntes: 200, linhasDepois: 251 }
+  assert(/recado ao chat/.test(problemaDeTeto(base)) && !/naoCoube/.test(problemaDeTeto(base)), 'documentador')
+  const p = problemaDeTeto({ ...base, quem: 'passada' })
+  assert(/naoCoube/.test(p) && /retirados/.test(p) && !/recado ao chat/.test(p), p)
+  assert(/naoCoube/.test(problemaDeTeto({ ...base, linhasAntes: 260, linhasDepois: 260, quem: 'passada' })), 'acima do teto que não diminuiu')
+})
+
+verificar('LOTE 2: retiradoDaPagina junta itens (com regra e destino), linhas e só vale para o ARMADILHAS; regrasDeSaida tem as quatro regras', () => {
+  const r = L2.retiradoDaPagina({ caminho: 'docs/.IA/ARMADILHAS.md', prefixoIA: 'docs/.IA', antes: PAG('A', 'B', 'C'), depois: PAG('A'), declarados: [{ titulo: 'B', regra: 'juntado', para: 'A' }] })
+  assert(r.itens.length === 2 && r.itens[0].regra === 'juntado' && r.itens[0].para === 'A' && r.itens[1].regra === null && r.linhas === 4, JSON.stringify(r))
+  const outra = L2.retiradoDaPagina({ caminho: 'docs/.IA/verdade/x.md', prefixoIA: 'docs/.IA', antes: PAG('A', 'B'), depois: PAG('A'), declarados: [] })
+  assert(outra.itens.length === 0 && outra.linhas === 2, JSON.stringify(outra))
+  assert(L2.regrasDeSaida('`docs/.IA/verdade/`').length === 4 && /docs\/\.IA\/verdade/.test(L2.regrasDeSaida('`docs/.IA/verdade/`')[2]), 'regras de saída')
+})
+
 console.log(falhou ? `\nFALHOU: ${falhou} caso(s)` : '\nOK: a conferência das bases mede teto (arquivo acima do teto tem de terminar menor), poda grande, ponteiros novos quebrados e ADR reescrita')
 process.exit(falhou ? 1 : 0)

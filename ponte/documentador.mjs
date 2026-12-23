@@ -69,7 +69,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { resolverPasta } from './historiador.mjs'
 import { registrarSobras, tasksAtivas } from './tasks.mjs'
-import { TETOS, acharIrmaos, conferirMudancas, contarLinhas, criarCaminhoIgnorado, criarIndiceDeCaminhos, lerArquivosRastreados, pastasDeQuemCita, podaGrande, tipoDoArquivo } from './conferencia-das-bases.mjs'
+import { TETOS, acharIrmaos, conferirMudancas, contarLinhas, criarCaminhoIgnorado, criarIndiceDeCaminhos, lerArquivosRastreados, pastasDeQuemCita, podaGrande, regrasDeSaida, tipoDoArquivo } from './conferencia-das-bases.mjs'
 
 /** A mesma frase de `REGRA_DE_IDIOMA` em `src/main/metodologia.ts` — repetida pelo mesmo motivo do historiador (este `.mjs` roda solto na VPS). */
 const REGRA_DE_IDIOMA =
@@ -636,10 +636,8 @@ export function systemPromptDoDocumentador({ repositorio, prefixoIA, verdadeNaIA
     '',
     '## Sai, a cada passada, nos itens ligados aos arquivos que a atividade tocou',
     '',
-    '- Um teste passou a pegar o problema: o item vira uma linha, o título e "(Teste que pega: <caminho>)".',
-    '- O comentário com o porquê já está no código: apague o item.',
-    `- O fato já está na base da verdade (${ondeEstaAVerdade}): apague, ou deixe uma linha de ponteiro.`,
-    '- Item repetido: junte.',
+    // LOTE 2 (23/12): as regras de saída têm uma fonte só (`regrasDeSaida`), que o pedido da passada também usa.
+    ...regrasDeSaida(ondeEstaAVerdade),
     '',
     '## Tetos (a plataforma confere antes de gravar e recusa)',
     '',

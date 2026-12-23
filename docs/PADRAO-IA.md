@@ -168,6 +168,10 @@ docs/.IA/
   aceite ou instrução de fase.
 - **Tetos conferidos por máquina antes de gravar:** `ARMADILHAS.md` até 250 linhas, `CLAUDE.md` até 120, README da `.IA` até 40. Arquivo que já está acima do teto só pode
   diminuir. Quem confere é `ponte/conferencia-das-bases.mjs`; para medir um repositório à mão, `node scripts/conferir-bases.mjs <pasta do repositório>`.
+- **Na passada, nada sai calado do `ARMADILHAS.md`.** O escritor sabe do teto antes de escrever (o pedido diz "N de 250 linhas, faltam K" e, a partir de 90%, manda enxugar pelas regras
+  de saída antes de acrescentar). Cada item (`## `) que ele tira vai declarado, com a regra de saída (`teste-pega`, `foi-para-a-verdade`, `juntado` ou `ficou-falso`) e o destino; a máquina
+  recusa o item que sumiu sem declaração, a declaração que ela desmente (página inexistente, título que não está lá) e o espaçamento entre itens tirado para caber. O que não cabe no teto
+  não se perde: o escritor o devolve em `naoCoube`, e o fato inteiro vai ao resumo, à saúde e à pendência. A poda geral é o comando `podar` (§16).
 - Decisão de processo que vale para o projeto todo (como o review proporcional) fica uma vez só, no repositório-dono; os outros apontam para ela e não a copiam.
 
 ## 8. Num projeto (a pasta acima dos repositórios)
@@ -370,7 +374,8 @@ O merge da atividade não aprova a base da verdade, porque a documentação vem 
 | SPEC, plano e review final | Decisões citadas e respeitadas (§5) | Recusa ou cartão de conflito |
 | Fim da atividade, também a cancelada | O card da atividade, lido na hora | Passada de documentação |
 | Semanal | Toda página contra o código; toda decisão do registro com destino, e o destino ainda dizendo aquilo; decisão aceita cujo código sumiu; índice completo; tetos; regra sem origem | Correções pela passada; o resto num cartão só |
-| Sempre visível | A última passada, a fila, o atraso de cada repositório, as decisões por estado, o que espera uma pessoa e o que entrou sem conferência, por tipo | A saúde da documentação, consultada pela conversa |
+| Sempre visível | A última passada, a fila, o atraso de cada repositório, as decisões por estado, o que espera uma pessoa o que entrou sem conferência, por tipo, e o que saiu das páginas (itens retirados por regra, linhas removidas e o que não coube no teto) | A saúde da documentação, consultada pela conversa |
+| A pedido (`podar`) | O `ARMADILHAS.md` (ou outra página `.md` da `.IA`) enxugado sem fato novo: cada item retirado conferido, um a um, como preservado em outro lugar ou falso no código | Commit "poda: ..." no git da documentação; um item `perdido` volta ao escritor uma vez e, se persistir, a poda inteira é desfeita |
 
 ## 17. Garantia por máquina
 
@@ -386,6 +391,8 @@ O merge da atividade não aprova a base da verdade, porque a documentação vem 
 | A origem é verdadeira | Linha nova com "decisão de <Nome>, card <N>" precisa de comentário desse autor no card; sem ele, volta ao escritor (card sem retrato não acusa) |
 | A base não é diário nem backlog | Linha nova com nota de pendência ou de andamento ("p-1", "segue em aberto", "Entrega 2 do ...", "em avaliação)", "ainda não está no código") volta ao escritor. "Título em aberto" e afins são negócio e passam |
 | Medida de teste fora da base | Linha nova com ambiente de teste (`teste04`, `HML_`, `DEV_`, "banco de teste") e uma medida (N de M, valor com 2 casas, s/ms, MB/GB, contagem) volta ao escritor e sai como dado de banco |
+| Nada some calado do ARMADILHAS.md | Item (`## `) que saiu sem declarar a regra de saída e o destino, ou com declaração desmentida, e o espaçamento entre itens tirado para caber, voltam ao escritor; o que saiu fica em `retirados` do resumo e da saúde (com as linhas removidas de qualquer página) |
+| O que não cabe no teto não se perde | `naoCoube` do escritor (fato inteiro e porquê) vai ao resumo, à saúde e à pendência da passada |
 | Cada fato numa página | Linha nova que repete 10 palavras seguidas de outra página é só aviso (resumo e saúde), por ora |
 | Arquivo gerado não é ponteiro quebrado | Caminho citado que não existe mas o git ignora (`bootstrap/cache/config.php`) passa |
 | Mudou a decisão, muda o que depende dela | A plataforma lista o que cita a decisão substituída; a passada só fecha com a lista zerada |
