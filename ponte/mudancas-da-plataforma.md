@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-23 10:05
+A prova de tela (`testar_na_tela`, `ver_tela`) passa a ler e agir dentro de janela interna: iframe do mesmo site, como a janela que abre por cima da página. O texto vem com o cabeçalho `[janela interna: /caminho]` e o resultado do passo diz "na janela interna". Iframe de outro site e CAPTCHA não são lidos nem tocados.
+
 ## 2026-12-22 22:08
 Numa instância, `chamar_api` num host do cliente passa a rodar pela VPS, com a VPN, a `credencial` e `guardar_como`/`usar`; só o preview continua fora. A prova de tela entra numa fila de um navegador por vez (espera até 8 min; o resumo diz quanto esperou). Teste no ambiente do cliente não precisa mais da pista da VPS.
 

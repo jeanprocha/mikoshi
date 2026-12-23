@@ -55,6 +55,9 @@ import {
   MAX_BYTES_DA_RESPOSTA_NA_TELA,
   MAX_RESPOSTAS_DA_API,
   MAX_TEXTO_LIDO,
+  MAX_JANELAS_INTERNAS,
+  MAX_NIVEIS_DE_JANELA_INTERNA,
+  caminhoDeJanelaInterna,
   RE_ROTA_DE_SESSAO,
   SELETORES_DE_CAMADA_SOBREPOSTA,
   descreverDocumento,
@@ -140,7 +143,143 @@ const localizadorDe = (pagina, alvo) => {
   if (!a.ok) throw new Error(a.motivo)
   return localizador(pagina, a)
 }
-const visiveis = (pagina, alvo) => localizadorDe(pagina, alvo).filter({ visible: true })
+
+/**
+ * JANELA INTERNA (iframe do mesmo site). O Ctrl-e (PHP legado) abre a janela do item com `openModal` (`js/modalnew.js`):
+ * `<div class="backJanela"><div class="janela"><iframe src="infoProdutoMovimento.php?…"></iframe>…`. Tudo — abas, campos, o texto
+ * que a QA precisa provar — fica DENTRO do iframe, e o `getByText` da página só enxerga o documento principal: a QA clicava no
+ * produto, a janela abria, e a ferramenta não lia nada nem clicava nas abas (cinco rodadas de QA perdidas). Abrir a URL do iframe
+ * sozinho também não serve: ela depende da sessão da nota.
+ *
+ * Playwright localiza em `Frame` com a mesma API da `Page`, então basta escolher QUAL quadro receber o alvo. A regra é determinística:
+ *  1. Janela modal = iframe visível cujo centro, por `document.elementFromPoint`, é o próprio iframe (está por cima de tudo) E que está
+ *     dentro de um contêiner sobreposto (`position: fixed`, ou `absolute` com z-index) OU cobre boa parte da janela do navegador.
+ *  2. Havendo janela modal, o alvo é procurado NELA primeiro (a mais recente no DOM primeiro; iframe dentro dela, antes dela mesma);
+ *     o mesmo alvo no fundo da página está coberto e o clique falharia. Sem achado visível, segue para o documento principal.
+ *  3. Sem janela modal (ou sem achado nela): documento principal primeiro; sem achado visível lá, nos iframes visíveis do mesmo site.
+ * Dentro de UM quadro, a ambiguidade continua sendo a de sempre (`camadasDosCandidatos` / `escolherCandidato`).
+ * Só entra iframe de MESMA ORIGEM do documento principal (`about:blank`/`srcdoc` herdam a do pai), visível e que não seja CAPTCHA:
+ * iframe de outro site nunca é lido nem tocado, e o CAPTCHA continua "só detecta, nunca age".
+ */
+const ehDeCaptcha = (url) => classificarCaptcha({ srcs: [url], globais: [] }).length > 0
+const origemDe = (url) => {
+  try {
+    const u = new URL(url)
+    return /^https?:$/.test(u.protocol) ? u.origin : null
+  } catch {
+    return null
+  }
+}
+const hostDe = (url) => {
+  try {
+    return new URL(url).host || url
+  } catch {
+    return String(url).split(/[?#]/)[0]
+  }
+}
+
+/** Roda NO NAVEGADOR, no documento que contém o iframe: ele está visível? Está por cima (janela modal)? */
+function medirIframeNoNavegador(el) {
+  const r = el.getBoundingClientRect()
+  const cs = getComputedStyle(el)
+  // A área de conteúdo (sem a borda de 2 px que o navegador dá a todo iframe) precisa ter tamanho: o pixel de rastreio `width=0 height=0` mede 4×4 por fora.
+  const visivel = el.clientWidth >= 5 && el.clientHeight >= 5 && r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) > 0
+  if (!visivel) return { visivel: false, modal: false }
+  const topo = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === el
+  const area = innerWidth * innerHeight
+  const cobreMuito = area > 0 && r.width * r.height >= area * 0.4
+  let sobreposto = false
+  for (let a = el; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+    const c = getComputedStyle(a)
+    if (c.position === 'fixed' || (c.position === 'absolute' && Number.parseInt(c.zIndex, 10) > 0)) {
+      sobreposto = true
+      break
+    }
+  }
+  return { visivel: true, modal: topo && (sobreposto || cobreMuito) }
+}
+
+/**
+ * As janelas internas visíveis da página, em árvore (`filhos`), e os iframes visíveis que NÃO são do mesmo site ou são CAPTCHA
+ * (`naoLidas`: só ficam para a linha de aviso). Limites: `MAX_JANELAS_INTERNAS` janelas, `MAX_NIVEIS_DE_JANELA_INTERNA` níveis e 25
+ * iframes examinados. Nunca lança: iframe que navega no meio da leitura simplesmente some da lista.
+ */
+async function arvoreDeJanelas(pagina) {
+  const raiz = { frame: pagina.mainFrame(), modal: false, filhos: [] }
+  const naoLidas = []
+  if (raiz.frame.childFrames().length === 0) return { raiz, naoLidas, total: 0 }
+  const origem = origemDe(pagina.url())
+  let total = 0
+  let examinados = 0
+  const visitar = async (no, nivel) => {
+    if (nivel > MAX_NIVEIS_DE_JANELA_INTERNA) return
+    for (const f of no.frame.childFrames()) {
+      if (examinados >= 25 || f.isDetached()) continue
+      examinados++
+      let info
+      try {
+        const el = await f.frameElement()
+        info = await el.evaluate(medirIframeNoNavegador)
+      } catch {
+        continue
+      }
+      if (!info.visivel) continue
+      const url = f.url()
+      const herda = /^about:(blank|srcdoc)$/i.test(url)
+      if (ehDeCaptcha(url) || !(herda || (origem && origemDe(url) === origem))) {
+        naoLidas.push({ host: hostDe(url), captcha: ehDeCaptcha(url) })
+        continue
+      }
+      if (total >= MAX_JANELAS_INTERNAS) continue
+      total++
+      const filho = { frame: f, modal: info.modal, filhos: [] }
+      no.filhos.push(filho)
+      await visitar(filho, nivel + 1)
+    }
+  }
+  await visitar(raiz, 1)
+  return { raiz, naoLidas, total }
+}
+
+/** A ordem de busca da regra acima: janelas modais (a mais nova primeiro), o próprio quadro, depois as janelas que não são modais. */
+function ordemDeBusca(no) {
+  const modais = no.filhos.filter((f) => f.modal).reverse()
+  const demais = no.filhos.filter((f) => !f.modal)
+  return [...modais.flatMap(ordemDeBusca), no, ...demais.flatMap(ordemDeBusca)]
+}
+
+/** Os quadros onde procurar um alvo, na ordem da regra; o primeiro é sempre o principal quando a página não tem janela interna. */
+async function quadrosDeBusca(pagina) {
+  const { raiz } = await arvoreDeJanelas(pagina)
+  return ordemDeBusca(raiz).map((no) => ({ quadro: no.frame, janela: no.frame === pagina.mainFrame() ? null : caminhoDeJanelaInterna(no.frame.url()) }))
+}
+
+/**
+ * Acha o alvo no quadro certo (regra de `JANELA INTERNA`, acima) e devolve o localizador dos VISÍVEIS dele, mais `janela`: o caminho
+ * da janela interna onde achou (ou `null`, no documento principal). Sem iframe na página é o caminho antigo, sem custo. Com iframe,
+ * olha de novo a cada 200 ms até `prazoMs`, porque a janela abre depois do clique; sem achado, devolve o do documento principal
+ * (quem chama espera nele e falha com a mensagem de sempre). `gasto` é o tempo já esperado aqui, para quem espera depois descontar.
+ */
+async function alvoNaTela(pagina, alvo, prazoMs = 0) {
+  const a = interpretarAlvo(alvo)
+  if (!a.ok) throw new Error(a.motivo)
+  const principal = localizador(pagina, a).filter({ visible: true })
+  if (pagina.mainFrame().childFrames().length === 0) return { alvo: principal, janela: null, gasto: 0 }
+  const inicio = Date.now()
+  for (;;) {
+    for (const q of await quadrosDeBusca(pagina)) {
+      const loc = q.quadro === pagina.mainFrame() ? principal : localizador(q.quadro, a).filter({ visible: true })
+      if ((await loc.count().catch(() => 0)) > 0) return { alvo: loc, janela: q.janela, gasto: Date.now() - inicio }
+    }
+    if (Date.now() - inicio >= prazoMs) return { alvo: principal, janela: null, gasto: Date.now() - inicio }
+    await dormir(200)
+  }
+}
+
+/** A frase que o resultado do passo traz quando agiu ou leu dentro de uma janela interna (para a QA saber onde clicou). */
+const naJanela = (janela) => (janela ? `na janela interna ${janela}` : '')
+/** Junta o aviso da janela interna ao detalhe do passo. */
+const comJanela = (r, janela) => (janela ? { ...r, detalhe: [naJanela(janela), r.detalhe].filter(Boolean).join(' — ') } : r)
 
 /**
  * 10/11 (6.6 da REIN): "Padaria Pão Quente Teste C7" estava na sugestão do popover E na lista de OS atrás da gaveta. O `.first()`
@@ -354,9 +493,21 @@ async function diagnosticarAlvo(pagina, alvoTexto, acao) {
   try {
     const a = interpretarAlvo(alvoTexto)
     if (!a.ok) return null
-    const todos = localizador(pagina, a)
+    // Com janela interna aberta, o alvo ausente do documento principal pode estar nela: diagnostica no quadro que a regra escolheria.
+    let todos = localizador(pagina, a)
+    let onde = ''
+    if (pagina.mainFrame().childFrames().length > 0) {
+      for (const q of await quadrosDeBusca(pagina)) {
+        const loc = q.quadro === pagina.mainFrame() ? todos : localizador(q.quadro, a)
+        if ((await loc.filter({ visible: true }).count().catch(() => 0)) > 0) {
+          todos = loc
+          onde = q.janela ? ` (na janela interna ${q.janela})` : ''
+          break
+        }
+      }
+    }
     const n = await todos.count()
-    const rotulo = JSON.stringify(alvoTexto)
+    const rotulo = JSON.stringify(alvoTexto) + onde
     if (n === 0) return `${rotulo} não está na tela agora (nada casa com esse texto/rótulo)`
     const vis = todos.filter({ visible: true })
     if ((await vis.count()) === 0) return `${rotulo} existe na página (${n}×), mas está OCULTO agora — a tela ainda não chegou ao ponto em que ele aparece`
@@ -536,14 +687,56 @@ async function tirarFoto(ctx, nome) {
 async function lerDe(pagina, alvo, oculto = false) {
   if (!alvo) return lerATelaPorCamadas(pagina)
   // `oculto: true` (13/12): `input type="hidden"` (finalidade_emissao, codfornec…) nunca é visível; sem o filtro o passo lê o valor mesmo assim.
-  const loc = oculto ? localizadorDe(pagina, alvo).first() : visiveis(pagina, alvo).first()
-  await loc.waitFor({ state: 'attached', timeout: 5000 })
-  return loc.evaluate((el) => {
+  // Oculto não passa pela escolha de quadro por visibilidade: o `hidden` fica no documento onde está o formulário, e o procuramos nos
+  // quadros na ordem da regra (a janela interna primeiro) pela presença, não pela visibilidade.
+  let loc
+  let janela = null
+  // O que `alvoNaTela` já esperou sai do prazo do `waitFor` abaixo: sem isso, alvo ausente em página com iframe custaria o prazo duas vezes.
+  let gasto = 0
+  if (oculto) {
+    loc = localizadorDe(pagina, alvo).first()
+    if (pagina.mainFrame().childFrames().length > 0 && (await localizadorDe(pagina, alvo).count().catch(() => 0)) === 0) {
+      const a = interpretarAlvo(alvo)
+      for (const q of await quadrosDeBusca(pagina)) {
+        if ((await localizador(q.quadro, a).count().catch(() => 0)) > 0) {
+          loc = localizador(q.quadro, a).first()
+          janela = q.janela
+          break
+        }
+      }
+    }
+  } else {
+    const r = await alvoNaTela(pagina, alvo, 5000)
+    loc = r.alvo.first()
+    janela = r.janela
+    gasto = r.gasto
+  }
+  await loc.waitFor({ state: 'attached', timeout: Math.max(250, 5000 - gasto) })
+  const lido = await loc.evaluate((el) => {
     if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
       return el.type === 'password' ? { texto: '(campo de senha: valor não lido)', ehCampo: false } : { texto: el.value, ehCampo: true }
     }
     return { texto: el.innerText, ehCampo: false }
   })
+  return { ...lido, janela }
+}
+
+/** O texto de cada janela interna visível (a de cima primeiro) e os iframes que não se leem. Nunca lança. */
+async function lerJanelasInternas(pagina) {
+  const vazio = { janelas: [], naoLidas: [] }
+  if (pagina.mainFrame().childFrames().length === 0) return vazio
+  try {
+    const { raiz, naoLidas } = await arvoreDeJanelas(pagina)
+    const janelas = []
+    for (const no of ordemDeBusca(raiz)) {
+      if (no.frame === pagina.mainFrame()) continue
+      const texto = await no.frame.locator('body').evaluate((b) => b.innerText ?? '').catch(() => '')
+      janelas.push({ url: no.frame.url(), texto })
+    }
+    return { janelas, naoLidas }
+  } catch {
+    return vazio
+  }
 }
 
 /**
@@ -593,8 +786,10 @@ async function lerATelaPorCamadas(pagina) {
       resto: el.innerText ?? ''
     }
   }, [...SELETORES_DE_CAMADA_SOBREPOSTA])
-  const montado = montarTextoPorCamadas(partes)
-  return { texto: montado.texto, ehCampo: false, camada: montado.camadaCaracteres }
+  // A janela interna (iframe do mesmo site) não está no `innerText` do documento: lê-se cada uma à parte (ver `JANELA INTERNA`).
+  const { janelas, naoLidas } = await lerJanelasInternas(pagina)
+  const montado = montarTextoPorCamadas({ ...partes, janelas, naoLidas })
+  return { texto: montado.texto, ehCampo: false, camada: montado.camadaCaracteres, janelas: montado.janelas, janelasLidas: janelas }
 }
 const textoDe = async (pagina, alvo) => (await lerDe(pagina, alvo)).texto
 
@@ -652,8 +847,24 @@ function coletarNoNavegador(raiz) {
 /** O que `coletarNoNavegador` achou no alvo (ou na página inteira, sem alvo). Nunca lança: sem coleta, nada é acrescentado. */
 async function coletarDe(pagina, alvo) {
   try {
-    if (!alvo) return await pagina.evaluate(coletarNoNavegador, null)
-    return await visiveis(pagina, alvo).first().evaluate(coletarNoNavegador)
+    if (!alvo) {
+      const base = await pagina.evaluate(coletarNoNavegador, null)
+      // Os campos da janela interna (o formulário da janela do item) também são "o que está na tela".
+      if (pagina.mainFrame().childFrames().length === 0) return base
+      const { raiz } = await arvoreDeJanelas(pagina)
+      const campos = [...base.campos]
+      let atributos = base.atributos ?? ''
+      for (const no of ordemDeBusca(raiz)) {
+        if (no.frame === pagina.mainFrame()) continue
+        const extra = await no.frame.evaluate(coletarNoNavegador, null).catch(() => null)
+        if (extra) {
+          campos.push(...extra.campos)
+          atributos = [atributos, extra.atributos].filter(Boolean).join(' ')
+        }
+      }
+      return { ...base, campos, atributos }
+    }
+    return await (await alvoNaTela(pagina, alvo)).alvo.first().evaluate(coletarNoNavegador)
   } catch {
     return { campos: [], atributos: '' }
   }
@@ -736,8 +947,8 @@ async function executarPasso(ctx, p) {
       return { detalhe: `${status !== undefined ? `HTTP ${status}, ` : ''}título ${JSON.stringify(titulo.slice(0, 80))}` }
     }
     case 'clicar': {
-      const alvo = visiveis(pagina, p.alvo)
-      await alvo.first().waitFor({ state: 'attached', timeout: t })
+      const { alvo, janela, gasto } = await alvoNaTela(pagina, p.alvo, t)
+      await alvo.first().waitFor({ state: 'attached', timeout: Math.max(250, t - gasto) })
       // Espera (dentro do prazo do passo) um candidato que NÃO esteja coberto: a sugestão do popover chega depois do debounce e da
       // Api, e até lá só existe o texto igual por trás da gaveta. Todos cobertos até o fim: clica no primeiro, e o erro diz quem cobre.
       const fim = Date.now() + t
@@ -751,25 +962,27 @@ async function executarPasso(ctx, p) {
       const n = await alvo.count()
       await alvo.nth(i ?? 0).click({ timeout: Math.max(1000, fim - Date.now()) })
       await sossegar(ctx.atual())
-      if (n <= 1) return {}
+      if (n <= 1) return comJanela({}, janela)
       const cobertos = camadas.filter((c) => c.estado === 'coberto').length
-      return { detalhe: `${n} correspondências visíveis; cliquei na ${i === null || i === 0 ? 'primeira' : `${i + 1}ª`}${cobertos ? ` (${cobertos} coberta(s) por outra camada, ignorada(s))` : ''}` }
+      return comJanela({ detalhe: `${n} correspondências visíveis; cliquei na ${i === null || i === 0 ? 'primeira' : `${i + 1}ª`}${cobertos ? ` (${cobertos} coberta(s) por outra camada, ignorada(s))` : ''}` }, janela)
     }
     case 'digitar': {
-      const campo = visiveis(pagina, p.alvo).first()
-      await campo.waitFor({ state: 'attached', timeout: t })
+      const r = await alvoNaTela(pagina, p.alvo, t)
+      const campo = r.alvo.first()
+      await campo.waitFor({ state: 'attached', timeout: Math.max(250, t - r.gasto) })
       const texto = p.texto ?? ''
       await campo.fill('', { timeout: t })
       // Teclas de verdade: campo de busca com sugestão (a Nova OS) reage a keydown/keyup, não só ao `input` que o `fill` dispara.
       if (texto.length > 0 && texto.length <= 200) await campo.pressSequentially(texto, { delay: 15, timeout: t })
       else if (texto.length > 0) await campo.fill(texto, { timeout: t })
-      return {}
+      return comJanela({}, r.janela)
     }
     case 'escolher': {
       // Quinta atividade da REIN (30/10): a loja de um <select> nativo só trocou com ArrowDown, e a letra "T" caiu em TUBIS e criou três
       // OS na loja errada. Aqui a opção é escolhida pelo value ou pelo rótulo, e o que não casa volta com a lista das opções.
-      const campo = visiveis(pagina, p.alvo).first()
-      await campo.waitFor({ state: 'attached', timeout: t })
+      const r = await alvoNaTela(pagina, p.alvo, t)
+      const campo = r.alvo.first()
+      await campo.waitFor({ state: 'attached', timeout: Math.max(250, t - r.gasto) })
       const info = await campo.evaluate((el) =>
         el.tagName === 'SELECT'
           ? { select: true, multiplo: el.multiple, opcoes: [...el.options].map((o) => ({ value: o.value, label: o.label || o.textContent || '', disabled: o.disabled })) }
@@ -783,7 +996,7 @@ async function executarPasso(ctx, p) {
       await campo.selectOption({ index: decisao.indice }, { timeout: t })
       const marcado = await campo.evaluate((el) => (el.selectedOptions[0]?.label ?? el.selectedOptions[0]?.textContent ?? '').replace(/\s+/g, ' ').trim())
       await sossegar(ctx.atual())
-      return { detalhe: mascararTexto(`escolhida a opção ${JSON.stringify(marcado)}${decisao.aviso ? ` (${decisao.aviso})` : ''}`, ctx.segredos) }
+      return comJanela({ detalhe: mascararTexto(`escolhida a opção ${JSON.stringify(marcado)}${decisao.aviso ? ` (${decisao.aviso})` : ''}`, ctx.segredos) }, r.janela)
     }
     case 'teclar': {
       await pagina.keyboard.press(p.tecla)
@@ -812,10 +1025,11 @@ async function executarPasso(ctx, p) {
           // candidatos e todos cobertos, segue esperando (sem a leitura por camadas, que também leria o texto de trás).
           let soCobertos = false
           try {
-            const vis = visiveis(ctx.atual(), p.alvo)
-            await vis.first().waitFor({ state: 'attached', timeout: Math.max(250, Math.min(1000, fim - Date.now())) })
+            const janelaDoPasso = Math.max(250, Math.min(1000, fim - Date.now()))
+            const { alvo: vis, janela, gasto } = await alvoNaTela(ctx.atual(), p.alvo, janelaDoPasso)
+            await vis.first().waitFor({ state: 'attached', timeout: Math.max(250, janelaDoPasso - gasto) })
             const camadas = await camadasDosCandidatos(vis)
-            if (!camadas.length || escolherCandidato(camadas) !== null) return {}
+            if (!camadas.length || escolherCandidato(camadas) !== null) return comJanela({}, janela)
             soCobertos = true
             ultimoErro = new Error(`achei "${p.alvo}", mas só coberto por outra camada (${camadas.find((c) => c.por)?.por ?? '?'}) — o que a pessoa vê na frente não tem esse texto`)
             await dormir(250)
@@ -824,8 +1038,10 @@ async function executarPasso(ctx, p) {
           }
           if (!soCobertos && alvo.ok && alvo.tipo === 'texto') {
             try {
-              const { texto } = await lerATelaPorCamadas(ctx.atual())
-              if (textoConfere(texto, alvo.valor, { exato: alvo.exato })) return { detalhe: 'achado no texto visível da tela (leitura por camadas)' }
+              const { texto, janelas } = await lerATelaPorCamadas(ctx.atual())
+              if (textoConfere(texto, alvo.valor, { exato: alvo.exato })) {
+                return { detalhe: `achado no texto visível da tela (leitura por camadas)${janelas?.length ? `; a tela tem janela interna (${janelas.join(', ')})` : ''}` }
+              }
             } catch {
               // a página pode estar navegando: tenta de novo até o prazo
             }
@@ -843,9 +1059,11 @@ async function executarPasso(ctx, p) {
         return { lido: mascararTexto(r.lido, ctx.segredos), emLinhas: true, detalhe: mascararTexto(r.detalhe, ctx.segredos) }
       }
       if (p.pagina !== undefined || p.arquivo !== undefined) throw new Error(SEM_ARQUIVO_NA_FRENTE)
-      const { texto: bruto, ehCampo, camada } = await lerDe(pagina, p.alvo, p.oculto === true)
+      const { texto: bruto, ehCampo, camada, janela, janelas } = await lerDe(pagina, p.alvo, p.oculto === true)
+      // Janela interna: com alvo, diz onde achou; sem alvo, diz quais janelas entraram no texto (os blocos `[janela interna: …]`).
+      const ondeLeu = janela ? naJanela(janela) : janelas?.length ? `a tela tem janela interna lida: ${janelas.join(', ')}` : ''
       // Campo: o valor EXATO (dois espaços ficam visíveis); o resto da tela continua normalizado.
-      if (ehCampo) return { lido: mostrarValorDeCampo(String(bruto), ctx.segredos) }
+      if (ehCampo) return { lido: mostrarValorDeCampo(String(bruto), ctx.segredos), ...(ondeLeu ? { detalhe: ondeLeu } : {}) }
       // Espaço colapsado como antes; a quebra entre as camadas ([camada sobreposta] / [principal] / [resto da tela]) fica.
       const lido = mascararTexto(String(bruto).replace(/[ \t\r]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim(), ctx.segredos).slice(0, MAX_TEXTO_LIDO)
       // D3: `camada` só existe na leitura da tela inteira — o resumo diz "camada sobreposta: N caracteres".
@@ -854,7 +1072,7 @@ async function executarPasso(ctx, p) {
       const doForm = formatarCamposLidos(campos, ctx.segredos)
       // O resumo corta o texto lido em MAX_TEXTO_LIDO: o texto visível cede o lugar, os campos não.
       const texto = lido.slice(0, Math.max(500, MAX_TEXTO_LIDO - doForm.length - 1))
-      return { lido: [texto || '(vazio)', doForm].filter(Boolean).join('\n'), ...(camada !== undefined ? { camada } : {}) }
+      return { lido: [texto || '(vazio)', doForm].filter(Boolean).join('\n'), ...(camada !== undefined ? { camada } : {}), ...(ondeLeu ? { detalhe: mascararTexto(ondeLeu, ctx.segredos) } : {}) }
     }
     case 'janela': {
       // 10/11: vale para os passos seguintes, na mesma página (o layout responde ao resize como no navegador de verdade).
@@ -868,19 +1086,19 @@ async function executarPasso(ctx, p) {
       // código e pela foto — a prova não lia estilo nem rolagem. Aqui é o estilo CALCULADO pelo navegador e a geometria de verdade.
       if (p.alvo && p.semRolagem) {
         // 11/11 (7.3): a rolagem SÓ do elemento do critério — a tabela de OS da mesma página, que já rolava, não reprova o formulário.
-        const alvo = visiveis(pagina, p.alvo)
-        await alvo.first().waitFor({ state: 'attached', timeout: t })
+        const { alvo, janela, gasto } = await alvoNaTela(pagina, p.alvo, t)
+        await alvo.first().waitFor({ state: 'attached', timeout: Math.max(250, t - gasto) })
         const camadas = await camadasDosCandidatos(alvo)
         const i = escolherCandidato(camadas) ?? 0
         const medida = await alvo.nth(i).evaluate(medirRolagemNoNavegador)
         const { detalhe, temRolagem } = resumirRolagem(medida)
         const texto = mascararTexto(detalhe, ctx.segredos)
         if (temRolagem) throw new Error(`há rolagem horizontal — ${texto}`)
-        return { detalhe: texto }
+        return comJanela({ detalhe: texto }, janela)
       }
       if (p.alvo) {
-        const alvo = visiveis(pagina, p.alvo)
-        await alvo.first().waitFor({ state: 'attached', timeout: t })
+        const { alvo, janela, gasto } = await alvoNaTela(pagina, p.alvo, t)
+        await alvo.first().waitFor({ state: 'attached', timeout: Math.max(250, t - gasto) })
         const camadas = await camadasDosCandidatos(alvo)
         const i = escolherCandidato(camadas) ?? 0
         const n = await alvo.count()
@@ -899,7 +1117,7 @@ async function executarPasso(ctx, p) {
             passaDaBorda: r.width > 0 && r.right > document.documentElement.clientWidth + 1
           }
         }, p.propriedades ?? [...PROPRIEDADES_DA_MEDICAO])
-        return { detalhe: mascararTexto(resumirEstilo(medida, n), ctx.segredos) }
+        return comJanela({ detalhe: mascararTexto(resumirEstilo(medida, n), ctx.segredos) }, janela)
       }
       const medida = await pagina.evaluate(medirRolagemNoNavegador, null)
       const { detalhe, temRolagem } = resumirRolagem(medida)
@@ -937,19 +1155,26 @@ async function executarPasso(ctx, p) {
       let visivel = ''
       let ehCampo = false
       let atributos = ''
+      let janelaDoAlvo = null
+      let janelasLidas = []
       do {
         try {
-          ;({ texto: visivel, ehCampo } = await lerDe(ctx.atual(), p.alvo))
+          ;({ texto: visivel, ehCampo, janela: janelaDoAlvo, janelasLidas = [] } = await lerDe(ctx.atual(), p.alvo))
           // 15/11 (4.6): texto que só existe em aria-label/title (botão de ícone) também confere.
           atributos = ehCampo ? '' : (await coletarDe(ctx.atual(), p.alvo)).atributos
         } catch {
           visivel = ''
           ehCampo = false
           atributos = ''
+          janelaDoAlvo = null
+          janelasLidas = []
         }
         const confere = conferePorTextoOuAtributos(visivel, atributos, p.texto, { exato: p.exato === true, ehCampo })
+        // Sem alvo, o texto lido inclui as janelas internas: diz em qual delas o texto foi achado, para a QA saber onde ele está.
+        const achadaEm = p.alvo ? null : janelasLidas.find((j) => textoConfere(j.texto, p.texto, { exato: false }))
+        const onde = janelaDoAlvo ?? (achadaEm ? caminhoDeJanelaInterna(achadaEm.url) : null)
         // `ausente`: passa na primeira leitura em que o texto não está (o botão some depois da resposta do servidor).
-        if (p.ausente ? !confere : confere) return p.ausente ? { detalhe: `${JSON.stringify(p.texto)} não está na tela` } : {}
+        if (p.ausente ? !confere : confere) return p.ausente ? { detalhe: `${JSON.stringify(p.texto)} não está na tela` } : comJanela({}, onde)
         await dormir(250)
       } while (Date.now() < fim)
       if (p.ausente) {

@@ -366,6 +366,15 @@ if (!NA_VPS) {
     ok('D3: nó sobreposto dentro de outro (diálogo na doca) não duplica: fica o maior; sem main não há "[principal]"', aninhado.texto === '[camada sobreposta] Doca A B C\n[resto da tela] fim' && aninhado.camadaCaracteres === 10, aninhado.texto)
     const semCamada = N.montarTextoPorCamadas({ camada: [], principal: '', resto: 'só o body' })
     ok('D3: sem camada nem main o texto é o body como sempre (sem rótulo), e camada = 0', semCamada.texto === 'só o body' && semCamada.camadaCaracteres === 0, semCamada.texto)
+    // 23/12: janelas internas (iframe do mesmo site) no texto lido
+    const jn = N.montarTextoPorCamadas({ camada: [], principal: 'Lista de produtos', resto: 'Lista de produtos Rodapé', janelas: [{ url: 'http://x/infoProdutoMovimento.php?idtprod=7&t=segredo', texto: 'Ficha  do produto\n Saldo 42' }, { url: 'http://x/outra.php', texto: 'Ficha do produto Saldo 42' }, { url: 'http://x/vazia.php', texto: '  ' }], naoLidas: [{ host: 'pagamento.exemplo.com', captcha: false }, { host: 'www.google.com', captcha: true }] })
+    ok('janela interna: vem antes do principal, com o cabeçalho só com o caminho; a repetida e a vazia não entram', jn.texto.startsWith('[janela interna: /infoProdutoMovimento.php] Ficha do produto Saldo 42\n') && jn.texto.split('Saldo 42').length === 2 && !jn.texto.includes('segredo') && !jn.texto.includes('vazia') && jn.texto.indexOf('[principal]') > 0 && jn.janelas.join() === '/infoProdutoMovimento.php', jn.texto)
+    ok('janela interna: iframe de outro site e CAPTCHA viram só uma linha cada', jn.texto.includes('[janela interna de outro site: pagamento.exemplo.com, não lida]') && jn.texto.includes('[janela interna de CAPTCHA: www.google.com, não lida]'), jn.texto)
+    const longa = N.montarTextoPorCamadas({ camada: [], principal: 'PRINCIPAL-AQUI', resto: 'PRINCIPAL-AQUI', janelas: [1, 2, 3].map((i) => ({ url: `http://x/j${i}.php`, texto: `${'palavra'.repeat(1000)}${i}` })) })
+    ok('janela interna: cada janela e o conjunto têm teto, e o principal continua dentro do teto de leitura', longa.texto.length < N.MAX_TEXTO_LIDO * 1.2 && longa.texto.includes('[principal] PRINCIPAL-AQUI') && longa.texto.indexOf('[principal]') <= N.MAX_TEXTO_LIDO, `${longa.texto.length} ${longa.texto.indexOf('[principal]')}`)
+    ok('janela interna: caminhoDeJanelaInterna tira query e hash; about:blank fica como está', N.caminhoDeJanelaInterna('https://h.com/a/b.php?x=1#y') === '/a/b.php' && N.caminhoDeJanelaInterna('about:blank') === 'about:blank' && N.MAX_JANELAS_INTERNAS === 5 && N.MAX_NIVEIS_DE_JANELA_INTERNA === 3)
+    const igual = N.montarTextoPorCamadas({ camada: [], principal: '', resto: 'só o body' })
+    ok('janela interna: sem janela nenhuma, o texto é o de sempre', igual.texto === 'só o body' && igual.janelas.length === 0)
     ok('D3: normalizarParaConferir tira acento e caixa — "PENDÊNCIA NO CTRL-E" (text-transform) confere com "Pendencia no Ctrl-e"', N.normalizarParaConferir('PENDÊNCIA  NO CTRL-E') === 'pendencia no ctrl-e' && N.textoConfere('… PENDÊNCIA NO CTRL-E …', 'Pendencia no Ctrl-e') && !N.textoConfere('PENDÊNCIA NO CTRL-E', 'Pendência no Ctrl-e', { exato: true }))
     const resCamada = N.montarResumo({ ...base, ok: true, passos: [{ fase: 'prova', n: 1, acao: 'ler', descricao: 'ler a tela', estado: 'ok', lido: '[camada sobreposta] Pendência no Ctrl-e', camada: 19, ms: 5 }] })
     ok('D3: o resumo.md diz "camada sobreposta: N caracteres" no ler da tela inteira', resCamada.includes('texto lido: [camada sobreposta] Pendência no Ctrl-e') && resCamada.includes('camada sobreposta: 19 caracteres'), resCamada)
@@ -680,7 +689,7 @@ busca.addEventListener('keyup',()=>{const q=busca.value.toLowerCase();sug.innerH
 document.getElementById('salvar').onclick=async()=>{const r=await fetch('/api/os',{method:'POST',headers:{'Authorization':'Bearer abc.def.ghi-segredo-no-header','Content-Type':'application/json'},body:JSON.stringify({senha:'x'})});const j=await r.json();st.textContent='Salvo '+j.id;fetch('/api/falha?token=zzz-token-na-url&ok=1');console.error('erro de teste com token=abc123secret no texto')}
 </script></body></html>`
 
-const envios = { recaptcha: 0, fotosNoHandoff: [] }
+const envios = { recaptcha: 0, fotosNoHandoff: [], toqueFora: 0 }
 
 function servidor() {
   let porta = 0
@@ -801,6 +810,35 @@ function servidor() {
     // 25/10: página de login que TEM um reCAPTCHA invisível, mas cujo formulário é enviado de verdade (o login funciona).
     if (url.pathname === '/login-com-widget') return html(`<form method="post" action="/login"><label>Usuário<input name="usuario"></label><label>Senha<input name="senha" type="password"></label><button type="submit">Entrar</button></form><iframe src="/recaptcha/api2/anchor?k=x&size=invisible" style="display:none"></iframe>`)
     if (url.pathname === '/login') return html(`<form method="post"><label>Usuário<input name="usuario"></label><label>Senha<input name="senha" type="password"></label><button type="submit">Entrar</button></form>`)
+    // 23/12 (janela do item do Ctrl-e): `openModal` do `js/modalnew.js` insere `.backJanela > .janela > iframe + .closeModal` no body. O iframe é do
+    // MESMO site e traz as abas e os campos; o fundo tem o mesmo "Salvar" e o mesmo `#st`, para provar que a janela é que recebe o clique.
+    if (url.pathname === '/janela-item') {
+      return html(`<style>body{margin:0}.backJanela{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:100}.janela{position:absolute;left:5%;top:5%;width:90%;height:90%;background:#fff}.janela iframe{width:100%;height:100%;border:0}</style>
+<h1>Movimento de estoque</h1><a id="prod" href="#" onclick="abrir();return false">Produto Parafuso 7</a> <button onclick="document.getElementById('st').textContent='salvou no fundo'">Salvar</button><div id="st"></div>
+<script>function abrir(){document.body.insertAdjacentHTML('beforeend','<div class="backJanela"><div class="janela"><iframe src="/info-produto?idtprod=7&token=sig-secreto-123"></iframe><div class="closeModal"></div></div></div>')}</script>`)
+    }
+    if (url.pathname === '/info-produto') {
+      return html(`<h2>Ficha do produto 7</h2><button onclick="aba('e')">Estoque</button><button onclick="aba('p')">Preços</button>
+<div id="e">Saldo em estoque: 42 unidades</div><div id="p" style="display:none">Preço de venda: 19,90</div>
+<button onclick="document.getElementById('st').textContent='salvou na janela'">Salvar</button><div id="st"></div><input aria-label="Senha da nota" type="password" value="senha-na-janela-777">
+<iframe src="/aba-interna" width="300" height="80"></iframe>
+<script>function aba(x){document.getElementById('e').style.display=x==='e'?'block':'none';document.getElementById('p').style.display=x==='p'?'block':'none'}</script>`)
+    }
+    if (url.pathname === '/aba-interna') return html(`<p>Histórico interno 99</p><button onclick="document.getElementById('x').textContent='detalhou o histórico'">Detalhar</button><div id="x"></div>`)
+    if (url.pathname === '/vazio') return html('<body></body>')
+    // Iframe COMUM (não é janela modal): pequeno, no fluxo da página. O "Salvar" do principal tem a vez; o "Preços" só existe no iframe.
+    if (url.pathname === '/iframe-comum') {
+      return html(`<h1>Página com iframe comum</h1><button onclick="document.getElementById('st').textContent='salvou no fundo'">Salvar</button><div id="st"></div><iframe src="/info-produto" style="width:420px;height:200px"></iframe>`)
+    }
+    // Iframe de OUTRO site (localhost × 127.0.0.1): só a linha de aviso; o botão dele conta o toque no servidor.
+    if (url.pathname === '/outro-site') {
+      return html(`<h1>Página com iframe de outro site</h1><iframe src="http://localhost:${porta}/info-externa" style="width:90%;height:300px"></iframe>`)
+    }
+    if (url.pathname === '/info-externa') return html(`<p>Segredo do outro site</p><button onclick="fetch('/toque-fora')">Entrar fora</button>`)
+    if (url.pathname === '/toque-fora') return (envios.toqueFora++, res.writeHead(200).end('ok'))
+    if (url.pathname === '/iframe-invisivel') {
+      return html(`<h1>Página com iframes que não se veem</h1><iframe src="/info-produto" style="display:none"></iframe><iframe src="/info-produto" width="0" height="0"></iframe><iframe src="/info-produto" style="visibility:hidden;width:300px;height:100px"></iframe><iframe src="/vazio" style="width:300px;height:100px"></iframe>`)
+    }
     res.writeHead(404).end('nada')
   })
   return new Promise((ok) => srv.listen(0, '127.0.0.1', () => ((porta = srv.address().port), ok({ srv, porta }))))
@@ -1297,6 +1335,66 @@ ${valores(b)}`)
     ok('R22: nem o nome que o servidor sugere nem o de dentro do zip saem da pasta da prova', dentro.includes('01-etc_lote-danfes.zip') && !existsSync(join(pasta, 'fora')) && !existsSync(join(tmp, 'fora')) && dentro.every((f) => !f.includes('..')), dentro.join(' '))
     const { r: sem } = await rodar([{ acao: 'abrir', url: `${BASE}/baixar/tela` }, { acao: 'ler', pagina: 1 }])
     ok('R22: `pagina` sem arquivo baixado na frente é recusada com a explicação', sem.ok === false && det(sem, 1).includes('não há nenhum na frente'), det(sem, 1))
+  }
+  // R23 — 23/12 (janela do item do Ctrl-e): iframe do mesmo site por cima da página. Lê o conteúdo, age nele (abas, botões), diz onde agiu, e
+  // nunca toca em iframe de outro site nem em CAPTCHA. Estrutura igual à do `openModal` do `js/modalnew.js`.
+  {
+    const pasta = join(tmp, 'janela-interna')
+    mkdirSync(pasta)
+    let nRodada = 0
+    const rodar = (url, passos, tetoMs = 40_000) => {
+      const d = join(pasta, String(++nRodada))
+      mkdirSync(d)
+      return executarTela({ apelido: 'x', pasta: d, passos: [{ acao: 'abrir', url: BASE + url }, ...passos], hosts: ['127.0.0.1'], tetoMs }, { playwright: PW })
+    }
+    const det = (r, i) => r.passos[i]?.detalhe ?? ''
+    const estados = (r) => JSON.stringify(r.passos.map((x) => x.detalhe ?? x.estado))
+    const m = await rodar('/janela-item', [
+      { acao: 'clicar', alvo: 'Produto Parafuso 7' },
+      { acao: 'esperar', alvo: 'Saldo em estoque', ms: 4000 },
+      { acao: 'ler' },
+      { acao: 'clicar', alvo: 'Preços' },
+      { acao: 'ler', alvo: 'css=#p' },
+      { acao: 'conferir', texto: 'Preço de venda: 19,90' },
+      { acao: 'clicar', alvo: 'papel=button:Salvar' },
+      { acao: 'conferir', texto: 'salvou na janela', alvo: 'css=#st' },
+      { acao: 'conferir', texto: 'salvou no fundo', ausente: true },
+      { acao: 'clicar', alvo: 'Detalhar' },
+      { acao: 'conferir', texto: 'detalhou o histórico', alvo: 'css=#x' },
+      { acao: 'ler' }
+    ])
+    const lidoTela = m.passos[3]?.lido ?? ''
+    ok('R23a: a janela abre por clique no fundo, e o texto que só existe no iframe é lido, com o cabeçalho (só o caminho, sem a query)', m.ok === true && lidoTela.includes('[janela interna: /info-produto] ') && lidoTela.includes('Saldo em estoque: 42 unidades') && !lidoTela.includes('idtprod') && !lidoTela.includes('sig-secreto'), `${estados(m)}\n${lidoTela}`)
+    ok('R23a: a janela vem ANTES do resto da tela e o texto dela não se repete', lidoTela.indexOf('[janela interna: /info-produto]') === 0 && lidoTela.indexOf('[resto da tela]') > lidoTela.indexOf('Saldo em estoque') && lidoTela.split('Saldo em estoque').length === 2, lidoTela)
+    ok('R23a: o campo de senha da janela nunca é lido', !m.passos.some((x) => String(x.lido ?? '').includes('senha-na-janela-777')))
+    ok('R23a: clicar na aba "Preços" (dentro do iframe) mostra o conteúdo dela, lido com alvo e sem alvo', det(m, 5).includes('na janela interna /info-produto') && (m.passos[5]?.lido ?? '').includes('Preço de venda: 19,90'), estados(m))
+    ok('R23b: o mesmo "Salvar" (e o mesmo #st) no fundo e na janela modal: o clique vale na janela, e o fundo não foi tocado', m.passos[8]?.estado === 'ok' && m.passos[9]?.estado === 'ok', estados(m))
+    ok('R23g: o resultado do passo diz que clicou na janela interna (e qual)', det(m, 4).includes('na janela interna /info-produto') && det(m, 7).includes('na janela interna /info-produto') && det(m, 8).includes('na janela interna /info-produto'), estados(m))
+    ok('R23g: ler a tela diz que há janela interna lida; conferir sem alvo diz em qual achou o texto', det(m, 3).includes('janela interna lida') && det(m, 6).includes('na janela interna /info-produto'), estados(m))
+    ok('R23d: iframe dentro de iframe: o texto vem com o cabeçalho próprio e o botão de dentro é clicado, com o resultado dizendo o caminho do mais interno', lidoTela.includes('[janela interna: /aba-interna] Histórico interno 99') && m.passos[10]?.estado === 'ok' && det(m, 10).includes('na janela interna /aba-interna') && m.passos[11]?.estado === 'ok', `${estados(m)}\n${lidoTela}`)
+
+    // (c) iframe comum: o alvo que está no principal é clicado no principal; o que só existe no iframe, nele.
+    const c = await rodar('/iframe-comum', [
+      { acao: 'clicar', alvo: 'papel=button:Salvar' },
+      { acao: 'conferir', texto: 'salvou no fundo', alvo: 'css=#st' },
+      { acao: 'clicar', alvo: 'Preços' },
+      { acao: 'conferir', texto: 'Preço de venda: 19,90' }
+    ])
+    ok('R23c: iframe comum (não modal): o alvo que existe no principal age no principal, sem aviso de janela', c.ok === true && !det(c, 1).includes('janela interna') && c.passos[2]?.estado === 'ok', estados(c))
+    ok('R23c: ...e o que só existe no iframe comum é achado nele, dizendo onde', det(c, 3).includes('na janela interna /info-produto') && c.passos[4]?.estado === 'ok', estados(c))
+
+    // (e) outro site: não lido, não tocado, só a linha de aviso.
+    const o = await rodar('/outro-site', [{ acao: 'ler' }, { acao: 'clicar', alvo: 'Entrar fora' }])
+    const lidoO = o.passos[1]?.lido ?? ''
+    ok('R23e: iframe de outro site: só a linha dizendo que existe, com o host, e o texto dele não é lido', /\[janela interna de outro site: localhost:\d+, não lida\]/.test(lidoO) && !lidoO.includes('Segredo do outro site'), lidoO)
+    ok('R23e: ...e o botão dele não é clicado (o passo falha e o servidor não recebeu toque)', o.ok === false && o.passos[2]?.estado !== 'ok' && envios.toqueFora === 0, `${estados(o)} toques=${envios.toqueFora}`)
+    const cap = await rodar('/login-captcha', [{ acao: 'clicar', alvo: 'Entrar' }, { acao: 'esperar', ms: 400 }, { acao: 'ler' }, { acao: 'clicar', alvo: 'Selecione os semáforos' }])
+    ok('R23e: CAPTCHA (mesmo site, mas CAPTCHA): só detectado, nunca lido nem tocado', /\[janela interna de CAPTCHA: [^\]]+, não lida\]/.test(cap.passos[3]?.lido ?? '') && !(cap.passos[3]?.lido ?? '').includes('Selecione os semáforos') && cap.passos[4]?.estado !== 'ok', estados(cap))
+
+    // (f) invisível, de tamanho zero, escondido e vazio: nada entra.
+    const iv = await rodar('/iframe-invisivel', [{ acao: 'ler' }])
+    const lidoIv = iv.passos[1]?.lido ?? ''
+    ok('R23f: iframe invisível, de tamanho zero, escondido ou vazio não entra no texto', iv.ok === true && !lidoIv.includes('janela interna') && !lidoIv.includes('Ficha do produto') && lidoIv.includes('Página com iframes que não se veem'), lidoIv)
   }
   // R13 — nada sobrou de pé.
   await new Promise((ok2) => setTimeout(ok2, 1500))

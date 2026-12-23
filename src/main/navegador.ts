@@ -133,6 +133,30 @@ export const MAX_TEXTO_LIDO = 6000
  */
 export const SELETORES_DE_CAMADA_SOBREPOSTA = ['[role="dialog"]', '[aria-modal="true"]', 'dialog[open]', '.dock', '.doca', '.drawer', '.modal', '.offcanvas', 'aside'] as const
 
+/** Quantas janelas internas (iframes do mesmo site) o filho lê e usa como alvo; o resto é ignorado para o teto de texto não estourar. */
+export const MAX_JANELAS_INTERNAS = 5
+/** Iframe dentro de iframe: até este nível (1 = iframe direto da página). */
+export const MAX_NIVEIS_DE_JANELA_INTERNA = 3
+/** Teto de texto de UMA janela interna e de todas juntas: o `main` e o resto da tela têm de caber no `MAX_TEXTO_LIDO` depois delas. */
+const MAX_TEXTO_POR_JANELA = 3000
+const MAX_TEXTO_DAS_JANELAS = 4500
+
+/** Uma janela interna (iframe do mesmo site e visível) lida pelo filho: o endereço dela e o `innerText` cru. */
+export type JanelaInternaLida = { url: string; texto: string }
+
+/**
+ * Só o CAMINHO do endereço da janela (sem query nem hash: a query do PHP legado leva ids e, às vezes, token) — é o que a Arquiteta
+ * vê no cabeçalho e no resultado do passo. Endereço que não é http(s) (about:blank, srcdoc) aparece como está.
+ */
+export function caminhoDeJanelaInterna(url: string): string {
+  try {
+    const u = new URL(url)
+    return /^https?:$/.test(u.protocol) ? u.pathname || '/' : url.split(/[?#]/)[0]
+  } catch {
+    return String(url).split(/[?#]/)[0]
+  }
+}
+
 /** O que o filho coletou da página, por camada, para `montarTextoPorCamadas` ordenar (tudo `innerText` cru). */
 export type TextoPorCamadas = {
   /** O texto de cada nó sobreposto (diálogo, doca, painel, o maior elemento fixo/absoluto com z-index alto), na ordem do documento. */
@@ -141,6 +165,10 @@ export type TextoPorCamadas = {
   principal: string
   /** O `innerText` do `body` inteiro. */
   resto: string
+  /** Janelas internas (iframes do mesmo site, visíveis), já na ordem de leitura (a de cima primeiro). `innerText` de um iframe NÃO entra no do documento que o contém. */
+  janelas?: readonly JanelaInternaLida[]
+  /** Iframes visíveis que NÃO são lidos nem tocados: `host` de outro site, ou o endereço do CAPTCHA. */
+  naoLidas?: readonly { host: string; captcha: boolean }[]
 }
 
 /**
@@ -148,23 +176,55 @@ export type TextoPorCamadas = {
  * sobreposta, o `main`, o resto — e tira do "resto" o que já entrou (o `innerText` do body contém o dos filhos), para o teto não
  * ser gasto duas vezes com o mesmo texto. Pura: o filho coleta, aqui se ordena. `camadaCaracteres` é o que o resumo mostra
  * ("camada sobreposta: N caracteres").
+ *
+ * Janela interna (iframe do mesmo site; a janela do item do Ctrl-e é um `<iframe>` por cima da página): vem ANTES de tudo, porque
+ * é o que a pessoa está olhando, cada uma com o cabeçalho `[janela interna: /caminho.php]`. Cada janela e o conjunto delas têm teto
+ * próprio, senão uma janela longa comeria o `main` no corte do `MAX_TEXTO_LIDO`. Iframe de outro site (ou CAPTCHA) só ganha uma linha.
  */
-export function montarTextoPorCamadas(partes: TextoPorCamadas): { texto: string; camadaCaracteres: number } {
+export function montarTextoPorCamadas(partes: TextoPorCamadas): { texto: string; camadaCaracteres: number; janelas: string[] } {
   const limpar = (s: string): string => String(s ?? '').replace(/\s+/g, ' ').trim()
   const camada = partes.camada.map(limpar).filter(Boolean)
   // Nó sobreposto dentro de outro já coletado (uma doca com um diálogo): o maior contém o menor; fica só o maior.
   const camadaSemRepetidos = camada.filter((t, i) => !camada.some((outro, j) => j !== i && outro.length > t.length && outro.includes(t)))
   let resto = limpar(partes.resto)
   const principal = limpar(partes.principal)
-  for (const t of [...camadaSemRepetidos, principal]) {
+  const vistos = new Set<string>()
+  const blocosDeJanela: string[] = []
+  const caminhos: string[] = []
+  const textosDeJanela: string[] = []
+  let gasto = 0
+  for (const j of partes.janelas ?? []) {
+    let t = limpar(j.texto)
+    // Vazia não entra; duas janelas com o mesmo texto (o mesmo iframe duas vezes) contam uma.
+    if (!t || vistos.has(t)) continue
+    vistos.add(t)
+    const cabecalho = `[janela interna: ${caminhoDeJanelaInterna(j.url)}]`
+    const sobra = MAX_TEXTO_DAS_JANELAS - gasto
+    if (sobra <= 0) break
+    const teto = Math.min(MAX_TEXTO_POR_JANELA, sobra)
+    const original = t
+    if (t.length > teto) t = `${t.slice(0, teto)} […]`
+    gasto += t.length
+    blocosDeJanela.push(`${cabecalho} ${t}`)
+    caminhos.push(caminhoDeJanelaInterna(j.url))
+    textosDeJanela.push(original)
+  }
+  for (const t of [...textosDeJanela, ...camadaSemRepetidos, principal]) {
     if (t && resto.includes(t)) resto = limpar(resto.replace(t, ' '))
   }
-  const blocos: string[] = []
+  const blocos: string[] = [...blocosDeJanela]
+  // Uma linha por site: página com vários iframes do mesmo host (anúncio, vídeo) não gasta o teto repetindo o aviso.
+  const avisos = new Set<string>()
+  for (const o of partes.naoLidas ?? []) {
+    avisos.add(o.captcha ? `[janela interna de CAPTCHA: ${o.host}, não lida]` : `[janela interna de outro site: ${o.host}, não lida]`)
+  }
+  blocos.push(...avisos)
   const camadaTexto = camadaSemRepetidos.join(' · ')
   if (camadaTexto) blocos.push(`[camada sobreposta] ${camadaTexto}`)
   if (principal) blocos.push(`[principal] ${principal}`)
-  if (resto) blocos.push(camadaTexto || principal ? `[resto da tela] ${resto}` : resto)
-  return { texto: blocos.join('\n'), camadaCaracteres: camadaTexto.length }
+  const temAntes = blocos.length > 0
+  if (resto) blocos.push(temAntes ? `[resto da tela] ${resto}` : resto)
+  return { texto: blocos.join('\n'), camadaCaracteres: camadaTexto.length, janelas: caminhos }
 }
 
 const PLACEHOLDERS = ['usuario', 'senha', 'url'] as const
