@@ -264,6 +264,15 @@ export function itensSemEspacamento({ antes, depois }) {
     .map(([, v]) => v.titulo)
 }
 
+/**
+ * A chave para casar um título DITO por um modelo (em `retirados`, no veredito da poda) com o título da página: sem os `#` da frente e sem
+ * NENHUMA crase. O modelo ora copia as crases, ora não, e `semMarcas` tira só as das PONTAS do texto: num título que termina em código
+ * ("... ficam em `pagrec_baixa`, não em `pagrec`") sobrava "...não em `pagrec", que não casa com nada. Em 23/12 as duas primeiras podas
+ * (Ctrle e Core) foram desfeitas por isso, com "saiu sem declaração" para um item declarado. Os dois lados da comparação passam por aqui.
+ */
+export const chaveDeTituloDito = (t) =>
+  chaveDeTitulo(String(t ?? '').replace(/^\s*#+\s*/, '').replace(/`/g, ''))
+
 export const semMarcas = (t) =>
   String(t ?? '')
     .trim()
@@ -294,7 +303,7 @@ export function problemasDeRetirada({ caminho, antes, depois, declarados, existe
   const como = `declare-o em "retirados" com { pagina, titulo, regra, para }, regra = ${Object.entries(REGRAS_DE_RETIRADA).map(([k, v]) => `"${k}" (para: ${v})`).join(', ')}`
   const semDeclaracao = []
   for (const titulo of sumidos) {
-    const d = deste.find((x) => chaveDeTitulo(semMarcas(x.titulo)) === chaveDeTitulo(titulo))
+    const d = deste.find((x) => chaveDeTituloDito(x.titulo) === chaveDeTituloDito(titulo))
     if (!d) {
       semDeclaracao.push(titulo)
       continue
@@ -307,7 +316,7 @@ export function problemasDeRetirada({ caminho, antes, depois, declarados, existe
     } else if (d.regra === 'foi-para-a-verdade' && !existePagina?.(para.replace(/[#:].*$/, ''))) {
       problemas.push(`${rel}: o item "${titulo}" foi declarado "foi-para-a-verdade", mas a página "${para}" não existe. Escreva o fato nela (ou diga a página certa) antes de tirar o item.`)
     } else if (d.regra === 'juntado') {
-      if (!ficou.has(chaveDeTitulo(para)) || chaveDeTitulo(para) === chaveDeTitulo(titulo))
+      if (![...ficou.values()].some((t) => chaveDeTituloDito(t) === chaveDeTituloDito(para)) || chaveDeTituloDito(para) === chaveDeTituloDito(titulo))
         problemas.push(`${rel}: o item "${titulo}" foi declarado "juntado" em "${para}", mas não há item com esse título na página. Diga o título EXATO do item que absorveu este.`)
     }
   }
@@ -334,7 +343,7 @@ export function retiradoDaPagina({ caminho, prefixoIA, antes, depois, declarados
   const deste = (declarados ?? []).filter((d) => d && typeof d === 'object' && mesmaPagina(d.pagina, rel))
   const itens = ehArmadilhas
     ? itensQueSairam({ antes, depois }).map((titulo) => {
-        const d = deste.find((x) => chaveDeTitulo(semMarcas(x.titulo)) === chaveDeTitulo(titulo))
+        const d = deste.find((x) => chaveDeTituloDito(x.titulo) === chaveDeTituloDito(titulo))
         return { titulo, regra: d?.regra ?? null, para: d ? semMarcas(d.para) || null : null }
       })
     : []

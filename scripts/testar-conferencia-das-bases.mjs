@@ -532,5 +532,44 @@ verificar('LOTE 2: retiradoDaPagina junta itens (com regra e destino), linhas e 
   assert(L2.regrasDeSaida('`docs/.IA/verdade/`').length === 4 && /docs\/\.IA\/verdade/.test(L2.regrasDeSaida('`docs/.IA/verdade/`')[2]), 'regras de saída')
 })
 
+// 23/12/2026: as duas primeiras podas de verdade (Ctrle e Core) foram desfeitas com "saiu sem declaração" para um item DECLARADO: o título
+// terminava em código entre crases e a comparação tirava só a crase da ponta do que o modelo disse. Título com crase casa de qualquer jeito
+// que o modelo o escreva (com as crases, sem elas, com o `## ` na frente), nos itens retirados e no item que absorve uma junção.
+verificar('CONSERTO: título de item com crase (no fim, no começo, no meio) casa com a declaração, com ou sem as crases e com ou sem "## "', () => {
+  const T1 = 'Juros e multa ficam em `pagrec_baixa`, não em `pagrec`'
+  const T2 = '`FOLGA_MM` de `DanfeRegra::linhaPontilhada` existe porque o mPDF mede mais'
+  const T3 = 'Outro item, que fica'
+  const item = (t) => `## ${t}\nSintoma: x. Causa: y. Como evitar: z.\n`
+  const antes = `# Armadilhas\n\n${item(T1)}\n${item(T2)}\n${item(T3)}`
+  const depois = `# Armadilhas\n\n${item(T3)}`
+  for (const dito of [(t) => t, (t) => t.replace(/`/g, ''), (t) => `## ${t}`, (t) => `  ${t}  `]) {
+    const p = problemasDeRetirada_({
+      antes,
+      depois,
+      declarados: [
+        { pagina: 'ARMADILHAS.md', titulo: dito(T1), regra: 'ficou-falso', para: 'a.php' },
+        { pagina: 'ARMADILHAS.md', titulo: dito(T2), regra: 'teste-pega', para: 'tests/x.php' }
+      ],
+      existePagina: () => true
+    })
+    assert(p.length === 0, `dito como ${JSON.stringify(dito(T1))}: ${JSON.stringify(p)}`)
+  }
+  // junção: o item que absorve tem crase no título; quem declara pode omiti-la
+  const T4 = 'Total da nota usa `valorTotalNota`'
+  const juntos = problemasDeRetirada_({
+    antes: `# A\n\n${item(T1)}\n${item(T4)}`,
+    depois: `# A\n\n${item(T4)}`,
+    declarados: [{ pagina: 'ARMADILHAS.md', titulo: T1.replace(/`/g, ''), regra: 'juntado', para: 'Total da nota usa valorTotalNota' }],
+    existePagina: () => true
+  })
+  assert(juntos.length === 0, JSON.stringify(juntos))
+  // continua recusando o que não foi declarado e a junção em título que não existe
+  const calado = problemasDeRetirada_({ antes, depois, declarados: [{ pagina: 'ARMADILHAS.md', titulo: T1, regra: 'ficou-falso', para: 'a.php' }], existePagina: () => true })
+  assert(calado.length === 1 && calado[0].includes('FOLGA_MM'), JSON.stringify(calado))
+  const juncaoFalsa = problemasDeRetirada_({ antes: `# A\n\n${item(T1)}\n${item(T4)}`, depois: `# A\n\n${item(T4)}`, declarados: [{ pagina: 'ARMADILHAS.md', titulo: T1, regra: 'juntado', para: 'Um título que não existe' }], existePagina: () => true })
+  assert(juncaoFalsa.length === 1, JSON.stringify(juncaoFalsa))
+  assert(L2.chaveDeTituloDito('## `A` e `b`') === L2.chaveDeTituloDito('a e b'), 'a chave ignora crase, "## " e caixa')
+})
+
 console.log(falhou ? `\nFALHOU: ${falhou} caso(s)` : '\nOK: a conferência das bases mede teto (arquivo acima do teto tem de terminar menor), poda grande, ponteiros novos quebrados e ADR reescrita')
 process.exit(falhou ? 1 : 0)

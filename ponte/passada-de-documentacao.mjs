@@ -71,7 +71,8 @@ import {
   regrasDeSaida,
   retiradoDaPagina,
   secaoDoItem,
-  semMarcas
+  semMarcas,
+  chaveDeTituloDito
 } from './conferencia-das-bases.mjs'
 import { registrarSobras, tasksAtivas } from './tasks.mjs'
 import * as docGit from './documentacao-git.mjs'
@@ -4962,7 +4963,7 @@ async function documentarRepositorio(ctx, p) {
       return d == null ? [] : itensQueSairam({ antes: textoAntes, depois: d })
     }
     const declaracaoDe = (titulo) =>
-      relatorio.retirados.find((d) => chaveDeTitulo(semMarcas(d.titulo)) === chaveDeTitulo(titulo))
+      relatorio.retirados.find((d) => chaveDeTituloDito(d.titulo) === chaveDeTituloDito(titulo))
     /** O que a máquina recusa numa poda, além do que `mecanicos` já recusa em qualquer passada. */
     const problemasDaPoda = () => {
       const probs = []
@@ -4977,9 +4978,9 @@ async function documentarRepositorio(ctx, p) {
           probs.push(`${rel} cresceu de ${item.poda.linhasAntes} para ${linhasDepois} linhas: a poda não acrescenta nada.`)
         const eram = itensDaPagina(textoAntes)
         const absorvedores = new Set(
-          relatorio.retirados.filter((d) => d.regra === 'juntado').map((d) => chaveDeTitulo(semMarcas(d.para)))
+          relatorio.retirados.filter((d) => d.regra === 'juntado').map((d) => chaveDeTituloDito(d.para))
         )
-        const novos = [...itensDaPagina(depois)].filter(([k, t]) => !eram.has(k) && !absorvedores.has(chaveDeTitulo(t))).map(([, t]) => t)
+        const novos = [...itensDaPagina(depois)].filter(([k, t]) => !eram.has(k) && !absorvedores.has(chaveDeTituloDito(t))).map(([, t]) => t)
         if (novos.length)
           probs.push(`${rel} ganhou ${novos.length === 1 ? 'o título' : 'os títulos'} ${novos.slice(0, 4).map((t) => `"${t}"`).join(', ')}, que não existia(m) e não é(são) junção declarada: a poda não acrescenta item. Tire-o(s), ou, se foi uma junção, declare o item que o(s) absorveu em "retirados" (regra "juntado").`)
       }
@@ -5063,7 +5064,7 @@ async function documentarRepositorio(ctx, p) {
       const v = ultimoBlocoJson(x.resultado)
       if (!v || !Array.isArray(v.itens)) return { erro: 'o conferente terminou sem o bloco JSON com o veredito dos itens' }
       for (const t of titulos) {
-        const e = v.itens.find((i) => i && chaveDeTitulo(semMarcas(i.titulo)) === chaveDeTitulo(t))
+        const e = v.itens.find((i) => i && chaveDeTituloDito(i.titulo) === chaveDeTituloDito(t))
         const onde = String(e?.onde ?? '').trim()
         const arquivo = /[\w@./-]+\.(?:md|php|ts|tsx|js|mjs|vue|json|py|sql|ya?ml|sh|blade\.php)/.exec(onde)?.[0] ?? null
         let veredito = e?.veredito === 'preservado' ? 'preservado' : 'perdido'
