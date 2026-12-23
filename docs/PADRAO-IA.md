@@ -383,6 +383,11 @@ O merge da atividade não aprova a base da verdade, porque a documentação vem 
 | Toda fala do time é classificada | Contagem: comentários lidos igual a entradas do registro. Diferença vira pendência |
 | Toda decisão tem destino | Vistoria semanal; "a documentar" há mais de 2 dias vira pendência |
 | Regra tem origem | Conferência mecânica na passada: regra nova sem origem é recusada |
+| A origem é verdadeira | Linha nova com "decisão de <Nome>, card <N>" precisa de comentário desse autor no card; sem ele, volta ao escritor (card sem retrato não acusa) |
+| A base não é diário nem backlog | Linha nova com nota de pendência ou de andamento ("p-1", "segue em aberto", "Entrega 2 do ...", "em avaliação)", "ainda não está no código") volta ao escritor. "Título em aberto" e afins são negócio e passam |
+| Medida de teste fora da base | Linha nova com ambiente de teste (`teste04`, `HML_`, `DEV_`, "banco de teste") e uma medida (N de M, valor com 2 casas, s/ms, MB/GB, contagem) volta ao escritor e sai como dado de banco |
+| Cada fato numa página | Linha nova que repete 10 palavras seguidas de outra página é só aviso (resumo e saúde), por ora |
+| Arquivo gerado não é ponteiro quebrado | Caminho citado que não existe mas o git ignora (`bootstrap/cache/config.php`) passa |
 | Mudou a decisão, muda o que depende dela | A plataforma lista o que cita a decisão substituída; a passada só fecha com a lista zerada |
 | A base não fica atrás sem que se saiba | Marca por repositório; trava na abertura |
 | SPEC respeita decisão | Campo obrigatório na ferramenta da SPEC (a skill `padrao-spec-plan` o traz) |

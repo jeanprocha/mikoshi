@@ -119,6 +119,13 @@ O tipo que o conferente dá ao que não prova também é conferido pela platafor
 escritor; dado de banco sai da base (`dadosDeBanco` no resumo; vai ao chat do projeto, se ele existe); regra do ambiente só fica com
 a origem na linha. O que entra assim fica no resumo (`naoDaParaConferir`, com o tipo) e na saúde (`semConferencia`, últimos 7 dias).
 
+Cinco barreiras de máquina (`ponte/conferencia-das-bases.mjs`, lote 3 de 23/12) valem só para linha nova ou alterada, nunca para o que já estava na página.
+Voltam ao escritor: nota de pendência ou de andamento; "decisão de <Nome>, card <N>" sem comentário desse autor no card (registro e retrato; card sem retrato
+ou comentários não lidos não acusam); número medido em ambiente de teste na mesma linha (sai como o dado de banco: `dadosDeBanco` do resumo, contado em
+`recusados.banco`, e o recado ao chat). Só aviso: o trecho (10 palavras seguidas, linha de 12 ou mais) que já está em outra página, no `repetidos` do
+repositório e do resumo (`pagina`, `linha`, `onde`) e na saúde (`semConferencia.repetidos` e `itensRepetidos`, últimos 7 dias). E o caminho citado que não
+existe passa quando o `git check-ignore` do repositório o ignora (arquivo gerado). O documentador de fundo usa as mesmas, menos a autoria e o aviso.
+
 Conferência dirigida: o conferente só julgaria linha alterada, e a frase velha de uma página que o escritor tocou em outro ponto passava sem
 ser olhada. Por isso a plataforma, sem modelo, acha em todas as páginas (menos ADR) as linhas que citam código que mudou no diff (definição
 alterada, identificador de linha alterada, caminho ou nome do arquivo), até 60 por passada, e as manda ao conferente na primeira rodada, com o

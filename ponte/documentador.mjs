@@ -69,7 +69,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { resolverPasta } from './historiador.mjs'
 import { registrarSobras, tasksAtivas } from './tasks.mjs'
-import { TETOS, acharIrmaos, conferirMudancas, contarLinhas, criarIndiceDeCaminhos, lerArquivosRastreados, pastasDeQuemCita, podaGrande, tipoDoArquivo } from './conferencia-das-bases.mjs'
+import { TETOS, acharIrmaos, conferirMudancas, contarLinhas, criarCaminhoIgnorado, criarIndiceDeCaminhos, lerArquivosRastreados, pastasDeQuemCita, podaGrande, tipoDoArquivo } from './conferencia-das-bases.mjs'
 
 /** A mesma frase de `REGRA_DE_IDIOMA` em `src/main/metodologia.ts` — repetida pelo mesmo motivo do historiador (este `.mjs` roda solto na VPS). */
 const REGRA_DE_IDIOMA =
@@ -1875,12 +1875,16 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
       const indiceDeCaminhos = criarIndiceDeCaminhos({ repositorio: repo.pasta, irmaos: ensaioAtual?.raiz ? irmaosNaRaiz(ensaioAtual.raiz, repo.pasta) : acharIrmaos(repo.pasta) })
       // 15/12 (Reforma): e a partir da pasta do arquivo que CITA e das pastas acima dela (`pastasDeQuemCita`). O índice da base da verdade
       // (`<.IA>/verdade/README.md`) lista `produto/x.md`, relativo a `verdade/`: sem isto toda página nova dali era dada por inexistente.
+      // 23/12 (lote 3, barreira 5): caminho que não existe mas o git do repositório IGNORA (arquivo gerado, como `bootstrap/cache/config.php`, que só nasce
+      // quando o defeito acontece) passa; a armadilha dele fez o documentador descartar a atualização inteira.
+      const ignoradoPeloGit = criarCaminhoIgnorado({ raizes: raizesDaBusca, prefixoIA })
       const existe = (c, de) =>
         isAbsolute(c) ||
         c.startsWith('~') ||
         c.startsWith('..') ||
         [...raizesDaBusca.flatMap((r) => [join(r, c), join(r, prefixoIA, c), join(r, 'docs', c), ...pastasDeQuemCita(de).map((p) => join(r, p, c))]), join(pastaMae, c)].some((p) => existsSync(p)) ||
-        indiceDeCaminhos.tem(c)
+        indiceDeCaminhos.tem(c) ||
+        ignoradoPeloGit(c, de)
       // 16/11 (tarefa 22549 da REIN): título que o agente removeu e que outro arquivo do repositório cita (o ponteiro de `publicacao.md`
       // para o título fundido do ARMADILHAS) é problema da conferência. Só o repositório do agente, na pasta em que a sessão rodou.
       const lerArquivosDoRepositorio = () => lerArquivosRastreados(cwd)

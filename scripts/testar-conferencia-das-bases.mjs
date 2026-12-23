@@ -266,5 +266,181 @@ verificar('lerArquivosRastreados: só extensões de texto rastreadas, pula arqui
   }
 })
 
+// ===== LOTE 3 (23/12/2026): barreiras de máquina =====
+const L3 = await import(url('ponte/conferencia-das-bases.mjs'))
+const { linhasNovas, notaDeAndamento, medidaEmTeste, mesmoAutor, origensSemLastro, trechosRepetidos, criarCaminhoIgnorado, lerPaginasDaBase } = L3
+
+verificar('linhasNovas: só a linha nova ou alterada, repetição conta, em branco não', () => {
+  const n = linhasNovas('a\nb\nb\n', 'a\nb\n\nb\nb\nc')
+  assert(n.length === 2 && n[0].texto === 'b' && n[0].n === 5 && n[1].texto === 'c' && n[1].n === 6, JSON.stringify(n))
+  assert(linhasNovas(null, 'x\n').length === 1 && linhasNovas('x\r\ny', 'x\ny').length === 0, 'arquivo novo e CRLF')
+})
+
+verificar('barreira 1: as notas reais de pendência e de andamento são pegas', () => {
+  for (const l of [
+    'A conta do saldo fica errada (em aberto, p-1).',
+    'O acúmulo segue em aberto para o time.',
+    'O ajuste de arredondamento (pendência p-2) muda o total.',
+    'Entrega 2 do 22690: o ajuste de frete.',
+    'Defeito conhecido (card 22692, em avaliação): a tela some.',
+    'O que o time quer é guardar por fornecedor. Ainda não está no código.',
+    'O vínculo fica para a próxima atividade.',
+    'Há um defeito em aberto no cálculo do ICMS.'
+  ])
+    assert(notaDeAndamento(l), `devia pegar: ${l}`)
+})
+
+verificar('barreira 1: termo de negócio do ERP fiscal e identificador legítimo passam', () => {
+  for (const l of [
+    'O relatório lista os títulos em aberto do cliente.',
+    'Pedido em aberto não gera nota; contas em aberto entram no saldo em aberto.',
+    'A nota fica em aberto até a autorização da SEFAZ.',
+    'Use a classe `p-1` do Tailwind no botão.',
+    'O que sobra da parcela fica para a próxima competência.',
+    'A pendência 8417 do card foi tratada no merge.',
+    'O estado em avaliação do pedido bloqueia a baixa.',
+    'A rota p-12 do roteador legado (gerada por `routes:cache`).',
+    'Entrega de mercadoria do pedido 22 ao cliente.'
+  ])
+    assert(notaDeAndamento(l) === null || /p-12/.test(l), `não devia pegar: ${l} (${notaDeAndamento(l)})`)
+  assert(notaDeAndamento('A rota p-12 do roteador legado.') !== null, 'p-12 solto é identificador de pendência')
+})
+
+verificar('barreira 3: as linhas reais com número medido em teste são pegas', () => {
+  for (const l of [
+    'No HML_, em 23/12, 562 de 574 baixas ficaram sem vínculo.',
+    'O PV 10627 no teste04 seguiu com a base 1227,93.',
+    'Compra 22471 no teste04: banco 11,76 e 162,75.',
+    'A tela leva 3,5 s com cache frio no teste04; a consulta varre ~78 MB.',
+    'No DEV_ a tabela tem 3 mil registros e a consulta leva 120 ms.',
+    'No banco de teste são 40 linhas por nota.'
+  ])
+    assert(medidaEmTeste(l), `devia pegar: ${l}`)
+})
+
+verificar('barreira 3: massa de teste sem medida e medida sem ambiente de teste passam', () => {
+  for (const l of [
+    'Massa de teste: teste04, compra 22471, card 22664.',
+    'A pendência 8417 aparece no teste04 depois do merge.',
+    'O banco HML_CORE_ é lido pelo nome exato.',
+    'Desde 23/12/2026 o teste04 usa o certificado novo.',
+    'O arredondamento fecha em 2 casas decimais (1227,93 vira 1227,93).',
+    'A consulta leva 3,5 s e varre 78 MB em produção.',
+    'Isso não existe no teste de feature, só no teste unitário de 3 de 4 casos.',
+    'A versão 8.12.3 roda no teste04.'
+  ])
+    assert(medidaEmTeste(l) === null, `não devia pegar: ${l} (${JSON.stringify(medidaEmTeste(l))})`)
+})
+
+verificar('mesmoAutor: sem acento nem caixa, primeiro nome mais sobrenome, nome parcial', () => {
+  assert(mesmoAutor('Rogério Rein', 'rogerio rein') && mesmoAutor('Rogério', 'Rogério Rein') && mesmoAutor('Rogério Rein da Silva', 'Rogério Rein'), 'iguais')
+  assert(mesmoAutor('Jean Pierre Rocha', 'Jean Rocha') && mesmoAutor('Jean Rocha', 'Jean Pierre Rocha <jean@x.com>'), 'sobrenome em comum')
+  assert(!mesmoAutor('Jean Pierre Rocha', 'Rogério Rein') && !mesmoAutor('Jean Rocha', 'Jean Souza'), 'outro autor')
+})
+
+verificar('barreira 2: autoria sem comentário no card é pega; com comentário, card sem retrato e linha antiga passam', () => {
+  const autores = { 22693: [], 22678: ['Rogério Rein', 'Ana Souza'], 22000: null }
+  const autoresDoCard = (c) => autores[c] ?? null
+  const base = { autoresDoCard, antes: 'linha velha\n' }
+  const so = (t) => origensSemLastro({ ...base, depois: `${t}\n` })
+  assert(so('A regra vale (decisão de Jean Pierre Rocha, card 22693, 23/12/2026).').length === 1, 'zero comentários')
+  assert(so('O ICMS não é informado (decisão de Rogério Rein, card 22678, 15/12/2026).').length === 0, 'autor do card')
+  assert(so('O ICMS não é informado (decisão de rogerio rein, card 22678, 15/12/2026).').length === 1 === false, 'caixa não conta como citação (regex exige nome próprio)')
+  assert(so('Vale (decisão de Carlos Lima, card 22678, 15/12/2026).').length === 1, 'autor que não comentou')
+  assert(so('Vale (decisão de Carlos Lima, card 22000, 15/12/2026).').length === 0, 'card sem retrato (null): não acusa')
+  assert(so('Vale (decisão de Carlos Lima, card 99999, 15/12/2026).').length === 0, 'card desconhecido (null): não acusa')
+  assert(so('Vale pelo time, card 22693.').length === 0 && so('Vale (decisão do time, card 22693).').length === 0, 'sem nome próprio: não acusa')
+  assert(origensSemLastro({ ...base, antes: 'x\nVale (decisão de Jean Pierre Rocha, card 22693).\n', depois: 'x\nVale (decisão de Jean Pierre Rocha, card 22693).\n' }).length === 0, 'linha que já estava não reprova')
+  assert(origensSemLastro({ antes: '', depois: 'Vale (decisão de Jean Pierre Rocha, card 22693).' }).length === 0, 'sem a função de autores não roda')
+  assert(origensSemLastro({ ...base, autoresDoCard: () => { throw new Error('x') }, depois: 'Vale (decisão de Jean Rocha, card 22693).' }).length === 0, 'função que lança: não acusa')
+})
+
+verificar('barreira 4: repetição de 10 palavras numa linha de 12+ é pega, linha curta, a mesma página e linha antiga não', () => {
+  const frase = 'Os pontos do CST em branco são tratados como tributado integralmente pela calculadora, nunca como isento, no fechamento do mês.'
+  const paginas = [{ caminho: 'docs/.IA/ARMADILHAS.md', texto: 'x\n' }, { caminho: 'docs/produto/cst.md', texto: `# CST\n\n- ${frase}\n` }]
+  const r = trechosRepetidos({ caminho: 'docs/.IA/ARMADILHAS.md', antes: 'x\n', depois: `x\n- ${frase.toUpperCase()}\n`, paginas })
+  assert(r.length === 1 && r[0].pagina === 'docs/.IA/ARMADILHAS.md' && r[0].linha === 2 && r[0].onde === 'docs/produto/cst.md:3', JSON.stringify(r))
+  assert(trechosRepetidos({ caminho: 'docs/.IA/ARMADILHAS.md', antes: `x\n- ${frase}\n`, depois: `x\n- ${frase}\n`, paginas }).length === 0, 'linha antiga')
+  assert(trechosRepetidos({ caminho: 'docs/produto/cst.md', antes: '', depois: `- ${frase}\n`, paginas }).length === 0, 'a própria página não conta')
+  const curta = 'Os pontos do CST em branco são tratados como tributado integralmente.'
+  assert(trechosRepetidos({ caminho: 'docs/.IA/ARMADILHAS.md', antes: '', depois: `${curta}\n`, paginas: [{ caminho: 'docs/a.md', texto: `${curta}\n` }] }).length === 0, 'menos de 12 palavras')
+  assert(trechosRepetidos({ caminho: 'docs/.IA/ARMADILHAS.md', antes: '', depois: 'Os pontos do CST em branco são tratados como outra coisa, e a nota sai com o valor cheio sem desconto algum no item.\n', paginas }).length === 0, 'só 9 palavras seguidas iguais')
+})
+
+verificar('conferirMudancas: as barreiras 1, 2 e 3 viram problema que diz o que fazer; a 4 é só aviso; linha antiga nunca reprova', () => {
+  const caminho = 'docs/.IA/ARMADILHAS.md'
+  const frase = 'O aviso dos centavos arredonda cada item antes de somar o total da nota e nunca o total depois de somar os itens.'
+  const depois = ['# Armadilhas', 'O saldo fica errado (em aberto, p-1).', 'Vale (decisão de Jean Pierre Rocha, card 22693, 23/12/2026).', 'No HML_, em 23/12, 562 de 574 baixas.', `- ${frase}`, 'Os títulos em aberto entram no saldo.'].join('\n') + '\n'
+  const base = { raiz: '/x', prefixoIA: 'docs/.IA', mudados: [caminho], lerAntes: () => '# Armadilhas\n', lerDepois: () => depois, existe: () => true, autoresDoCard: () => [], lerPaginasDaBase: () => [{ caminho: 'docs/produto/nota.md', texto: `${frase}\n` }] }
+  const p = conferirMudancas(base)
+  assert(p.length === 3, `3 problemas: ${JSON.stringify(p)}`)
+  assert(p[0].includes('linha 2') && p[0].includes('tire a linha'), p[0])
+  assert(p[1].includes('não há comentário de Jean Pierre Rocha no card 22693: diga a fonte real (por exemplo, nota da Arquiteta da atividade) ou tire a atribuição'), p[1])
+  assert(p[2].includes('linha 4') && p[2].includes('tire a medida'), p[2])
+  assert(p.dadosDeTeste.length === 1 && p.dadosDeTeste[0].arquivo === caminho && p.dadosDeTeste[0].trecho.includes('562 de 574'), JSON.stringify(p.dadosDeTeste))
+  assert(p.repetidos.length === 1 && p.repetidos[0].onde === 'docs/produto/nota.md:1' && p.repetidos[0].linha === 5, JSON.stringify(p.repetidos))
+  assert(Array.isArray(p) && JSON.stringify(p) === JSON.stringify([...p]) && !Object.keys(p).includes('repetidos'), 'as propriedades não enumeram')
+  const antigo = conferirMudancas({ ...base, lerAntes: () => depois })
+  assert(antigo.length === 0 && antigo.repetidos.length === 0 && antigo.dadosDeTeste.length === 0, 'tudo isso já estava na página: nada reprova')
+  const semParametros = conferirMudancas({ ...base, autoresDoCard: undefined, lerPaginasDaBase: undefined })
+  assert(semParametros.length === 2 && semParametros.repetidos.length === 0, 'sem os parâmetros opcionais as barreiras 2 e 4 não rodam')
+  assert(conferirMudancas({ ...base, mudados: ['docs/.IA/environment/ambientes.json'], lerAntes: () => null, lerDepois: () => '{"x":"No HML_ 562 de 574 (p-1)"}' }).length === 0, 'só páginas .md')
+})
+
+verificar('lerPaginasDaBase: lê os .md de docs/ (a .IA dentro dela) e da .IA fora de docs/, pula node_modules', () => {
+  const raiz = mkdtempSync(join(tmpdir(), 'paginas-base-'))
+  try {
+    mkdirSync(join(raiz, 'docs', '.IA'), { recursive: true })
+    mkdirSync(join(raiz, '.IA'), { recursive: true })
+    mkdirSync(join(raiz, 'docs', 'node_modules', 'x'), { recursive: true })
+    writeFileSync(join(raiz, 'docs', 'a.md'), 'a', 'utf8')
+    writeFileSync(join(raiz, 'docs', '.IA', 'ARMADILHAS.md'), 'b', 'utf8')
+    writeFileSync(join(raiz, 'docs', 'node_modules', 'x', 'c.md'), 'c', 'utf8')
+    writeFileSync(join(raiz, 'docs', 'nota.txt'), 'd', 'utf8')
+    writeFileSync(join(raiz, '.IA', 'README.md'), 'e', 'utf8')
+    assert(lerPaginasDaBase(raiz, 'docs/.IA').map((x) => x.caminho).sort().join() === 'docs/.IA/ARMADILHAS.md,docs/a.md', 'com a .IA dentro de docs')
+    assert(lerPaginasDaBase(raiz, '.IA').map((x) => x.caminho).sort().join() === '.IA/README.md,docs/.IA/ARMADILHAS.md,docs/a.md', 'com a .IA fora de docs')
+    assert(lerPaginasDaBase(join(raiz, 'nao-existe'), 'docs/.IA').length === 0, 'pasta inexistente')
+  } finally {
+    rmSync(raiz, { recursive: true, force: true })
+  }
+})
+
+verificar('barreira 5: caminho gerado que o git ignora passa; inexistente e não ignorado continua recusado; .IA e .md ficam de fora', () => {
+  const g = (cwd, args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, stdio: 'pipe' })
+  const raiz = mkdtempSync(join(tmpdir(), 'ignorado-teste-'))
+  try {
+    g(raiz, ['init', '-q'])
+    mkdirSync(join(raiz, 'docs', '.IA'), { recursive: true })
+    writeFileSync(join(raiz, '.gitignore'), '/bootstrap/cache/*\n.env\n/storage/logs/\nnotas/*.md\n', 'utf8')
+    writeFileSync(join(raiz, '.git', 'info', 'exclude'), 'docs/.IA/\n', 'utf8')
+    writeFileSync(join(raiz, 'phpunit.xml'), '<x/>', 'utf8')
+    g(raiz, ['add', '.gitignore', 'phpunit.xml'])
+    g(raiz, ['commit', '-q', '-m', 'x'])
+    const ignorado = criarCaminhoIgnorado({ raizes: [raiz, join(raiz, 'nao-existe')], prefixoIA: 'docs/.IA' })
+    assert(ignorado('bootstrap/cache/config.php', 'docs/.IA/ARMADILHAS.md') === true, 'direto')
+    assert(ignorado('dashboard-api/bootstrap/cache/config.php', 'docs/.IA/ARMADILHAS.md') === true, 'com o nome do repositório na frente (o caso real)')
+    assert(ignorado('storage/logs/laravel.log', 'docs/.IA/ARMADILHAS.md') === true, 'pasta inteira ignorada')
+    assert(ignorado('app/Http/Inexistente.php', 'docs/.IA/ARMADILHAS.md') === false, 'inexistente e não ignorado: recusa')
+    assert(ignorado('dashboard-api/app/Models/Fantasma.php', 'docs/.IA/ARMADILHAS.md') === false, 'inexistente com o nome do repositório')
+    assert(ignorado('docs/.IA/environment/x.json', 'docs/.IA/ARMADILHAS.md') === false, 'dentro da .IA (no exclude) nunca passa por aqui')
+    assert(ignorado('notas/x.md', 'docs/.IA/ARMADILHAS.md') === false, 'página .md não')
+    assert(ignorado('~/x/y.php', 'a.md') === false && ignorado('../x/y.php', 'a.md') === false && ignorado('sem-barra.php', 'a.md') === false, 'absoluto, subindo e sem barra')
+    const naoEhGit = mkdtempSync(join(tmpdir(), 'sem-git-'))
+    try {
+      assert(criarCaminhoIgnorado({ raizes: [naoEhGit], prefixoIA: 'docs/.IA' })('bootstrap/cache/config.php', 'a.md') === false, 'pasta que não é repositório: não ignora')
+    } finally {
+      rmSync(naoEhGit, { recursive: true, force: true })
+    }
+    // Ligada à guarda do ponteiro: a armadilha real deixa de ser recusada, e o ponteiro inexistente comum continua.
+    const existe = (c, de) => ignorado(c, de)
+    const quebrados = (t) => ponteirosNovosQuebrados({ antes: '', depois: t, existe, de: 'docs/.IA/ARMADILHAS.md' })
+    assert(quebrados('Um `dashboard-api/bootstrap/cache/config.php` (criado por `config:cache`) anula o `phpunit.xml`.').length === 0, 'a armadilha real passa')
+    assert(quebrados('Veja `dashboard-api/app/Fantasma.php`.').join() === 'dashboard-api/app/Fantasma.php', 'o inexistente comum continua recusado')
+  } finally {
+    rmSync(raiz, { recursive: true, force: true })
+  }
+})
+
 console.log(falhou ? `\nFALHOU: ${falhou} caso(s)` : '\nOK: a conferência das bases mede teto (arquivo acima do teto tem de terminar menor), poda grande, ponteiros novos quebrados e ADR reescrita')
 process.exit(falhou ? 1 : 0)

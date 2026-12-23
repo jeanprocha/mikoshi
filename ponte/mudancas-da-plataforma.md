@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-23 19:43
+A documentação passou a recusar por máquina, em linha nova de página: nota de pendência ou de andamento ("p-2", "Entrega 2", "segue em aberto"), número medido em ambiente de teste e "decisão de fulano, card N" sem comentário dele no card. Não peça para documentar isso: pendência vai em pendências, e o que foi decidido na conversa entra como nota da atividade, não como decisão do time.
+
 ## 2026-12-23 18:01
 Em instância, `CLAUDE.md` e `AGENTS.md` da raiz do repositório (e os da pasta do projeto), quando o git não os rastreia, passam a voltar para a VPS no fechamento, como a `docs/.IA`; antes se perdiam. No onboarding em instância, o `ambientes.json` criado volta se ainda não existe na VPS; um existente nunca muda. Em projeto de um repositório só o executor passa a achar o clone sozinho.
 

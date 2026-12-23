@@ -5623,5 +5623,189 @@ await verificar(
   }
 )
 
+// ===== LOTE 3 (23/12/2026): barreiras de máquina =====
+// A lógica pura está em `testar-conferencia-das-bases.mjs`; aqui só a FIAÇÃO da passada: o que volta ao escritor, o que vai para `dadosDeBanco`,
+// o aviso de repetição no resumo e na saúde, e o caminho gerado que o git ignora.
+await verificar(
+  '(L3-1) medida em teste, autoria sem comentário no card e nota de andamento voltam ao escritor; a medida vai a `dadosDeBanco`; o trecho repetido é só aviso (resumo e saúde)',
+  async () => {
+    const c = montar({ notas: 'Armadilha nova: a rota mudou.' })
+    try {
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+      // O card 22693 tem retrato e nenhum comentário: a nota da Arquiteta não é origem de decisão do time.
+      mkdirSync(join(c.home, 'tasks', APELIDO, 'referencia-do-azure'), { recursive: true })
+      writeFileSync(
+        join(c.home, 'tasks', APELIDO, 'referencia-do-azure', '22693.md'),
+        '# 22693 — Ajuste\n\n## Descrição\n\nx\n\n## Comentários\n\n(nenhum)\n\n## Imagens e anexos (0)\n',
+        'utf8'
+      )
+      const REPETIDA =
+        'Os pontos do CST em branco são tratados como tributado integralmente pela calculadora, nunca como isento, no fechamento do mês.'
+      writeFileSync(join(c.ia, 'ARMADILHAS.md'), `# Armadilhas\n\n- ${REPETIDA}\n`, 'utf8')
+      const prompts = []
+      const { resumo } = await rodar(c, {
+        escritor: (a, n) => {
+          prompts.push(a.prompt)
+          const sujas =
+            n === 1
+              ? '\nNo HML_, em 23/12, 562 de 574 baixas ficaram sem vínculo.\nA regra vale (decisão de Jean Pierre Rocha, card 22693, 23/12/2026).\nO acúmulo segue em aberto para o time.\n'
+              : '\nOs títulos em aberto entram no saldo (veja `src/rota.ts`).\n'
+          writeFileSync(
+            join(a.cwd, 'docs/.IA/verdade/api.md'),
+            `${PAGINA}${sujas}\n- ${REPETIDA}\n`,
+            'utf8'
+          )
+          return bloco({
+            paginas: [
+              { arquivo: 'docs/.IA/verdade/api.md', oQueMudou: 'x', porQue: 'y', origem: '' }
+            ],
+            decisoes: [],
+            conferidas: [],
+            precisaDePessoa: [],
+            naoDocumentei: ''
+          })
+        },
+        conferente: () => confere('docs/.IA/verdade/api.md')
+      })
+      const rep = resumo.repositorios[0]
+      assert(rep.estado === 'documentado' && rep.commit, JSON.stringify(rep))
+      assert(
+        /número medido em ambiente de teste/.test(prompts[1]) &&
+          /não há comentário de Jean Pierre Rocha no card 22693: diga a fonte real/.test(
+            prompts[1]
+          ) &&
+          /nota de pendência ou de andamento/.test(prompts[1]),
+        `a correção não recebeu os três: ${prompts[1]?.slice(-1500)}`
+      )
+      assert(
+        rep.dadosDeBanco.length === 1 &&
+          /562 de 574/.test(rep.dadosDeBanco[0].trecho) &&
+          rep.dadosDeBanco[0].arquivo === 'docs/.IA/verdade/api.md' &&
+          rep.recusados.banco === 1 &&
+          resumo.recusados.banco === 1,
+        JSON.stringify([rep.dadosDeBanco, rep.recusados, resumo.recusados])
+      )
+      const pagina = readFileSync(join(c.ia, 'verdade/api.md'), 'utf8')
+      assert(!/562 de 574|p-1|segue em aberto|Jean Pierre/.test(pagina), pagina)
+      // Só aviso: a página saiu com o trecho repetido, a passada não recusou nada por ele.
+      assert(
+        rep.repetidos.length === 1 &&
+          rep.repetidos[0].pagina === 'docs/.IA/verdade/api.md' &&
+          rep.repetidos[0].onde === 'docs/.IA/ARMADILHAS.md:3' &&
+          resumo.repetidos.length === 1 &&
+          resumo.repetidos[0].repositorio === 'Repo',
+        JSON.stringify([rep.repetidos, resumo.repetidos])
+      )
+      assert(pagina.includes('pontos do CST em branco'), 'o trecho repetido não é recusado')
+      const saude = P.saudeDaDocumentacao(c.home, APELIDO, { agora: AGORA })
+      assert(
+        saude.semConferencia.repetidos === 1 &&
+          saude.semConferencia.itensRepetidos.length === 1 &&
+          saude.semConferencia.bancoForaDaBase === 1,
+        JSON.stringify(saude.semConferencia)
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(L3-2) autoria de quem comentou no card passa; card sem retrato não acusa; o que o escritor não corrige é desfeito e vai a "precisa de pessoa"',
+  async () => {
+    const c = montar({ notas: 'Armadilha nova: a rota mudou.' })
+    try {
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+      mkdirSync(join(c.home, 'tasks', APELIDO, 'referencia-do-azure'), { recursive: true })
+      writeFileSync(
+        join(c.home, 'tasks', APELIDO, 'referencia-do-azure', '22678.md'),
+        '# 22678 — Nota\n\n## Descrição\n\nx\n\n## Comentários (1, o mais recente primeiro)\n\n### Rogério Rein · 2026-12-15T10:00:00Z\nO ICMS não deve ser informado.\n\n## Imagens e anexos (0)\n',
+        'utf8'
+      )
+      const r1 = await rodar(c, {
+        escritor: (a) => {
+          writeFileSync(
+            join(a.cwd, 'docs/.IA/verdade/api.md'),
+            `${PAGINA}\nO ICMS não é informado (decisão de rogerio Rein, card 22678, 15/12/2026).\nOutra regra (decisão de Carlos Lima, card 77777, 15/12/2026).\n`,
+            'utf8'
+          )
+          return bloco({ paginas: [], decisoes: [], conferidas: [], precisaDePessoa: [], naoDocumentei: '' })
+        },
+        conferente: () => confere('docs/.IA/verdade/api.md')
+      })
+      assert(
+        r1.chamadas.filter((x) => x.papel === 'escritor').length === 1 &&
+          r1.resumo.repositorios[0].estado === 'documentado',
+        'sem problema nenhum: sem correção'
+      )
+      // Agora o escritor insiste na nota de andamento: a conferência recusa de novo e a página volta ao que era.
+      const c2 = montar({ notas: 'Armadilha nova: a rota mudou.' })
+      try {
+        gravarMarca(c2, c2.repo, g(c2.repo.clone, ['rev-parse', 'HEAD']))
+        empurrar(c2.repo, { 'src/rota.ts': CODIGO_V2 })
+        const r2 = await rodar(c2, {
+          escritor: (a) => {
+            writeFileSync(
+              join(a.cwd, 'docs/.IA/verdade/api.md'),
+              `${PAGINA}\nO acúmulo fica errado (pendência p-2).\n`,
+              'utf8'
+            )
+            return bloco({ paginas: [], decisoes: [], conferidas: [], precisaDePessoa: [], naoDocumentei: '' })
+          },
+          conferente: (a) => conferenteDasDirigidas(a)
+        })
+        const rep = r2.resumo.repositorios[0]
+        assert(rep.estado === 'precisa-de-pessoa' && !rep.commit, JSON.stringify(rep))
+        assert(
+          /nota de pendência ou de andamento/.test(r2.resumo.precisaDePessoa[0] ?? ''),
+          JSON.stringify(r2.resumo.precisaDePessoa)
+        )
+        assert(readFileSync(join(c2.ia, 'verdade/api.md'), 'utf8') === PAGINA, 'a página não voltou')
+      } finally {
+        c2.limpar()
+      }
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(L3-3) o caminho gerado que o git do repositório ignora (`bootstrap/cache/config.php`) deixa de ser recusado; o inexistente comum continua',
+  async () => {
+    const c = montar({ notas: 'Armadilha nova: a rota mudou.' })
+    try {
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      empurrar(c.repo, {
+        'src/rota.ts': CODIGO_V2,
+        '.gitignore': '/bootstrap/cache/*\n',
+        'phpunit.xml': '<phpunit/>\n'
+      })
+      const prompts = []
+      const { resumo } = await rodar(c, {
+        escritor: (a, n) => {
+          prompts.push(a.prompt)
+          writeFileSync(
+            join(a.cwd, 'docs/.IA/verdade/api.md'),
+            `${PAGINA}\nUm \`Repo/bootstrap/cache/config.php\` (criado por \`config:cache\`) anula o \`phpunit.xml\`.\n${n === 1 ? 'Veja `src/nao-existe.ts`.\n' : ''}`,
+            'utf8'
+          )
+          return bloco({ paginas: [], decisoes: [], conferidas: [], precisaDePessoa: [], naoDocumentei: '' })
+        },
+        conferente: () => confere('docs/.IA/verdade/api.md')
+      })
+      assert(resumo.repositorios[0].estado === 'documentado', JSON.stringify(resumo.repositorios[0]))
+      assert(
+        /nao-existe\.ts/.test(prompts[1]) && !/bootstrap\/cache\/config\.php/.test(prompts[1].split('conferência mecânica')[1] ?? ''),
+        `só o inexistente comum devia ser recusado: ${prompts[1]?.slice(-800)}`
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
 console.log(falhou ? `\n${falhou} falha(s)` : '\nTodos os cenários passaram.')
 process.exit(falhou ? 1 : 0)

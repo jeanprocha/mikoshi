@@ -2815,5 +2815,50 @@ await verificar('(81) 21/12: card de atividade de instância — a pasta `card/`
   }
 })
 
+// ===== LOTE 3 (23/12/2026): barreiras de máquina =====
+// A lógica pura está em `testar-conferencia-das-bases.mjs`; aqui só a fiação do documentador de fundo: nota de andamento e medida em teste viram
+// problema comum (a sessão é recusada e o clone fica limpo), e o caminho gerado que o git ignora não derruba mais a atualização inteira.
+await verificar('(L3-1) 23/12: medida em ambiente de teste e nota de andamento em linha nova são problema comum; a mesma página sem elas passa', async () => {
+  const c = montarCenario()
+  try {
+    const ruim = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# A\n\n- No HML_, em 23/12, 562 de 574 baixas ficaram sem vínculo.\n- O acúmulo segue em aberto para o time (pendência p-2).\n' })
+    const d1 = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao: ruim.rodarSessao, deploy: 'autonomo' })
+    await d1.aoConcluir({ slug: c.slug })
+    const erro = c.eventos.find((e) => e.event === 'documentador-erro')
+    assert(erro && erro.problemas.some((p) => /número medido em ambiente de teste/.test(p) && p.includes('562 de 574')) && erro.problemas.some((p) => /nota de pendência ou de andamento/.test(p)), `os dois problemas: ${JSON.stringify(c.eventos)}`)
+    assert(g(c.repo, ['status', '--porcelain']) === '', 'clone limpo')
+    c.eventos.length = 0
+    const boa = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# A\n\n- O relatório lista os títulos em aberto; a baixa parcial deixa o saldo em aberto.\n- A massa é teste04, compra 22471, card 22664.\n' })
+    const d2 = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao: boa.rodarSessao, deploy: 'autonomo' })
+    await d2.aoConcluir({ slug: c.slug })
+    assert(boa.chamadas.length === 1 && c.eventos.some((e) => e.event === 'documentacao' && e.commit), `termo de negócio e massa sem medida passam: ${JSON.stringify(c.eventos)}`)
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(L3-2) 23/12: caminho que não existe mas o git ignora passa (a armadilha do `bootstrap/cache/config.php`); o inexistente comum continua recusado', async () => {
+  const c = montarCenario()
+  try {
+    writeFileSync(join(c.repo, '.gitignore'), '/bootstrap/cache/*\n', 'utf8')
+    writeFileSync(join(c.repo, 'phpunit.xml'), '<phpunit/>\n', 'utf8')
+    g(c.repo, ['add', '.'])
+    g(c.repo, ['commit', '-q', '-m', 'gitignore'])
+    const armadilha = 'Um `Repo/bootstrap/cache/config.php` (criado por `config:cache`) anula o `phpunit.xml`.'
+    const ruim = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': `# A\n\n- ${armadilha}\n- Veja \`src/nao-existe.ts\`.\n` })
+    const d1 = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao: ruim.rodarSessao, deploy: 'autonomo' })
+    await d1.aoConcluir({ slug: c.slug })
+    const erro = c.eventos.find((e) => e.event === 'documentador-erro')
+    assert(erro && erro.problemas.length === 1 && erro.problemas[0].includes('src/nao-existe.ts') && !erro.problemas[0].includes('bootstrap'), `só o inexistente comum: ${JSON.stringify(c.eventos)}`)
+    c.eventos.length = 0
+    const boa = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': `# A\n\n- ${armadilha}\n` })
+    const d2 = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao: boa.rodarSessao, deploy: 'autonomo' })
+    await d2.aoConcluir({ slug: c.slug })
+    assert(boa.chamadas.length === 1 && c.eventos.some((e) => e.event === 'documentacao' && e.commit), `o caminho gerado passa: ${JSON.stringify(c.eventos)}`)
+  } finally {
+    c.limpar()
+  }
+})
+
 console.log(falhou ? `\nFALHOU: ${falhou} caso(s)` : '\nOK: o documentador de fundo commita só a .IA depois do merge, pula clone sujo, aborta fora do envelope (patch e clone limpo), deixa pendência no deploy do Jean e drena a fila em fechar()')
 process.exit(falhou ? 1 : 0)

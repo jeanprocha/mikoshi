@@ -58,14 +58,17 @@ import {
 import {
   conferirMudancas,
   corpoDaAdrMudou,
+  criarCaminhoIgnorado,
   criarIndiceDeCaminhos,
   lerArquivosRastreados,
+  lerPaginasDaBase,
   pastasDeQuemCita
 } from './conferencia-das-bases.mjs'
 import { registrarSobras, tasksAtivas } from './tasks.mjs'
 import * as docGit from './documentacao-git.mjs'
 import { chaveDaSessao, chaveDoProjeto } from './chave-da-sessao.mjs'
 import {
+  comentariosDoRetrato,
   lerRegistro as lerRegistroReal,
   timeDoProjeto as timeDoProjetoReal,
   estadoDoCard as estadoDoCardReal,
@@ -3073,7 +3076,9 @@ async function documentarRepositorio(ctx, p) {
     naoDaParaConferir: [],
     // O que a plataforma recusou do tipo dado pelo conferente (voltou ao escritor) e o dado de banco que saiu da base (vira recado ao chat).
     recusados: {},
-    dadosDeBanco: []
+    dadosDeBanco: [],
+    // LOTE 3 (barreira 4): o mesmo trecho que já está em outra página da base. Só AVISO (decisão do dono: medir antes de recusar).
+    repetidos: []
   }
   const custo = (peca, usd) => {
     usd = Number(usd) || 0
@@ -3387,6 +3392,8 @@ async function documentarRepositorio(ctx, p) {
       return null
     }
   }
+  // LOTE 3 (barreira 5): caminho citado que não existe mas o git do repositório ignora (arquivo gerado, como `bootstrap/cache/config.php`) passa.
+  const ignoradoPeloGit = criarCaminhoIgnorado({ raizes: [cwd, worktree, clone], prefixoIA })
   const existe = (c, de) =>
     isAbsolute(c) ||
     c.startsWith('~') ||
@@ -3399,7 +3406,25 @@ async function documentarRepositorio(ctx, p) {
         ...pastasDeQuemCita(de).map((x) => join(raiz, x, c))
       ].some((q) => existsSync(q))
     ) ||
-    idx.tem(c)
+    idx.tem(c) ||
+    ignoradoPeloGit(c, de)
+  // LOTE 3 (barreira 2): os autores dos comentários do card, do registro de decisões e do retrato (o que o Azure trouxe, ainda que a passada não o tenha
+  // classificado). `null` = não dá para saber (card sem retrato, comentários que não foram lidos ou cortados, registro ilegível): a barreira não acusa.
+  const autoresDoCard = (card) => {
+    try {
+      const pasta = join(home, 'tasks', apelido)
+      const arquivo = [join(pasta, 'referencia-do-azure', `${card}.md`), join(pasta, card, 'azure.md')].find((f) => existsSync(f))
+      if (!arquivo) return null
+      const retrato = readFileSync(arquivo, 'utf8')
+      if (/não consegui ler os comentários|NÃO foram lidos/.test(retrato)) return null
+      const autores = new Set(comentariosDoRetrato(retrato).comentarios.map((c) => c.autor))
+      for (const e of (ctx.dec?.lerRegistro ?? lerRegistroReal)(home, apelido).values())
+        if (String(e.card) === String(card) && e.autor) autores.add(e.autor)
+      return [...autores]
+    } catch {
+      return null
+    }
+  }
   const cardDe = (chave) => String(p.decisoes.find((d) => d.chave === chave)?.card ?? '')
   // As decisões de um lote que já passou (conferente e mecânica) não voltam nos lotes seguintes: o diff deles não as mostra mais.
   const documentadas = () =>
@@ -3423,24 +3448,48 @@ async function documentarRepositorio(ctx, p) {
         !jaConferidas.has(d.chave) &&
         p.decisoes.some((x) => x.chave === d.chave)
     )
-  const mecanicos = () => [
-    ...conferirMudancas({
+  const mecanicos = () => {
+    const conferidos = conferirMudancas({
       raiz: cwd,
       prefixoIA,
       mudados,
       lerAntes: (c) => fotoAntes.get(c)?.texto ?? null,
       lerDepois,
       existe,
-      lerArquivosDoRepositorio: () => lerArquivosRastreados(worktree)
-    }),
-    ...problemasDeOrigem({
-      decisoes: documentadas(),
-      cwd,
-      prefixoIA,
-      lerArquivo: lerDepois,
-      cardDe
+      lerArquivosDoRepositorio: () => lerArquivosRastreados(worktree),
+      autoresDoCard,
+      lerPaginasDaBase: () => lerPaginasDaBase(cwd, prefixoIA)
     })
-  ]
+    // LOTE 3 (barreira 3): a medida em ambiente de teste volta ao escritor como problema E sai da base pelo mesmo caminho do dado de banco que o conferente
+    // recusa (`dadosDeBanco` do resumo, o recado ao chat, a contagem `recusados.banco`). `mecanicos` roda mais de uma vez: o mesmo trecho não se repete.
+    for (const d of conferidos.dadosDeTeste ?? []) {
+      const trecho = curto(d.trecho, 200)
+      const chave = `banco|${d.arquivo}|${trecho}`
+      if (recusadosVistos.has(chave)) continue
+      recusadosVistos.add(chave)
+      item.recusados.banco = (item.recusados.banco ?? 0) + 1
+      if (!item.dadosDeBanco.some((x) => x.arquivo === d.arquivo && x.trecho === trecho))
+        item.dadosDeBanco.push({
+          arquivo: d.arquivo,
+          trecho,
+          porque: `medida em ambiente de teste (${d.marcador}: ${d.medida}), pela conferência mecânica`
+        })
+    }
+    // LOTE 3 (barreira 4): só aviso. Sem repetir a mesma linha entre as chamadas; as que a passada desfez saem em `reprovar`, e as que o escritor tirou, no fim.
+    for (const rpt of conferidos.repetidos ?? [])
+      if (item.repetidos.length < 30 && !item.repetidos.some((x) => x.pagina === rpt.pagina && x.trecho === rpt.trecho))
+        item.repetidos.push(rpt)
+    return [
+      ...conferidos,
+      ...problemasDeOrigem({
+        decisoes: documentadas(),
+        cwd,
+        prefixoIA,
+        lerArquivo: lerDepois,
+        cardDe
+      })
+    ]
+  }
   const arquivosDosProblemas = (problemas) => {
     const achados = new Set()
     for (const pr of problemas) {
@@ -3460,6 +3509,8 @@ async function documentarRepositorio(ctx, p) {
   const desfeitos = new Set()
   const reprovar = (arquivos, porque) => {
     arquivos.forEach((a) => desfeitos.add(a))
+    // O aviso de trecho repetido de uma página que a passada desfez some junto: a linha não vai para a base.
+    item.repetidos = item.repetidos.filter((x) => !arquivos.includes(x.pagina))
     desfazer(arquivos)
     for (const d of decisoesDosArquivos(arquivos))
       relatorio.decisoes.set(d.chave, { ...d, estado: 'precisa-de-pessoa', porque })
@@ -4035,7 +4086,8 @@ async function documentarRepositorio(ctx, p) {
       precisa: relatorio.precisaDePessoa.length,
       decisoes: new Map(relatorio.decisoes),
       naoDaParaConferir: item.naoDaParaConferir.length,
-      dadosDeBanco: item.dadosDeBanco.length
+      dadosDeBanco: item.dadosDeBanco.length,
+      repetidos: item.repetidos.length
     }
     const cair = (erro) => {
       relatorio.paginas.length = antes.paginas
@@ -4045,6 +4097,7 @@ async function documentarRepositorio(ctx, p) {
       for (const [k, v] of antes.decisoes) relatorio.decisoes.set(k, v)
       item.naoDaParaConferir.length = antes.naoDaParaConferir
       item.dadosDeBanco.length = antes.dadosDeBanco
+      item.repetidos.length = antes.repetidos
       mudados = []
       fecharDetalhes(true)
       return { erro }
@@ -4251,6 +4304,13 @@ async function documentarRepositorio(ctx, p) {
         origem: ''
       })
   item.conferidas = relatorio.conferidas
+  // O aviso de repetição vale só para a linha que ficou: página desfeita ou linha que o escritor tirou depois do aviso não conta.
+  item.repetidos = item.repetidos.filter(
+    (x) =>
+      mudados.includes(x.pagina) &&
+      (lerDepois(x.pagina) ?? '').split('\n').some((l) => l.trim().startsWith(x.trecho.replace(/…$/, '')))
+  )
+  if (!item.repetidos.length) delete item.repetidos
   item.arquivosMudados = mudados
   if (relatorio.naoDocumentei) item.naoDocumentei = relatorio.naoDocumentei
   // Cada contestação aceita é uma pergunta a uma pessoa: o teste viu o contrário do que a base (ou a decisão) diz, e quem escolhe é ela.
@@ -4472,7 +4532,10 @@ function fecharPassada(ctx, itens, resumo) {
   resumo.semConferencia = { 'fora-do-codigo': 0, ambiente: 0 }
   resumo.recusados = { 'fora-do-codigo': 0, ambiente: 0, banco: 0 }
   const doBanco = []
+  // LOTE 3 (barreira 4): o mesmo trecho em duas páginas, só aviso; vai ao resumo e à saúde para medir quanto acontece.
+  resumo.repetidos = []
   for (const repo of resumo.repositorios) {
+    for (const x of repo.repetidos ?? []) resumo.repetidos.push({ repositorio: repo.nome, ...x })
     const por = tiposSemConferencia(repo.naoDaParaConferir)
     if (repo.naoDaParaConferir) repo.semConferencia = por
     for (const t of Object.keys(resumo.semConferencia)) resumo.semConferencia[t] += por[t] ?? 0
@@ -4949,6 +5012,9 @@ function semConferenciaDaSaude(doc, t) {
     passadas: 0,
     porTipo: { 'fora-do-codigo': 0, ambiente: 0 },
     bancoForaDaBase: 0,
+    // LOTE 3 (barreira 4): o mesmo trecho em duas páginas da base (só aviso, para medir): quantos nos últimos 7 dias e os primeiros.
+    repetidos: 0,
+    itensRepetidos: [],
     // Projeto sem chat na web não recebe o recado: o texto do que saiu fica aqui, que é onde a conversa o lê.
     itensDeBanco: [],
     itens: []
@@ -4963,6 +5029,15 @@ function semConferenciaDaSaude(doc, t) {
       if (!r || typeof r !== 'object' || r.ensaio) continue
       saida.passadas++
       for (const repo of Array.isArray(r.repositorios) ? r.repositorios : []) {
+        for (const x of Array.isArray(repo?.repetidos) ? repo.repetidos : []) {
+          saida.repetidos++
+          if (saida.itensRepetidos.length < 10)
+            saida.itensRepetidos.push({
+              texto: curto(`${repo.nome ?? '?'}: ${x?.pagina ?? '?'}:${x?.linha ?? '?'} repete ${x?.onde ?? '?'}`, 240),
+              em: r.inicio ?? null,
+              arquivo: join(doc, 'passadas', n)
+            })
+        }
         for (const d of Array.isArray(repo?.dadosDeBanco) ? repo.dadosDeBanco : []) {
           saida.bancoForaDaBase++
           if (saida.itensDeBanco.length < 10)

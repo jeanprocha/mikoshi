@@ -9,7 +9,7 @@
  * Só `fs`/`path` e funções puras: o arquivo roda solto na VPS (nunca importa de `src/`). Quem lê o git e o disco é quem chama
  * (`lerAntes`, `lerDepois` e `existe` são injetados).
  */
-import { execFileSync } from 'child_process'
+import { execFileSync, spawnSync } from 'child_process'
 import { existsSync, readFileSync, readdirSync, statSync } from 'fs'
 import { dirname, join, resolve } from 'path'
 
@@ -212,16 +212,311 @@ export function lerArquivosRastreados(pasta) {
   return lidos
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// LOTE 3 (23/12/2026): o que o padrão manda deixar FORA da base e só a máquina enxerga. Uma auditoria achou, em linhas já publicadas, nota
+// de andamento, autoria sem lastro no card, número medido em teste e armadilha repetida em duas páginas. Todas as barreiras valem só para
+// LINHA NOVA ou alterada (nunca reprovam o que já estava na página) e são estreitas de propósito: na dúvida, não acusam.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** As linhas de `depois` que `antes` não tinha, sem as em branco: `[{ n, texto }]` (n é a linha, de 1, em `depois`). Compara aparadas; repetição conta. Pura. */
+export function linhasNovas(antes, depois) {
+  const tinha = new Map()
+  for (const l of String(antes ?? '').replace(/\r\n/g, '\n').split('\n')) {
+    const t = l.trim()
+    if (t) tinha.set(t, (tinha.get(t) ?? 0) + 1)
+  }
+  const novas = []
+  String(depois ?? '')
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .forEach((l, i) => {
+      const t = l.trim()
+      if (!t) return
+      const n = tinha.get(t) ?? 0
+      if (n > 0) tinha.set(t, n - 1)
+      else novas.push({ n: i + 1, texto: t })
+    })
+  return novas
+}
+
+const curtoDe = (t, n = 160) => (String(t).length > n ? `${String(t).slice(0, n - 1)}…` : String(t))
+/** O texto sem os trechos entre crases: `p-1` ou `HML_` escritos como código não são nota de pendência. */
+const semCodigoEmLinha = (t) => String(t).replace(/`[^`\n]*`/g, ' ')
+
+/**
+ * BARREIRA 1 — nota de pendência e de andamento. Casos reais que entraram na base: "(em aberto, p-1)", "o acúmulo segue em aberto para o time",
+ * "(pendência p-2)", "Entrega 2 do 22690", "Defeito conhecido (card 22692, em avaliação)", "Ainda não está no código". O padrão manda isso para o backlog,
+ * nunca para a base (princípio 6: nenhuma das duas é diário). Os padrões são ESTREITOS: o domínio é um ERP fiscal, onde "título em aberto", "pedido em
+ * aberto", "contas em aberto" e "saldo em aberto" são termos de negócio e têm de passar; por isso "em aberto" sozinho nunca acusa, e "fica para a
+ * próxima" só acusa quando não é a competência, a apuração ou a parcela que ficou. Devolve o trecho que casou, ou `null`. Pura.
+ */
+const NOTAS_DE_ANDAMENTO = [
+  /(?<![\w./-])p-\d{1,3}(?![\w-])/i, // identificador de pendência: (em aberto, p-1), (pendência p-2)
+  /\bpend[eê]ncia\s+p-/i,
+  /\bentrega\s+\d+\s+d[oa]\b/i, // "Entrega 2 do 22690"
+  /\bsegue\s+em\s+aberto\b/i,
+  /\bdefeito\s+em\s+aberto\b/i,
+  /\bem\s+avalia[cç][aã]o\s*\)/i, // "(card 22692, em avaliação)"
+  /\bainda\s+n[aã]o\s+est[aá]\s+no\s+c[oó]digo\b/i,
+  /\bfica\s+para\s+a\s+pr[oó]xima\b(?!\s+(?:compet[eê]ncia|apura[cç][aã]o|parcela|nota|per[ií]odo|fatura|compra|emiss[aã]o|remessa|folha|safra|compensa[cç][aã]o))/i
+]
+export function notaDeAndamento(linha) {
+  const t = semCodigoEmLinha(linha)
+  for (const rx of NOTAS_DE_ANDAMENTO) {
+    const m = rx.exec(t)
+    if (m) return m[0]
+  }
+  return null
+}
+
+/**
+ * BARREIRA 3 — número medido em ambiente de teste. O dado de banco só saía quando o CONFERENTE dava o tipo `banco`; o que ele deixava passar ficou na
+ * base ("no HML_, em 23/12, 562 de 574 baixas"; antes dele, "PV 10627 ... seguiu com a base 1227,93", "3,5 s com cache frio no teste04; ... varre ~78 MB").
+ * Aqui a máquina acusa a linha que tem, NA MESMA LINHA, um marcador de ambiente de teste e uma MEDIDA. Identificador de massa de teste sem medida
+ * ("teste04, compra 22471, card 22664", "pendência 8417") passa: a regra do ambiente com origem na linha continua como está. "no teste" só vale quando
+ * não é o teste automatizado ("no teste de feature", "no teste unitário"). Devolve `{ marcador, medida }` ou `null`. Pura.
+ */
+const MARCADORES_DE_TESTE = [
+  /\bteste\d{2}\b/i,
+  /(?<![A-Za-z0-9])(?:HML|DEV)_/,
+  /\bbanco\s+de\s+teste\b/i,
+  /\bno\s+teste\b(?!\s+(?:de|do|da|dos|das|unit\w*|automatizad\w*|feature|que|pest|phpunit|vitest|jest|e2e)\b)/i
+]
+const MEDIDAS = [
+  /(?<![\w.])\d[\d.]*\s+de\s+\d[\d.]*(?![\w])/, // "562 de 574"
+  /(?<![\d.,])\d+(?:\.\d{3})*,\d{2}(?![\d,])/, // 1227,93 · 11,76 · 162,75
+  /(?<![\d.])\d+\.\d{2}(?![\d.])/, // 11.76 (nunca versão x.y.z)
+  /(?<![\w.])~?\d+(?:[.,]\d+)?\s?(?:ms|s|seg|segundos)(?![\w])/, // 3,5 s · 120 ms
+  /(?<![\w.])~?\d+(?:[.,]\d+)?\s?(?:KB|MB|GB|MiB|GiB)\b/i, // ~78 MB
+  /(?<![\w.])\d[\d.]*\s+(?:baixas|registros|linhas|lan[cç]amentos|parcelas|t[ií]tulos|notas|pedidos|clientes|produtos|documentos)\b/i // "562 baixas"
+]
+export function medidaEmTeste(linha) {
+  const t = String(linha)
+  let marcador = null
+  for (const rx of MARCADORES_DE_TESTE) {
+    const m = rx.exec(t)
+    if (m) {
+      marcador = m[0].trim()
+      break
+    }
+  }
+  if (!marcador) return null
+  // A data (23/12/2026, 23/12) não é medida: tirada antes de procurar.
+  const semData = t.replace(/\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/g, ' ')
+  for (const rx of MEDIDAS) {
+    const m = rx.exec(semData)
+    if (m) return { marcador, medida: m[0].trim() }
+  }
+  return null
+}
+
+/** Sem acento, sem caixa, espaços juntos. */
+const semAcento = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
+const PARTICULAS = new Set(['de', 'da', 'do', 'das', 'dos', 'e'])
+const fichaDoNome = (n) =>
+  semAcento(String(n).replace(/<[^>]*>/g, ' ').replace(/[.,;()]/g, ' '))
+    .split(' ')
+    .filter((x) => x && !PARTICULAS.has(x))
+
+/**
+ * O nome citado na base é o de um dos autores do card? Mesmo primeiro nome e, havendo mais de um nome de cada lado, ao menos um sobrenome
+ * em comum (o card traz "Rogério Rein" e a base pode dizer só "Rogério", ou "Rogério Rein da Silva"). Sem acento e sem caixa. Pura.
+ */
+export function mesmoAutor(citado, autor) {
+  const a = fichaDoNome(citado)
+  const b = fichaDoNome(autor)
+  if (!a.length || !b.length || a[0] !== b[0]) return false
+  if (a.length === 1 || b.length === 1) return true
+  return a.slice(1).some((x) => b.slice(1).includes(x))
+}
+
+/**
+ * BARREIRA 2 — a origem de uma decisão contra o registro. `problemasDeOrigem` (passada) só exigia `card <N>` na linha. Caso real: "decisão de Jean
+ * Pierre Rocha, card 22693" num card com ZERO comentários; a fonte era a nota da Arquiteta da atividade, que o padrão (§3) não aceita como origem de
+ * decisão do time. As linhas novas com "decisão de <Nome> ... card <N>" têm de ter, no card, comentário desse autor. `autoresDoCard(card)` devolve
+ * os nomes dos autores dos comentários do card (o registro e o retrato) ou `null` quando não dá para saber (card sem retrato, registro ilegível):
+ * sem saber, não acusa. Devolve `[{ n, nome, card, texto }]` das citações sem lastro. Pura.
+ */
+const ORIGEM_DE_DECISAO = /\b[Dd]ecis[ãa]o\s+d[eo]\s+(\p{Lu}[\p{L}'’-]*(?:\s+(?:d[aeo]s?\s+)?\p{Lu}[\p{L}'’-]*)*)[^)\n]{0,60}?\bcard\s*#?\s*(\d{3,9})(?!\d)/gu
+export function origensSemLastro({ antes, depois, autoresDoCard }) {
+  if (typeof autoresDoCard !== 'function') return []
+  const achados = []
+  const cache = new Map()
+  for (const { n, texto } of linhasNovas(antes, depois)) {
+    for (const m of texto.matchAll(ORIGEM_DE_DECISAO)) {
+      const nome = m[1].trim()
+      const card = m[2]
+      if (!cache.has(card)) {
+        let a = null
+        try {
+          a = autoresDoCard(card)
+        } catch {
+          a = null
+        }
+        cache.set(card, Array.isArray(a) ? a : null)
+      }
+      const autores = cache.get(card)
+      if (autores === null) continue
+      if (!autores.some((a) => mesmoAutor(nome, a))) achados.push({ n, nome, card, texto })
+    }
+  }
+  return achados
+}
+
+/** As palavras de uma linha, sem acento, caixa nem pontuação (só letras e números). */
+const palavrasDe = (t) =>
+  semAcento(t)
+    .replace(/[^a-z0-9]+/g, ' ')
+    .split(' ')
+    .filter(Boolean)
+
+/** Linha nova com tantas palavras ou mais entra na conferência de repetição (frase curta repete sem querer: "Ver o README"). */
+export const PALAVRAS_DA_LINHA_REPETIDA = 12
+/** Tamanho da sequência de palavras seguidas que, repetida em outra página, conta como o mesmo trecho. */
+export const PALAVRAS_DA_SEQUENCIA_REPETIDA = 10
+
+/**
+ * BARREIRA 4 (AVISO, não recusa) — o mesmo trecho em duas páginas. Casos reais: a lista de pontos do CST em branco no `ARMADILHAS.md` e na página da
+ * verdade, e o aviso dos centavos nos dois. A base de conhecimento aponta para a da verdade e nunca a repete (princípio 1). Decisão do dono: começar como
+ * AVISO, para medir quanto acontece antes de recusar. `paginas`: `[{ caminho, texto }]`, as páginas da base já no estado de depois (a própria é pulada).
+ * A linha nova com 12 palavras ou mais, que repete uma sequência de 10 ou mais palavras seguidas de uma linha de OUTRA página, vira
+ * `{ pagina, linha, onde, trecho }` (`onde` = `outra/pagina.md:23`). Pura.
+ */
+export function trechosRepetidos({ caminho, antes, depois, paginas }) {
+  const novas = linhasNovas(antes, depois)
+    .map((l) => ({ ...l, palavras: palavrasDe(l.texto) }))
+    .filter((l) => l.palavras.length >= PALAVRAS_DA_LINHA_REPETIDA)
+  if (!novas.length) return []
+  const N = PALAVRAS_DA_SEQUENCIA_REPETIDA
+  const proprio = norm(caminho).toLowerCase()
+  const onde = new Map()
+  for (const pg of paginas ?? []) {
+    const rel = norm(pg.caminho)
+    if (rel.toLowerCase() === proprio) continue
+    String(pg.texto ?? '')
+      .replace(/\r\n/g, '\n')
+      .split('\n')
+      .forEach((l, i) => {
+        const w = palavrasDe(l)
+        for (let k = 0; k + N <= w.length; k++) {
+          const chave = w.slice(k, k + N).join(' ')
+          if (!onde.has(chave)) onde.set(chave, `${rel}:${i + 1}`)
+        }
+      })
+  }
+  if (!onde.size) return []
+  const achados = []
+  for (const l of novas) {
+    for (let k = 0; k + N <= l.palavras.length; k++) {
+      const ja = onde.get(l.palavras.slice(k, k + N).join(' '))
+      if (ja) {
+        achados.push({ pagina: norm(caminho), linha: l.n, onde: ja, trecho: curtoDe(l.texto, 200) })
+        break
+      }
+    }
+  }
+  return achados
+}
+
+/** Lê as páginas `.md` da base (`docs/` do repositório e a pasta da `.IA`, onde ela estiver), até 512 KB cada: `[{ caminho, texto }]`. Nunca lança. */
+export function lerPaginasDaBase(raiz, prefixoIA) {
+  const achadas = new Map()
+  const andar = (rel) => {
+    let nomes = []
+    try {
+      nomes = readdirSync(join(raiz, rel), { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const d of nomes) {
+      if (d.name === 'node_modules' || d.name === '.git') continue
+      const sub = `${rel}/${d.name}`
+      if (d.isDirectory()) andar(sub)
+      else if (d.isFile() && d.name.toLowerCase().endsWith('.md') && !achadas.has(sub)) {
+        try {
+          if (statSync(join(raiz, sub)).size <= 512 * 1024) achadas.set(sub, readFileSync(join(raiz, sub), 'utf8'))
+        } catch {
+          /* ilegível: fica de fora */
+        }
+      }
+    }
+  }
+  andar('docs')
+  const ia = norm(prefixoIA).replace(/\/+$/, '')
+  if (ia && !ia.toLowerCase().startsWith('docs/')) andar(ia)
+  return [...achadas].map(([caminho, texto]) => ({ caminho, texto }))
+}
+
+/**
+ * BARREIRA 5 — caminho de arquivo GERADO. `ponteirosNovosQuebrados` recusa o caminho citado que não existe, e a armadilha "um `bootstrap/cache/config.php`
+ * (criado por `config:cache`) anula o `phpunit.xml`" foi recusada porque `dashboard-api/bootstrap/cache/config.php` não existe: ele só existe quando o
+ * defeito acontece, e o documentador descartou TODA a atualização por causa dele. O caminho citado que não existe PASSA quando o git do repositório o
+ * ignora (`git check-ignore`): arquivo gerado ou local não se rastreia, mas existe para quem tem o defeito. O caminho é resolvido pelas mesmas raízes
+ * que o `existe` de quem chama já tenta (a raiz, a `.IA`, `docs/`, as pastas de quem cita) e também sem as pastas iniciais (a citação começa pelo nome do
+ * repositório: `dashboard-api/bootstrap/cache/config.php` é `bootstrap/cache/config.php` dentro dele). Fora da exceção, de propósito: página `.md` e
+ * qualquer coisa dentro da `.IA` (a `.IA` costuma estar no `.git/info/exclude`, e a guarda do ponteiro existe justamente para ela). Caminho inexistente e
+ * não ignorado continua recusado; falha do git, pasta que não é repositório ou dúvida: não ignora. Devolve `(caminho, de) => boolean`.
+ */
+export function criarCaminhoIgnorado({ raizes, prefixoIA }) {
+  const ia = norm(prefixoIA).replace(/\/+$/, '').toLowerCase()
+  const dadas = [...new Set((raizes ?? []).filter(Boolean))]
+  const cache = new Map()
+  return (citado, de) => {
+    const c = norm(citado)
+    if (!c || c.startsWith('/') || c.startsWith('~') || c.split('/').includes('..') || c.toLowerCase().endsWith('.md')) return false
+    const partes = c.split('/').filter(Boolean)
+    const candidatos = new Set()
+    // No máximo duas pastas iniciais saem (o nome do repositório, o do projeto): mais que isso viraria "qualquer `cache/x.php` ignorado em qualquer lugar".
+    for (let i = 0; i < partes.length - 1 && i <= 2; i++) {
+      const s = partes.slice(i).join('/')
+      candidatos.add(s)
+      if (i === 0) {
+        if (prefixoIA) candidatos.add(`${norm(prefixoIA)}/${s}`)
+        candidatos.add(`docs/${s}`)
+        for (const p of pastasDeQuemCita(de)) candidatos.add(`${p}/${s}`)
+      }
+    }
+    const lista = [...candidatos].filter((q) => !(ia && (q.toLowerCase() === ia || q.toLowerCase().startsWith(`${ia}/`))))
+    if (!lista.length) return false
+    const entrada = lista.join('\n')
+    for (const raiz of dadas) {
+      const chave = `${raiz}\0${entrada}`
+      if (!cache.has(chave)) {
+        let ignorado = false
+        try {
+          // `--stdin -q`: sai com 0 se ALGUM dos caminhos é ignorado; 1 se nenhum; 128 se o git falhou (não é repositório): nos dois últimos, não ignora.
+          const r = spawnSync('git', ['check-ignore', '-q', '--stdin'], { cwd: raiz, input: entrada, encoding: 'utf8', timeout: 10_000, windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] })
+          ignorado = r.status === 0
+        } catch {
+          ignorado = false
+        }
+        cache.set(chave, ignorado)
+      }
+      if (cache.get(chave)) return true
+    }
+    return false
+  }
+}
+
 /**
  * Junta tudo para a lista de caminhos mudados e devolve os problemas (vazio = ok). `lerAntes(caminho)` devolve o texto anterior
  * ou `null` (não existia); `lerDepois(caminho)` o atual ou `null` (apagado). `existe(caminhoCitado, de)` recebe o caminho como veio no
  * texto e o arquivo que o cita: quem chama decide onde procurar (ver `pastasDeQuemCita`). `raiz` fica na assinatura para quem chama; a conferência em si não toca o disco.
  * `lerArquivosDoRepositorio` (opcional, `() => [{ caminho, texto }]`) liga a checagem dos títulos removidos que outro arquivo cita;
  * sem ele essa checagem não roda.
+ *
+ * LOTE 3 (23/12): além dos problemas (que voltam ao escritor), a lista devolvida carrega duas propriedades NÃO enumeráveis, para quem as quer: `repetidos`
+ * (barreira 4, só AVISO: `[{ pagina, linha, onde, trecho }]`) e `dadosDeTeste` (barreira 3: `[{ arquivo, trecho, marcador, medida }]`, as mesmas linhas que já
+ * viraram problema, para a passada tratá-las como trata o dado de banco). Elas não entram em deepEqual nem em `.length`: quem só quer os problemas não muda.
+ * `autoresDoCard(card)` (opcional) liga a barreira 2; `lerPaginasDaBase()` (opcional, `[{ caminho, texto }]`) liga a 4. Sem elas, não rodam.
  */
-export function conferirMudancas({ raiz, prefixoIA, mudados, lerAntes, lerDepois, existe, lerArquivosDoRepositorio }) {
+export function conferirMudancas({ raiz, prefixoIA, mudados, lerAntes, lerDepois, existe, lerArquivosDoRepositorio, autoresDoCard, lerPaginasDaBase }) {
   void raiz
   const problemas = []
+  const repetidos = []
+  const dadosDeTeste = []
+  let paginasDaBase = null
+  const lerPaginasUmaVez = () => (paginasDaBase ??= lerPaginasDaBase())
   // Lê o repositório no máximo uma vez por conferência, e só se algum título sumiu de fato.
   let lidos = null
   const lerTudoUmaVez = () => (lidos ??= lerArquivosDoRepositorio())
@@ -254,7 +549,34 @@ export function conferirMudancas({ raiz, prefixoIA, mudados, lerAntes, lerDepois
         problemas.push(`o título "${c.titulo}" de ${rel} é citado em ${c.caminho}:${c.linha} e deixou de existir: mantenha esse título (você pode juntar o conteúdo nele) ou não remova o item.`)
       }
     }
+    if (!rel.toLowerCase().endsWith('.md')) continue
+    const novas = linhasNovas(antes, depois)
+    // Barreira 1: nota de pendência ou de andamento (vai para o backlog, não para a base).
+    const notas = novas.map((l) => ({ ...l, achou: notaDeAndamento(l.texto) })).filter((l) => l.achou)
+    if (notas.length) {
+      problemas.push(`${rel} tem nota de pendência ou de andamento em linha nova: ${notas.slice(0, 4).map((l) => `linha ${l.n} ("${curtoDe(l.texto, 120)}")`).join('; ')}${notas.length > 4 ? `; e mais ${notas.length - 4}` : ''}. A base não é diário nem backlog (padrão, princípio 6): tire a linha, ou reescreva só o que o código faz hoje; o que falta fazer, o defeito em avaliação e o andamento da entrega ficam na task e no card, não aqui.`)
+    }
+    // Barreira 2: "decisão de <Nome>, card <N>" sem comentário desse autor no card.
+    for (const o of origensSemLastro({ antes, depois, autoresDoCard })) {
+      problemas.push(`${rel}, linha ${o.n}: "decisão de ${o.nome} ... card ${o.card}": não há comentário de ${o.nome} no card ${o.card}: diga a fonte real (por exemplo, nota da Arquiteta da atividade) ou tire a atribuição.`)
+    }
+    // Barreira 3: número medido em ambiente de teste (o tipo `banco` que o conferente dava, agora também por máquina).
+    const medidas = novas.map((l) => ({ ...l, ...(medidaEmTeste(l.texto) ?? {}) })).filter((l) => l.medida)
+    if (medidas.length) {
+      problemas.push(`${rel} tem número medido em ambiente de teste em linha nova: ${medidas.slice(0, 4).map((l) => `linha ${l.n} ("${curtoDe(l.texto, 120)}": ${l.marcador} com ${l.medida})`).join('; ')}${medidas.length > 4 ? `; e mais ${medidas.length - 4}` : ''}. Dado de banco, medida e massa de teste não entram em nenhuma das bases (padrão, tabela "onde vai cada coisa"): tire a medida e deixe só a regra, sem o número visto no teste; a plataforma guarda o que saiu.`)
+      for (const l of medidas) dadosDeTeste.push({ arquivo: rel, trecho: curtoDe(l.texto, 200), marcador: l.marcador, medida: l.medida })
+    }
+    // Barreira 4 (só aviso): o mesmo trecho já está em outra página.
+    if (lerPaginasDaBase && novas.length) {
+      try {
+        repetidos.push(...trechosRepetidos({ caminho: rel, antes, depois, paginas: lerPaginasUmaVez() }))
+      } catch {
+        /* a leitura das outras páginas falhou: sem aviso, nunca um problema */
+      }
+    }
   }
+  Object.defineProperty(problemas, 'repetidos', { value: repetidos, enumerable: false })
+  Object.defineProperty(problemas, 'dadosDeTeste', { value: dadosDeTeste, enumerable: false })
   return problemas
 }
 
