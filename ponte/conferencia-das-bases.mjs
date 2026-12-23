@@ -289,12 +289,67 @@ function mesmaPagina(pagina, rel) {
 }
 
 /**
+ * Os NOMES DE CÓDIGO de um texto: o que está entre crases numa linha só (função, classe, arquivo, coluna, constante, classe CSS). Fora as crases de menos de
+ * 3 caracteres e as que são só número ("`5102.2`"). Sem repetir (comparando sem caixa); o `()` do fim é tirado, porque o escritor ora o copia, ora não. Pura.
+ * Caso real (23/12): a poda tirou o item da natureza com variante para uma página que dizia só "o Core recusa a variante"; `chamarVerificaCST` (o erro some
+ * calado) e `formatarCFOP` (o que não usar) não estavam em lugar nenhum, e o conferente, que julgava "o fato está dito", deixou passar.
+ */
+export function nomesDeCodigo(texto) {
+  const vistos = new Map()
+  for (const m of String(texto ?? '').replace(/\r\n/g, '\n').matchAll(/`([^`\n]+)`/g)) {
+    const nome = m[1].trim().replace(/\(\)$/, '')
+    if (nome.length < 3 || /^[\d\s.,:;/-]+$/.test(nome)) continue
+    const k = nome.toLowerCase()
+    if (!vistos.has(k)) vistos.set(k, nome)
+  }
+  return [...vistos.values()]
+}
+
+/** Dos nomes de código de `origem`, os que `destino` não traz (sem diferenciar caixa). `[]` = todos sobreviveram. Pura. */
+export function nomesQueFaltam(origem, destino) {
+  const onde = String(destino ?? '').toLowerCase()
+  return nomesDeCodigo(origem).filter((n) => !onde.includes(n.toLowerCase()))
+}
+
+const listaDeNomes = (nomes) => nomes.slice(0, 8).map((n) => `\`${n}\``).join(', ') + (nomes.length > 8 ? ` e mais ${nomes.length - 8}` : '')
+
+/** A página de `verdade/` ou `decisoes/` que o texto de um item cita (o primeiro caminho `.md`), ou `null`. Pura. */
+export function paginaDaVerdadeCitada(texto) {
+  const m = /(?:^|[^\w.-])((?:[\w.-]+\/)*(?:verdade|decisoes)\/[\w./-]+\.md)/.exec(String(texto ?? ''))
+  return m ? m[1] : null
+}
+
+/**
+ * Os itens ENCURTADOS: existem antes e depois (o título ficou, então não é retirada e não precisa de declaração), o corpo perdeu mais da metade das linhas
+ * não vazias (ou dos caracteres: o item é muitas vezes uma linha só) e agora aponta uma página de `verdade/` ou `decisoes/`. `[{ titulo, linhasAntes, linhasDepois, para }]`. Pura.
+ * Existe porque a regra de saída "sai ou vira ponteiro" deixava a poda trocar a armadilha inteira por um ponteiro; com o item encurtado, o sintoma e o
+ * "como evitar" que só ele dizia continuam na linha que sobra.
+ */
+export function encurtadosDaPagina({ antes, depois }) {
+  const corpo = (texto, titulo) => naoVazias(secaoDoItem(texto, titulo)).slice(1)
+  const saida = []
+  for (const [chave, titulo] of itensDaPagina(depois)) {
+    const tituloAntes = itensDaPagina(antes).get(chave)
+    if (!tituloAntes) continue
+    const a = corpo(antes, tituloAntes)
+    const d = corpo(depois, titulo)
+    const para = paginaDaVerdadeCitada(d.join('\n'))
+    // Mais da metade das linhas não vazias; e, como o item costuma ser UMA linha longa ("Sintoma: ... Causa: ... Como evitar: ..."), também mais da metade dos caracteres.
+    const encolheu = d.length < a.length / 2 || d.join('\n').length < a.join('\n').length / 2
+    if (a.length && para && encolheu) saida.push({ titulo, linhasAntes: a.length, linhasDepois: d.length, para })
+  }
+  return saida
+}
+
+/**
  * Confere o que saiu do ARMADILHAS.md contra o que o escritor DECLAROU (`retirados`: `[{ pagina, titulo, regra, para }]`). `[]` = tudo declarado e
  * nenhuma declaração desmentida. `existePagina(caminho)` diz se a página de destino de `foi-para-a-verdade` existe. Problemas (voltam ao escritor):
  * item sumido sem declaração; regra que não é uma das quatro; `para` vazio; destino que não existe; título absorvedor que não está na página; e o
  * espaçamento entre itens tirado para caber (nenhum item saiu, nenhuma linha de texto saiu: só o respiro entre os `## `). Pura.
+ * `lerPagina(caminho)` (opcional) devolve o TEXTO da página de destino (ou `null`): liga a conferência dos nomes de código (PODA SEM PERDA, 23/12): cada nome entre
+ * crases do item que saiu por `foi-para-a-verdade` ou `juntado` (e do item ENCURTADO) tem de estar no destino; sem a função, só não se confere isso.
  */
-export function problemasDeRetirada({ caminho, antes, depois, declarados, existePagina }) {
+export function problemasDeRetirada({ caminho, antes, depois, declarados, existePagina, lerPagina }) {
   const rel = norm(caminho)
   const problemas = []
   const sumidos = itensQueSairam({ antes, depois })
@@ -315,11 +370,34 @@ export function problemasDeRetirada({ caminho, antes, depois, declarados, existe
       problemas.push(`${rel}: o item "${titulo}" saiu pela regra "${d.regra}" sem dizer ${REGRAS_DE_RETIRADA[d.regra]} (campo "para").`)
     } else if (d.regra === 'foi-para-a-verdade' && !existePagina?.(para.replace(/[#:].*$/, ''))) {
       problemas.push(`${rel}: o item "${titulo}" foi declarado "foi-para-a-verdade", mas a página "${para}" não existe. Escreva o fato nela (ou diga a página certa) antes de tirar o item.`)
+    } else if (d.regra === 'foi-para-a-verdade') {
+      const destino = lerPagina?.(para.replace(/[#:].*$/, ''))
+      const faltam = destino == null ? [] : nomesQueFaltam(secaoDoItem(antes, titulo), destino)
+      if (faltam.length)
+        problemas.push(`${rel}: o item "${titulo}" saiu para ${para}, mas estes nomes dele não estão lá: ${listaDeNomes(faltam)}. Deixe o item ENCURTADO com esses nomes (o \`## título\` e uma linha "Como evitar: ... Regra: \`verdade/<página>.md\`."), ou não o tire.`)
     } else if (d.regra === 'juntado') {
-      if (![...ficou.values()].some((t) => chaveDeTituloDito(t) === chaveDeTituloDito(para)) || chaveDeTituloDito(para) === chaveDeTituloDito(titulo))
+      const absorvedor = [...ficou.values()].find((t) => chaveDeTituloDito(t) === chaveDeTituloDito(para))
+      if (!absorvedor || chaveDeTituloDito(para) === chaveDeTituloDito(titulo))
         problemas.push(`${rel}: o item "${titulo}" foi declarado "juntado" em "${para}", mas não há item com esse título na página. Diga o título EXATO do item que absorveu este.`)
+      else if (lerPagina) {
+        const faltam = nomesQueFaltam(secaoDoItem(antes, titulo), secaoDoItem(depois, absorvedor))
+        if (faltam.length)
+          problemas.push(`${rel}: o item "${titulo}" saiu para o item "${absorvedor}", mas estes nomes dele não estão lá: ${listaDeNomes(faltam)}. Deixe o item ENCURTADO com esses nomes, ou ponha-os no item que absorve.`)
+      }
     }
   }
+  // Item ENCURTADO (o título ficou, só o corpo virou ponteiro): não é retirada, mas os nomes do que sobrou de fora têm de estar no item ou na página apontada.
+  if (lerPagina)
+    for (const e of encurtadosDaPagina({ antes, depois })) {
+      const destino = lerPagina(e.para.replace(/[#:].*$/, ''))
+      if (destino == null) {
+        problemas.push(`${rel}: o item "${e.titulo}" foi encurtado e aponta ${e.para}, que não existe. Diga a página certa ou desfaça o encurtamento.`)
+        continue
+      }
+      const faltam = nomesQueFaltam(secaoDoItem(antes, e.titulo), `${secaoDoItem(depois, e.titulo)}\n${destino}`)
+      if (faltam.length)
+        problemas.push(`${rel}: o item "${e.titulo}" foi encurtado, mas estes nomes dele não estão nem no que sobrou do item nem em ${e.para}: ${listaDeNomes(faltam)}. Ponha-os na linha do item, ou não o encurte.`)
+    }
   if (semDeclaracao.length)
     problemas.push(
       `${rel}: ${semDeclaracao.length === 1 ? 'o item' : 'os itens'} ${semDeclaracao.slice(0, 6).map((t) => `"${t}"`).join(', ')}${semDeclaracao.length > 6 ? ` e mais ${semDeclaracao.length - 6}` : ''} ${semDeclaracao.length === 1 ? 'saiu' : 'saíram'} sem declaração: nada some calado. Devolva o item ou ${como}.`
@@ -334,7 +412,7 @@ export function problemasDeRetirada({ caminho, antes, depois, declarados, existe
 }
 
 /**
- * O que saiu de uma página, sem modelo: `{ itens: [{ titulo, regra, para }], linhas }`. `itens` só existe para o ARMADILHAS (a regra e o destino vêm da
+ * O que saiu de uma página, sem modelo: `{ itens: [{ titulo, regra, para }], encurtados: [{ titulo, linhasAntes, linhasDepois, para }], linhas }`. `itens` só existe para o ARMADILHAS (a regra e o destino vêm da
  * declaração; `null` se não houve). `linhas` é quantas linhas não vazias saíram, em qualquer página. Pura.
  */
 export function retiradoDaPagina({ caminho, prefixoIA, antes, depois, declarados }) {
@@ -347,7 +425,7 @@ export function retiradoDaPagina({ caminho, prefixoIA, antes, depois, declarados
         return { titulo, regra: d?.regra ?? null, para: d ? semMarcas(d.para) || null : null }
       })
     : []
-  return { itens, linhas: linhasNaoVaziasRemovidas({ antes, depois }) }
+  return { itens, encurtados: ehArmadilhas ? encurtadosDaPagina({ antes, depois }) : [], linhas: linhasNaoVaziasRemovidas({ antes, depois }) }
 }
 
 /** Títulos menores que isto dariam falso positivo na busca no repositório inteiro ("Uso", "Testes"). */
@@ -698,7 +776,7 @@ export function criarCaminhoIgnorado({ raizes, prefixoIA }) {
  * ou `null` (não existia); `lerDepois(caminho)` o atual ou `null` (apagado). `existe(caminhoCitado, de)` recebe o caminho como veio no
  * texto e o arquivo que o cita: quem chama decide onde procurar (ver `pastasDeQuemCita`). `raiz` fica na assinatura para quem chama; a conferência em si não toca o disco.
  * LOTE 2 (23/12): `retirados` (opcional; só a passada o dá) liga a conferência do que saiu do ARMADILHAS.md contra o que o escritor declarou (ver
- * `problemasDeRetirada`; `existePagina` diz se a página de destino de uma saída existe), e `quem: 'passada'` troca na mensagem do teto o "recado ao chat"
+ * `problemasDeRetirada`; `existePagina` diz se a página de destino de uma saída existe; `lerPagina` devolve o texto dela, para conferir que os nomes de código do item saíram junto), e `quem: 'passada'` troca na mensagem do teto o "recado ao chat"
  * (que a passada não tem) por `naoCoube`.
  * `lerArquivosDoRepositorio` (opcional, `() => [{ caminho, texto }]`) liga a checagem dos títulos removidos que outro arquivo cita;
  * sem ele essa checagem não roda.
@@ -708,7 +786,7 @@ export function criarCaminhoIgnorado({ raizes, prefixoIA }) {
  * viraram problema, para a passada tratá-las como trata o dado de banco). Elas não entram em deepEqual nem em `.length`: quem só quer os problemas não muda.
  * `autoresDoCard(card)` (opcional) liga a barreira 2; `lerPaginasDaBase()` (opcional, `[{ caminho, texto }]`) liga a 4. Sem elas, não rodam.
  */
-export function conferirMudancas({ raiz, prefixoIA, mudados, lerAntes, lerDepois, existe, lerArquivosDoRepositorio, autoresDoCard, lerPaginasDaBase, retirados, existePagina, quem = 'documentador' }) {
+export function conferirMudancas({ raiz, prefixoIA, mudados, lerAntes, lerDepois, existe, lerArquivosDoRepositorio, autoresDoCard, lerPaginasDaBase, retirados, existePagina, lerPagina, quem = 'documentador' }) {
   void raiz
   const problemas = []
   const repetidos = []
@@ -731,7 +809,7 @@ export function conferirMudancas({ raiz, prefixoIA, mudados, lerAntes, lerDepois
     }
     // LOTE 2: nada some calado. Só a passada declara (`retirados` é um array, vazio ou não); o documentador de fundo não o passa e nada muda para ele.
     if (Array.isArray(retirados) && tipo === 'armadilhas' && antes != null)
-      problemas.push(...problemasDeRetirada({ caminho: rel, antes, depois, declarados: retirados, existePagina }))
+      problemas.push(...problemasDeRetirada({ caminho: rel, antes, depois, declarados: retirados, existePagina, lerPagina }))
     // 07/12: a decisão também pode morar em `<.IA>/verdade/decisoes/` (projeto com a base da verdade dentro da `.IA`); vale a mesma regra.
     const ehDecisao = [`${prefixo}/decisoes/`, `${prefixo}/verdade/decisoes/`].some((d) => rel.toLowerCase().startsWith(d.toLowerCase()))
     if (ehDecisao && antes != null && corpoDaAdrMudou({ antes, depois })) {

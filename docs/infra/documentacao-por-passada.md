@@ -60,6 +60,11 @@ linhas em branco, removia item antigo sem dizer por quê ou punha a armadilha nu
 - **Onde aparece.** No resumo (`passadas/<data>.json`), por repositório: `retirados` (`[{ pagina, titulo, regra, para }]`), `linhasRemovidas` (`[{ pagina, linhas }]`, qualquer página)
   e `naoCoube`; os mesmos no topo do resumo, com `repositorio`. Na saúde (`saude.json` e `saude_da_documentacao`), `retirados`: nos últimos 7 dias, `itens` por regra
   (`porRegra`), `linhasRemovidas`, `naoCoube` e os primeiros itens de cada um.
+- **Os nomes do item têm de sobreviver (poda sem perda).** Cada nome de código (entre crases, 3+ caracteres, não só número) do item que saiu por `foi-para-a-verdade` ou `juntado` tem de estar no
+  texto inteiro da página de destino (ou no item que absorveu); senão a máquina recusa e diz quais nomes faltam (`teste-pega` e `ficou-falso` não exigem nomes).
+- **Encurtar em vez de retirar.** O item pode ficar só com o `## título` e uma linha, `Como evitar: ... Regra: \`verdade/<página>.md\`.`; não é retirada e não se declara. A máquina o lista em
+  `encurtados` (`[{ pagina, titulo, linhasAntes, linhasDepois, para }]`: o corpo perdeu mais da metade das linhas ou dos caracteres e passou a citar `verdade/` ou `decisoes/`), ao lado de `retirados`, no repositório,
+  no topo do resumo, em `poda.encurtados` e na saúde (`retirados.encurtados` e `itensEncurtados`); os nomes do item têm de estar na linha que sobrou ou na página apontada.
 
 ### Podar uma página
 
@@ -69,7 +74,8 @@ node passada-de-documentacao.mjs podar --projeto <apelido> --so <Repositório> [
 
 O escritor roda em modo SÓ PODA sobre a página: junta itens repetidos, troca por ponteiro a regra que já está na `verdade/`, tira dado de teste, nota de pendência e item que o código de hoje
 desmente. Não acrescenta fato nem reescreve o que fica. A meta é `--alvo` linhas (padrão 200), sem inventar corte: se não chegar, para onde parou e diz (aviso no resumo).
-O conferente confere item por item o que saiu (`preservado`, com a página e a linha, ou a prova no código; ou `perdido`). Um `perdido` volta ao escritor uma vez; se persistir, ou se a
+O conferente confere item por item (retirado ou encurtado) e PARTE por parte: `sintoma`, `causa` e `comoEvitar`, cada uma `preservado` (com a página e a linha, ou a prova no código), `perdido` ou `nao-tinha`;
+o item só vale se nenhuma parte se perdeu (formato sem as três partes, `preservado` sem `onde` e tudo `nao-tinha` num item com texto valem `perdido`), e o resumo guarda o veredito por parte (`partes`). Um `perdido` volta ao escritor uma vez; se persistir, ou se a
 máquina continuar recusando (item novo que não é junção declarada, página que cresceu, outra página tocada), a poda INTEIRA é desfeita e vira "precisa de pessoa".
 
 - Sai como as outras passadas: resumo com `origem: 'podar'` e `poda` (linhas e itens antes e depois, `alvoAtingido`, `retirados` com regra, destino e veredito, custo) e um commit

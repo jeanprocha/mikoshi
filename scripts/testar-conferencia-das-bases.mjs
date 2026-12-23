@@ -571,5 +571,97 @@ verificar('CONSERTO: título de item com crase (no fim, no começo, no meio) cas
   assert(L2.chaveDeTituloDito('## `A` e `b`') === L2.chaveDeTituloDito('a e b'), 'a chave ignora crase, "## " e caixa')
 })
 
+// ===== PODA SEM PERDA (23/12/2026) =====
+// Os dois itens reais da primeira poda de verdade: o conferente achou "o fato está dito" e a armadilha perdia `chamarVerificaCST` e `formatarCFOP` (a
+// natureza) e o conselho geral do `classeExtra` (o aviso longo). A máquina agora exige que os nomes de código do item sobrevivam no destino.
+const ITEM_NATUREZA = [
+  '## Natureza com variante (`5102.2`) manda a calculadora recusar',
+  'Sintoma: a calculadora recusa a natureza.',
+  'Causa: o Core recusa natureza com variante, e `nfe_entsai::chamarVerificaCST` descarta o erro.',
+  'Como evitar: `fiscal::postCalculadoraIbsCbs` manda a natureza só até o ponto; não use `formatarCFOP`, que mantém a variante.',
+  ''
+].join('\n')
+const PAG_NATUREZA = (item) => `# Armadilhas\n\n## Outra armadilha\nSintoma: x. Como evitar: y.\n\n${item}`
+const PAGINA_DO_CORE = '# Core\n\nA natureza vai até o ponto porque o Core recusa a variante (`fiscal::postCalculadoraIbsCbs`).\n'
+const ENCURTADO_NATUREZA = [
+  '## Natureza com variante (`5102.2`) manda a calculadora recusar',
+  'Como evitar: não use `formatarCFOP`, que mantém a variante; `nfe_entsai::chamarVerificaCST` descarta o erro. Regra: `verdade/integracoes/core.md`.',
+  ''
+].join('\n')
+const retirarNatureza = (para, lerPagina, regra = 'foi-para-a-verdade') =>
+  L2.problemasDeRetirada({
+    caminho: 'docs/.IA/ARMADILHAS.md',
+    antes: PAG_NATUREZA(ITEM_NATUREZA),
+    depois: PAG_NATUREZA('').trimEnd() + '\n',
+    declarados: [{ pagina: 'ARMADILHAS.md', titulo: 'Natureza com variante (`5102.2`) manda a calculadora recusar', regra, para }],
+    existePagina: () => true,
+    lerPagina
+  })
+
+verificar('PODA SEM PERDA: nomesDeCodigo pega o que está entre crases (3+ caracteres, não só número), sem repetir e sem o `()`', () => {
+  assert(L2.nomesDeCodigo(ITEM_NATUREZA).join('|') === 'nfe_entsai::chamarVerificaCST|fiscal::postCalculadoraIbsCbs|formatarCFOP', L2.nomesDeCodigo(ITEM_NATUREZA).join('|'))
+  assert(L2.nomesDeCodigo('`ab` e `12` e `1.5` e `Foo()` e `foo` e `a b`').join('|') === 'Foo|a b', L2.nomesDeCodigo('`ab` e `12` e `1.5` e `Foo()` e `foo` e `a b`').join('|'))
+  assert(L2.nomesQueFaltam('`FormatarCFOP` e `x_y`', 'formatarcfop').join() === 'x_y', 'sem diferenciar caixa')
+})
+
+verificar('PODA SEM PERDA: item da natureza retirado para página sem `formatarCFOP` nem `chamarVerificaCST` é recusado com os dois nomes', () => {
+  const p = retirarNatureza('verdade/integracoes/core.md', () => PAGINA_DO_CORE)
+  assert(p.length === 1 && p[0].includes('`formatarCFOP`') && p[0].includes('`nfe_entsai::chamarVerificaCST`') && !p[0].includes('postCalculadoraIbsCbs`,') && /ENCURTADO/.test(p[0]) && /verdade\/integracoes\/core\.md/.test(p[0]), JSON.stringify(p))
+  // a página que traz os nomes deixa tirar inteiro
+  assert(retirarNatureza('verdade/integracoes/core.md', () => `${PAGINA_DO_CORE}\n\`nfe_entsai::chamarVerificaCST\` descarta o erro; não use \`FormatarCFOP\`.`).length === 0, 'com os nomes passa')
+  // sem a função (o documentador de fundo) a conferência dos nomes não roda
+  assert(retirarNatureza('verdade/integracoes/core.md', undefined).length === 0, 'sem lerPagina não confere')
+})
+
+verificar('PODA SEM PERDA: o mesmo item ENCURTADO (com os nomes) passa e aparece em `encurtados`; encurtado sem os nomes é recusado', () => {
+  const antes = PAG_NATUREZA(ITEM_NATUREZA)
+  const depois = PAG_NATUREZA(ENCURTADO_NATUREZA)
+  const lerPagina = (c) => (c === 'verdade/integracoes/core.md' ? PAGINA_DO_CORE : null)
+  const base = { caminho: 'docs/.IA/ARMADILHAS.md', antes, depois, declarados: [], existePagina: () => true, lerPagina }
+  assert(L2.problemasDeRetirada(base).length === 0, JSON.stringify(L2.problemasDeRetirada(base)))
+  const e = L2.encurtadosDaPagina({ antes, depois })
+  assert(e.length === 1 && e[0].titulo.startsWith('Natureza') && e[0].linhasAntes === 3 && e[0].linhasDepois === 1 && e[0].para === 'verdade/integracoes/core.md', JSON.stringify(e))
+  const r = L2.retiradoDaPagina({ caminho: 'docs/.IA/ARMADILHAS.md', prefixoIA: 'docs/.IA', antes, depois, declarados: [] })
+  assert(r.itens.length === 0 && r.encurtados.length === 1 && r.encurtados[0].para === 'verdade/integracoes/core.md', JSON.stringify(r))
+  // encurtado que perdeu `formatarCFOP`, com a página sem ele: recusado
+  const sem = L2.problemasDeRetirada({ ...base, depois: PAG_NATUREZA(ENCURTADO_NATUREZA.replace('não use `formatarCFOP`, que mantém a variante; ', '')) })
+  assert(sem.length === 1 && sem[0].includes('`formatarCFOP`') && /encurtado/.test(sem[0]) && !sem[0].includes('chamarVerificaCST'), JSON.stringify(sem))
+  // mas se a PÁGINA apontada tem o nome, basta
+  assert(L2.problemasDeRetirada({ ...base, depois: PAG_NATUREZA(ENCURTADO_NATUREZA.replace('não use `formatarCFOP`, que mantém a variante; ', '')), lerPagina: () => `${PAGINA_DO_CORE} formatarCFOP` }).length === 0, 'nome na página apontada')
+  // página apontada que não existe
+  const naoExiste = L2.problemasDeRetirada({ ...base, lerPagina: () => null })
+  assert(naoExiste.length === 1 && /não existe/.test(naoExiste[0]), JSON.stringify(naoExiste))
+})
+
+verificar('PODA SEM PERDA: encurtado só conta com corpo que perdeu MAIS da metade e que cita verdade/ ou decisoes/; ARMADILHAS só', () => {
+  const longo = (corpo) => `# A\n\n## Item\n${corpo}\n`
+  const antes = longo('l1\nl2\nl3\nl4')
+  assert(L2.encurtadosDaPagina({ antes, depois: longo('Regra: `verdade/a.md`.\nl2') }).length === 0, 'metade exata não conta')
+  assert(L2.encurtadosDaPagina({ antes, depois: longo('Regra: `verdade/a.md`.') }).length === 1, 'um quarto conta')
+  assert(L2.encurtadosDaPagina({ antes, depois: longo('Regra: `decisoes/0001.md`.') })[0].para === 'decisoes/0001.md', 'decisoes')
+  assert(L2.encurtadosDaPagina({ antes, depois: longo('so um resumo') }).length === 0, 'sem ponteiro não conta')
+  // item de UMA linha longa: conta pela metade dos caracteres
+  assert(L2.encurtadosDaPagina({ antes: longo(`Sintoma: ${'x'.repeat(200)}.`), depois: longo('Como evitar: y. Regra: `verdade/a.md`.') }).length === 1, 'metade dos caracteres')
+  assert(L2.retiradoDaPagina({ caminho: 'docs/.IA/verdade/x.md', prefixoIA: 'docs/.IA', antes, depois: longo('Regra: `verdade/a.md`.'), declarados: [] }).encurtados.length === 0, 'só o ARMADILHAS')
+})
+
+verificar('PODA SEM PERDA: `juntado` cujo item absorvedor não tem um nome do absorvido é recusado; `teste-pega` e `ficou-falso` não exigem nomes', () => {
+  const absorvido = '## A fila\nSintoma: a fila trava. Como evitar: use `Fila::drenar` e não `Fila::limpar`.\n'
+  const antes = `# Armadilhas\n\n${absorvido}\n## A fila geral\nSintoma: trava. Como evitar: use \`Fila::drenar\`.\n`
+  const depois = '# Armadilhas\n\n## A fila geral\nSintoma: trava. Como evitar: use `Fila::drenar`.\n'
+  const chamar = (regra, para) => L2.problemasDeRetirada({ caminho: 'docs/.IA/ARMADILHAS.md', antes, depois, declarados: [{ titulo: 'A fila', regra, para }], existePagina: () => true, lerPagina: () => '' })
+  const j = chamar('juntado', 'A fila geral')
+  assert(j.length === 1 && j[0].includes('`Fila::limpar`') && !j[0].includes('Fila::drenar`,') && /A fila geral/.test(j[0]), JSON.stringify(j))
+  assert(chamar('teste-pega', 'tests/FilaTest.php').length === 0 && chamar('ficou-falso', 'src/fila.ts').length === 0, 'teste-pega e ficou-falso não exigem nomes')
+  const ok = L2.problemasDeRetirada({ caminho: 'docs/.IA/ARMADILHAS.md', antes, depois: depois.replace('use `Fila::drenar`.', 'use `Fila::drenar`, nunca `fila::LIMPAR`.'), declarados: [{ titulo: 'A fila', regra: 'juntado', para: 'A fila geral' }], existePagina: () => true, lerPagina: () => '' })
+  assert(ok.length === 0, JSON.stringify(ok))
+})
+
+verificar('PODA SEM PERDA: o conselho geral do aviso longo (`classeExtra`) não pode sair para uma página que só cita o caso específico', () => {
+  const item = '## Aviso longo no `notifica` é cortado e some sozinho\nSintoma: o aviso é cortado. Causa: o `notifica` limita a 150 px. Como evitar: ponha o essencial no começo ou passe `classeExtra = "nbloc-sem-limite"`.\n'
+  const p = L2.problemasDeRetirada({ caminho: 'docs/.IA/ARMADILHAS.md', antes: `# A\n\n${item}\n## Outro\nx\n`, depois: '# A\n\n## Outro\nx\n', declarados: [{ titulo: 'Aviso longo no `notifica` é cortado e some sozinho', regra: 'foi-para-a-verdade', para: 'verdade/ui.md' }], existePagina: () => true, lerPagina: () => 'O aviso de CNPJ é cortado e some.' })
+  assert(p.length === 1 && p[0].includes('`classeExtra = "nbloc-sem-limite"`') && p[0].includes('`notifica`'), JSON.stringify(p))
+})
+
 console.log(falhou ? `\nFALHOU: ${falhou} caso(s)` : '\nOK: a conferência das bases mede teto (arquivo acima do teto tem de terminar menor), poda grande, ponteiros novos quebrados e ADR reescrita')
 process.exit(falhou ? 1 : 0)

@@ -163,7 +163,8 @@ docs/.IA/
 - **Entrada.** Um item só entra na `.IA` se passar nas três perguntas: é sobre o código deste repositório? O código, um comentário ou um teste ainda não diz isso? Sem isso, quem
   monta a SPEC ou o plano erraria?
 - **Saída.** O item sai quando um teste passou a pegar (vira uma linha com o nome do teste), quando o comentário com o porquê foi para o código, quando o fato entrou na base da
-  verdade (sai ou vira ponteiro). Item repetido se junta.
+  verdade (sai ou vira ponteiro). Item repetido se junta. O item sai INTEIRO só quando a página diz tudo o que ele dizia (sintoma, causa, como evitar e os nomes de código entre crases);
+  senão ele é ENCURTADO: fica o título e uma linha, "Como evitar: ... Regra: `verdade/<página>.md`.".
 - **Leitoras do `ARMADILHAS.md`:** principalmente a PO e a Arquiteta, ao montar a SPEC e o plano. Cada item diz o que quebra ao mexer numa área, de um jeito que vire critério de
   aceite ou instrução de fase.
 - **Tetos conferidos por máquina antes de gravar:** `ARMADILHAS.md` até 250 linhas, `CLAUDE.md` até 120, README da `.IA` até 40. Arquivo que já está acima do teto só pode

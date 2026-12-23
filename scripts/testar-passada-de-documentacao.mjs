@@ -6745,7 +6745,9 @@ async function cenarioPoda(titulos = TITULOS_ARM) {
 const titulosDoPedido = (prompt) => [...String(prompt).matchAll(/^### "(.+)"$/gm)].map((m) => m[1])
 const conferenteDaPoda = (decide = () => ({}), quando = () => {}) => (a, n) => {
   quando(a, n)
-  return bloco({ itens: titulosDoPedido(a.prompt).map((t) => ({ titulo: t, veredito: 'preservado', onde: 'docs/.IA/verdade/api.md:5', porque: 'o fato está lá', ...decide(t, n) })) })
+  // Formato novo (PODA SEM PERDA): o veredito vem POR PARTE. `decide` troca partes ou o `porque`.
+  const parte = { veredito: 'preservado', onde: 'docs/.IA/verdade/api.md:5' }
+  return bloco({ itens: titulosDoPedido(a.prompt).map((t) => ({ titulo: t, sintoma: parte, causa: parte, comoEvitar: parte, porque: 'o fato está lá', ...decide(t, n) })) })
 }
 const sessaoDaPoda = ({ escritor, conferente }) => async (a) => {
   const n = (sessaoDaPoda.n[a.papel] = (sessaoDaPoda.n[a.papel] ?? 0) + 1)
@@ -6843,7 +6845,7 @@ await verificar('(L2-10) conferente que diz `perdido`: o item volta ao escritor 
       decisoes: registroDe(),
       rodarSessao: sessaoDaPoda({
         escritor: escritorDaPoda(undefined, undefined, undefined),
-        conferente: conferenteDaPoda((t) => (t === 'Item quatro' ? { veredito: 'perdido', onde: '', porque: 'nenhuma página diz isto' } : {}))
+        conferente: conferenteDaPoda((t) => (t === 'Item quatro' ? { comoEvitar: { veredito: 'perdido' }, porque: 'nenhuma página diz isto' } : {}))
       })
     })
     assert(r.ok, JSON.stringify(r))
@@ -6872,7 +6874,7 @@ await verificar('(L2-10) conferente que diz `perdido`: o item volta ao escritor 
       rodarSessao: sessaoDaPoda({
         // 1ª sessão: tira três itens. Correção: repõe o "Item quatro" (declara só os outros dois).
         escritor: escritorDaPoda((n) => (n === 1 ? PAGINA_ARM(['Item um', 'Item dois', 'Item seis']) : PAGINA_ARM(['Item um', 'Item dois', 'Item quatro', 'Item seis'])), (n) => ({ retirados: n === 1 ? RETIRADOS_DA_PODA : [] }), (a) => prompts.push(a.prompt)),
-        conferente: conferenteDaPoda((t) => (t === 'Item quatro' ? { veredito: 'perdido', onde: '', porque: 'nenhuma página diz isto' } : {}))
+        conferente: conferenteDaPoda((t) => (t === 'Item quatro' ? { comoEvitar: { veredito: 'perdido' }, porque: 'nenhuma página diz isto' } : {}))
       })
     })
     assert(r.ok, JSON.stringify(r))
@@ -7204,6 +7206,165 @@ await verificar('(L6-9) o papel do escritor ganha o item 23 (os três tipos) no 
   } finally {
     c.limpar()
   }
+})
+
+// ===== PODA SEM PERDA (23/12/2026) =====
+// A primeira poda de verdade tirou 11 itens e o conferente disse "preservado" para todos; dois perdiam parte (a natureza com variante perdia `chamarVerificaCST` e
+// `formatarCFOP`). Agora a máquina exige os nomes de código no destino, o escritor pode ENCURTAR em vez de retirar, e o conferente julga sintoma, causa e como evitar.
+const ITEM_NAT_PodaSemPerda = [
+  '## Natureza com variante (`5102.2`) manda a calculadora recusar',
+  'Sintoma: a calculadora recusa a natureza.',
+  'Causa: o Core recusa natureza com variante, e `nfe_entsai::chamarVerificaCST` descarta o erro.',
+  'Como evitar: `fiscal::postCalculadoraIbsCbs` manda a natureza só até o ponto; não use `formatarCFOP`, que mantém a variante.',
+  ''
+].join('\n')
+const TITULO_NAT_PodaSemPerda = 'Natureza com variante (`5102.2`) manda a calculadora recusar'
+const ENCURTADO_NAT_PodaSemPerda = [
+  '## Natureza com variante (`5102.2`) manda a calculadora recusar',
+  'Como evitar: não use `formatarCFOP`, que mantém a variante; `nfe_entsai::chamarVerificaCST` descarta o erro. Regra: `verdade/integracoes/core.md`.',
+  ''
+].join('\n')
+const paginaPodaSemPerda = (natureza) => `# Armadilhas\n\n${natureza ? `${natureza}\n` : ''}${ITEM_ARM('Item um')}\n${ITEM_ARM('Item dois')}`
+/** O cenário da poda com a natureza no ARMADILHAS e a página do Core (que diz só o fato, sem os dois nomes) na base da verdade. */
+async function cenarioPodaSemPerda() {
+  const c = await cenarioPoda()
+  mkdirSync(join(c.ia, 'verdade', 'integracoes'), { recursive: true })
+  writeFileSync(join(c.ia, 'verdade', 'integracoes', 'core.md'), '# Core\n\nA natureza vai até o ponto porque o Core recusa a variante (`fiscal::postCalculadoraIbsCbs`).\n', 'utf8')
+  writeFileSync(join(c.ia, 'ARMADILHAS.md'), paginaPodaSemPerda(ITEM_NAT_PodaSemPerda), 'utf8')
+  return c
+}
+const escreverPodaSemPerda = (paginaPorSessao, retiradosPorSessao, prompts = []) => (a, n) => {
+  prompts.push(a.prompt)
+  writeFileSync(join(a.cwd, 'docs/.IA/ARMADILHAS.md'), paginaPorSessao(n), 'utf8')
+  return `podei\n${bloco({ retirados: retiradosPorSessao(n) })}`
+}
+const RETIRADA_NAT_PodaSemPerda = [{ pagina: 'ARMADILHAS.md', titulo: TITULO_NAT_PodaSemPerda, regra: 'foi-para-a-verdade', para: 'verdade/integracoes/core.md' }]
+const podarPodaSemPerda = (c, { escritor, conferente }) =>
+  P.podar({ home: c.home, apelido: APELIDO, so: 'Repo', alvo: 100, agora: AGORA, decisoes: registroDe(), rodarSessao: sessaoDaPoda({ escritor, conferente }) })
+const resumoDaPodaSemPerda = (c) => {
+  const [arquivo] = readdirSync(join(c.doc, 'passadas'))
+  return JSON.parse(readFileSync(join(c.doc, 'passadas', arquivo), 'utf8'))
+}
+
+await verificar('(PSP-1) a natureza retirada para a página do Core (sem `formatarCFOP` nem `chamarVerificaCST`) é recusada pela máquina, com os dois nomes, ANTES do conferente; persistindo, a poda é desfeita', async () => {
+  const c = await cenarioPodaSemPerda()
+  sessaoDaPoda.n = {}
+  try {
+    const original = c.arm()
+    const prompts = []
+    const r = await podarPodaSemPerda(c, {
+      escritor: escreverPodaSemPerda(() => paginaPodaSemPerda(''), () => RETIRADA_NAT_PodaSemPerda, prompts),
+      conferente: conferenteDaPoda()
+    })
+    assert(r.ok, JSON.stringify(r))
+    assert(/`formatarCFOP`/.test(prompts[1] ?? '') && /`nfe_entsai::chamarVerificaCST`/.test(prompts[1]) && /ENCURTADO/.test(prompts[1]) && !/`fiscal::postCalculadoraIbsCbs`,/.test(prompts[1]), String(prompts[1]).slice(0, 900))
+    assert(!sessaoDaPoda.n.conferente, 'a máquina recusa antes de chamar o conferente')
+    assert(c.arm() === original && !commitsDaDoc(c).some((h) => /^poda:/.test(h.assunto)), 'a poda devia ser desfeita')
+    const rep = resumoDaPodaSemPerda(c).repositorios[0]
+    assert(rep.estado === 'precisa-de-pessoa' && rep.poda.desfeita === true, JSON.stringify(rep))
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(PSP-2) o mesmo item ENCURTADO (os nomes na linha que sobra) passa, vai ao conferente com o que sobrou, e aparece em `encurtados` do repositório, do resumo, da saúde e do commit', async () => {
+  const c = await cenarioPodaSemPerda()
+  sessaoDaPoda.n = {}
+  try {
+    const pedidos = []
+    const r = await podarPodaSemPerda(c, {
+      escritor: escreverPodaSemPerda(() => paginaPodaSemPerda(ENCURTADO_NAT_PodaSemPerda), () => []),
+      conferente: conferenteDaPoda(undefined, (a) => pedidos.push(a.prompt))
+    })
+    assert(r.ok && c.arm() === paginaPodaSemPerda(ENCURTADO_NAT_PodaSemPerda), JSON.stringify(r))
+    assert(pedidos.length === 1 && /ENCURTADO pelo escritor/.test(pedidos[0]) && /O que sobrou do item/.test(pedidos[0]) && /Causa: o Core recusa/.test(pedidos[0]), String(pedidos[0]).slice(0, 900))
+    const resumo = resumoDaPodaSemPerda(c)
+    const rep = resumo.repositorios[0]
+    assert(rep.estado === 'documentado' && !rep.retirados && rep.encurtados.length === 1, JSON.stringify(rep.encurtados))
+    const e = rep.encurtados[0]
+    assert(e.titulo === TITULO_NAT_PodaSemPerda && e.linhasAntes === 3 && e.linhasDepois === 1 && e.para === 'verdade/integracoes/core.md' && e.veredito === 'preservado' && e.partes.comoEvitar.veredito === 'preservado', JSON.stringify(e))
+    assert(resumo.encurtados.length === 1 && resumo.poda.encurtados.length === 1 && rep.poda.itensEncurtados === 1, 'resumo e poda')
+    assert(commitsDaDoc(c).some((h) => /^poda: /.test(h.assunto)), JSON.stringify(commitsDaDoc(c)))
+    const saude = saudeDoLote2(c).retirados
+    assert(saude.encurtados === 1 && saude.itens === 0 && /Natureza com variante/.test(saude.itensEncurtados[0].texto), JSON.stringify(saude))
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(PSP-3) conferente que marca `comoEvitar: perdido` derruba o item mesmo com sintoma e causa preservados; a correção diz a parte; o veredito por parte vai ao resumo', async () => {
+  const c = await cenarioPodaSemPerda()
+  sessaoDaPoda.n = {}
+  try {
+    const original = c.arm()
+    const prompts = []
+    const parcial = (t) => (t === TITULO_NAT_PodaSemPerda ? { comoEvitar: { veredito: 'perdido', onde: '' }, porque: 'o conselho de não usar formatarCFOP não está em lugar nenhum' } : {})
+    await podarPodaSemPerda(c, { escritor: escreverPodaSemPerda(() => paginaPodaSemPerda(ENCURTADO_NAT_PodaSemPerda), () => [], prompts), conferente: conferenteDaPoda(parcial) })
+    assert(/comoEvitar/.test(prompts[1] ?? '') && /não achou o fato/.test(prompts[1]) && /foi encurtado/.test(prompts[1]), String(prompts[1]).slice(0, 900))
+    assert(c.arm() === original, 'persistindo, a poda é desfeita')
+    const rep = resumoDaPodaSemPerda(c).repositorios[0]
+    assert(rep.estado === 'precisa-de-pessoa' && rep.poda.desfeita === true && /comoEvitar/.test(JSON.stringify(rep)), JSON.stringify(rep.precisaDePessoa))
+  } finally {
+    c.limpar()
+  }
+  // Se o escritor repõe o item na correção, a poda corrigida fica.
+  const d = await cenarioPodaSemPerda()
+  sessaoDaPoda.n = {}
+  try {
+    await podarPodaSemPerda(d, {
+      escritor: escreverPodaSemPerda((n) => paginaPodaSemPerda(n === 1 ? ENCURTADO_NAT_PodaSemPerda : ITEM_NAT_PodaSemPerda), () => []),
+      conferente: conferenteDaPoda((t, n) => (t === TITULO_NAT_PodaSemPerda && n === 1 ? { comoEvitar: { veredito: 'perdido' } } : {}))
+    })
+    assert(d.arm() === paginaPodaSemPerda(ITEM_NAT_PodaSemPerda) && sessaoDaPoda.n.conferente === 1, 'o item reposto fecha a poda')
+  } finally {
+    d.limpar()
+  }
+})
+
+await verificar('(PSP-4) o conferente que não julga as três partes (formato antigo, parte faltando, `preservado` sem `onde`, tudo `nao-tinha` num item com texto) vale `perdido`; `nao-tinha` na parte que o item não traz vale', async () => {
+  const maus = {
+    'formato antigo': () => ({ sintoma: undefined, causa: undefined, comoEvitar: undefined, veredito: 'preservado', onde: 'docs/.IA/verdade/api.md:5' }),
+    'parte faltando': () => ({ causa: undefined }),
+    'preservado sem onde': () => ({ sintoma: { veredito: 'preservado', onde: '' } }),
+    'tudo nao-tinha': () => ({ sintoma: { veredito: 'nao-tinha' }, causa: { veredito: 'nao-tinha' }, comoEvitar: { veredito: 'nao-tinha' } }),
+    'nao-tinha de parte que o item traz': () => ({ comoEvitar: { veredito: 'nao-tinha' } })
+  }
+  for (const [nome, ruim] of Object.entries(maus)) {
+    const c = await cenarioPoda()
+    sessaoDaPoda.n = {}
+    try {
+      const original = c.arm()
+      await P.podar({
+        home: c.home,
+        apelido: APELIDO,
+        so: 'Repo',
+        agora: AGORA,
+        decisoes: registroDe(),
+        rodarSessao: sessaoDaPoda({ escritor: escritorDaPoda(), conferente: conferenteDaPoda((t) => (t === 'Item quatro' ? ruim() : {})) })
+      })
+      assert(c.arm() === original && resumoDaPodaSemPerda(c).repositorios[0].poda.desfeita === true, `${nome}: devia valer perdido e desfazer a poda`)
+    } finally {
+      c.limpar()
+    }
+  }
+  // O item que não traz "Causa:" pode ter a causa como `nao-tinha`: a poda segue.
+  const c = await cenarioPoda()
+  sessaoDaPoda.n = {}
+  try {
+    await P.podar({ home: c.home, apelido: APELIDO, so: 'Repo', agora: AGORA, decisoes: registroDe(), rodarSessao: sessaoDaPoda({ escritor: escritorDaPoda(), conferente: conferenteDaPoda(() => ({ causa: { veredito: 'nao-tinha' } })) }) })
+    assert(c.arm() === PAGINA_ARM(['Item um', 'Item dois', 'Item seis']) && commitsDaDoc(c).some((h) => /^poda:/.test(h.assunto)), 'nao-tinha numa parte que o item não traz é aceito')
+    const rep = resumoDaPodaSemPerda(c).repositorios[0]
+    assert(rep.retirados.every((x) => x.veredito === 'preservado' && x.partes.causa.veredito === 'nao-tinha' && x.partes.sintoma.onde), JSON.stringify(rep.retirados[0]))
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(PSP-5) o papel da poda e o do conferente pedem encurtar e as três partes', () => {
+  const papel = P.PAPEL_DA_PODA('Repo', 'docs/.IA')
+  assert(/PREFIRA ENCURTAR a retirar/.test(papel) && /Regra: `verdade\/<pagina>\.md`/.test(papel) && /NOMES DE CÓDIGO/.test(papel), 'papel da poda')
+  const conf = P.PAPEL_DO_CONFERENTE_DA_PODA('Repo', 'docs/.IA')
+  assert(/"sintoma": \{ "veredito"/.test(conf) && /"comoEvitar"/.test(conf) && /nao-tinha/.test(conf), 'papel do conferente')
 })
 
 console.log(falhou ? `\n${falhou} falha(s)` : '\nTodos os cenários passaram.')
