@@ -2161,7 +2161,10 @@ export class Executor {
           : v.funcao === 'card'
             ? // só o número do card (e depois a contagem do que voltou): nunca título, comentário nem nome de anexo
               `card ${v.card}`
-            : v.funcao === 'envio'
+            : v.funcao === 'api'
+              ? // só a função e o tamanho do texto: nunca url, corpo, cabeçalho, nome de token nem de arquivo (podem ter dado do cliente)
+                `api (texto de ${v.texto.length} caracteres)`
+              : v.funcao === 'envio'
               ? `envio ${v.ambiente} ${v.pasta} (${v.cartao ? 'com cartão' : 'sem cartão'})`
               : v.funcao === 'dados-de-teste'
                 ? `dados-de-teste ${v.operacao} ${v.ambiente} ${v.pasta} (${v.cartao ? 'com cartão' : 'sem cartão'})`
@@ -2170,6 +2173,7 @@ export class Executor {
                   : `${v.funcao} ${v.ambiente} ${v.pasta} (texto de ${v.texto.length} caracteres${cartaoNoLog})`
     if (v.funcao === 'tela') return this.atenderTela(s, v, entrega, quem, ini)
     if (v.funcao === 'card') return this.atenderCard(s, v, entrega, quem, ini)
+    if (v.funcao === 'api') return this.atenderApi(s, v, entrega, quem, ini)
     if (v.funcao === 'envio') return this.atenderEnvio(s, v, entrega, quem, ini)
     if (v.funcao === 'plano') return this.atenderPlano(s, v, entrega, quem, ini)
     // A escrita e os dados de teste COM cartão só rodam se o executor viu o ok do dono (ver `decidirEscrita`); o ok é de uso único e
@@ -2346,14 +2350,17 @@ export class Executor {
       throw new Error(
         area === 'card'
           ? 'a VPS devolveu a lista de arquivos do card fora da forma'
-          : 'a VPS devolveu a lista de arquivos da prova fora da forma'
+          : area === 'api'
+            ? 'a VPS devolveu a lista de arquivos da chamada de API fora da forma'
+            : 'a VPS devolveu a lista de arquivos da prova fora da forma'
       )
     const bytes = Number.isFinite(x.bytes) ? x.bytes : 0
     if (!arquivos.length) return { arquivos: 0, bytes: 0 }
     const R = this.raizVpsSh
     const H = this.homeDe(s.instancia)
     const destino = `${H}/${v.destino}` // `v.destino` já foi conferido contra o slug da sessão (validarPedidoDeAmbiente)
-    const espera = `${R}/.cache/mikoshi-executor/${area}/${chaveVpsDe(s)}/${v.id}`
+    // A chamada de API deixa as provas em `provas/qa` da área de espera (a lista da VPS é relativa a ela).
+    const espera = `${R}/.cache/mikoshi-executor/${area}/${chaveVpsDe(s)}/${v.id}${area === 'api' ? '/provas/qa' : ''}`
     // O card é uma pasta só dele: uma leitura anterior (o dono mandou "tentar de novo") não pode deixar anexo velho misturado com os novos.
     const preparo = area === 'card' ? `mkdir -p "${destino}" && find "${destino}" -mindepth 1 -delete` : `mkdir -p "${destino}"`
     const c = await canalizar(
@@ -2366,12 +2373,25 @@ export class Executor {
       { entradaOrigem: Buffer.from(arquivos.join('\0')) }
     )
     if (!c.ok) {
-      await executar(
-        () => this.instancia.spawnarNa(s.instancia, `find "${destino}" -mindepth 1 -delete`),
-        { timeoutMs: 60_000 }
-      )
+      // A `api` copia para `provas/qa`, onde já estão as provas das chamadas anteriores: a limpeza tira SÓ o que esta cópia trouxe (a lista que ela
+      // levou) e as pastas `<n>` que ficaram vazias, nunca a pasta inteira.
+      if (area === 'api') {
+        const pastas = [...new Set(arquivos.map((a) => a.split('/').slice(0, -1).join('/')).filter(Boolean))]
+        await executar(
+          () =>
+            this.instancia.spawnarNa(
+              s.instancia,
+              `cd "${destino}" && xargs -0 rm -f -- && for d in ${pastas.map((d) => aspas(d)).join(' ')}; do rmdir -- "$d" 2>/dev/null; done; true`
+            ),
+          { entrada: Buffer.from(arquivos.join('\0')), timeoutMs: 60_000 }
+        )
+      } else
+        await executar(
+          () => this.instancia.spawnarNa(s.instancia, `find "${destino}" -mindepth 1 -delete`),
+          { timeoutMs: 60_000 }
+        )
       throw new Error(
-        `${area === 'card' ? 'a pasta do card' : 'a pasta da prova'} não voltou para a instância (vps ${c.origem.codigo}, instância ${c.destino.codigo})`
+        `${area === 'card' ? 'a pasta do card não voltou' : area === 'api' ? 'as provas da chamada de API não voltaram' : 'a pasta da prova não voltou'} para a instância (vps ${c.origem.codigo}, instância ${c.destino.codigo})`
       )
     }
     return { arquivos: arquivos.length, bytes }
@@ -2426,6 +2446,53 @@ export class Executor {
     await entrega(r, `ambiente a pedido ${quem}: ${estado}${mb} em ${Date.now() - ini} ms`)
   }
   /**
+   * O `chamar_api` a pedido da instância (22/12/2026): a VPS roda o `api-pela-vps.mjs` (VPN, ficha, `segredos.env` e porta-tokens moram lá) com o
+   * texto no stdin e as provas numa área de espera só desta chamada; se a chamada RODOU, o CONTEÚDO de `<espera>/provas/qa/` é copiado para
+   * `<casa>/atividades/<slug>/provas/qa` SEM esvaziá-lo (as provas das chamadas anteriores ficam) e SÓ DEPOIS a resposta é gravada. `resultado.saida` é a
+   * linha de JSON da CLI (a instância a interpreta). A área de espera é apagada ao fim, com a cópia boa ou ruim. Nunca lança: falha vira `ok: false`.
+   */
+  async atenderApi(s, v, entrega, quem, ini) {
+    const chave = chaveVpsDe(s)
+    let r
+    let volta = null
+    try {
+      const x = await this.vpsOp(
+        'api-chamar',
+        { apelido: s.apelido, slug: s.slug, pasta: v.pasta, chave, id: v.id, timeoutMs: v.timeoutMs },
+        { entrada: Buffer.from(v.texto, 'utf8'), timeoutMs: v.timeoutMs + 30_000 }
+      )
+      const resultado = x.ok === true ? resultadoDeAmbienteValido(x.resultado) : null
+      if (!resultado)
+        r = {
+          ok: false,
+          saida:
+            x.ok === true
+              ? 'a VPS devolveu um resultado fora da forma'
+              : motivoCurto(semCredencial(x.saida))
+        }
+      else if (!resultado.ok) r = { ok: true, resultado }
+      else {
+        volta = await this.trazerPastaDaTela(s, v, x, 'api')
+        r = { ok: true, resultado }
+      }
+    } catch (e) {
+      volta = null
+      r = { ok: false, saida: `o executor não conseguiu: ${motivoCurto(semCredencial(e.message))}` }
+    } finally {
+      // Sempre: a área de espera tem as provas da chamada (corpo da API do cliente) e não pode ficar na VPS.
+      await this.vpsOp('api-apagar-espera', { chave, id: v.id }).catch((e) =>
+        this.logErro(
+          s.chave,
+          `${s.chave}: área de espera da chamada de API não foi apagada: ${e.message}`
+        )
+      )
+    }
+    // Só o estado e a quantidade/tamanho do que voltou: nunca url, corpo, nome de token nem de arquivo.
+    const estado = !r.ok ? `falhou (${r.saida})` : r.resultado.ok ? 'ok' : 'recusado pela guarda'
+    const kb = volta ? `, ${volta.arquivos} arquivo(s) e ${Math.ceil(volta.bytes / 1024)} KB voltaram` : ''
+    await entrega(r, `ambiente a pedido ${quem}: ${estado}${kb} em ${Date.now() - ini} ms`)
+  }
+  /**
    * No fim da atividade (fechada ou cancelada: as duas passam pela destruição da instância): as sessões de login da prova de tela
    * moram na VPS e as áreas de espera também; tudo daquela atividade sai. Uma vez só por sessão e NUNCA impede o fechamento: falha
    * vira linha de registro. Ponte da VPS sem o `tela-pela-vps.mjs` é o caso comum de uma ponte antiga: registro discreto.
@@ -2439,6 +2506,10 @@ export class Executor {
         { apelido: s.apelido, ...(s.slug ? { slug: s.slug } : {}), chave: chaveVpsDe(s) },
         { timeoutMs: 90_000 }
       )
+      // O porta-tokens do `chamar_api` (só na VPS): registro discreto quando a ponte de lá ainda não tem o script, e aviso quando a limpeza falhou.
+      if (r.api === 'falhou')
+        this.logErro(s.chave, `${s.chave}: o porta-tokens do chamar_api não foi apagado na VPS`)
+      else if (r.api === 'rodou') this.log(`${s.chave}: porta-tokens do chamar_api apagado`)
       if (r.ok !== true) throw new Error(String(r.motivo ?? 'falhou').slice(0, 200))
       if (r.script === 'ausente')
         this.log(`${s.chave}: tela-pela-vps.mjs ausente na VPS; nada a limpar da prova de tela`)

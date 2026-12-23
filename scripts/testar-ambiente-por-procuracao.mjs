@@ -20,6 +20,10 @@
  * (14) a leitura do card do Azure (função `card`, 21/12/2026): o pedido do canal, `lerCardPelaVps` (marcador trocado, `arquivo` absoluto, recusa da web com o
  *      mesmo código, transporte falho como `sem-acesso-pela-vps`) e as recusas locais. A CLI da VPS: `scripts/testar-card-pela-vps.mjs`; o executor: `testar-executor.mjs`.
  *
+ * (15) o `chamar_api` pela VPS (função `api`, 22/12/2026): o pedido do canal e as recusas locais. (16) `chamarApi` numa instância: a rota para a VPS com um
+ *      `pedir` falso (host do cliente vai, serviço local fica), a leitura da resposta, a falha de transporte, a numeração e o que lê `provas/qa` depois.
+ *      A CLI da VPS: `scripts/testar-api-pela-vps.mjs`; o executor: `testar-executor.mjs`.
+ *
  * Usa os bundles de `ponte/` (`npm test` os refaz antes; rodando só esta suíte, gere-os antes com `npm run build:ponte`).
  */
 import { buildSync } from 'esbuild'
@@ -395,12 +399,12 @@ const FRASE = 'esta atividade roda numa instância do notebook do dono'
   process.env.MIKOSHI_ACAO_BASE = BASE
   const n = enviados.length
   const r = await qa.chamarApi(ctx, comCred, { fetchFn: fetchOk })
-  ok('sob a instância: chamar_api com `credencial` recusa cedo, sem enviar nada', !r.ok && r.texto.startsWith(`recusado: ${FRASE}`) && enviados.length === n, r.texto)
+  ok('sob a instância: chamar_api com `credencial` recusa cedo, sem enviar nada', !r.ok && r.texto.startsWith('Recusado, nada foi enviado: `credencial` só existe na VPS') && enviados.length === n, r.texto)
   ok('...e sem mandar o dono gravar valor', !/gravar os valores|segredos\.env/.test(r.texto), r.texto)
   const semCred = await qa.chamarApi(ctx, GET, { fetchFn: fetchOk })
   ok('sem credencial a chamada segue (host público funciona)', semCred.ok && enviados.length === n + 1, semCred.texto)
   const cai = await qa.chamarApi(ctx, GET, { fetchFn: fetchCai })
-  ok('...e se o fetch falha por rede, a mensagem diz que a atividade roda no notebook e que a VPN do cliente não é alcançada daqui', !cai.ok && cai.texto.includes('a conexão falhou') && cai.texto.includes('instância do notebook') && /atrás dela não é alcançado/.test(cai.texto) && !/ligue a VPN pelo botão/.test(cai.texto), cai.texto)
+  ok('...e se o fetch falha por rede (no caminho local), a mensagem não diz mais que a VPN do cliente não existe aqui: o host do cliente vai pela VPS', !cai.ok && cai.texto.includes('a conexão falhou') && !cai.texto.includes('instância do notebook') && !/atrás dela não é alcançado/.test(cai.texto) && !/ligue a VPN pelo botão/.test(cai.texto), cai.texto)
   const dados = await qa.dadosDeTeste(ctx, { acao: 'criar' }, { carregarAmbiente: async () => amb, perguntar: async () => ({ texto: 'x' }), rotuloDoBotao: 'Executar' })
   delete process.env.MIKOSHI_ACAO_BASE
   ok('B3b: sob a instância dados_de_teste já não recusa por ser instância (segue as guardas da ficha: aqui a ficha não declara ambienteDeTeste)', !dados.ok && !dados.texto.includes(FRASE) && /não declara o ambienteDeTeste/.test(dados.texto), dados.texto)
@@ -1505,6 +1509,194 @@ console.log('\n(14) a leitura do card pela VPS (função `card`): o pedido, `ler
   // `pedir` que lança: nunca lança para fora
   r = await lerCardPelaVps({ casa, slug: SLUG, pedir: () => { throw new Error('quebrou por dentro') } })('reforma', 22460)
   ok('nunca lança: erro inesperado vira sem-acesso-pela-vps', r.ok === false && r.codigo === CODIGO_SEM_ACESSO_PELA_VPS && /quebrou por dentro/.test(r.mensagem), JSON.stringify(r))
+}
+
+console.log('\n(15) o chamar_api pela VPS (função `api`): o pedido e as recusas locais')
+{
+  const { TIMEOUT_DA_API_MS } = cliente
+  const SLUG = 'mede-api-2212'
+  const PASTA_QA = join(casa, 'atividades', SLUG, 'provas', 'qa')
+  const TEXTO = JSON.stringify({ papel: 'qa', numero: 3, args: { metodo: 'GET', url: 'https://api.exemplo.test/v1/clientes/1' } })
+  ok('o prazo do canal é de 480 s', TIMEOUT_DA_API_MS === 480_000)
+  limpar()
+  const ex = executorDeMentira(() => ({ ok: true, resultado: { ok: true, saida: JSON.stringify({ falhou: false, texto: 'GET → 200', tokens: [], pastas: [3] }), truncado: false, duracaoMs: 9 } }))
+  const r = await pedirAoAmbientePelaVps({ funcao: 'api', pastaProjeto: PASTA, nomeAmbiente: 'api', texto: TEXTO, destino: PASTA_QA }, { ambiente: AMBIENTE, casa, passoMs: 20, esperaMs: 5000 })
+  await ex.parar()
+  const p = ex.vistos[0]
+  ok('o pedido: função "api", ambiente "api", o texto como veio, a pasta do projeto, destino RELATIVO `atividades/<slug>/provas/qa`, 480 s, sem cartão', JSON.stringify(Object.keys(p)) === JSON.stringify(['id', 'em', 'tipo', 'funcao', 'pasta', 'ambiente', 'texto', 'timeoutMs', 'destino']) && p.funcao === 'api' && p.ambiente === 'api' && p.texto === TEXTO && p.pasta === 'projetos/reforma' && p.destino === `atividades/${SLUG}/provas/qa` && p.timeoutMs === 480_000, JSON.stringify(p))
+  ok('o resultado volta tal qual (a linha de JSON da CLI na `saida`)', r.ok === true && JSON.parse(r.saida).texto === 'GET → 200', JSON.stringify(r))
+  const textoCom = (o) => JSON.stringify({ papel: 'qa', numero: 1, args: { metodo: 'GET', url: 'https://x.test/' }, ...o })
+  for (const [nome, extra, parte] of [
+    ['destino em outra pasta de provas', { destino: join(casa, 'atividades', SLUG, 'provas', 'tela-20261219-101500') }, 'destino das provas da API'],
+    ['destino com subpasta (provas/qa/1)', { destino: join(PASTA_QA, '1') }, 'destino das provas da API'],
+    ['destino sem pasta', { destino: undefined }, 'destino das provas da API'],
+    ['destino fora da casa', { destino: '/tmp/provas/qa' }, 'destino das provas da API'],
+    ['texto que não é JSON', { texto: 'GET https://x.test/' }, 'JSON'],
+    ['texto sem papel', { texto: JSON.stringify({ numero: 1, args: {} }) }, 'JSON'],
+    ['texto com numero 0', { texto: textoCom({ numero: 0 }) }, 'JSON'],
+    ['texto com numero fracionário', { texto: textoCom({ numero: 1.5 }) }, 'JSON'],
+    ['texto com args em lista', { texto: textoCom({ args: [] }) }, 'JSON'],
+    ['texto sem args', { texto: textoCom({ args: undefined }) }, 'JSON'],
+    ['com cartão', { cartao: '123' }, 'cartão']
+  ]) {
+    limpar()
+    const t = await pedirAoAmbientePelaVps({ funcao: 'api', pastaProjeto: PASTA, nomeAmbiente: 'api', texto: TEXTO, destino: PASTA_QA, ...extra }, { ambiente: AMBIENTE, casa, passoMs: 20, esperaMs: 300 })
+    ok(`pedido cru recusado antes de gravar: ${nome}`, t.ok === false && t.saida.startsWith(PREFIXO_SEM_ACESSO_PELA_VPS) && t.saida.includes(parte) && !existsSync(PEDIDO), JSON.stringify(t))
+  }
+  limpar()
+  const sem = await pedirAoAmbientePelaVps({ funcao: 'api', pastaProjeto: PASTA, nomeAmbiente: 'api', texto: TEXTO, destino: PASTA_QA }, { ambiente: {}, casa })
+  ok('sem MIKOSHI_ACAO_BASE: sem acesso e nada gravado', sem.ok === false && sem.saida.startsWith(PREFIXO_SEM_ACESSO_PELA_VPS) && !existsSync(PEDIDO), JSON.stringify(sem))
+  const semResposta = await pedirAoAmbientePelaVps({ funcao: 'api', pastaProjeto: PASTA, nomeAmbiente: 'api', texto: TEXTO, destino: PASTA_QA }, { ambiente: AMBIENTE, casa, passoMs: 20, esperaMs: 200 })
+  ok('sem resposta no prazo: sem acesso, e o pedido não fica', semResposta.ok === false && semResposta.saida.startsWith(PREFIXO_SEM_ACESSO_PELA_VPS) && /sem resposta em/.test(semResposta.saida) && !existsSync(PEDIDO), JSON.stringify(semResposta))
+}
+
+console.log('\n(16) chamarApi numa instância: rota para a VPS, leitura da resposta e o que lê provas/qa depois')
+{
+  const qa = await compilar('src/main/agentes/ferramentas-qa.ts', 'qa-api')
+  const proj = mkdtempSync(join(casa, 'proj-api-'))
+  mkdirSync(join(proj, '.IA', 'environment'), { recursive: true })
+  // A ficha local declara o serviço da própria máquina (o caminho local confere host; o do cliente é conferido pela VPS, não aqui).
+  writeFileSync(join(proj, '.IA', 'environment', 'navegador.json'), JSON.stringify({ hosts: ['localhost', '127.0.0.1'] }))
+  const novaAtividade = () => mkdtempSync(join(casa, 'atv-api-'))
+  const naoRede = async () => {
+    throw new Error('fetch não devia ser chamado')
+  }
+  const eventos = []
+  const ctxDe = (atividade, papel = 'qa') => ({ atividades: { obterAtiva: () => ({ pasta: atividade, slug: 'api' }) }, papelAtual: () => ({ papel }), emitir: (e) => eventos.push(e), home: casa, apelido: 'lab', pastaDoProjeto: proj })
+  const REMOTO = { metodo: 'GET', url: 'https://api.cliente.test/v1/clientes/1?token=segredo-do-agente' }
+  // O `pedir` de mentira faz o que o executor faz: grava as provas na instância (`provas/qa/<n>`) e devolve a linha da CLI.
+  const pedirComo = (resposta, { gravar = [] } = {}) => {
+    const chamadas = []
+    const pedir = async (p) => {
+      chamadas.push({ ...p, pedido: JSON.parse(p.texto) })
+      for (const n of gravar) {
+        mkdirSync(join(p.destino, String(n)), { recursive: true })
+        writeFileSync(join(p.destino, String(n), 'requisicao.json'), JSON.stringify({ metodo: chamadas.at(-1).pedido.args.metodo, url: 'https://api.cliente.test/v1/clientes/1?token=***' }))
+        writeFileSync(join(p.destino, String(n), 'resposta.json'), JSON.stringify({ status: 200 }))
+      }
+      return typeof resposta === 'function' ? resposta(p) : resposta
+    }
+    return { pedir, chamadas }
+  }
+  const linha = (o) => ({ ok: true, saida: JSON.stringify({ falhou: false, texto: 'GET https://api.cliente.test/v1/clientes/1?token=*** → 200 (12 ms)\nGravado em: provas/qa/1/', status: 200, tokens: [], pastas: [1], ...o }) })
+
+  // fora da instância nada muda: `pedir` nunca é chamado
+  delete process.env.MIKOSHI_ACAO_BASE
+  {
+    const { pedir, chamadas } = pedirComo(linha({}))
+    const atv = novaAtividade()
+    let rede = 0
+    const fora = await qa.chamarApi(ctxDe(atv), { metodo: 'GET', url: 'http://localhost:3000/x' }, { pedirPelaVps: pedir, fetchFn: async () => (rede++, new Response('{}', { status: 200 })) })
+    const foraDoCliente = await qa.chamarApi(ctxDe(atv), REMOTO, { pedirPelaVps: pedir, fetchFn: naoRede })
+    ok('fora da instância `pedirPelaVps` nunca é chamado (o caminho é o de sempre: a rede daqui, e a ficha local confere o host)', chamadas.length === 0 && fora.ok === true && rede === 1 && foraDoCliente.ok === false && /não está|host/i.test(foraDoCliente.texto), JSON.stringify([fora, foraDoCliente]))
+  }
+
+  process.env.MIKOSHI_ACAO_BASE = BASE
+  try {
+    // 1) host do cliente: vai à VPS com papel, numero e args como chegaram
+    const atv = novaAtividade()
+    const { pedir, chamadas } = pedirComo(linha({}), { gravar: [1] })
+    const args = { metodo: 'POST', url: 'https://api.cliente.test/v1/sessao', corpo: { u: '{{usuario}}', s: '{{senha}}', enchimento: { $repetir: { texto: 'ab', vezes: 5 } } }, credencial: 'suporte', guardar_como: 'sessao', usar: 'outro', esperar: { status: 200 } }
+    const r = await qa.chamarApi(ctxDe(atv), args, { pedirPelaVps: pedir, fetchFn: naoRede })
+    const c = chamadas[0]
+    ok('host do cliente: UM pedido à VPS, com papel, numero (próximo livre) e args exatamente como chegaram (inclusive credencial, guardar_como, usar e o $repetir por expandir)', chamadas.length === 1 && c.pedido.papel === 'qa' && c.pedido.numero === 1 && JSON.stringify(c.pedido.args) === JSON.stringify(args) && Object.keys(c.pedido).join() === 'papel,numero,args', JSON.stringify(c.pedido))
+    ok('o pedido leva a pasta do projeto e o destino `provas/qa` desta atividade', c.pastaDoProjeto === proj && c.destino === join(atv, 'provas', 'qa'), JSON.stringify(c))
+    ok('a resposta é o texto da VPS, tal qual, como sucesso', r.ok === true && r.texto.startsWith('GET https://api.cliente.test/v1/clientes/1?token=*** → 200'), r.texto)
+    const ev = eventos.at(-1)
+    ok('o evento `api` sai como no caminho local: ator, método, a URL como a VPS a gravou (mascarada) e o status', ev?.event === 'api' && ev.ator === 'qa' && ev.metodo === 'POST' && ev.url === 'https://api.cliente.test/v1/clientes/1?token=***' && ev.status === 200 && !('erro' in ev), JSON.stringify(ev))
+
+    // 2) a instância não decide nada: papel da PO com POST e usar de token que ela não tem também vão (a VPS recusa)
+    const po = pedirComo({ ok: true, saida: JSON.stringify({ falhou: true, texto: 'Recusado, nada foi enviado: a PO só consulta — POST escreve no sistema.', tokens: [], pastas: [] }) })
+    const rpo = await qa.chamarApi(ctxDe(atv, 'po'), { metodo: 'POST', url: 'https://api.cliente.test/v1/x', usar: 'nao-existe' }, { pedirPelaVps: po.pedir, fetchFn: naoRede })
+    ok('a instância não confere papel, host, `usar` nem token: o pedido vai, e a recusa da VPS volta como recusa com o texto dela', po.chamadas.length === 1 && po.chamadas[0].pedido.papel === 'po' && rpo.ok === false && rpo.texto === 'Recusado, nada foi enviado: a PO só consulta — POST escreve no sistema.', JSON.stringify([po.chamadas, rpo]))
+    ok('...e sem pasta de prova, sem evento de chamada', eventos.at(-1) === ev, JSON.stringify(eventos.at(-1)))
+
+    // 3) conferência que falhou na VPS: `falhou: true` vira recusa com o texto (com a conferência) e o status
+    const fa = pedirComo({ ok: true, saida: JSON.stringify({ falhou: true, texto: 'CONFERÊNCIA FALHOU: esperava status 200, veio 500.', status: 500, tokens: [], pastas: [2] }) })
+    const rfa = await qa.chamarApi(ctxDe(atv), REMOTO, { pedirPelaVps: fa.pedir, fetchFn: naoRede })
+    ok('`falhou: true` vira recusa com o texto da VPS; o evento leva o status', rfa.ok === false && rfa.texto.startsWith('CONFERÊNCIA FALHOU') && eventos.at(-1).status === 500, JSON.stringify([rfa, eventos.at(-1)]))
+    // sem conexão no servidor do cliente: evento com `erro`
+    const sc = pedirComo({ ok: true, saida: JSON.stringify({ falhou: true, texto: 'GET x: a conexão falhou.', semConexao: true, tokens: [], pastas: [3] }) })
+    await qa.chamarApi(ctxDe(atv), REMOTO, { pedirPelaVps: sc.pedir, fetchFn: naoRede })
+    ok('sem conexão na VPS: o evento sai com `erro: true` e sem status', eventos.at(-1).erro === true && !('status' in eventos.at(-1)), JSON.stringify(eventos.at(-1)))
+
+    // 4) o que a VPS recusou antes de rodar
+    const re = pedirComo({ ok: false, saida: 'recusado: o endereço é a própria VPS (localhost). Chame um endereço do cliente' })
+    const rre = await qa.chamarApi(ctxDe(atv), REMOTO, { pedirPelaVps: re.pedir, fetchFn: naoRede })
+    ok('`recusado: …` da VPS vira recusa com o motivo, dizendo que nada foi enviado', rre.ok === false && rre.texto === 'Recusado, nada foi enviado: o endereço é a própria VPS (localhost). Chame um endereço do cliente', rre.texto)
+
+    // 5) transporte e saída ilegível: NÃO chegou ao servidor, não é defeito do endereço, vale repetir uma vez
+    const checarNaoChegou = (nome, r) => ok(nome, r.ok === false && /NÃO chegou ao servidor/.test(r.texto) && /não é defeito do endereço/.test(r.texto) && /UMA vez/.test(r.texto) && !/\bnao-testavel-aqui\b.*imediat/.test(r.texto), r.texto)
+    const tr = pedirComo({ ok: false, saida: `${PREFIXO_SEM_ACESSO_PELA_VPS}: sem resposta em 540 s` })
+    const rtr = await qa.chamarApi(ctxDe(atv), REMOTO, { pedirPelaVps: tr.pedir, fetchFn: naoRede })
+    checarNaoChegou('falha de transporte (sem acesso pela VPS): a chamada NÃO chegou ao servidor, e o texto traz o motivo', rtr)
+    ok('...com o motivo do canal', /sem resposta em 540 s/.test(rtr.texto), rtr.texto)
+    const il = pedirComo({ ok: true, saida: 'isto não é json' })
+    checarNaoChegou('saída ilegível: NÃO chegou ao servidor', await qa.chamarApi(ctxDe(atv), REMOTO, { pedirPelaVps: il.pedir, fetchFn: naoRede }))
+    const il2 = pedirComo({ ok: true, saida: JSON.stringify({ falhou: 'sim', texto: 5 }) })
+    checarNaoChegou('JSON de forma errada: NÃO chegou ao servidor', await qa.chamarApi(ctxDe(atv), REMOTO, { pedirPelaVps: il2.pedir, fetchFn: naoRede }))
+    const lanca = async () => {
+      throw new Error('o canal quebrou por dentro')
+    }
+    const rl = await qa.chamarApi(ctxDe(atv), REMOTO, { pedirPelaVps: lanca, fetchFn: naoRede })
+    checarNaoChegou('`pedir` que lança: nunca lança para fora; NÃO chegou ao servidor', rl)
+    ok('...nenhuma dessas falhas emite o evento `api` de chamada', eventos.at(-1).status === undefined && eventos.at(-1).erro === true, JSON.stringify(eventos.at(-1)))
+
+    // 6) o serviço da própria máquina segue pelo caminho de hoje (a rede daqui) e não vai à VPS
+    for (const url of ['http://localhost:3000/x', 'http://127.0.0.1:8080/x', 'http://127.1.2.3/x', 'http://[::1]:9/x', 'http://0.0.0.0:80/x', 'http://app.localhost/x']) {
+      const l = pedirComo(linha({}))
+      const vistos = []
+      await qa.chamarApi(ctxDe(atv), { metodo: 'GET', url }, { pedirPelaVps: l.pedir, fetchFn: async (u) => (vistos.push(u), new Response('{}', { status: 200 })) })
+      ok(`alvo da própria máquina fica local (${url}): não vai à VPS`, l.chamadas.length === 0, JSON.stringify(vistos))
+    }
+    ok('a régua é UMA: a CLI da VPS importa a mesma `ehAlvoDaPropriaMaquina`', qa.ehAlvoDaPropriaMaquina('http://localhost/') === true && qa.ehAlvoDaPropriaMaquina('https://api.cliente.test/') === false && qa.ehAlvoDaPropriaMaquina('http://[::ffff:7f00:1]/') === true && qa.ehAlvoDaPropriaMaquina('http://10.0.0.5/') === false && qa.ehAlvoDaPropriaMaquina('lixo') === false)
+    ok('no alvo local, `credencial` continua recusada (a instância não a tem)', (await qa.chamarApi(ctxDe(atv), { metodo: 'POST', url: 'http://localhost:3000/s', corpo: { s: '{{senha}}' }, credencial: 'suporte' }, { pedirPelaVps: pedirComo(linha({})).pedir, fetchFn: naoRede })).texto.startsWith('Recusado, nada foi enviado: `credencial` só existe na VPS'))
+
+    // 7) numeração: o próximo `provas/qa/<n>` livre, e duas chamadas ao mesmo tempo não repetem o número
+    const atv2 = novaAtividade()
+    mkdirSync(join(atv2, 'provas', 'qa', '1'), { recursive: true })
+    mkdirSync(join(atv2, 'provas', 'qa', '4'), { recursive: true })
+    writeFileSync(join(atv2, 'provas', 'qa', 'roteiros.json'), '{}')
+    const nums = []
+    const devagar = async (p) => {
+      const n = JSON.parse(p.texto).numero
+      nums.push(n)
+      await dormir(40)
+      // o executor deixa a pasta (e a da repetição depois da VPN, n+1) antes de responder
+      mkdirSync(join(p.destino, String(n)), { recursive: true })
+      return linha({ pastas: [n] })
+    }
+    const [ra, rb] = await Promise.all([qa.chamarApi(ctxDe(atv2), REMOTO, { pedirPelaVps: devagar, fetchFn: naoRede }), qa.chamarApi(ctxDe(atv2), REMOTO, { pedirPelaVps: devagar, fetchFn: naoRede })])
+    ok('numeração: o próximo livre depois do maior (4 → 5), e a segunda chamada em paralelo espera a primeira voltar (5 e 6, nunca o mesmo número)', ra.ok && rb.ok && nums.join() === '5,6', nums.join())
+
+    // 8) o que lê `provas/qa` depois funciona com o que o executor copiou
+    const atv3 = novaAtividade()
+    ok('sem token copiado, `tokensGuardados` é vazio sob a instância', qa.tokensGuardados(atv3).length === 0)
+    mkdirSync(join(atv3, 'provas', 'qa'), { recursive: true })
+    writeFileSync(join(atv3, 'provas', 'qa', 'tokens.json'), JSON.stringify({ aviso: 'x', tokens: [{ nome: 'sessao', tipo: 'bearer', origem: 'o corpo JSON', guardadoEm: 'agora' }, { nome: 'outro' }] }))
+    ok('`tokensGuardados` lê os NOMES de provas/qa/tokens.json sob a instância (o porta-tokens é o da VPS)', qa.tokensGuardados(atv3).join() === 'sessao,outro', qa.tokensGuardados(atv3).join())
+    delete process.env.MIKOSHI_ACAO_BASE
+    ok('...e fora da instância só vale a memória (o arquivo não vira token)', qa.tokensGuardados(atv3).length === 0)
+    process.env.MIKOSHI_ACAO_BASE = BASE
+    const atv4 = novaAtividade()
+    const p4 = pedirComo(linha({}), { gravar: [1] })
+    await qa.chamarApi(ctxDe(atv4), { metodo: 'POST', url: 'https://api.cliente.test/v1/clientes', corpo: { a: 1 } }, { pedirPelaVps: p4.pedir, fetchFn: naoRede })
+    ok('`tentouCriarMassa` enxerga o POST que a VPS provou (a pasta copiada tem `requisicao.json`)', qa.tentouCriarMassa(atv4, undefined) === true)
+    const atv5 = novaAtividade()
+    const p5 = pedirComo(linha({ status: 401 }), { gravar: [1] })
+    // a prova de uma tentativa de sessão que falhou: POST na rota de login com {{senha}} e resposta 401
+    const p5b = async (p) => {
+      mkdirSync(join(p.destino, '1'), { recursive: true })
+      writeFileSync(join(p.destino, '1', 'requisicao.json'), JSON.stringify({ metodo: 'POST', url: 'https://api.cliente.test/v1/sessao', corpo: '{"s":"{{senha}}"}' }))
+      writeFileSync(join(p.destino, '1', 'resposta.json'), JSON.stringify({ status: 401 }))
+      return linha({ status: 401 })
+    }
+    void p5
+    await qa.chamarApi(ctxDe(atv5), { metodo: 'POST', url: 'https://api.cliente.test/v1/sessao', corpo: { s: '{{senha}}' }, credencial: 'suporte' }, { pedirPelaVps: p5b, fetchFn: naoRede })
+    ok('`tentativasDeSessaoQueFalharam` enxerga a tentativa de login que a VPS fez', qa.tentativasDeSessaoQueFalharam(atv5).join() === 'provas/qa/1', qa.tentativasDeSessaoQueFalharam(atv5).join())
+  } finally {
+    delete process.env.MIKOSHI_ACAO_BASE
+  }
 }
 
 rmSync(casa, { recursive: true, force: true })

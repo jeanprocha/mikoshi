@@ -720,7 +720,7 @@ console.log('\n(E) o fonte: o que não pode mudar sem ver')
   ok('o fim da atividade não apaga sessão sob a instância (quem apaga é o executor, pelo `limpar`)', (arq.match(/if \(a && !naInstancia\(\)\) apagarSessoesDeTela/g) ?? []).length === 2 && /tela-pela-vps\.mjs limpar/.test(arq))
   ok('a VPN da chamada não faz nada sob a instância (o roteador da VPS a sobe)', /if \(naInstancia\(\)\) return nada/.test(arq))
   const frase = readFileSync(join(process.cwd(), 'src', 'main', 'instanciaDoExecutor.ts'), 'utf8')
-  ok('a frase da instância tira a prova de tela (e, no B3b, o envio, os dados de teste e o legado) da lista do que não roda e (B4) a publicação por plano também, deixando só o preview', /Continua fora só o preview \(e, portanto, a prova de tela do preview\)/.test(frase) && !/Continuam fora: a publicação por plano/.test(frase))
+  ok('a frase da instância tira a prova de tela (e, no B3b, o envio, os dados de teste e o legado) da lista do que não roda e (B4) a publicação por plano também, deixando só o preview', /Continua fora só o preview \(e, portanto, a prova de tela e o chamar_api no preview\)/.test(frase) && /o chamar_api num host do cliente também/.test(frase) && !/Continuam fora: a publicação por plano/.test(frase))
 }
 
 console.log('\n(P) a prova de tela não abre endereço de produção (dez/2026)')

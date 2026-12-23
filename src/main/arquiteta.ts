@@ -5,6 +5,7 @@ import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSyn
 import { createHash } from 'crypto'
 import { createInterface } from 'readline'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'path'
+import { pathToFileURL } from 'url'
 import { iaVersionada, PARTES_LOCAIS_DA_IA, pastaIA } from './pastaIA'
 import { arquivosVersionadosComONome, avisoDoEscopoForaDaEscrita, conferirRepositorioDaFase, ehMultiRepo, escopoForaDaEscrita, juntaComMergeCommit, mergePelaPlataforma, RAIZ_DO_PROJETO, repositorioPorNome, resumoRepositorios, type RepositorioDoProjeto } from './repositorios'
 import { homedir, tmpdir } from 'os'
@@ -275,7 +276,7 @@ import { campoDaCarga } from './cargaDaMaquina'
 import { camposDoVeredito, linhasDaSuiteNoRetorno } from './suiteDaArvore'
 import { soTempoEsgotado, vermelhosAceitos, vermelhosJaConhecidos } from './vermelhosDaSuite'
 import { avisoDosAmbientesForaDaBase } from './ambientesForaDaBase'
-import { type VpnDaChamada, chamarApi, contarRecusaIgual, dadosDeTeste, DESCRICAO_LER_TELA_NO_CODIGO, ESQUEMA_CHAMAR_API, ESQUEMA_DADOS_DE_TESTE, ESQUEMA_ENTREGAR_VEREDITO_QA, ESQUEMA_LER_TELA_NO_CODIGO, ESQUEMA_VER_TELA, entregarVereditoQa, lerTelaNoCodigo, linhaDaFichaDeQa, linhasDosCriteriosParaAQa, mascararSegredosConhecidos, problemaDeProvaPeloJean, segredosDoProjeto, verTela } from './agentes/ferramentas-qa'
+import { type PedirApiPelaVps, type VpnDaChamada, chamarApi, contarRecusaIgual, dadosDeTeste, DESCRICAO_LER_TELA_NO_CODIGO, ESQUEMA_CHAMAR_API, ESQUEMA_DADOS_DE_TESTE, ESQUEMA_ENTREGAR_VEREDITO_QA, ESQUEMA_LER_TELA_NO_CODIGO, ESQUEMA_VER_TELA, entregarVereditoQa, lerTelaNoCodigo, linhaDaFichaDeQa, linhasDosCriteriosParaAQa, mascararSegredosConhecidos, problemaDeProvaPeloJean, segredosDoProjeto, verTela } from './agentes/ferramentas-qa'
 // G.29 melhorias por agente, bloco 4 (itens 14 a 17): as travas da PO no `aprovar_spec` e o discovery dela sem código (`observar_projeto`).
 import {
   primeiroComandoQueLeCodigo,
@@ -7415,8 +7416,9 @@ async function garantirVpnDoPreview(opts: OpcoesArquiteta, config: ReturnType<ty
 function vpnDaChamadaDe(opts: OpcoesArquiteta): VpnDaChamada {
   const nada = { ok: true, ligou: false, saida: '' }
   return async (url, depoisDeFalha) => {
-    // Instância do executor: a VPN do cliente é da VPS e não há ficha de VPN aqui. Quem a sobe para a prova de tela é o roteador da VPS
-    // (`ponte/tela-pela-vps.mjs`, que decide pelos alvos da ficha DELA); daqui nada subiria, e dizer "sem VPN" seria o mesmo que não dizer nada.
+    // Instância do executor: a VPN do cliente é da VPS e não há ficha de VPN aqui. Quem a sobe é o roteador da VPS, que decide pelos alvos da ficha DELA:
+    // `ponte/tela-pela-vps.mjs` para a prova de tela e `ponte/api-pela-vps.mjs` para o `chamar_api` (que nem chega a esta função: `chamarApi` pede à VPS).
+    // Daqui nada subiria, e dizer "sem VPN" seria o mesmo que não dizer nada.
     if (naInstancia()) return nada
     // Só projeto com VPN (a ficha, ou a DKT de antes das fichas): carregar o ambiente.mjs à toa fixa as variáveis dele cedo demais (ele as lê na carga).
     if (!projetoPodeTerVpn(process.env.AMBIENTE_ACESSOS_DIR || join(opts.home, 'acessos'), opts.projeto.apelido)) return nada
@@ -7430,6 +7432,18 @@ function vpnDaChamadaDe(opts: OpcoesArquiteta): VpnDaChamada {
     } catch {
       return nada
     }
+  }
+}
+
+/**
+ * 22/12: o `chamar_api` de uma atividade de instância é pedido à VPS pelo canal do ambiente (`funcao: 'api'`, `ponte/ambiente-por-procuracao.mjs`), como a prova de tela
+ * (`executarPelaVps`, navegador.ts). Import não-literal de propósito: o cliente do canal é um `.mjs` solto de `ponte/` e o bundle não o carrega. Quem não está numa
+ * instância nunca chama isto (`chamarApi` confere `naInstancia()`); a falha de importar vira falha de transporte lá.
+ */
+function pedirApiPelaVpsDe(opts: OpcoesArquiteta): PedirApiPelaVps {
+  return async ({ texto, pastaDoProjeto, destino }) => {
+    const modulo = (await import(pathToFileURL(join(opts.base, 'ambiente-por-procuracao.mjs')).href)) as { pedirAoAmbientePelaVps: (p: Record<string, unknown>) => Promise<{ ok: boolean; saida: string }> }
+    return modulo.pedirAoAmbientePelaVps({ funcao: 'api', pastaProjeto: pastaDoProjeto, nomeAmbiente: 'api', texto, destino })
   }
 }
 
@@ -15722,7 +15736,7 @@ ${resp.resultado}`
         const ativa = atividades.obterAtiva()
         const comoQa: ContextoDeAgentes = { ...agentes, papelAtual: () => ({ papel: 'qa' }) }
         const r = await entregarParaQaDoTechlead(agentes, args, {
-          chamar: (item) => chamarApi(comoQa, { ...item }, { hostsExtras: ativa ? hostsDoPreviewVivo(ativa.pasta) : [], vpn: vpnDaChamadaDe(opts), ...(ativa ? { sessaoDoPreview: sessaoDaApiDoPreviewDe(opts, ativa) } : {}) })
+          chamar: (item) => chamarApi(comoQa, { ...item }, { hostsExtras: ativa ? hostsDoPreviewVivo(ativa.pasta) : [], vpn: vpnDaChamadaDe(opts), pedirPelaVps: pedirApiPelaVpsDe(opts), ...(ativa ? { sessaoDoPreview: sessaoDaApiDoPreviewDe(opts, ativa) } : {}) })
         })
         const depois = atividades.obterAtiva()
         if (depois?.estado === 'qa') {
@@ -15898,7 +15912,7 @@ ${resp.resultado}`
           // 15/11: o ambiente reinicia sozinho a cada fase; a chamada ao preview espera ele ficar de pé em vez de cair em "host não permitido".
           const espera = ativa ? await aguardarAmbienteDaUrl(ativa.pasta, [args.url]) : null
           if (espera?.esgotou) return erro(`o ambiente da atividade ainda está ${espera.estado === 'reiniciando' ? 'reiniciando' : 'subindo'} depois de 150 s de espera; repita a chamada daqui a pouco.`)
-          const r = await chamarApi(agentes, args, { hostsExtras: ativa ? hostsDoPreviewVivo(ativa.pasta) : [], vpn: vpnDaChamadaDe(opts), ...(ativa ? { sessaoDoPreview: sessaoDaApiDoPreviewDe(opts, ativa) } : {}) })
+          const r = await chamarApi(agentes, args, { hostsExtras: ativa ? hostsDoPreviewVivo(ativa.pasta) : [], vpn: vpnDaChamadaDe(opts), pedirPelaVps: pedirApiPelaVpsDe(opts), ...(ativa ? { sessaoDoPreview: sessaoDaApiDoPreviewDe(opts, ativa) } : {}) })
           ultimaMedicaoEm = Date.now()
           // Avaliação de 30/10 (C4): a chamada que deu certo, na perna da PO, conta como "olhou a experiência" (aprovar_spec cobra).
           if (r.ok && papelDaPerna().papel === 'po') atividades.registrarOlhadaNaExperiencia('chamarApi')

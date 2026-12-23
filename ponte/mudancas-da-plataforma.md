@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-22 22:08
+Numa instância, `chamar_api` num host do cliente passa a rodar pela VPS, com a VPN, a `credencial` e `guardar_como`/`usar`; só o preview continua fora. A prova de tela entra numa fila de um navegador por vez (espera até 8 min; o resumo diz quanto esperou). Teste no ambiente do cliente não precisa mais da pista da VPS.
+
 ## 2026-12-22 08:02
 Decisão do time que um teste contradisse fica `contestada`: sai das regras em vigor da abertura e não precisa ser citada na SPEC. Ela aparece à parte, com o que o teste viu; antes de seguir ou de contrariar uma delas, pergunte ao Jean. Os critérios que a QA reprova passam a chegar à documentação no fim da atividade.
 

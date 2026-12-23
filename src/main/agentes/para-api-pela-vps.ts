@@ -31,29 +31,11 @@ export function conferirArgumentosDaApi(args: unknown): { ok: true; args: z.infe
 }
 
 /**
- * O endereço é a própria VPS (`localhost`, `127.0.0.0/8`, `0.0.0.0/8`, `::`, `::1`, o mesmo em IPv6 mapeado)? O canal da instância não pode servir
- * para ela alcançar serviço local da VPS (a web da Mikoshi, o preview, o executor), mesmo que a ficha liste o endereço (a ficha do teste local lista).
- * Só olha o nome literal: o `URL` já normaliza as formas esquisitas (`0x7f.1`, `2130706433`) para o decimal pontuado.
+ * O endereço é a própria máquina (a VPS aqui, a instância do lado dela)? A régua é UMA só, de `ferramentas-qa.ts` (`ehAlvoDaPropriaMaquina`): a instância
+ * a usa para deixar o serviço local dela no caminho de sempre, e a VPS para recusar o pedido que a instância mandou contra o serviço local DELA (a web da
+ * Mikoshi, o preview, o executor), mesmo que a ficha liste o endereço.
  */
-export function ehAlvoDaPropriaVps(url: string): boolean {
-  let h: string
-  try {
-    h = new URL(url).hostname.toLowerCase()
-  } catch {
-    return false
-  }
-  h = h.replace(/^\[|\]$/g, '').replace(/\.$/, '')
-  if (h === 'localhost' || h.endsWith('.localhost')) return true
-  if (h === '::' || h === '::1') return true
-  if (/^(127|0)\.\d+\.\d+\.\d+$/.test(h)) return true
-  const mapeado = /^::ffff:(?:([0-9a-f]{1,4}):([0-9a-f]{1,4})|(\d+\.\d+\.\d+\.\d+))$/.exec(h)
-  if (mapeado) {
-    if (mapeado[3]) return /^(127|0)\./.test(mapeado[3])
-    const alto = parseInt(mapeado[1], 16)
-    return alto >> 8 === 127 || alto >> 8 === 0
-  }
-  return false
-}
+export { ehAlvoDaPropriaMaquina as ehAlvoDaPropriaVps } from './ferramentas-qa'
 
 export type EntradaDaApiNaVps = {
   papel: Papel

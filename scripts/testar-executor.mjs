@@ -10821,6 +10821,360 @@ await caso(
 )
 
 // ---------------------------------------------------------------------------------------------------------------------
+// O `chamar_api` pelo canal do ambiente (22/12/2026, função `api`, o molde do card): a VPS roda o `api-pela-vps.mjs`, que deixa as provas
+// `provas/qa/<n>` numa área de espera; o executor copia o CONTEÚDO de `<espera>/provas/qa/` para `atividades/<slug>/provas/qa` da instância SEM esvaziá-la
+// (as provas das chamadas anteriores ficam) e só então responde. O dublê da CLI grava o que recebeu (argumentos, stdin, modo da área de espera,
+// variáveis que o filho NÃO pode herdar) e escreve na espera conforme o modo.
+// ---------------------------------------------------------------------------------------------------------------------
+const API_FALSA = `
+import { appendFileSync, closeSync, ftruncateSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+const aqui = dirname(fileURLToPath(import.meta.url))
+const modo = readFileSync(aqui + '/api-modo.txt', 'utf8').trim()
+const [sub, ...resto] = process.argv.slice(2)
+if (sub === 'limpar') {
+  appendFileSync(aqui + '/api-chamadas.jsonl', JSON.stringify({ sub, argv: resto }) + '\\n')
+  process.exit(modo === 'limparfalha' ? 3 : 0)
+}
+const texto = readFileSync(0, 'utf8')
+const espera = resto[2]
+appendFileSync(aqui + '/api-chamadas.jsonl', JSON.stringify({ sub, argv: resto, texto, espera, modoDaEspera: statSync(espera).mode & 0o777, acaoBase: process.env.MIKOSHI_ACAO_BASE ?? null, executor: process.env.MIKOSHI_EXECUTOR ?? null }) + '\\n')
+if (modo === 'cai') process.exit(2)
+if (modo === 'lixo') { console.log('isto não é json'); process.exit(0) }
+if (modo === 'recusa') { console.log(JSON.stringify({ ok: false, saida: 'recusado: o endereço é a própria VPS', truncado: false, duracaoMs: 1 })); process.exit(1) }
+const n = JSON.parse(texto).numero
+const grande = (nome, mb) => { const fd = openSync(espera + '/provas/qa/' + n + '/' + nome, 'w'); ftruncateSync(fd, mb * 1024 * 1024); closeSync(fd) }
+const pasta = (k) => { mkdirSync(espera + '/provas/qa/' + k, { recursive: true }); return espera + '/provas/qa/' + k }
+const gravar = (k) => {
+  writeFileSync(pasta(k) + '/requisicao.json', JSON.stringify({ metodo: 'GET', url: 'https://api.cliente.test/URL-SECRETA-' + k }))
+  writeFileSync(pasta(k) + '/resposta.json', Buffer.from(Array.from({ length: 3000 }, (_, i) => (i * 13 + k) % 256)))
+}
+if (modo === 'duas') { gravar(n); gravar(n + 1) }
+else if (modo === 'grande') { gravar(n); grande('g0.bin', 40); grande('g1.bin', 40) }
+else {
+  gravar(n)
+  writeFileSync(pasta(n) + '/.env', 'SEGREDO=1')
+  writeFileSync(pasta(n) + '/chave.pem', 'x')
+}
+if (modo !== 'duas') writeFileSync(espera + '/provas/qa/tokens.json', JSON.stringify({ tokens: [{ nome: 'sessao' }] }))
+console.log('ruído antes: só a ÚLTIMA linha vale')
+console.log(JSON.stringify({ ok: true, saida: JSON.stringify({ falhou: false, texto: 'TEXTO-DA-CHAMADA', status: 200, tokens: ['sessao'], pastas: modo === 'duas' ? [n, n + 1] : [n] }), truncado: false, duracaoMs: 7 }))
+`
+function plantarApi(ctx, modo = 'ok') {
+  const ponte = join(ctx.m.vpsHome, 'mikoshi-ponte')
+  writeFileSync(join(ponte, 'api-pela-vps.mjs'), API_FALSA)
+  writeFileSync(join(ponte, 'api-modo.txt'), modo)
+}
+const modoDaApi = (ctx, modo) => writeFileSync(join(ctx.m.vpsHome, 'mikoshi-ponte', 'api-modo.txt'), modo)
+const chamadasDaApi = (ctx) => {
+  const arq = join(ctx.m.vpsHome, 'mikoshi-ponte', 'api-chamadas.jsonl')
+  return existsSync(arq)
+    ? readFileSync(arq, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => JSON.parse(l))
+    : []
+}
+const esperaDaApiNaVps = (ctx, ...p) => join(ctx.m.vpsHome, '.cache', 'mikoshi-executor', 'api', ...p)
+const DESTINO_DA_API = `atividades/${SLUG_A}/provas/qa`
+const TEXTO_DA_API = JSON.stringify({ papel: 'qa', numero: 3, args: { metodo: 'POST', url: 'https://api.cliente.test/v1/sessao', corpo: { senha: '{{senha}}', obs: 'SEGREDO-NO-CORPO' }, credencial: 'suporte', guardar_como: 'sessao' } })
+const pedirApi = (ctx, campos = {}) =>
+  pedirAmb(ctx, SLUG_A, { funcao: 'api', ambiente: 'api', pasta: 'projetos/laboratorio', texto: TEXTO_DA_API, destino: DESTINO_DA_API, timeoutMs: 480_000, ...campos })
+const opsDeApi = (ctx, op = 'api-chamar') => ctx.d.ops.filter((o) => o.op === op).length
+const PROVA_DA_API = (k) => Buffer.from(Array.from({ length: 3000 }, (_, i) => (i * 13 + k) % 256))
+
+await caso(
+  'api núcleo: ambiente "api", destino EXATO atividades/<esta atividade>/provas/qa, texto JSON { papel, numero >= 1, args objeto }; sem cartão',
+  () => {
+    const bom = { id: 'api-12345678', tipo: 'ambiente', funcao: 'api', pasta: 'projetos/laboratorio', ambiente: 'api', texto: TEXTO_DA_API, destino: DESTINO_DA_API, timeoutMs: 480_000 }
+    const v = validarPedidoDeAmbiente(bom, 'laboratorio', SLUG_A)
+    assert.ok(v.ok, v.motivo)
+    igual([v.funcao, v.destino, v.timeoutMs, v.cartao], ['api', DESTINO_DA_API, 480_000, null])
+    const no = (campos, motivo, s = SLUG_A) => {
+      const r = validarPedidoDeAmbiente({ ...bom, ...campos }, 'laboratorio', s)
+      igual(r.ok, false, JSON.stringify(campos).slice(0, 120))
+      assert.match(r.motivo, motivo)
+      igual(r.id, bom.id)
+    }
+    for (const destino of [
+      'atividades/outra-atividade/provas/qa',
+      `atividades/${SLUG_A}/provas/tela-20261219-101500`,
+      `atividades/${SLUG_A}/provas/qa/1`,
+      `atividades/${SLUG_A}/provas/qa/`,
+      `atividades/${SLUG_A}/provas`,
+      `atividades/${SLUG_A}/card`,
+      `atividades/${SLUG_A}/../outra/provas/qa`,
+      `/atividades/${SLUG_A}/provas/qa`,
+      `${DESTINO_DA_API}\n`,
+      undefined,
+      7
+    ])
+      no({ destino }, /destino/)
+    no({}, /destino/, null) // sessão sem slug
+    no({ ambiente: 'homolog' }, /ambiente "api"/)
+    no({ cartao: '123' }, /levam cartão/)
+    no({ pasta: 'projetos/outro' }, /pasta/)
+    for (const texto of [
+      'isto não é json',
+      '[]',
+      '{}',
+      '{"numero":1,"args":{}}',
+      '{"papel":"qa","args":{}}',
+      '{"papel":"qa","numero":0,"args":{}}',
+      '{"papel":"qa","numero":1.5,"args":{}}',
+      '{"papel":"qa","numero":"1","args":{}}',
+      '{"papel":"","numero":1,"args":{}}',
+      '{"papel":"qa","numero":1}',
+      '{"papel":"qa","numero":1,"args":[]}',
+      '{"papel":"qa","numero":1,"args":null}'
+    ])
+      no({ texto }, /JSON/)
+    assert.ok(validarPedidoDeAmbiente({ ...bom, timeoutMs: 99_999_999 }, 'laboratorio', SLUG_A).timeoutMs <= 10 * 60_000)
+  }
+)
+
+await caso(
+  'api: o texto chega ao api-pela-vps.mjs pelo stdin, EXATO, com os argumentos certos e uma área de espera fora de atividades/ (modo 700); as provas voltam byte a byte para provas/qa/<n> SEM apagar o que já havia (provas/qa/1, roteiros.json); .env e chave.pem não voltam; a área some; o registro só leva função, estado, quantidade e tamanho; o filho não herda MIKOSHI_ACAO_BASE',
+  async () => {
+    const ctx = iniciarMulti()
+    const antes = [process.env.MIKOSHI_ACAO_BASE, process.env.MIKOSHI_EXECUTOR]
+    try {
+      await lancarMulti(ctx)
+      plantarApi(ctx)
+      process.env.MIKOSHI_ACAO_BASE = '/nao-deve-passar'
+      process.env.MIKOSHI_EXECUTOR = 'notebook'
+      const destino = join(casaDoA(ctx), DESTINO_DA_API)
+      mkdirSync(join(destino, '1'), { recursive: true })
+      writeFileSync(join(destino, '1', 'resposta.json'), 'prova da chamada anterior')
+      writeFileSync(join(destino, 'roteiros.json'), '{"roteiros":[]}')
+      const id = pedirApi(ctx)
+      const r = await respostaDeAmb(ctx, SLUG_A, id)
+      igual(r.ok, true, JSON.stringify(r))
+      igual(r.resultado.ok, true)
+      const linha = JSON.parse(r.resultado.saida)
+      igual([linha.falhou, linha.texto, linha.pastas], [false, 'TEXTO-DA-CHAMADA', [3]])
+      const arv = arvoreDe(destino)
+      igual(Object.keys(arv).sort(), ['1/resposta.json', '3/requisicao.json', '3/resposta.json', 'roteiros.json', 'tokens.json'])
+      assert.equal(arv['1/resposta.json'].toString(), 'prova da chamada anterior', 'a prova antiga ficou')
+      assert.equal(arv['roteiros.json'].toString(), '{"roteiros":[]}')
+      assert.ok(arv['3/resposta.json'].equals(PROVA_DA_API(3)), 'a resposta byte a byte')
+      assert.match(arv['3/requisicao.json'].toString(), /URL-SECRETA-3/)
+      const c = chamadasDaApi(ctx)
+      igual(c.length, 1)
+      igual(c[0].texto, TEXTO_DA_API, 'o stdin é o texto do pedido, sem tirar nem pôr')
+      igual(c[0].argv.slice(0, 2), [join(ctx.m.vpsHome, 'projetos', 'laboratorio'), SLUG_A])
+      assert.match(c[0].espera, new RegExp(`/\\.cache/mikoshi-executor/api/at-${SLUG_A}/${id}$`), c[0].espera)
+      for (const proibido of ['/atividades/', '/sessoes/', '/projetos/']) assert.ok(!c[0].espera.includes(proibido), `${proibido} em ${c[0].espera}`)
+      igual(c[0].modoDaEspera, 0o700)
+      igual([c[0].acaoBase, c[0].executor], [null, null], 'o filho não herda as variáveis')
+      assert.ok(!existsSync(esperaDaApiNaVps(ctx, `at-${SLUG_A}`, id)), 'a área de espera foi apagada')
+      igual(opsDeApi(ctx, 'api-apagar-espera'), 1)
+      const registro = ctx.logs.find((l) => /ambiente a pedido api /.test(l))
+      assert.match(registro, /api \(texto de \d+ caracteres\): ok, 3 arquivo\(s\) e \d+ KB voltaram em \d+ ms/)
+      // O que o executor registra de si (linhas e estado): nem url, nem corpo, nem a saída. Os NOMES de arquivo de `provas/` só aparecem no mapa `enviado` do
+      // estado, que é o da sincronização da pasta de provas inteira (existe para toda atividade, não é do `api`); no registro em linhas, nunca.
+      semAmbienteNoRegistro(ctx, ['SEGREDO-NO-CORPO', 'URL-SECRETA', 'api.cliente.test', 'TEXTO-DA-CHAMADA', 'credencial', 'guardar_como'])
+      for (const nome of ['requisicao.json', 'resposta.json', 'tokens.json', 'sessao', 'suporte'])
+        assert.ok(!ctx.logs.join('\n').includes(nome), `${nome} no registro`)
+    } finally {
+      for (const [k, v] of [['MIKOSHI_ACAO_BASE', antes[0]], ['MIKOSHI_EXECUTOR', antes[1]]])
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'api: uma segunda chamada acrescenta provas/qa/<n+1> e a repetição da VPN (duas pastas) volta junta; o tokens.json novo substitui o velho; nada que já estava é apagado',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarApi(ctx)
+      const destino = join(casaDoA(ctx), DESTINO_DA_API)
+      let r = await respostaDeAmb(ctx, SLUG_A, pedirApi(ctx))
+      igual(r.ok, true, JSON.stringify(r))
+      modoDaApi(ctx, 'duas')
+      r = await respostaDeAmb(ctx, SLUG_A, pedirApi(ctx, { texto: JSON.stringify({ papel: 'qa', numero: 4, args: { metodo: 'GET', url: 'https://api.cliente.test/x' } }) }))
+      igual(r.ok, true, JSON.stringify(r))
+      igual(JSON.parse(r.resultado.saida).pastas, [4, 5])
+      igual(Object.keys(arvoreDe(destino)).sort(), ['3/requisicao.json', '3/resposta.json', '4/requisicao.json', '4/resposta.json', '5/requisicao.json', '5/resposta.json', 'tokens.json'])
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'api: pedido recusado na validação (destino de outra atividade, fora de provas/qa ou com subpasta, texto sem papel/numero/args, ambiente errado, com cartão) não chama a VPS',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarApi(ctx)
+      const ruins = [
+        { destino: 'atividades/outra-atividade/provas/qa' },
+        { destino: `atividades/${SLUG_A}/provas/tela-20261219-101500` },
+        { destino: `atividades/${SLUG_A}/provas/qa/../../x` },
+        { destino: `atividades/${SLUG_A}/provas/qa/1` },
+        { destino: `atividades/${SLUG_A}/card` },
+        { texto: 'isto não é json' },
+        { texto: '{"papel":"qa","numero":0,"args":{}}' },
+        { texto: '{"papel":"qa","numero":1}' },
+        { ambiente: 'homolog' },
+        { cartao: '123' }
+      ]
+      for (const campos of ruins) {
+        const r = await respostaDeAmb(ctx, SLUG_A, pedirApi(ctx, campos))
+        igual(r.ok, false, JSON.stringify(campos).slice(0, 100))
+        assert.ok(r.saida.length > 0 && r.saida.length <= 300)
+      }
+      igual(opsDeApi(ctx), 0, 'a VPS nunca foi chamada')
+      igual(chamadasDaApi(ctx), [])
+      igual(arvoreDe(join(casaDoA(ctx), 'atividades', 'outra-atividade')), {}, 'nada foi escrito em outra atividade')
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'api: ponte antiga sem o script, recusa da VPS (saída 1, "recusado: ..."), total acima de 64 MB, saída 2 e lixo viram falha ou recusa com o motivo, sem copiar nada, deixando o que já havia; em todos a área de espera some',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      const destino = join(casaDoA(ctx), DESTINO_DA_API)
+      mkdirSync(join(destino, '1'), { recursive: true })
+      writeFileSync(join(destino, '1', 'resposta.json'), 'antiga')
+      const sobras = () => {
+        const d = esperaDaApiNaVps(ctx, `at-${SLUG_A}`)
+        return existsSync(d) ? readdirSync(d) : []
+      }
+      const so1 = () => igual(Object.keys(arvoreDe(destino)), ['1/resposta.json'])
+      const pedir = async () => respostaDeAmb(ctx, SLUG_A, pedirApi(ctx))
+      let r = await pedir()
+      igual(r.ok, false)
+      assert.match(r.saida, /a ponte da VPS ainda não sabe rodar a chamada de API a pedido/)
+      igual(sobras(), [])
+      so1()
+      plantarApi(ctx, 'recusa')
+      r = await pedir()
+      igual([r.ok, r.resultado.ok], [true, false])
+      assert.match(r.resultado.saida, /^recusado: o endereço é a própria VPS/)
+      so1()
+      igual(sobras(), [])
+      modoDaApi(ctx, 'grande')
+      r = await pedir()
+      igual(r.ok, false)
+      assert.match(r.saida, /passam de 64 MB: nada voltou/)
+      so1()
+      igual(sobras(), [])
+      modoDaApi(ctx, 'cai')
+      r = await pedir()
+      igual(r.ok, false)
+      assert.match(r.saida, /não devolveu um resultado legível \(código 2\)/)
+      modoDaApi(ctx, 'lixo')
+      r = await pedir()
+      igual(r.ok, false)
+      assert.match(r.saida, /não devolveu um resultado legível \(código 0\)/)
+      so1()
+      igual(sobras(), [])
+      igual(opsDeApi(ctx, 'api-apagar-espera'), 5)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'api: a cópia que falha no meio tira SÓ o que ela trouxe (a pasta nova e o arquivo solto), nunca as provas e os arquivos que já estavam em provas/qa; o executor responde com falha e a área de espera some',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      plantarApi(ctx, 'duas')
+      const destino = join(casaDoA(ctx), DESTINO_DA_API)
+      mkdirSync(join(destino, '1'), { recursive: true })
+      writeFileSync(join(destino, '1', 'resposta.json'), 'antiga')
+      writeFileSync(join(destino, 'roteiros.json'), 'do QA')
+      // `provas/qa/5` é um ARQUIVO na instância: o tar não consegue criar 5/requisicao.json e falha, depois de já ter trazido a pasta 4
+      writeFileSync(join(destino, '5'), 'arquivo que atrapalha')
+      const texto = JSON.stringify({ papel: 'qa', numero: 4, args: { metodo: 'GET', url: 'https://api.cliente.test/x' } })
+      const r = await respostaDeAmb(ctx, SLUG_A, pedirApi(ctx, { texto }))
+      igual(r.ok, false, JSON.stringify(r))
+      assert.match(r.saida, /as provas da chamada de API não voltaram para a instância/)
+      const arv = arvoreDe(destino)
+      igual(Object.keys(arv).sort(), ['1/resposta.json', '5', 'roteiros.json'], 'só o que estava antes')
+      assert.equal(arv['1/resposta.json'].toString(), 'antiga')
+      assert.equal(arv['5'].toString(), 'arquivo que atrapalha')
+      assert.ok(!existsSync(join(destino, '4')), 'a pasta que a cópia trouxe saiu')
+      assert.ok(!existsSync(esperaDaApiNaVps(ctx, `at-${SLUG_A}`, 'x')) && !readdirSync(join(ctx.m.vpsHome, '.cache', 'mikoshi-executor', 'api', `at-${SLUG_A}`)).length, 'a área de espera sumiu')
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'api fim da atividade: o fechamento chama `api-pela-vps.mjs limpar <apelido> <slug>` quando o script existe (e só então), apaga as áreas de espera da api, e script que falha ou ausente não impede a destruição',
+  async () => {
+    for (const modo of ['ok', 'limparfalha', null]) {
+      const ctx = iniciarAt({ slugs: [SLUG_A] })
+      try {
+        if (modo) plantarApi(ctx, modo)
+        pedirAt(ctx.m, SLUG_A)
+        await ate(ctx, () => existsSync(vpsAt(ctx.m, SLUG_A, 'pergunta.json')), 'o cartão')
+        const velha = esperaDaApiNaVps(ctx, chaveAt(SLUG_A), 'amb-velho-0001')
+        mkdirSync(join(velha, 'provas', 'qa', '1'), { recursive: true })
+        writeFileSync(join(velha, 'provas', 'qa', '1', 'resposta.json'), 'corpo do cliente')
+        responderAt(ctx.m, SLUG_A, 'ok')
+        await ate(ctx, destruida(ctx, SLUG_A), `a instância destruída (${modo})`)
+        assert.ok(!existsSync(esperaDaApiNaVps(ctx, chaveAt(SLUG_A))), 'as áreas de espera da api sumiram')
+        const limpezas = chamadasDaApi(ctx).filter((x) => x.sub === 'limpar')
+        igual(limpezas.map((x) => x.argv), modo ? [['laboratorio', SLUG_A]] : [], String(modo))
+        if (modo === 'limparfalha') assert.ok(ctx.logs.some((l) => /porta-tokens do chamar_api não foi apagado/.test(l)), ctx.logs.join('\n'))
+        if (modo === 'ok') assert.ok(ctx.logs.some((l) => /porta-tokens do chamar_api apagado/.test(l)), ctx.logs.join('\n'))
+      } finally {
+        await limpar(ctx)
+      }
+    }
+  }
+)
+
+await caso(
+  'cruzado api: o cliente de verdade da ponte (`pedirAoAmbientePelaVps`, função `api`) contra o executor de verdade: a linha da CLI chega inteira em `saida`, as provas ficam em provas/qa, o canal fica limpo; ponte antiga vira "sem acesso pela VPS"',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      const casa = casaDoA(ctx)
+      const destino = join(casa, DESTINO_DA_API)
+      const chamar = (numero = 3) =>
+        pelaPonte(ctx, { funcao: 'api', pastaProjeto: join(casa, 'projetos/laboratorio'), nomeAmbiente: 'api', texto: JSON.stringify({ papel: 'qa', numero, args: { metodo: 'GET', url: 'https://api.cliente.test/x' } }), destino })
+      let r = await chamar()
+      igual(r.ok, false)
+      assert.ok(r.saida.startsWith(PREFIXO_VPS) && /ainda não sabe rodar a chamada de API/.test(r.saida), r.saida)
+      plantarApi(ctx)
+      r = await chamar()
+      igual(r.ok, true, JSON.stringify(r))
+      igual(JSON.parse(r.saida).texto, 'TEXTO-DA-CHAMADA')
+      assert.ok(existsSync(join(destino, '3', 'resposta.json')))
+      igual(restosDoCanal(ctx), [])
+      modoDaApi(ctx, 'recusa')
+      r = await chamar(4)
+      igual([r.ok, r.saida.startsWith('recusado: ')], [false, true], JSON.stringify(r))
+      assert.ok(!r.saida.startsWith(PREFIXO_VPS))
+      igual(restosDoCanal(ctx), [])
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+// ---------------------------------------------------------------------------------------------------------------------
 // LOTE B3b, lado do executor: o ENVIO de arquivos, os DADOS DE TESTE e a leitura do LEGADO no servidor do cliente, a pedido de uma
 // atividade em instância, pelo canal do ambiente. O ok do dono (escrita, envio, dados de teste) é conferido pelo executor; o que
 // dispensa cartão a VPS decide pela ficha dela. O dublê de `ambiente.mjs` (acima) registra argumentos, variáveis, stdin e a pasta de espera.

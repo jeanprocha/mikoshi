@@ -135,6 +135,17 @@ export function ajustarAoEsquema(esquema, argumentos) {
 }
 
 /**
+ * Argumento que a ferramenta já teve e largou (`aposentados` na definição). A sessão do Claude Code guarda a lista de ferramentas de quando abriu e continua
+ * mandando o argumento velho: recusá-lo como "desconhecido" faria uma atividade deixar de abrir por um campo que não muda mais nada. Ele é descartado em
+ * silêncio, ANTES da conferência do esquema, e nunca chega à ferramenta. Função pura: devolve objeto novo.
+ */
+function semOsAposentados(ferramenta, argumentos) {
+  const velhos = Array.isArray(ferramenta.aposentados) ? ferramenta.aposentados : []
+  if (!velhos.length || argumentos === null || typeof argumentos !== 'object' || Array.isArray(argumentos)) return argumentos
+  return Object.fromEntries(Object.entries(argumentos).filter(([k]) => !velhos.includes(k)))
+}
+
+/**
  * Monta o servidor em cima de uma lista de ferramentas ({ name, description, inputSchema, executar }).
  * Separado do stdio para a suíte chamar `atender` direto, sem processo filho.
  * `instrucoes` é o texto que o cliente mostra ao modelo junto das ferramentas: o lugar das regras que valem
@@ -199,7 +210,7 @@ export function criarServidor(ferramentas, { instrucoes } = {}) {
     if (method === 'tools/call') {
       const ferramenta = porNome.get(params?.name)
       if (!ferramenta) return falha(id, ERRO.parametros, `ferramenta desconhecida: ${params?.name}`)
-      const argumentos = ajustarAoEsquema(ferramenta.inputSchema, params.arguments ?? {})
+      const argumentos = ajustarAoEsquema(ferramenta.inputSchema, semOsAposentados(ferramenta, params.arguments ?? {}))
       const recusa = argumentosForaDoEsquema(ferramenta.inputSchema, argumentos)
       if (recusa) return resposta(id, { ...conteudo(recusa), isError: true })
       try {

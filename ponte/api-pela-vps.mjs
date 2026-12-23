@@ -35,8 +35,12 @@ const SLUG_VALIDO = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/
 const APELIDO_VALIDO = /^[A-Za-z0-9][A-Za-z0-9._-]{0,60}$/
 /** Um `provas/qa/<n>` além disto não é de atividade nenhuma: o número vem da instância e vira nome de pasta. */
 const NUMERO_MAXIMO = 100_000
-/** O `texto` devolvido nunca passa disto (a ferramenta já corta o corpo em 4 mil; sobra a margem das notas e dos cabeçalhos). */
-const TEXTO_MAXIMO = 60_000
+/**
+ * O `texto` devolvido nunca passa disto (a ferramenta já corta o corpo em 4 mil; sobra a margem das notas e dos cabeçalhos). O número não é à toa: a `saida` é este
+ * texto DENTRO de um JSON, e o executor corta a `saida` em 256 KB (`AMBIENTE.SAIDA_MAXIMA` e o teto do auxiliar da VPS). Caractere de controle vira `\u00XX` (6x),
+ * então 40 mil caracteres de texto ocupam no máximo 240 KB: a linha de JSON chega inteira e a instância nunca lê um JSON cortado ao meio.
+ */
+const TEXTO_MAXIMO = 40_000
 
 /** Acima disto no arquivo do porta-tokens a leitura desiste: é lixo, não token. */
 const ARQUIVO_DE_TOKENS_MAXIMO = 1024 * 1024

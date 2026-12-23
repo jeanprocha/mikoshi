@@ -54,7 +54,7 @@ import {
 } from '../navegador'
 import { copiaRefeitaDesde, criteriosDoAmbiente, faseEhDeRepositorioCoberto, fotoDaProva, lerRegistroDoAmbiente } from '../ambienteDaAtividade'
 import { pastaIA } from '../pastaIA'
-import { naInstancia, recusaNaInstancia } from '../instanciaDoExecutor'
+import { naInstancia } from '../instanciaDoExecutor'
 // B3b: a decisão e a execução dos dados de teste moram em `escritasNaVps.ts`: a CLI da VPS roda as MESMAS funções com a ficha de lá.
 import {
   AMBIENTE_NOME_DO_EXECUTOR_OK,
@@ -1247,7 +1247,16 @@ export const PORTA_DE_TOKENS_EM_MEMORIA: PortaDeTokens = {
 const RE_NOME_DE_TOKEN = /^[a-z0-9][\w-]{0,40}$/i
 /** Os nomes dos tokens guardados nesta atividade (para a resposta e para o teste). */
 export function tokensGuardados(pastaDaAtividade: string): string[] {
-  return [...(PORTA_TOKENS.get(pastaDaAtividade)?.keys() ?? [])]
+  const daMemoria = [...(PORTA_TOKENS.get(pastaDaAtividade)?.keys() ?? [])]
+  // Numa instância o porta-tokens é o da VPS (o valor nunca desce): aqui só há a lista de NOMES que o executor copiou (`provas/qa/tokens.json`).
+  if (!naInstancia()) return daMemoria
+  try {
+    const j = JSON.parse(readFileSync(join(pastaDaAtividade, 'provas', 'qa', 'tokens.json'), 'utf8')) as { tokens?: Array<{ nome?: unknown }> }
+    const doArquivo = (Array.isArray(j.tokens) ? j.tokens : []).map((t) => t?.nome).filter((n): n is string => typeof n === 'string' && !!n)
+    return [...new Set([...daMemoria, ...doArquivo])]
+  } catch {
+    return daMemoria
+  }
 }
 /**
  * 15/11: as tentativas de abrir sessão que FALHARAM nesta atividade — `provas/qa/<n>` de um POST numa rota de sessão/login, com a senha
@@ -1501,6 +1510,40 @@ export function hostsDeProvaDoProjeto(
   return [...new Set(todos.map((h) => h.trim().toLowerCase()).filter(Boolean))]
 }
 
+/**
+ * O endereço é a própria máquina onde isto roda (`localhost`, `127.0.0.0/8`, `0.0.0.0/8`, `::`, `::1`, o mesmo em IPv6 mapeado)? Só olha o nome literal: o `URL` já
+ * normaliza as formas esquisitas (`0x7f.1`, `2130706433`) para o decimal pontuado. Duas leituras da MESMA régua: numa instância, o serviço local dela segue pelo
+ * caminho de sempre e todo o resto vai à VPS; na VPS, o pedido que a instância manda contra o serviço local DELA é recusado (`ponte/api-pela-vps.mjs`).
+ */
+export function ehAlvoDaPropriaMaquina(url: string): boolean {
+  let h: string
+  try {
+    h = new URL(url).hostname.toLowerCase()
+  } catch {
+    return false
+  }
+  h = h.replace(/^\[|\]$/g, '').replace(/\.$/, '')
+  if (h === 'localhost' || h.endsWith('.localhost')) return true
+  if (h === '::' || h === '::1') return true
+  if (/^(127|0)\.\d+\.\d+\.\d+$/.test(h)) return true
+  const mapeado = /^::ffff:(?:([0-9a-f]{1,4}):([0-9a-f]{1,4})|(\d+\.\d+\.\d+\.\d+))$/.exec(h)
+  if (mapeado) {
+    if (mapeado[3]) return /^(127|0)\./.test(mapeado[3])
+    const alto = parseInt(mapeado[1], 16)
+    return alto >> 8 === 127 || alto >> 8 === 0
+  }
+  return false
+}
+
+/** O maior `provas/qa/<n>` que existe (0 sem nenhum), sem criar nada. */
+function maiorPastaDeProva(pastaDaAtividade: string): number {
+  try {
+    return readdirSync(join(pastaDaAtividade, 'provas', 'qa')).reduce((m, nome) => (/^\d+$/.test(nome) ? Math.max(m, Number(nome)) : m), 0)
+  } catch {
+    return 0
+  }
+}
+
 /** O próximo `provas/qa/<n>`: o maior número que já existe, mais um (a pasta de uma chamada nunca é reaproveitada). */
 function proximaPastaDeProva(pastaDaAtividade: string, piso = 1): {
   n: number
@@ -1551,7 +1594,15 @@ export type DependenciasDaApi = {
   portaTokens?: PortaDeTokens
   /** O número mínimo da primeira pasta `provas/qa/<n>` desta chamada (ver `proximaPastaDeProva`). Sem ele, o próximo livre. */
   primeiraPasta?: number
+  /**
+   * 22/12: numa atividade de INSTÂNCIA (`naInstancia()`), quem pede a chamada à VPS pelo canal do ambiente (`funcao: 'api'`, `ponte/ambiente-por-procuracao.mjs`).
+   * `arquiteta.ts` liga; a suíte injeta uma falsa. Sem ela a chamada segue pelo caminho de sempre (a rede desta máquina), que é o caso da pista da VPS.
+   */
+  pedirPelaVps?: PedirApiPelaVps
 }
+
+/** O pedido da chamada à VPS: o `texto` JSON `{ papel, numero, args }`, a pasta do projeto e a pasta `provas/qa` da atividade nesta instância. Devolve o que o canal devolve. */
+export type PedirApiPelaVps = (p: { texto: string; pastaDoProjeto: string; destino: string }) => Promise<{ ok: boolean; saida: string }>
 
 /**
  * 05/12 (decisão do Jean: a VPN fica ativa durante toda a atividade): quem liga a VPN do projeto para uma chamada de API ou de tela
@@ -1588,6 +1639,9 @@ export function corpoContemTexto(corpo: string, texto: string): boolean {
 }
 
 export async function chamarApi(ctx: ContextoDeAgentes, args: Parameters<typeof chamarApiUmaVez>[1], deps: DependenciasDaApi = {}): Promise<Resposta> {
+  // 22/12: atividade numa instância do notebook: o serviço da própria máquina (localhost) segue por aqui, e TODO o resto vai à VPS, que tem a VPN do cliente,
+  // a ficha, o `segredos.env` e o porta-tokens. A instância não decide host, papel, `credencial` nem `usar`: quem decide é a VPS.
+  if (naInstancia() && deps.pedirPelaVps && !ehAlvoDaPropriaMaquina(args.url)) return chamarApiPelaVps(ctx, args, deps.pedirPelaVps)
   // 05/12: o host é um alvo declarado da VPN do projeto? Ela sobe ANTES da chamada e fica até o fim da atividade. Falha da VPN não
   // impede a tentativa: a chamada diz o que aconteceu, e a nota abaixo diz por quê.
   const vpnAntes = deps.vpn ? await deps.vpn(args.url, false).catch(() => null) : null
@@ -1603,6 +1657,86 @@ export async function chamarApi(ctx: ContextoDeAgentes, args: Parameters<typeof 
   if (vpnDepois?.ligou) return comNota(await chamarApiUmaVez(ctx, args, deps, { renovar: false, meta: {} }), NOTA_VPN_LIGADA)
   if (vpnDepois && !vpnDepois.ok) return comNota(r, NOTA_VPN_NAO_SUBIU(vpnDepois.saida))
   return r
+}
+
+/** As chamadas pela VPS de uma mesma atividade, uma de cada vez: o número da pasta de prova é o próximo livre DEPOIS de a anterior voltar (senão duas em paralelo pegariam o mesmo). */
+const FILA_DA_API_PELA_VPS = new Map<string, Promise<unknown>>()
+
+/**
+ * O que a instância diz quando a chamada NÃO chegou ao servidor do cliente (transporte, prazo, executor, saída ilegível). Não é defeito do endereço: repetir
+ * uma vez costuma bastar, e só a repetição que falha de novo é bloqueio a relatar.
+ */
+const naoChegouAoServidor = (motivo: string): Resposta =>
+  recusa(
+    `a chamada NÃO chegou ao servidor: não consegui pedi-la à VPS (${motivo.replace(/\s+/g, ' ').trim().slice(0, 300)}). Isto não é defeito do endereço nem da chamada, e nada foi gravado como prova. ` +
+      'Repita a mesma chamada UMA vez; só se falhar de novo relate o bloqueio literal e marque o critério como nao-testavel-aqui.'
+  )
+
+/** O que a CLI da VPS devolve em `saida` quando a chamada rodou (ver `ponte/api-pela-vps.mjs`). */
+type DesfechoDaApiNaVps = { falhou: boolean; texto: string; status?: number; semConexao?: boolean; tokens?: string[]; pastas?: number[] }
+
+function lerDesfechoDaApi(saida: string): DesfechoDaApiNaVps | null {
+  try {
+    const o = JSON.parse(saida) as Record<string, unknown>
+    if (!o || typeof o !== 'object' || Array.isArray(o) || typeof o.falhou !== 'boolean' || typeof o.texto !== 'string') return null
+    return { falhou: o.falhou, texto: o.texto, ...(Number.isInteger(o.status) ? { status: o.status as number } : {}), ...(o.semConexao === true ? { semConexao: true } : {}) }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * A chamada de uma atividade de instância, feita na VPS (`ponte/api-pela-vps.mjs`, que roda o MESMO `chamarApi`). O que volta é o texto que o agente leria e as
+ * provas `provas/qa/<n>` (copiadas pelo executor para esta instância, sem apagar as de antes). Nunca lança.
+ */
+function chamarApiPelaVps(ctx: ContextoDeAgentes, args: Parameters<typeof chamarApiUmaVez>[1], pedir: PedirApiPelaVps): Promise<Resposta> {
+  const a = ctx.atividades.obterAtiva()
+  if (!a) return Promise.resolve(recusa('sem atividade ativa — a prova de API é gravada na pasta da atividade (provas/qa/<n>).'))
+  const anterior = FILA_DA_API_PELA_VPS.get(a.pasta) ?? Promise.resolve()
+  const minha = anterior.then(() => umaChamadaPelaVps(ctx, a.pasta, args, pedir))
+  FILA_DA_API_PELA_VPS.set(a.pasta, minha.catch(() => undefined))
+  return minha
+}
+
+async function umaChamadaPelaVps(ctx: ContextoDeAgentes, pastaDaAtividade: string, args: Parameters<typeof chamarApiUmaVez>[1], pedir: PedirApiPelaVps): Promise<Resposta> {
+  try {
+    const papel = ctx.papelAtual().papel
+    // A VPS cria `provas/qa/<numero>` (e a `numero + 1` se repetir depois de ligar a VPN): o texto devolvido cita a mesma pasta que vai existir aqui.
+    const numero = maiorPastaDeProva(pastaDaAtividade) + 1
+    const r = await pedir({ texto: JSON.stringify({ papel, numero, args }), pastaDoProjeto: ctx.pastaDoProjeto, destino: join(pastaDaAtividade, 'provas', 'qa') })
+    const saida = String(r?.saida ?? '')
+    if (!r?.ok) {
+      if (saida.startsWith('recusado: ')) return recusa(`Recusado, nada foi enviado: ${saida.slice('recusado: '.length)}`)
+      return naoChegouAoServidor(saida || 'sem resposta da VPS')
+    }
+    const d = lerDesfechoDaApi(saida)
+    if (!d) return naoChegouAoServidor('a VPS respondeu, mas a resposta não pôde ser lida')
+    // O mesmo evento do caminho local (o rastro do app): método, a URL como a VPS a gravou (mascarada) e o status, ou `erro` quando nem houve resposta.
+    if (d.status !== undefined || d.semConexao) {
+      ctx.emitir({
+        event: 'api',
+        ator: papel,
+        metodo: args.metodo,
+        url: urlMascaradaDaUltimaProva(pastaDaAtividade, args.url),
+        ...(d.status !== undefined ? { status: d.status } : { erro: true })
+      })
+    }
+    return d.falhou ? recusa(d.texto) : sucesso(d.texto)
+  } catch (e) {
+    return naoChegouAoServidor(String((e as Error)?.message ?? e))
+  }
+}
+
+/** A URL como a VPS a gravou (mascarada) na última prova desta instância; sem ela, a que o agente escreveu, passada pela máscara de nome de parâmetro. */
+function urlMascaradaDaUltimaProva(pastaDaAtividade: string, url: string): string {
+  try {
+    const n = maiorPastaDeProva(pastaDaAtividade)
+    const req = JSON.parse(readFileSync(join(pastaDaAtividade, 'provas', 'qa', String(n), 'requisicao.json'), 'utf8')) as { url?: unknown }
+    if (typeof req.url === 'string' && req.url) return req.url
+  } catch {
+    // sem a prova copiada: a máscara abaixo
+  }
+  return mascararUrl(url, [])
 }
 
 const NOTA_VPN_LIGADA =
@@ -1702,9 +1836,9 @@ async function chamarApiUmaVez(
   const nomeDaCredencial = args.credencial?.trim() || undefined
   if (nomeDaCredencial) {
     const nada = 'Nada foi enviado.'
-    // Atividade numa instância do executor: as credenciais da ficha ficam na VPS e não descem. Sem `credencial` a chamada segue (host público funciona).
-    const naoRodaNaInstancia = recusaNaInstancia('a chamada de API com `credencial` (a credencial da ficha fica na VPS, não na instância)')
-    if (naoRodaNaInstancia) return recusa(`recusado: ${naoRodaNaInstancia}`)
+    // Atividade numa instância do executor: as credenciais da ficha ficam na VPS e não descem. O host do cliente vai pela VPS (`chamarApiPelaVps`), que as tem;
+    // aqui só chega o serviço da própria máquina (localhost), que não é um login da ficha. Sem `credencial` a chamada segue.
+    if (naInstancia()) return recusa(`Recusado, nada foi enviado: \`credencial\` só existe na VPS. Numa atividade de instância ela vale num host do cliente (a chamada vai pela VPS), nunca no serviço da própria máquina da atividade. ${nada}`)
     if (ctx.papelAtual().papel !== 'qa') return recusa(`credencial é só da QA. ${nada}`)
     if (args.metodo !== 'POST') return recusa(`credencial é só para POST. ${nada}`)
     if (typeof args.corpo !== 'object' || corpo === undefined || !corpo.includes('{{senha}}')) return recusa(`credencial pede um corpo JSON com {{senha}}. ${nada}`)
@@ -1775,10 +1909,8 @@ async function chamarApiUmaVez(
       url: requisicaoMascarada.url,
       erro: true
     })
-    // Na instância do executor a rede é a do notebook: endereço atrás da VPN do cliente não é alcançado daqui, e isso não é falha do endereço nem da atividade.
-    const notaDaInstancia = !abortou && naInstancia() ? `\nObservação: esta atividade roda numa instância do notebook do dono, onde a VPN do cliente não existe; um endereço atrás dela não é alcançado daqui (a VPS, sim). Se este é um host do cliente, registre a prova como pendência para uma atividade na VPS; não peça ao dono para ligar a VPN.` : ''
     return recusa(
-      `${args.metodo} ${requisicaoMascarada.url}: ${motivo}.\nbloqueio: ${motivo} — se a causa não é óbvia, relate este bloqueio literal e marque o critério como nao-testavel-aqui; repetir a mesma chamada dá o mesmo resultado.${notaDaInstancia}\nGravado em: ${prova.relativa}`
+      `${args.metodo} ${requisicaoMascarada.url}: ${motivo}.\nbloqueio: ${motivo} — se a causa não é óbvia, relate este bloqueio literal e marque o critério como nao-testavel-aqui; repetir a mesma chamada dá o mesmo resultado.\nGravado em: ${prova.relativa}`
     )
   }
   let texto = ''

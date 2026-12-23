@@ -754,6 +754,130 @@ function rodarCard(a, texto) {
   saida({ ok: true, resultado, arquivos: lista.arquivos, bytes: lista.bytes })
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// O `chamar_api` A PEDIDO DE UMA INSTÂNCIA (22/12/2026): a VPN do cliente, o `segredos.env` e a ficha moram na VPS. Roda o `api-pela-vps.mjs`, que faz a
+// chamada com o MESMO `chamarApi` da pista da VPS e grava as provas (`provas/qa/<n>`) numa ÁREA DE ESPERA só desta chamada (outra pasta que a da tela,
+// do envio e do card, para uma limpeza nunca levar a da outra); o executor copia o conteúdo de `<espera>/provas/qa` para a instância e a apaga.
+// ---------------------------------------------------------------------------------------------------------------------
+const API_ESPERA = ['.cache', 'mikoshi-executor', 'api']
+const esperaDaApi = (chave, id) =>
+  join(HOME, ...API_ESPERA, seguro(chave, 'chave'), ...(id == null ? [] : [idDeTela(id)]))
+const API_TOTAL_MAXIMO = 64 * 1024 * 1024
+const API_ARQUIVOS_MAXIMO = 200
+function rodarApi(a, texto) {
+  const apelido = apelidoDe(a.apelido)
+  const slug = seguro(a.slug, 'slug')
+  const chave = seguro(a.chave, 'chave')
+  const id = idDeTela(a.id)
+  const falha = (motivo) => saida({ ok: false, saida: motivo })
+  const seg = typeof a.pasta === 'string' && a.pasta.length <= 300 ? a.pasta.split('/') : []
+  // A forma do texto é a do núcleo (`{ papel, numero, args }`); o roteador da VPS confere o resto (papel, campos de `args`, host).
+  let formaOk = false
+  try {
+    const o = JSON.parse(texto)
+    formaOk =
+      ehObjeto(o) &&
+      typeof o.papel === 'string' &&
+      o.papel !== '' &&
+      Number.isInteger(o.numero) &&
+      o.numero >= 1 &&
+      ehObjeto(o.args)
+  } catch {
+    // não é JSON
+  }
+  if (
+    seg.length < 2 ||
+    seg[0] !== 'projetos' ||
+    seg[1] !== apelido ||
+    seg.slice(2).some((x) => !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(x) || x === '.git') ||
+    !texto ||
+    texto.length > 60_000 ||
+    texto.includes('\0') ||
+    Buffer.byteLength(texto, 'utf8') > 120_000 ||
+    !formaOk
+  ) {
+    falha('a forma do pedido de chamada de API não é aceita')
+    return
+  }
+  const script = join(PONTE, 'api-pela-vps.mjs')
+  if (!existsSync(script)) {
+    falha('a ponte da VPS ainda não sabe rodar a chamada de API a pedido')
+    return
+  }
+  let dir
+  try {
+    const pasta = realpathSync(join(HOME, a.pasta))
+    const raiz = realpathSync(join(HOME, 'projetos', apelido))
+    if (!statSync(pasta).isDirectory() || (pasta !== raiz && !pasta.startsWith(raiz + sep)))
+      throw new Error('fora')
+    dir = join(HOME, a.pasta)
+  } catch {
+    falha('a pasta não é uma pasta de projetos/<apelido> desta VPS')
+    return
+  }
+  const espera = esperaDaApi(chave, id)
+  rmSync(espera, { recursive: true, force: true }) // resto de uma chamada com o mesmo id que caiu no meio
+  mkdirSync(espera, { recursive: true, mode: 0o700 })
+  for (let d = espera; d !== join(HOME, '.cache'); d = dirname(d)) chmodSync(d, 0o700)
+  // O teto do pedido é o do canal (480 s): VPN que sobe, a chamada, a repetição depois de ligar a VPN e a cópia.
+  const teto = Math.min(600_000, Math.max(5_000, Number(a.timeoutMs) || 480_000))
+  const r = spawnSync(process.execPath, [script, 'chamar', dir, slug, espera], {
+    input: texto,
+    encoding: 'utf8',
+    timeout: teto,
+    killSignal: 'SIGKILL',
+    maxBuffer: 4 << 20,
+    stdio: ['pipe', 'pipe', 'ignore'],
+    env: ambienteLimpoDaTela()
+  })
+  if (r.error?.code === 'ETIMEDOUT') {
+    falha(`tempo esgotado (${teto / 1000} s)`)
+    return
+  }
+  // Saída 0 (a chamada rodou) ou 1 (nem rodou: `recusado: ...`) com a linha de JSON é RESULTADO; outro código, ou lixo, é falha de transporte.
+  let o = null
+  try {
+    const linhas = String(r.stdout ?? '')
+      .split('\n')
+      .filter((l) => l.trim())
+    o = JSON.parse(linhas[linhas.length - 1])
+  } catch {
+    // ilegível
+  }
+  if ((r.status !== 0 && r.status !== 1) || r.error || !ehObjeto(o) || typeof o.ok !== 'boolean' || typeof o.saida !== 'string') {
+    falha(
+      r.error
+        ? 'o api-pela-vps.mjs não pôde rodar'
+        : `o api-pela-vps.mjs não devolveu um resultado legível (código ${r.status})`
+    )
+    return
+  }
+  // `saida` é a linha de JSON do roteador (a instância a interpreta): o `semCredencial` só tira `usuario:senha@` de URL e nunca muda a forma do JSON
+  // (a remoção vai de `://` até um `@` dentro do mesmo texto), e o teto de 256 KB está acima do pior caso do roteador (`TEXTO_MAXIMO` x 6 do escape).
+  const resultado = {
+    ok: o.ok,
+    saida: semCredencial(o.saida).slice(0, 256 * 1024),
+    ...(typeof o.truncado === 'boolean' ? { truncado: o.truncado } : {}),
+    ...(Number.isFinite(o.duracaoMs) ? { duracaoMs: o.duracaoMs } : {})
+  }
+  // Chamada que nem rodou: o resultado volta, provas não há.
+  if (!o.ok) {
+    saida({ ok: true, resultado, arquivos: [], bytes: 0 })
+    return
+  }
+  // A lista do que volta é relativa a `<espera>/provas/qa`, pelo MESMO caminhador do histórico (só arquivo comum, sem link).
+  const lista = caminharFiltrado(join(espera, 'provas', 'qa'), { protegidos: [], maxBytes: API_TOTAL_MAXIMO })
+  if (lista.estourou) {
+    falha(`as provas da chamada passam de ${API_TOTAL_MAXIMO / (1024 * 1024)} MB: nada voltou`)
+    return
+  }
+  if (lista.arquivos.length > API_ARQUIVOS_MAXIMO) {
+    falha(`as provas da chamada passam de ${API_ARQUIVOS_MAXIMO} arquivos: nada voltou`)
+    return
+  }
+  saida({ ok: true, resultado, arquivos: lista.arquivos, bytes: lista.bytes })
+}
+
 const sha1 = (dados) => createHash('sha1').update(dados).digest('hex')
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -2104,21 +2228,41 @@ async function main() {
     // A área de espera de UMA chamada (`id`) ou, sem `id`, de todas as da sessão: só se apaga debaixo de `~/.cache/mikoshi-executor/card/`.
     rmSync(esperaDoCard(a.chave, a.id ?? null), { recursive: true, force: true })
     saida({ ok: true })
+  } else if (operacao === 'api-chamar') {
+    rodarApi(a, lerTudoDoStdin().toString('utf8'))
+  } else if (operacao === 'api-apagar-espera') {
+    // A área de espera de UMA chamada (`id`) ou, sem `id`, de todas as da sessão: só se apaga debaixo de `~/.cache/mikoshi-executor/api/`.
+    rmSync(esperaDaApi(a.chave, a.id ?? null), { recursive: true, force: true })
+    saida({ ok: true })
   } else if (operacao === 'tela-fechar') {
     // O fim de uma atividade: apaga as áreas de espera da sessão e, com `slug`, manda o `tela-pela-vps.mjs` apagar as sessões de login
     // dela (que moram na VPS). Script ausente = ponte da VPS ainda sem a prova de tela: nada a limpar, e não é falha.
     rmSync(esperaDaTela(a.chave, null), { recursive: true, force: true })
     rmSync(esperaDoEnvio(a.chave, null), { recursive: true, force: true }) // as do envio moram ao lado: o mesmo fim de atividade
     rmSync(esperaDoCard(a.chave, null), { recursive: true, force: true }) // e as da leitura do card
+    rmSync(esperaDaApi(a.chave, null), { recursive: true, force: true }) // e as do chamar_api
     if (a.slug == null) {
       saida({ ok: true, script: 'sem-slug' })
       return
     }
     const apelido = apelidoDe(a.apelido)
     const slug = seguro(a.slug, 'slug')
+    // O porta-tokens do `chamar_api` (o valor do token só existe na VPS) sai junto: o script de lá o apaga. Ponte sem o script (ainda antiga) = nada a limpar.
+    // O desfecho vai no campo `api` e NUNCA muda o `ok` da limpeza da tela, que é a que o executor já conhecia.
+    let api = 'ausente'
+    const scriptApi = join(PONTE, 'api-pela-vps.mjs')
+    if (existsSync(scriptApi)) {
+      const ra = spawnSync(process.execPath, [scriptApi, 'limpar', apelido, slug], {
+        timeout: 60_000,
+        killSignal: 'SIGKILL',
+        stdio: ['ignore', 'ignore', 'ignore'],
+        env: ambienteLimpoDaTela()
+      })
+      api = ra.status === 0 ? 'rodou' : 'falhou'
+    }
     const script = join(PONTE, 'tela-pela-vps.mjs')
     if (!existsSync(script)) {
-      saida({ ok: true, script: 'ausente' })
+      saida({ ok: true, script: 'ausente', api })
       return
     }
     const r = spawnSync(process.execPath, [script, 'limpar', apelido, slug], {
@@ -2127,8 +2271,8 @@ async function main() {
       stdio: ['ignore', 'ignore', 'ignore'],
       env: ambienteLimpoDaTela()
     })
-    if (r.status === 0) saida({ ok: true, script: 'rodou' })
-    else saida({ ok: false, motivo: r.error ? 'não pôde rodar' : `código ${r.status}` })
+    if (r.status === 0) saida({ ok: true, script: 'rodou', api })
+    else saida({ ok: false, motivo: r.error ? 'não pôde rodar' : `código ${r.status}`, api })
   } else if (operacao === 'aplicar-navegador') {
     // O `navegador.json` da `.IA` volta da instância SÓ NAS CHAVES QUE A QA GRAVA (`roteiros`): o resto é a guarda da prova de tela
     // (endereços, logins, ambiente de teste, comandos de dados de teste) e é do dono, na VPS. Em vez de mesclar texto, a mescla é por

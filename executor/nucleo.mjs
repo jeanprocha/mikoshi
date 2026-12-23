@@ -816,7 +816,7 @@ export const AMBIENTE = {
   TEXTO_MAXIMO_BYTES: 120_000,
   /** A saída que a função devolve à instância (a do git é 64 KB; leitura de banco precisa de mais). */
   SAIDA_MAXIMA: 256 * 1024,
-  FUNCOES: ['sql', 'comando', 'escrita', 'tela', 'card', 'envio', 'dados-de-teste', 'ler-legado', 'plano'],
+  FUNCOES: ['sql', 'comando', 'escrita', 'tela', 'card', 'api', 'envio', 'dados-de-teste', 'ler-legado', 'plano'],
   /** As funções que só rodam com o ok do dono (cartão) ou, sem cartão, pela prova que a ficha da VPS reconhece. O plano tem três autorizações (ver `formaDoPlano`). */
   FUNCOES_COM_CARTAO: ['escrita', 'envio', 'dados-de-teste', 'plano'],
   /** A pasta de espera do envio (cópia da instância para a VPS): tetos conferidos ANTES de qualquer byte seguir para o servidor. */
@@ -859,7 +859,7 @@ export function validarPedidoDeAmbiente(p, apelido, slug = null) {
   if (p.tipo !== 'ambiente') return nao('tipo de pedido não aceito neste canal (só "ambiente")')
   if (!AMBIENTE.FUNCOES.includes(p.funcao))
     return nao(
-      'a função tem de ser "sql", "comando", "escrita", "tela", "card", "envio", "dados-de-teste", "ler-legado" ou "plano"'
+      'a função tem de ser "sql", "comando", "escrita", "tela", "card", "api", "envio", "dados-de-teste", "ler-legado" ou "plano"'
     )
   if (
     typeof p.pasta !== 'string' ||
@@ -957,6 +957,39 @@ export function validarPedidoDeAmbiente(p, apelido, slug = null) {
       return nao('o texto da leitura do card tem de ser um JSON { "card": número de 3 a 9 dígitos }')
     card = { destino: p.destino, card: o.card }
   }
+  // O `chamar_api` pela VPS: o texto é `{ papel, numero, args }` e o destino é a pasta `provas/qa` DESTA atividade (e só ela); sem cartão (o
+  // `FUNCOES_COM_CARTAO` já o recusa acima: quem decide host, papel, `credencial` e `usar` é a ficha da VPS, que confere de novo). O que a instância
+  // escreve em `args` não é lido aqui: o roteador da VPS recusa campo desconhecido.
+  let api = {}
+  if (p.funcao === 'api') {
+    if (p.ambiente !== 'api') return nao('a chamada de API usa o ambiente "api"')
+    if (
+      typeof slug !== 'string' ||
+      !NOME_DE_SLUG_OK.test(slug) ||
+      p.destino !== `atividades/${slug}/provas/qa`
+    )
+      return nao('o destino tem de ser atividades/<esta atividade>/provas/qa')
+    let o = null
+    try {
+      o = JSON.parse(p.texto)
+    } catch {
+      // não é JSON
+    }
+    if (
+      o == null ||
+      typeof o !== 'object' ||
+      Array.isArray(o) ||
+      typeof o.papel !== 'string' ||
+      !o.papel ||
+      !Number.isInteger(o.numero) ||
+      o.numero < 1 ||
+      o.args == null ||
+      typeof o.args !== 'object' ||
+      Array.isArray(o.args)
+    )
+      return nao('o texto da chamada de API tem de ser um JSON { papel, numero (inteiro >= 1), args (objeto) }')
+    api = { destino: p.destino }
+  }
   let forma = {}
   if (
     p.funcao === 'envio' ||
@@ -997,6 +1030,7 @@ export function validarPedidoDeAmbiente(p, apelido, slug = null) {
     cartao: typeof p.cartao === 'string' ? p.cartao : null,
     ...tela,
     ...card,
+    ...api,
     ...forma
   }
 }

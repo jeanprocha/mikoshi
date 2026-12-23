@@ -94,19 +94,6 @@ function ondeDoPedido(comExecutor, onde, nada) {
 }
 
 /**
- * O `prova` do pedido: só `true` vai no corpo (a atividade é prova no ambiente de teste do cliente; a web a prefere na VPS). Ausente ou `false` não
- * vai. Valor que não é booleano recusa SEM falar com a web, como o `onde` torto. Não é escolha de pista: é o que a atividade É.
- */
-function provaDoPedido(prova, nada) {
-  if (prova === undefined || prova === null || prova === false) return undefined
-  if (prova !== true) throw new Error(`\`prova\` inválido (${JSON.stringify(prova)}): é \`true\` ou fica de fora. ${nada}`)
-  return true
-}
-
-const PROVA_DESCRICAO =
-  '`true` quando a atividade é uma prova no ambiente de teste do cliente (teste de tela ou de dados no ambiente dele, como "Teste no teste04 da task N"); desenvolvimento e documentação omitem. Não é escolha de pista: é a natureza da atividade, e a plataforma decide onde roda. Não pergunte ao Jean.'
-
-/**
  * O `card` de `iniciar_atividade` (21/12): número do card do Azure, 3 a 9 dígitos, como número ou texto numérico. Ausente fica ausente; qualquer outra coisa
  * é erro claro (um card errado leva a plataforma a ler outro card no fim da atividade).
  */
@@ -251,11 +238,14 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
   return [
     {
       name: 'iniciar_atividade',
+      // 22/12: a web passou a ignorar o `prova` (a atividade de prova no teste do cliente roda em instância, que agora tem a VPN e a credencial pela VPS). Sessão de
+      // Claude Code aberta antes ainda o manda: o servidor o descarta em silêncio (`argumentosAposentados`, mcp-da-mikoshi.mjs), sem erro e sem repassar à web.
+      aposentados: ['prova'],
       // O nome que o cliente pode mostrar no cartão de permissão: é o botão do Jean.
       title: 'Iniciar atividade',
       grava: true,
       description:
-        'GRAVA em nome do Jean e ABRE uma atividade na Mikoshi: ela começa a rodar e a gastar na hora. Use quando o Jean pedir a atividade (ele pode dizer "gere a SPEC": o que você escreve é o PEDIDO; a SPEC é da PO de dentro da atividade, que pergunta o que faltar pelos cartões). Na mesma fala, escreva o pedido inteiro para ele ler e chame a ferramenta: o cartão de permissão é o botão "Iniciar atividade" dele. `pedido`: a primeira linha é um título curto (vira o nome da atividade); depois, o que ele quer e por quê, nas palavras dele; o que vocês levantaram nesta conversa (onde fica, o que já existe, um exemplo); o card do Azure pelo código e nome, se houver, com o que dele importa (consultar_card); as decisões que ele já tomou e o que fica de fora. Não escreva critérios de aceite, fases nem o como: isso é da PO e da Arquiteta. Nunca comece com /exec-spec. `projeto` é o da pasta desta sessão. Projeto sem executor: uma atividade de cada vez, e com a Arquiteta ocupada nele a plataforma recusa. Projeto com executor: NÃO escolha a pista e NÃO pergunte ao Jean onde rodar; deixe `onde` de fora e a plataforma escolhe (a instância, em paralelo, se o teto do projeto tem vaga; senão a VPS, uma por vez). `onde: "vps"` só quando a atividade precisa de preview (é a única coisa que a instância ainda recusa); `onde: "instancia"` só quando o Jean pedir de propósito. Se a atividade é prova no ambiente de teste do cliente (tela ou dados), passe `prova: true` (é o que ela É, não escolha de pista): a plataforma a prefere na VPS e, com a VPS ocupada, recusa dizendo que ela espera. Com as duas pistas ocupadas a recusa diz o que ocupa cada uma: conte ao Jean, sem perguntar onde abrir. Se o executor estiver fora do ar ou a instância no teto, a plataforma abre na VPS e a resposta diz (`pista`, `pistaPor`): informe ao Jean em que pista abriu. Depois de abrir, siga o `proximoPasso` da resposta para esperar o primeiro cartão; os oks (SPEC, plano, merge) o Jean dá aqui, por responder_cartao, ou na web.',
+        'GRAVA em nome do Jean e ABRE uma atividade na Mikoshi: ela começa a rodar e a gastar na hora. Use quando o Jean pedir a atividade (ele pode dizer "gere a SPEC": o que você escreve é o PEDIDO; a SPEC é da PO de dentro da atividade, que pergunta o que faltar pelos cartões). Na mesma fala, escreva o pedido inteiro para ele ler e chame a ferramenta: o cartão de permissão é o botão "Iniciar atividade" dele. `pedido`: a primeira linha é um título curto (vira o nome da atividade); depois, o que ele quer e por quê, nas palavras dele; o que vocês levantaram nesta conversa (onde fica, o que já existe, um exemplo); o card do Azure pelo código e nome, se houver, com o que dele importa (consultar_card); as decisões que ele já tomou e o que fica de fora. Não escreva critérios de aceite, fases nem o como: isso é da PO e da Arquiteta. Nunca comece com /exec-spec. `projeto` é o da pasta desta sessão. Projeto sem executor: uma atividade de cada vez, e com a Arquiteta ocupada nele a plataforma recusa. Projeto com executor: NÃO escolha a pista e NÃO pergunte ao Jean onde rodar; deixe `onde` de fora e a plataforma escolhe (a instância, em paralelo, se o teto do projeto tem vaga; senão a VPS, uma por vez). `onde: "vps"` só quando a atividade precisa de preview (é a única coisa que a instância ainda recusa); `onde: "instancia"` só quando o Jean pedir de propósito. Com as duas pistas ocupadas a recusa diz o que ocupa cada uma: conte ao Jean, sem perguntar onde abrir. Se o executor estiver fora do ar ou a instância no teto, a plataforma abre na VPS e a resposta diz (`pista`, `pistaPor`): informe ao Jean em que pista abriu. Depois de abrir, siga o `proximoPasso` da resposta para esperar o primeiro cartão; os oks (SPEC, plano, merge) o Jean dá aqui, por responder_cartao, ou na web.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -273,7 +263,6 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
             description:
               'Normalmente OMITA: a plataforma escolhe a pista. "vps" só quando a atividade precisa de preview (a instância ainda o recusa); "instancia" só quando o Jean pedir de propósito. Nunca pergunte ao Jean onde rodar. Em projeto sem executor é ignorado.'
           },
-          prova: { type: 'boolean', description: PROVA_DESCRICAO },
           card: { anyOf: [{ type: 'integer' }, { type: 'string' }], description: CARD_DESCRICAO },
           confirmar_outro_projeto: {
             type: 'boolean',
@@ -284,7 +273,7 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
         required: ['projeto', 'pedido'],
         additionalProperties: false
       },
-      async executar({ projeto, pedido, onde, prova, card, confirmar_outro_projeto: outroProjeto } = {}) {
+      async executar({ projeto, pedido, onde, card, confirmar_outro_projeto: outroProjeto } = {}) {
         const apelido = exigirProjeto(casa, projeto)
         if (!ehTexto(pedido) || !pedido.trim()) throw new Error('pedido: não pode ficar vazio')
         const texto = pedido.trim()
@@ -307,13 +296,12 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
             `Esta sessão roda na pasta do projeto ${daSessao} e o pedido é para ${apelido}. Nada foi aberto. Se é mesmo em ${apelido}, confirme com o Jean e chame de novo com confirmar_outro_projeto: true.`
           )
         const ondeAbrir = ondeDoPedido(!!executorDe(casa, apelido), onde, 'Nada foi aberto.')
-        const provaAbrir = provaDoPedido(prova, 'Nada foi aberto.')
         const cardAbrir = cardDoPedido(card, 'Nada foi aberto.')
         // `semConversa` (05/12, decisão do Jean): a atividade aberta pela conversa nasce SEM o chat da atividade na web. Quem lê o
         // cartão, recomenda e mostra é esta sessão; o chat seria a segunda avaliação, com custo por atividade.
         const { ok, corpo, mensagem } = await chamarAWeb(
           `/api/projetos/${apelido}/atividades`,
-          { pedido: texto, semConversa: true, ...(ondeAbrir ? { onde: ondeAbrir } : {}), ...(provaAbrir ? { prova: true } : {}), ...(cardAbrir ? { card: cardAbrir } : {}) },
+          { pedido: texto, semConversa: true, ...(ondeAbrir ? { onde: ondeAbrir } : {}), ...(cardAbrir ? { card: cardAbrir } : {}) },
           {
             oQue: 'abrir atividade',
             comoConferir: 'veja com listar_atividades se a atividade nasceu'
@@ -349,10 +337,11 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
       // 18/12: começar uma atividade REGISTRADA (anotada para depois pela Arquiteta). Em projeto com executor a web lança uma
       // instância própria para ela e o slug que passa a rodar vem na resposta; por isso o próximo passo usa o slug DEVOLVIDO.
       name: 'assumir_atividade',
+      aposentados: ['prova'], // ver o comentário de `iniciar_atividade`
       title: 'Assumir atividade',
       grava: true,
       description:
-        'GRAVA em nome do Jean e COMEÇA uma atividade que estava só REGISTRADA (anotada para depois, esperando a vez): ela sai de "registrada" e passa a rodar e a gastar na hora, com a PO partindo do rascunho da SPEC. Use quando o Jean pedir para começá-la. Recusa o que não está registrada, o projeto que já tem atividade viva ou chegou ao teto, e o executor fora do ar; a recusa da plataforma vem no erro, e nada começa. `atividade` é o nome (slug) dela, como listar_atividades o devolve. Projeto com executor: NÃO escolha a pista e NÃO pergunte ao Jean onde rodar; deixe `onde` de fora e a plataforma escolhe (a instância, em paralelo, se o teto tem vaga; senão a VPS, uma por vez; a prova no ambiente de teste do cliente espera a VPS: passe `prova: true` nela, que é o que a atividade É, não escolha de pista). `onde: "vps"` só quando a atividade precisa de preview (é a única coisa que a instância ainda recusa); `onde: "instancia"` só quando o Jean pedir de propósito. Com as duas pistas ocupadas a plataforma recusa e a recusa diz o que ocupa cada uma: conte ao Jean, sem perguntar onde começar. Com o executor fora do ar ou a instância no teto a plataforma começa na VPS e a resposta diz (`pista`, `pistaPor`): informe ao Jean em que pista começou.',
+        'GRAVA em nome do Jean e COMEÇA uma atividade que estava só REGISTRADA (anotada para depois, esperando a vez): ela sai de "registrada" e passa a rodar e a gastar na hora, com a PO partindo do rascunho da SPEC. Use quando o Jean pedir para começá-la. Recusa o que não está registrada, o projeto que já tem atividade viva ou chegou ao teto, e o executor fora do ar; a recusa da plataforma vem no erro, e nada começa. `atividade` é o nome (slug) dela, como listar_atividades o devolve. Projeto com executor: NÃO escolha a pista e NÃO pergunte ao Jean onde rodar; deixe `onde` de fora e a plataforma escolhe (a instância, em paralelo, se o teto tem vaga; senão a VPS, uma por vez). `onde: "vps"` só quando a atividade precisa de preview (é a única coisa que a instância ainda recusa); `onde: "instancia"` só quando o Jean pedir de propósito. Com as duas pistas ocupadas a plataforma recusa e a recusa diz o que ocupa cada uma: conte ao Jean, sem perguntar onde começar. Com o executor fora do ar ou a instância no teto a plataforma começa na VPS e a resposta diz (`pista`, `pistaPor`): informe ao Jean em que pista começou.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -365,13 +354,12 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
             enum: ONDE_DA_ATIVIDADE,
             description:
               'Normalmente OMITA: a plataforma escolhe a pista. "vps" só quando a atividade precisa de preview (a instância ainda o recusa); "instancia" só quando o Jean pedir de propósito. Nunca pergunte ao Jean onde rodar. Em projeto sem executor é ignorado.'
-          },
-          prova: { type: 'boolean', description: PROVA_DESCRICAO }
+          }
         },
         required: ['atividade'],
         additionalProperties: false
       },
-      async executar({ atividade, onde, prova } = {}) {
+      async executar({ atividade, onde } = {}) {
         exigirAtividade(atividade)
         const achada = lerAtividade(casa, atividade)
         if (!achada)
@@ -388,10 +376,9 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
           onde,
           'Nada foi começado.'
         )
-        const provaAssumir = provaDoPedido(prova, 'Nada foi começado.')
         const { ok, corpo, mensagem } = await chamarAWeb(
           `/api/atividades/${atividade}/assumir`,
-          { ...(ondeAssumir ? { onde: ondeAssumir } : {}), ...(provaAssumir ? { prova: true } : {}) },
+          { ...(ondeAssumir ? { onde: ondeAssumir } : {}) },
           {
             oQue: 'assumir a atividade registrada',
             comoConferir: 'veja com listar_atividades se ela saiu de "registrada"'

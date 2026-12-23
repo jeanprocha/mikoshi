@@ -6392,29 +6392,28 @@ function conversar(arquivo, linhas, ambiente = {}) {
   const semPista = await chamar('iniciar_atividade', { projeto: 'rein', pedido: PEDIDO })
   ok('pistas: a recusa "sem pista livre" da web chega à sessão com o que ocupa cada pista', semPista.erro && /2 de 2 atividades/.test(semPista.texto) && /VPS tem uma atividade/.test(semPista.texto), semPista.texto)
   web3.chamadas.length = 0
-  // `prova`: a natureza da atividade (a sessão diz, a web decide a pista). Só `true` vai no corpo.
-  web3.responder = () => new Response(j({ ok: true, onboarding: false, slug: 'rein-2026-12-20-teste-no-teste04', pista: 'vps' }), { status: 202 })
+  // `prova` (aposentado em 22/12: a web o ignora e a pista não depende mais dele): a sessão antiga que ainda o manda é ignorada em SILÊNCIO, sem erro e sem repassar à web.
+  web3.responder = () => new Response(j({ ok: true, onboarding: false, slug: 'rein-2026-12-20-teste-no-teste04', pista: 'instancia' }), { status: 202 })
   const comProva = await chamar('iniciar_atividade', { projeto: 'rein', pedido: PEDIDO, prova: true })
   const proFalsa = await chamar('iniciar_atividade', { projeto: 'rein', pedido: PEDIDO, prova: false })
-  const proTexto = await chamar('iniciar_atividade', { projeto: 'rein', pedido: PEDIDO, prova: 'true' })
+  const proTexto = await chamar('iniciar_atividade', { projeto: 'rein', pedido: PEDIDO, prova: 'talvez' })
   ok(
-    'pistas: iniciar_atividade com `prova: true` manda `prova: true` (sem `onde`); `false` e ausente não mandam; "true" em texto vira booleano pelo esquema',
-    !comProva.erro && web3.chamadas[0].corpo.prova === true && !('onde' in web3.chamadas[0].corpo) && !proFalsa.erro && !('prova' in web3.chamadas[1].corpo) && !proTexto.erro && web3.chamadas[2].corpo.prova === true && web3.chamadas.length === 3,
+    'prova aposentado: iniciar_atividade com `prova` (true, false ou valor torto) abre sem erro e NÃO manda o campo à web',
+    !comProva.erro && !proFalsa.erro && !proTexto.erro && web3.chamadas.length === 3 && web3.chamadas.every((c) => !('prova' in c.corpo) && !('onde' in c.corpo)),
     j([web3.chamadas, comProva.texto, proTexto.texto])
   )
   web3.chamadas.length = 0
-  const proRuim = await chamar('iniciar_atividade', { projeto: 'rein', pedido: PEDIDO, prova: 'talvez' })
-  const proNumero = await chamar('iniciar_atividade', { projeto: 'rein', pedido: PEDIDO, prova: 1 })
-  ok('pistas: `prova` que não é booleano recusa sem chamar a web', proRuim.erro && proNumero.erro && web3.chamadas.length === 0 && /prova/.test(proRuim.texto) && /Nada foi aberto/.test(proNumero.texto), j([proRuim.texto, proNumero.texto]))
-  web3.chamadas.length = 0
-  web3.responder = () => new Response(j({ ok: true, atividade: SR, projeto: 'rein', titulo: 'Registrada', pista: 'vps' }), { status: 202 })
+  web3.responder = () => new Response(j({ ok: true, atividade: SR, projeto: 'rein', titulo: 'Registrada', pista: 'instancia' }), { status: 202 })
   const assProva = await chamar('assumir_atividade', { atividade: SR, prova: true })
   const assRuim = await chamar('assumir_atividade', { atividade: SR, prova: 'talvez' })
   ok(
-    'pistas: assumir_atividade com `prova: true` manda `{ prova: true }`; valor torto recusa sem chamar a web',
-    !assProva.erro && web3.chamadas.length === 1 && j(web3.chamadas[0].corpo) === '{"prova":true}' && assRuim.erro && /Nada foi começado/.test(assRuim.texto),
+    'prova aposentado: assumir_atividade com `prova` assume sem erro e manda o corpo vazio (a web escolhe)',
+    !assProva.erro && !assRuim.erro && web3.chamadas.length === 2 && web3.chamadas.every((c) => j(c.corpo) === '{}'),
     j([web3.chamadas, assRuim.texto])
   )
+  // Outro argumento desconhecido continua recusado: o descarte é só do que a definição aposentou.
+  const outroEstranho = await chamar('iniciar_atividade', { projeto: 'rein', pedido: PEDIDO, prova: true, nao_existe: 1 })
+  ok('prova aposentado: só ele é descartado (argumento desconhecido de verdade segue recusado e nomeado)', outroEstranho.erro && /argumento desconhecido: nao_existe/.test(outroEstranho.texto) && !/prova/.test(outroEstranho.texto.split('Esta ferramenta aceita')[0]), outroEstranho.texto)
   web3.chamadas.length = 0
   const ondeRuim = await chamar('iniciar_atividade', { projeto: 'rein', pedido: PEDIDO, onde: 'nuvem' })
   ok('pistas: iniciar_atividade com `onde` inválido recusa sem chamar a web', ondeRuim.erro && web3.chamadas.length === 0 && /inválido/.test(ondeRuim.texto), ondeRuim.texto)
@@ -6463,14 +6462,14 @@ function conversar(arquivo, linhas, ambiente = {}) {
   const da = tools.find((t) => t.name === 'assumir_atividade')
   ok(
     'pistas: as descrições das duas ferramentas dizem que a plataforma escolhe (sem perguntar ao Jean), quando usar `onde`, executor fora do ar, e cabem em 2048',
-    [di, da].every((t) => /onde/.test(t.description) && /NÃO escolha a pista/.test(t.description) && /NÃO pergunte ao Jean/.test(t.description) && /preview/.test(t.description) && /de propósito/.test(t.description) && /prova: true/.test(t.description) && /fora do ar/.test(t.description) && /ao Jean/.test(t.description) && t.description.length <= 2048),
+    [di, da].every((t) => /onde/.test(t.description) && /NÃO escolha a pista/.test(t.description) && /NÃO pergunte ao Jean/.test(t.description) && /preview/.test(t.description) && /de propósito/.test(t.description) && !/prova: true/.test(t.description) && /fora do ar/.test(t.description) && /ao Jean/.test(t.description) && t.description.length <= 2048),
     j([di?.description.length, da?.description.length])
   )
   // O `onde` segue no esquema (sessão antiga ainda o manda), opcional e só com os dois valores, sem a frase velha de que a instância "não tem tela".
   const todasAsFrases = [di, da].flatMap((t) => [t.description, t.inputSchema.properties.onde?.description ?? ''])
   ok(
     'pistas: o `onde` é opcional (fora de `required`), aceita vps e instancia, e nenhuma descrição diz mais que a instância "não tem tela nem o ambiente do cliente"',
-    [di, da].every((t) => t.inputSchema.properties.onde?.enum?.join() === 'vps,instancia' && !t.inputSchema.required.includes('onde')) && todasAsFrases.every((f) => !/não tem tela/.test(f) && !/exige `onde`|obrigatório nele/.test(f)) && [di, da].every((t) => t.inputSchema.properties.prova?.type === 'boolean' && !t.inputSchema.required.includes('prova')),
+    [di, da].every((t) => t.inputSchema.properties.onde?.enum?.join() === 'vps,instancia' && !t.inputSchema.required.includes('onde')) && todasAsFrases.every((f) => !/não tem tela/.test(f) && !/exige `onde`|obrigatório nele/.test(f)) && [di, da].every((t) => !('prova' in t.inputSchema.properties) && !('aposentados' in t)),
     j(todasAsFrases)
   )
 }

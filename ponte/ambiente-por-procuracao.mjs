@@ -8,8 +8,8 @@
 // Canal PRÓPRIO, separado do do git (`src/main/gitPorProcuracao.ts`): o do git espera de forma síncrona (`Atomics.wait`) e um pedido de ambiente
 // pendente seria atropelado pelo `.acao.json` do git. O contrato (o lado do executor foi escrito em cima deste texto; não mude sem mudar lá):
 //  - pedido, atômico (temporário no mesmo diretório + rename, modo 600), em `${BASE}.acao-amb.json`:
-//    `{ id, em, tipo: 'ambiente', funcao: 'sql' | 'comando' | 'escrita' | 'tela' | 'card' | 'envio' | 'dados-de-teste' | 'ler-legado' | 'plano', pasta: 'projetos/<apelido>[/<repositório>]'
-//       (relativa à casa, com '/'), ambiente, texto, timeoutMs, destino? (só a `tela` e o `card`), cartao? }`; no máximo 60 KB;
+//    `{ id, em, tipo: 'ambiente', funcao: 'sql' | 'comando' | 'escrita' | 'tela' | 'card' | 'api' | 'envio' | 'dados-de-teste' | 'ler-legado' | 'plano', pasta: 'projetos/<apelido>[/<repositório>]'
+//       (relativa à casa, com '/'), ambiente, texto, timeoutMs, destino? (só a `tela`, o `card` e a `api`), cartao? }`; no máximo 60 KB;
 //  - `escrita` (lote B3a): COM `cartao` (o id do cartão de pergunta em que o dono deu o Executar), o executor confere aquele cartão (uso único: viu
 //    sair da instância, viu a resposta chegar da VPS, e o texto lido contém o comando); SEM `cartao`, a VPS só roda se o comando for "prova sem
 //    cartão" pela ficha DELA; senão responde `ok: true` com `resultado.ok: false` e `saida` começando por `recusado: `. A instância não é
@@ -44,6 +44,14 @@
 //    resposta. `resultado.saida` é a linha de JSON que a CLI imprimiu: `{ ok: true, leitura }`, `{ ok: true, recusa: { codigo, mensagem } }` (a web recusou)
 //    ou `{ ok: false, saida }` (nem rodou). No retrato copiado o prefixo da pasta de anexos da VPS vem como `@PASTA_DO_CARD@/anexos`; `lerCardPelaVps`, abaixo,
 //    troca o marcador pelo caminho real. `timeoutMs` é 300 s: 180 s de leitura na web + a cópia;
+//  - `api` (22/12/2026, o `chamar_api` de uma atividade de instância, rodado na VPS com a VPN, o `segredos.env` e a ficha de lá; o molde é o do `card`): `texto` é o
+//    JSON em texto de `{ papel, numero, args }` (`papel`: quem chama; `numero`: o próximo `provas/qa/<n>` livre desta atividade, inteiro >= 1; `args`: os argumentos de
+//    `chamar_api` como a ferramenta os recebe, objeto) e `destino` é a pasta `atividades/<slug>/provas/qa` DESTA instância, relativa à casa (e só ela); o `ambiente` é
+//    `api`, sem `cartao` (a guarda é a ficha da VPS: host da lista, papel, `credencial`, `usar`). O executor roda `ponte/api-pela-vps.mjs chamar` na VPS com o texto
+//    no stdin e a saída numa área de espera, copia o CONTEÚDO de `<espera>/provas/qa/` para `destino` SEM esvaziá-lo (as provas das chamadas anteriores ficam) e só então
+//    grava a resposta. `resultado.saida` é a linha de JSON que a CLI imprimiu em `saida`: com `ok: true`, o texto de `{ falhou, texto, status?, semConexao?, tokens, pastas }`;
+//    com `ok: false` e `saida` começando por `recusado: `, a chamada nem rodou (nada gravado). `timeoutMs` é 480 s: VPN que sobe + a chamada (até 30 s) + a repetição
+//    depois de ligar a VPN + a cópia;
 //  - resposta, gravada pelo executor, em `${BASE}.acao-amb-resultado.json`:
 //    `{ id, ok, resultado: { ok, saida, truncado, duracaoMs } (só com ok true), saida (o motivo, com ok false), em }`.
 //    `ok` é "a função RODOU na VPS e devolveu resultado" (o `resultado.ok` pode ser false: consulta recusada pela guarda, comando que falhou).
@@ -65,7 +73,7 @@ export const PREFIXO_SEM_ACESSO_PELA_VPS = 'sem acesso ao ambiente pela VPS'
 export const TIMEOUT_PADRAO_MS = 240_000
 /** A escrita tem 300 s de comando na VPS e a VPN pode subir antes: a espera da ponte tem de passar disso (mais a `FOLGA_DO_EXECUTOR_MS`). */
 export const TIMEOUT_DA_ESCRITA_MS = 420_000
-const FUNCOES = new Set(['sql', 'comando', 'escrita', 'tela', 'card', 'envio', 'dados-de-teste', 'ler-legado', 'plano'])
+const FUNCOES = new Set(['sql', 'comando', 'escrita', 'tela', 'card', 'api', 'envio', 'dados-de-teste', 'ler-legado', 'plano'])
 /** O plano inteiro numa chamada: passos (cada um com teto de 300 s de ssh), VPN, reload, limpeza e conferências. 30 min; a espera da ponte soma a folga do executor. */
 export const TIMEOUT_DO_PLANO_MS = 1_800_000
 /** As três formas de autorizar um plano: o cartão do dono, o ok do plano da atividade ou o ok do merge (os dois últimos sem cartão). */
@@ -96,6 +104,10 @@ export const TIMEOUT_DO_CARD_MS = 300_000
 const RE_DESTINO_DO_CARD = /^atividades\/[^/]+\/card$/
 /** O texto que, no retrato vindo da VPS, ocupa o lugar da pasta do card (o mesmo de `MARCADOR_DA_PASTA_DO_CARD` em `card-pela-vps.mjs`; a suíte confere). */
 export const MARCADOR_DA_PASTA_DO_CARD = '@PASTA_DO_CARD@'
+/** O `chamar_api` pela VPS: VPN que sobe (até 90 s), a chamada (30 s) e a repetição depois de ligar a VPN, mais a cópia das provas de volta. */
+export const TIMEOUT_DA_API_MS = 480_000
+/** Onde as provas da chamada caem na instância: só `atividades/<slug>/provas/qa` (a pasta que o `chamar_api` local também usa). */
+const RE_DESTINO_DA_API = /^atividades\/[^/]+\/provas\/qa$/
 /** O código da leitura que falhou por transporte (executor fora, tempo, recusa do canal): não é uma recusa da web. */
 export const CODIGO_SEM_ACESSO_PELA_VPS = 'sem-acesso-pela-vps'
 /** O ciclo do executor e o transporte (rsync/ssh) levam tempo além do teto da própria função; a folga evita desistir com a VPS ainda rodando. */
@@ -237,6 +249,18 @@ async function umPedido({ funcao, pastaProjeto, nomeAmbiente, texto, cartao, des
     }
     if (cartao !== undefined) return semAcesso('a leitura do card não leva cartão (card)', inicio)
   }
+  if (funcao === 'api') {
+    let corpoDaApi = null
+    try {
+      corpoDaApi = JSON.parse(String(texto ?? ''))
+    } catch {
+      // não é JSON
+    }
+    if (!corpoDaApi || typeof corpoDaApi !== 'object' || Array.isArray(corpoDaApi) || typeof corpoDaApi.papel !== 'string' || !corpoDaApi.papel || !Number.isInteger(corpoDaApi.numero) || corpoDaApi.numero < 1 || !corpoDaApi.args || typeof corpoDaApi.args !== 'object' || Array.isArray(corpoDaApi.args)) {
+      return semAcesso('o texto do pedido é um JSON { papel, numero (inteiro >= 1), args (objeto) } (api)', inicio)
+    }
+    if (cartao !== undefined) return semAcesso('a chamada de API não leva cartão (api)', inicio)
+  }
   // A pasta onde o executor põe as capturas (só a `tela`): dentro de `provas/` de uma atividade desta instância, nunca fora da casa nem em outro lugar dela.
   let destinoRelativo
   if (funcao === 'tela') {
@@ -250,6 +274,13 @@ async function umPedido({ funcao, pastaProjeto, nomeAmbiente, texto, cartao, des
     destinoRelativo = typeof destino === 'string' && destino ? pastaRelativaACasa(destino, casa) : null
     if (destinoRelativo === null || !RE_DESTINO_DO_CARD.test(destinoRelativo) || destinoRelativo.split('/').includes('..')) {
       return semAcesso(`a pasta de destino do card (${String(destino)}) precisa ser atividades/<slug>/card da casa desta instância (card)`, inicio)
+    }
+  }
+  // A pasta onde o executor põe as provas da chamada (só a `api`): `atividades/<slug>/provas/qa` desta casa, nada além.
+  if (funcao === 'api') {
+    destinoRelativo = typeof destino === 'string' && destino ? pastaRelativaACasa(destino, casa) : null
+    if (destinoRelativo === null || !RE_DESTINO_DA_API.test(destinoRelativo) || destinoRelativo.split('/').includes('..')) {
+      return semAcesso(`a pasta de destino das provas da API (${String(destino)}) precisa ser atividades/<slug>/provas/qa da casa desta instância (api)`, inicio)
     }
   }
   const caminhoPedido = `${base}.acao-amb.json`
@@ -305,14 +336,14 @@ async function umPedido({ funcao, pastaProjeto, nomeAmbiente, texto, cartao, des
 }
 
 /**
- * Pede `funcao` (`sql`, `comando`, `escrita`/`envio`/`dados-de-teste` com o `cartao` opcional, `ler-legado`, `tela` ou `card` com o `destino`) à VPS e devolve `{ ok, saida, truncado, duracaoMs }`. Nunca lança. Sem a variável no ambiente devolve
+ * Pede `funcao` (`sql`, `comando`, `escrita`/`envio`/`dados-de-teste` com o `cartao` opcional, `ler-legado`, `tela`, `card` ou `api` com o `destino`) à VPS e devolve `{ ok, saida, truncado, duracaoMs }`. Nunca lança. Sem a variável no ambiente devolve
  * recusa e não grava nada (quem chama só a chama sob a instância; a guarda aqui é para o erro de uso não virar um canal torto).
  * `opcoes` é só do teste: `ambiente`, `casa`, `timeoutMs`, `esperaMs` (no lugar de `timeoutMs + 60 s`), `passoMs`.
  */
 export function pedirAoAmbientePelaVps(pedido, opcoes = {}) {
   const base = (opcoes.ambiente ?? process.env)[VARIAVEL_DA_ACAO]
   if (!base) return Promise.resolve(semAcesso(`o pedido ao ambiente pela VPS precisa da variável ${VARIAVEL_DA_ACAO}`, Date.now()))
-  const porFuncao = { plano: TIMEOUT_DO_PLANO_MS, escrita: TIMEOUT_DA_ESCRITA_MS, tela: TIMEOUT_DA_TELA_MS, card: TIMEOUT_DO_CARD_MS, envio: TIMEOUT_DO_ENVIO_MS, 'dados-de-teste': TIMEOUT_DOS_DADOS_DE_TESTE_MS, 'ler-legado': TIMEOUT_DO_LEGADO_MS }
+  const porFuncao = { plano: TIMEOUT_DO_PLANO_MS, escrita: TIMEOUT_DA_ESCRITA_MS, tela: TIMEOUT_DA_TELA_MS, card: TIMEOUT_DO_CARD_MS, api: TIMEOUT_DA_API_MS, envio: TIMEOUT_DO_ENVIO_MS, 'dados-de-teste': TIMEOUT_DOS_DADOS_DE_TESTE_MS, 'ler-legado': TIMEOUT_DO_LEGADO_MS }
   const timeoutMs = opcoes.timeoutMs ?? porFuncao[pedido?.funcao] ?? TIMEOUT_PADRAO_MS
   const config = { base, casa: opcoes.casa ?? homedir(), timeoutMs, esperaMs: opcoes.esperaMs ?? timeoutMs + FOLGA_DO_EXECUTOR_MS, passoMs: opcoes.passoMs ?? PASSO_MS }
   const anterior = filas.get(base) ?? Promise.resolve()
