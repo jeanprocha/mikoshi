@@ -5807,5 +5807,315 @@ await verificar(
   }
 )
 
+// ===== LOTE 4 (23/12/2026): reprovação propagada =====
+// Caso real: o conferente reprovou, no ARMADILHAS.md, a frase que dizia que `alterarProdutos` barra o erro da gravação e deu `confere` à linha de
+// uma página de `verdade/` que dizia o mesmo. A reprovação passa a levar as outras linhas que citam o mesmo nome a um rejulgamento curto.
+const FRASE_L4 = 'A função buscarPecaPorCodigo barra o erro da gravação.'
+const ehRejulgamento = (a) => /rejulgamento de linhas dirigidas/.test(a.prompt)
+/** Um cenário com a frase falsa em duas páginas (ARMADILHAS.md e verdade/outra.md), além de api.md, que também cita o nome. */
+function casoL4() {
+  const c = montar()
+  gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+  empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+  writeFileSync(join(c.ia, 'ARMADILHAS.md'), `# Armadilhas\n\n- ${FRASE_L4}\n`, 'utf8')
+  writeFileSync(
+    join(c.ia, 'verdade', 'outra.md'),
+    `Status: vigente\n\n# Outra\n\n${FRASE_L4} Veja \`src/rota.ts\`.\n`,
+    'utf8'
+  )
+  return c
+}
+const conserta = (a) => {
+  for (const rel of ['ARMADILHAS.md', 'verdade/outra.md']) {
+    const arq = join(a.cwd, 'docs/.IA', rel)
+    writeFileSync(
+      arq,
+      readFileSync(arq, 'utf8').replace('barra o erro da gravação', 'chama o que grava'),
+      'utf8'
+    )
+  }
+  return bloco({
+    paginas: [
+      { arquivo: 'docs/.IA/ARMADILHAS.md', oQueMudou: 'x', porQue: 'y', origem: '' },
+      { arquivo: 'docs/.IA/verdade/outra.md', oQueMudou: 'x', porQue: 'y', origem: '' }
+    ],
+    decisoes: [],
+    conferidas: [],
+    precisaDePessoa: [],
+    naoDocumentei: ''
+  })
+}
+const PROVA_L4 = 'src/rota.ts:2'
+const PORQUE_L4 = 'o código só chama updateSaida() ali; quem testa o erro é outro ramo'
+const reprovaArmadilhas = (d) =>
+  d.pagina.endsWith('ARMADILHAS.md')
+    ? { veredito: 'nao-confere', prova: PROVA_L4, porque: PORQUE_L4 }
+    : {}
+
+await verificar(
+  '(L4-1) reprovada uma linha, a outra que cita o mesmo nome em outra página é rejulgada com a prova no pedido e, reprovada, vai à correção',
+  async () => {
+    const c = casoL4()
+    try {
+      const prompts = { rejulga: [], correcao: null }
+      const { resumo, chamadas } = await rodar(c, {
+        escritor: (a, n) => {
+          if (n === 1) return escritorQueNaoMexe()
+          prompts.correcao = a.prompt
+          return conserta(a)
+        },
+        conferente: (a) => {
+          if (ehRejulgamento(a)) {
+            prompts.rejulga.push(a.prompt)
+            return conferenteDasDirigidas(a, (d) =>
+              d.pagina.endsWith('outra.md')
+                ? {
+                    veredito: 'nao-confere',
+                    prova: PROVA_L4,
+                    porque: 'também só chama updateSaida()'
+                  }
+                : {}
+            )
+          }
+          return conferenteDasDirigidas(a, reprovaArmadilhas)
+        }
+      })
+      assert(
+        chamadas.map((x) => x.papel).join() ===
+          'escritor,conferente,conferente,escritor,conferente',
+        chamadas.map((x) => x.papel).join()
+      )
+      assert(prompts.rejulga.length === 1, 'uma chamada a mais')
+      const q = prompts.rejulga[0]
+      assert(
+        q.includes(`esta linha foi reprovada por: ${PORQUE_L4}`) &&
+          q.includes(`prova: ${PROVA_L4}`) &&
+          q.includes('julgue de novo estas, que citam o mesmo nome') &&
+          q.includes('`docs/.IA/verdade/outra.md`') &&
+          q.includes('`docs/.IA/verdade/api.md`') &&
+          !/\] `docs\/\.IA\/ARMADILHAS\.md`:/.test(q),
+        q.slice(0, 1800)
+      )
+      assert(
+        prompts.correcao.includes('docs/.IA/verdade/outra.md, linha 5') &&
+          prompts.correcao.includes('o mesmo código de uma linha reprovada nesta passada') &&
+          prompts.correcao.includes('docs/.IA/ARMADILHAS.md, linha 3'),
+        prompts.correcao.slice(0, 1600)
+      )
+      const outra = readFileSync(join(c.ia, 'verdade', 'outra.md'), 'utf8')
+      assert(!outra.includes('barra o erro da gravação'), `a frase falsa ficou: ${outra}`)
+      const d = resumo.repositorios[0].dirigidas
+      assert(
+        d.rejulgadas === 2 &&
+          d.mudaramDeVeredito === 1 &&
+          d.naoConfere === 2 &&
+          resumo.dirigidas.rejulgadas === 2 &&
+          resumo.dirigidas.mudaramDeVeredito === 1,
+        JSON.stringify([d, resumo.dirigidas])
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(L4-2) rejulgada que continua `confere` não muda nada: só a reprovada vai à correção',
+  async () => {
+    const c = casoL4()
+    try {
+      let correcao = null
+      const { resumo, chamadas } = await rodar(c, {
+        escritor: (a, n) => {
+          if (n === 1) return escritorQueNaoMexe()
+          correcao = a.prompt
+          return conserta(a)
+        },
+        conferente: (a) =>
+          ehRejulgamento(a)
+            ? conferenteDasDirigidas(a)
+            : conferenteDasDirigidas(a, reprovaArmadilhas)
+      })
+      assert(
+        chamadas.filter((x) => x.papel === 'conferente').length === 3,
+        'rodada 1, rejulgamento e rodada 2'
+      )
+      assert(
+        correcao.includes('docs/.IA/ARMADILHAS.md, linha 3') &&
+          !correcao.includes('docs/.IA/verdade/outra.md, linha'),
+        correcao.slice(0, 1200)
+      )
+      const d = resumo.repositorios[0].dirigidas
+      assert(
+        d.rejulgadas === 2 && d.mudaramDeVeredito === 0 && d.naoConfere === 1 && d.confere >= 2,
+        JSON.stringify(d)
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(L4-3) sem outra linha com o mesmo nome não há chamada a mais, e a conta é zero',
+  async () => {
+    const c = montar()
+    try {
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+      const { resumo, chamadas } = await rodar(c, {
+        escritor: (a, n) => (n === 1 ? escritorQueNaoMexe() : ESCRITOR_QUE_ATUALIZA(a)),
+        conferente: (a) =>
+          conferenteDasDirigidas(a, () => ({
+            veredito: 'nao-confere',
+            prova: PROVA_L4,
+            porque: 'x'
+          }))
+      })
+      assert(
+        !chamadas.some((x) => x.papel === 'conferente' && ehRejulgamento(x)),
+        'nenhuma chamada a mais'
+      )
+      const d = resumo.repositorios[0].dirigidas
+      assert(d.rejulgadas === 0 && d.mudaramDeVeredito === 0 && d.naoConfere >= 1, JSON.stringify(d))
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar('(L4-4) com o teto de custo estourado a chamada a mais não acontece', async () => {
+  const c = casoL4()
+  try {
+    const { resumo, chamadas } = await rodar(c, {
+      escritor: (a, n) => (n === 1 ? escritorQueNaoMexe() : conserta(a)),
+      conferente: (a) => conferenteDasDirigidas(a, reprovaArmadilhas),
+      extra: { tetoUsd: 0.6 }
+    })
+    assert(!chamadas.some((x) => ehRejulgamento(x)), 'o teto devia barrar o rejulgamento')
+    assert(
+      resumo.repositorios[0].dirigidas.rejulgadas === 0,
+      JSON.stringify(resumo.repositorios[0].dirigidas)
+    )
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar(
+  '(L4-5) dirigidasARejulgar: nome em comum, sem caminho, só confere ou sem veredito',
+  () => {
+    const l = (id, nomes, tipo = 'identificador') => ({
+      id,
+      pagina: `p${id}.md`,
+      linha: 1,
+      texto: id,
+      citacoes: nomes.map((nome) => ({ tipo, nome, arquivo: 'a.ts' }))
+    })
+    const dirigidas = [
+      l('d1', ['alterarProdutos']),
+      l('d2', ['alterarProdutos']),
+      l('d3', ['outroNome']),
+      l('d4', ['alterarProdutos']),
+      l('d5', ['src/a.ts'], 'caminho'),
+      l('d6', ['src/a.ts'], 'caminho')
+    ]
+    const vereditos = new Map([
+      ['d1', { veredito: 'nao-confere', porque: 'x', prova: 'y' }],
+      ['d2', { veredito: 'confere', prova: 'z' }],
+      ['d4', { veredito: 'nao-confere', porque: 'w', prova: 'v' }],
+      ['d5', { veredito: 'nao-confere', porque: 'k', prova: 'j' }]
+    ])
+    const r = P.dirigidasARejulgar({ dirigidas, vereditos })
+    assert(
+      r.map((x) => x.linha.id).join() === 'd2',
+      `só a d2 (d3 outro nome, d6 só compartilha caminho): ${r.map((x) => x.linha.id)}`
+    )
+    assert(r[0].motivos.map((m) => m.reprovada.id).join() === 'd1,d4', 'os dois motivos')
+    assert(P.dirigidasARejulgar({ dirigidas, vereditos: new Map() }).length === 0, 'sem reprovada, nada')
+  }
+)
+
+const DIFF_L4 = [
+  'diff --git a/src/rota.ts b/src/rota.ts',
+  'index 111..222 100644',
+  '--- a/src/rota.ts',
+  '+++ b/src/rota.ts',
+  '@@ -366,7 +366,9 @@ elseif ($p_operacao == "alterarProdutos") {',
+  '   $a = 1;',
+  '-  $b = leitura($x);',
+  '+  $b = outraLeitura($x);',
+  '+  updateSaida();',
+  '@@ -400,3 +402,3 @@',
+  '-  $c = 1;',
+  '+  $c = 2;',
+  ''
+].join('\n')
+
+await verificar(
+  '(L4-6) o cabeçalho do hunk vai marcado como contexto no .patch e nos trechos; o corpo e os alvos da dirigida não mudam',
+  async () => {
+    const marcado = P.marcarContextoDoDiff(DIFF_L4)
+    const esperado = DIFF_L4.replace(
+      '@@ -366,7 +366,9 @@ elseif ($p_operacao == "alterarProdutos") {',
+      '@@ -366,7 +366,9 @@ [contexto, NÃO alterado: elseif ($p_operacao == "alterarProdutos") {]'
+    )
+    assert(marcado === esperado, marcado)
+    assert(P.marcarContextoDoDiff(marcado) === marcado, 'idempotente')
+    assert(
+      P.trechoDoDiffDe(DIFF_L4, 'src/rota.ts').includes('[contexto, NÃO alterado: elseif'),
+      'o trecho vai marcado'
+    )
+    const alvos = (d) =>
+      JSON.stringify([
+        [...P.definicoesAlteradas(d)].map(([k, v]) => [k, [...v]]),
+        [...P.identificadoresAlterados(d)].map(([k, v]) => [k, [...v]])
+      ])
+    assert(alvos(DIFF_L4) === alvos(marcado), 'os alvos da dirigida não mudam com a marcação')
+    assert(
+      /NÃO foi alterada/.test(P.PAPEL_DO_ESCRITOR('Repo', 'docs/.IA')) &&
+        /NÃO foi alterada/.test(P.PAPEL_DO_CONFERENTE('Repo', 'docs/.IA')),
+      'os dois papéis explicam o texto'
+    )
+    // Na passada: o `.patch` do escritor e o trecho do conferente levam o cabeçalho marcado, com o corpo intacto.
+    const c = montar()
+    try {
+      const corpo = `export function buscarPecaPorCodigo(codigo) {\n${Array.from({ length: 20 }, (_, i) => `  const v${i} = ${i}`).join('\n')}\n  return codigo\n}\n`
+      empurrar(c.repo, { 'src/rota.ts': corpo })
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      empurrar(c.repo, { 'src/rota.ts': corpo.replace('const v15 = 15', 'const v15 = 99') })
+      let patch = ''
+      let trecho = ''
+      await rodar(c, {
+        escritor: (a) => {
+          const f = /`([^`]*diff-Repo\.patch)`/.exec(a.prompt)?.[1]
+          patch = f ? readFileSync(f, 'utf8') : ''
+          return escritorQueNaoMexe()
+        },
+        conferente: (a) => {
+          trecho = a.prompt
+          return conferenteDasDirigidas(a)
+        }
+      })
+      assert(
+        /^@@ -\d+,\d+ \+\d+,\d+ @@ \[contexto, NÃO alterado: export function buscarPecaPorCodigo\(codigo\) \{\]$/m.test(
+          patch
+        ) &&
+          patch.includes('-  const v15 = 15') &&
+          patch.includes('+  const v15 = 99'),
+        patch
+      )
+      assert(
+        trecho.includes('[contexto, NÃO alterado: export function buscarPecaPorCodigo(codigo) {]') &&
+          trecho.includes('+  const v15 = 99'),
+        trecho.slice(-1200)
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+
 console.log(falhou ? `\n${falhou} falha(s)` : '\nTodos os cenários passaram.')
 process.exit(falhou ? 1 : 0)

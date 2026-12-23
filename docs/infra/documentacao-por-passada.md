@@ -134,6 +134,14 @@ trecho do diff e a marca "OUTRA EQUIPE" quando o arquivo veio de commit de fora.
 O que não recebeu veredito (sem resposta, `confere` sem prova, ou acima do teto) fica em `~/tasks/<apelido>/documentacao/dirigidas-pendentes.json`
 (`{ "<repositório>": [{ pagina, texto, nome, arquivo, tipo, deFora, desde, origem? }] }`), entra primeiro na passada seguinte e aparece na saúde
 (`dirigidas`). A vistoria de um repositório limpa as pendentes dele. Para zerar à mão, apague a chave do repositório no arquivo.
+A reprovação se propaga (lote 4, 23/12): depois da primeira rodada, cada `nao-confere` leva as OUTRAS linhas dirigidas, de qualquer página, que citam o mesmo
+nome de código (`definicao` ou `identificador`; caminho e nome de arquivo não valem) e ficaram `confere` ou sem veredito a UMA chamada a mais do conferente,
+só com elas, levando o porquê e a prova da reprovada. O que voltar `nao-confere` entra na mesma correção pedida ao escritor. Sem candidata não há chamada, e com
+`tetoUsd` estourado também não. O resumo conta `dirigidas.rejulgadas` e `dirigidas.mudaramDeVeredito` (viraram `nao-confere`); a saúde soma os dois nos últimos
+7 dias em `dirigidas`. Também: o escritor e o conferente recebem o diff com o cabeçalho de hunk marcado, `@@ -a,b +c,d @@ [contexto, NÃO alterado: <texto do
+git>]`, porque o texto depois do segundo `@@` é a função EM VOLTA do trecho e quase nunca a que mudou; o corpo e os números ficam, e os alvos da dirigida leem o
+diff original.
+
 A página que tem linha dirigida conta como afetada: commit só de outra equipe que muda código citado por uma página abre o escritor e o
 conferente, em vez de dar "sem trabalho". Linha pendente também conta como trabalho (só a que ainda está na página): repositório com
 pendente não cai em "sem trabalho", e a que sumiu da página é tirada do arquivo.

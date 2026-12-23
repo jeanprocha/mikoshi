@@ -893,7 +893,26 @@ export function paginasDosAchados({ paginas, achados }) {
   return saida.sort((a, b) => a.arquivo.localeCompare(b.arquivo))
 }
 
-/** O pedaço do diff de UM arquivo (do `diff --git` dele até o próximo), cortado em `teto` caracteres com aviso. `''` se o arquivo não está no diff. Pura. */
+/**
+ * Reescreve o cabeçalho de cada hunk do git para dizer que o texto depois do segundo `@@` é CONTEXTO, não alteração:
+ * `@@ -366,7 +366,9 @@ elseif (...)` vira `@@ -366,7 +366,9 @@ [contexto, NÃO alterado: elseif (...)]`. Existe porque o git põe ali o nome da
+ função EM VOLTA do trecho, que quase sempre NÃO mudou (23/12: o escritor leu `alterarProdutos` nesse cabeçalho como a função mudada e escreveu uma
+ frase falsa sobre ela). Só essa linha muda: os números e o corpo ficam como vieram. Vale só para o que vai ao escritor e ao conferente; quem
+ acha alvos da conferência dirigida (`definicoesAlteradas`, `identificadoresAlterados`) lê o diff original, que também não olha cabeçalho. Pura.
+ */
+export function marcarContextoDoDiff(diff) {
+  return String(diff ?? '')
+    .split('\n')
+    .map((linha) => {
+      // Linha de corpo nunca começa por `@@` (começa por espaço, `+` ou `-`): `@@` na coluna 0 é sempre cabeçalho de hunk.
+      const m = /^(@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@)[ \t]*(.*)$/.exec(linha)
+      if (!m || !m[2].trim() || m[2].startsWith('[contexto, NÃO alterado:')) return linha
+      return `${m[1]} [contexto, NÃO alterado: ${m[2].trimEnd()}]`
+    })
+    .join('\n')
+}
+
+/** O pedaço do diff de UM arquivo (do `diff --git` dele até o próximo), cortado em `teto` caracteres com aviso. `''` se o arquivo não está no diff. Cabeçalhos de hunk marcados (`marcarContextoDoDiff`). Pura. */
 export function trechoDoDiffDe(diff, arquivo, { teto = 3000 } = {}) {
   const linhas = String(diff ?? '').split('\n')
   const ini = linhas.findIndex((l) => {
@@ -903,7 +922,7 @@ export function trechoDoDiffDe(diff, arquivo, { teto = 3000 } = {}) {
   if (ini < 0) return ''
   let fim = linhas.findIndex((l, i) => i > ini && l.startsWith('diff --git '))
   if (fim < 0) fim = linhas.length
-  const trecho = linhas.slice(ini, fim).join('\n').replace(/\s+$/, '')
+  const trecho = marcarContextoDoDiff(linhas.slice(ini, fim).join('\n')).replace(/\s+$/, '')
   return trecho.length > teto
     ? `${trecho.slice(0, teto)}\n[... trecho de ${arquivo} cortado em ${teto} caracteres: leia o arquivo na worktree ...]`
     : trecho
@@ -1236,6 +1255,7 @@ export const PAPEL_DO_ESCRITOR = (repositorio, prefixoIA) =>
     '16. Ao escrever nesta página o que OUTRO repositório faz, confira antes na worktree dele e cite o arquivo; o detalhe fica na base daquele repositório.',
     '17. Dado visto no banco de teste (valor de linha, cadastro, massa) não entra em nenhuma das bases. Regra do ambiente (o que a SEFAZ rejeita, medida vista só rodando) entra com a origem na mesma linha: o que foi visto e `card <N>` ou a atividade.',
     '18. A seção "O que o teste viu" diz o que o sistema ou o ambiente FAZ de verdade. Se uma página ou uma decisão do time manda ou afirma o CONTRÁRIO, NÃO reescreva a frase nem a decisão: devolva em `contestadas` (uma pessoa responde o que vale). Se o teste só mostra um defeito do código (a base diz a regra certa e o código não a cumpre), não é contestação: é pendência, e a base não muda. Se a página já diz o que o teste viu, nada.',
+    '19. No diff, o texto depois do segundo `@@` do cabeçalho (`[contexto, NÃO alterado: ...]`) é a função em volta do trecho que o git mostra para você se situar: NÃO foi alterada por causa dele. Só linhas `+` e `-` são mudança. Não escreva que uma função mudou por ela aparecer ali; abra o código e veja o corpo do diff.',
     '',
     '## Como terminar',
     '',
@@ -1270,6 +1290,7 @@ export const PAPEL_DO_CONFERENTE = (repositorio, prefixoIA) =>
     '8. Linhas DIRIGIDAS (seção própria do pedido, só na primeira rodada): são linhas da base que citam código que MUDOU nesta passada, mexidas ou não pelo escritor; a frase pode ter ficado velha sem que ninguém a tenha tocado. Para CADA id, abra o código de HOJE na worktree e devolva em "dirigidas" o veredito "confere" ou "nao-confere", com `prova` (arquivo:linha do código que sustenta ou desmente) e `porque`. Aqui não existe `nao-da-para-conferir`: leia o código até poder dizer. "OUTRA EQUIPE" quer dizer commit de fora das nossas atividades. Id sem veredito, ou "confere" sem `prova`, não vale.',
     '9. Decisões que a PÁGINA JÁ CARREGAVA (seção própria do pedido, só na primeira rodada): a página mudou nesta passada e o escritor não disse nada da decisão. Leia a página de HOJE (no clone indicado) e responda `fiel: true` só se ela AINDA diz o que a citação literal diz, sem aumentar nem diminuir o alcance. `fiel: false`, com o porquê, se a frase sumiu ou passou a dizer outra coisa. Isto não é reprovação e a página não será corrigida por causa disso: ela já diz o que o código faz hoje, e quem sabe se a decisão caiu é uma pessoa.',
     '10. Decisões PROCURADAS EM OUTRAS PÁGINAS (um pedido à parte, só com isto): a página de destino deixou de dizer a decisão e a plataforma achou páginas e linhas candidatas na base. Leia cada candidata (no clone indicado) e responda em "decisoes" `fiel: true` com `pagina` (a candidata que a diz) só se ELA diz o que a citação literal diz, sem aumentar nem diminuir o alcance; `fiel: false`, com o porquê, se nenhuma diz. Não responda o que não leu. Devolva "afirmacoes" e "dirigidas" vazias.',
+    '12. Nos trechos do diff, o texto depois do segundo `@@` do cabeçalho (`[contexto, NÃO alterado: ...]`) é a função em volta, mostrada pelo git para situar o trecho: NÃO foi alterada por causa dele. Só linhas `+` e `-` são mudança. Linha dirigida REJULGADA (pedido à parte): a plataforma diz por que outra linha, que cita o mesmo nome de código, foi reprovada; julgue esta de novo pelo código de hoje, com a mesma regra 8 (a prova que derrubou a outra pode valer ou não para esta).',
     `5. Você não escreve nada e não corrige: só julga. O caminho das páginas fica em \`${prefixoIA}/\` do clone indicado no pedido; o CÓDIGO deste repositório você lê aqui, na pasta de trabalho; o dos outros repositórios, nas worktrees que o pedido lista.`,
     '',
     '## Como terminar',
@@ -1859,6 +1880,73 @@ export function promptDaProcuraDeDecisoes({ repositorio, clone, prefixoIA, decis
     ]),
     '',
     'Responda com o bloco JSON de sempre: "decisoes" com `{ "chave", "fiel", "pagina", "porque" }` para cada chave, e "afirmacoes" e "dirigidas" vazias.'
+  ].join('\n')
+}
+
+/**
+ * LOTE 4 (23/12): a reprovação de uma linha dirigida se propaga. O conferente reprovou, no `ARMADILHAS.md`, a frase que dizia que `alterarProdutos`
+ * barra o erro da gravação (o código só chama `updateSaida()` ali) e, na mesma passada, deu `confere` à linha de uma página de `verdade/` que
+ * dizia o mesmo: a frase falsa ficou na base. Cada reprovada leva, então, as OUTRAS linhas dirigidas (de qualquer página) que citam o mesmo nome
+ * de código e que receberam `confere` ou ficaram sem veredito. Pura.
+ * `dirigidas`: as linhas enviadas na rodada; `vereditos`: `Map<id, { veredito, prova, porque }>` do que o conferente devolveu. Só nomes de
+ * `definicao`/`identificador` (nome de código): caminho e nome de arquivo são citados por linhas demais sobre coisas sem relação (o teste 44 pegou), e a prova de uma não vale para a outra.
+ * Devolve `[{ linha, motivos: [{ reprovada, porque, prova }] }]` (até 3 motivos por linha), na ordem das dirigidas.
+ */
+export function dirigidasARejulgar({ dirigidas, vereditos }) {
+  const nomesDe = (d) =>
+    new Set(
+      (d.citacoes ?? [])
+        .filter((c) => (c.tipo === 'definicao' || c.tipo === 'identificador') && c.nome)
+        .map((c) => c.nome)
+    )
+  const reprovadas = dirigidas.filter((d) => vereditos.get(d.id)?.veredito === 'nao-confere')
+  if (!reprovadas.length) return []
+  const saida = []
+  for (const d of dirigidas) {
+    if (vereditos.get(d.id)?.veredito === 'nao-confere') continue
+    const meus = nomesDe(d)
+    if (!meus.size) continue
+    const motivos = reprovadas
+      .filter((r) => [...nomesDe(r)].some((n) => meus.has(n)))
+      .slice(0, 3)
+      .map((r) => ({
+        reprovada: r,
+        porque: curto(vereditos.get(r.id)?.porque, 300),
+        prova: curto(vereditos.get(r.id)?.prova, 300)
+      }))
+    if (motivos.length) saida.push({ linha: d, motivos })
+  }
+  return saida
+}
+
+/**
+ * O pedido curto e à parte do conferente para as linhas dirigidas que citam o mesmo nome de uma linha que ele acabou de reprovar
+ * (`dirigidasARejulgar`): só elas, com a prova e o porquê da reprovada. `candidatas`: o que `dirigidasARejulgar` devolve.
+ */
+export function promptDoRejulgamento({ repositorio, clone, prefixoIA, candidatas, trechosDoCodigo = [] }) {
+  return [
+    `# Conferência (rejulgamento de linhas dirigidas) — ${repositorio}`,
+    '',
+    `As páginas ficam em \`${clone}/${prefixoIA}/\`. Aqui não há diff da documentação, decisão nem afirmação: só as linhas abaixo (regras 8 e 12). Devolva "afirmacoes" e "decisoes" vazias.`,
+    '',
+    '## Por que estas linhas voltam',
+    '',
+    'Você reprovou outra linha da base que cita o mesmo nome de código, e estas ficaram com `confere` (ou sem veredito). Para cada uma, abaixo, está a reprovada, o porquê e a prova. Por isso, julgue de novo estas, que citam o mesmo nome: leia o código de hoje, não confie no seu veredito anterior.',
+    '',
+    ...candidatas.flatMap((c) => [
+      `- [${c.linha.id}] volta porque:`,
+      ...c.motivos.map(
+        (m) =>
+          `  - esta linha foi reprovada por: ${m.porque || 'sem motivo dito'} (prova: ${m.prova || 'sem prova'}) — era \`${m.reprovada.pagina}\`:${m.reprovada.linha}: "${curto(m.reprovada.texto, 200)}"`
+      )
+    ]),
+    '',
+    secaoDasDirigidas(
+      candidatas.map((c) => c.linha),
+      trechosDoCodigo
+    ),
+    '',
+    'Responda com o bloco JSON de sempre: "dirigidas" com `{ "id", "veredito", "prova", "porque" }` para cada id acima.'
   ].join('\n')
 }
 
@@ -3155,7 +3243,8 @@ async function documentarRepositorio(ctx, p) {
   })
 
   const arquivoDoDiff = join(tmp, `diff-${r.nome}.patch`)
-  writeFileSync(arquivoDoDiff, p.diff, 'utf8')
+  // O escritor lê o diff por este arquivo: o texto depois do segundo `@@` (função em volta) vai marcado como contexto, não como alteração.
+  writeFileSync(arquivoDoDiff, marcarContextoDoDiff(p.diff), 'utf8')
   const montarPrompt = (paginasDoLote, decisoesDoLote, vistoria) =>
     promptDoEscritor({
       repositorio: r.nome,
@@ -3376,7 +3465,10 @@ async function documentarRepositorio(ctx, p) {
     naoConfere: 0,
     semVeredito: 0,
     sobraram: 0,
-    deFora: 0
+    deFora: 0,
+    // LOTE 4: as linhas que a plataforma mandou julgar de novo por citarem o mesmo nome de uma reprovada, e quantas viraram `nao-confere`.
+    rejulgadas: 0,
+    mudaramDeVeredito: 0
   }
   let dirigidasEnviadas = []
   let dirigidasSobraram = []
@@ -3791,6 +3883,63 @@ async function documentarRepositorio(ctx, p) {
           })
         } else dirigidasSemVeredito.push(d)
       }
+      // LOTE 4: a reprovação se propaga. Outra linha que cita o mesmo nome de código de uma reprovada, e que ficou `confere` ou sem veredito, é
+      // julgada de novo numa chamada curta, com a prova da reprovada (caso real: `alterarProdutos` reprovado no ARMADILHAS.md e aprovado na
+      // página de `verdade/`). Sem candidata, nenhuma chamada; com o teto de custo estourado, também não (a linha segue como estava).
+      const prova = (x) => (x?.veredito === 'confere' ? curto(x.prova, 300) : '')
+      const candidatas = dirigidasARejulgar({ dirigidas: dirigidasDaRodada, vereditos: vistas })
+      const estourou = ctx.tetoUsd > 0 && resumo.custoUsd >= ctx.tetoUsd
+      if (candidatas.length && !estourou) {
+        const y = await conferir(
+          promptDoRejulgamento({
+            repositorio: r.nome,
+            clone: cwd,
+            prefixoIA,
+            candidatas,
+            trechosDoCodigo: trechosDasDirigidas(
+              candidatas.map((c) => c.linha),
+              p.diff
+            )
+          })
+        )
+        const w = y.erro ? null : ultimoBlocoJson(y.resultado)
+        const novas = new Map(
+          (Array.isArray(w?.dirigidas) ? w.dirigidas : [])
+            .filter((x) => x && typeof x.id === 'string')
+            .map((x) => [x.id, x])
+        )
+        for (const c of candidatas) {
+          const d = c.linha
+          const x = novas.get(d.id)
+          dirigidasItem.rejulgadas++
+          const antesConfere = Boolean(prova(vistas.get(d.id)))
+          if (x?.veredito === 'nao-confere') {
+            if (antesConfere) dirigidasItem.confere--
+            else {
+              const i = dirigidasSemVeredito.indexOf(d)
+              if (i >= 0) dirigidasSemVeredito.splice(i, 1)
+            }
+            dirigidasItem.naoConfere++
+            dirigidasItem.mudaramDeVeredito++
+            const c0 = d.citacoes[0]
+            const m = c.motivos[0]
+            ruins.push({
+              arquivo: d.pagina,
+              trecho: d.texto,
+              veredito: 'nao-confere',
+              dirigida: true,
+              rejulgada: true,
+              porque: curto(x.porque, 240),
+              textoDeCorrecao: `${d.pagina}, linha ${d.linha}: "${d.texto}" cita ${c0.nome} (${c0.arquivo}), o mesmo código de uma linha reprovada nesta passada (${m.reprovada.pagina}:${m.reprovada.linha}, por: ${m.porque || 'sem motivo'}), e julgada de novo não confere (${curto(x.porque, 300) || 'sem motivo'}; prova: ${curto(x.prova, 300) || 'sem prova'}). Corrija a frase pelo código de hoje ou apague-a, mesmo que você não a tenha alterado.`
+            })
+          } else if (x?.veredito === 'confere' && curto(x.prova, 300) && !antesConfere) {
+            // Estava sem veredito e agora tem: `confere` com prova. A que já era `confere` segue como estava.
+            const i = dirigidasSemVeredito.indexOf(d)
+            if (i >= 0) dirigidasSemVeredito.splice(i, 1)
+            dirigidasItem.confere++
+          }
+        }
+      }
       dirigidasItem.semVeredito = dirigidasSemVeredito.length
     }
     reprovadas += ruins.length
@@ -3946,7 +4095,8 @@ async function documentarRepositorio(ctx, p) {
       trecho: curto(a.trecho, 200),
       porque: curto(a.porque, 240),
       ...(a.tipoRecusado ? { tipoRecusado: a.tipoRecusado } : {}),
-      ...(a.dirigida ? { dirigida: true } : {})
+      ...(a.dirigida ? { dirigida: true } : {}),
+      ...(a.rejulgada ? { rejulgada: true } : {})
     }))
     const detalhesDeInfieis = infieis.map((d) => ({
       tipo: 'decisao',
@@ -4551,7 +4701,9 @@ function fecharPassada(ctx, itens, resumo) {
       naoConfere: 0,
       semVeredito: 0,
       sobraram: 0,
-      deFora: 0
+      deFora: 0,
+      rejulgadas: 0,
+      mudaramDeVeredito: 0
     }
     for (const repo of comDirigidas)
       for (const k of Object.keys(resumo.dirigidas)) resumo.dirigidas[k] += repo.dirigidas[k] ?? 0
@@ -5098,7 +5250,7 @@ function semVereditoDaSaude(doc, t) {
  * As linhas dirigidas que ficaram sem veredito (`dirigidas-pendentes.json`), por repositório, com a mais antiga; e o resumo da última passada.
  * Linha que o conferente não julgou é frase que pode estar falsa na base: por isso aparece aqui e não só no arquivo.
  */
-function dirigidasDaSaude(doc, ultimaPassada) {
+function dirigidasDaSaude(doc, ultimaPassada, t = null) {
   const todas = lerJson(join(doc, 'dirigidas-pendentes.json'))
   const porRepositorio = {}
   const desdes = []
@@ -5115,8 +5267,29 @@ function dirigidasDaSaude(doc, ultimaPassada) {
     pendentes,
     porRepositorio,
     maisAntigaDesde: desdes[0] ?? null,
-    ultimaPassada: ultimaPassada ?? null
+    ultimaPassada: ultimaPassada ?? null,
+    // LOTE 4: as linhas rejulgadas por citarem o mesmo nome de uma reprovada, somadas nos últimos 7 dias (como os campos vizinhos da saúde).
+    ...(t ? rejulgadasDaSaude(doc, t) : {})
   }
+}
+
+/** A soma, nas passadas dos últimos 7 dias (fora ensaio), de `dirigidas.rejulgadas` e `dirigidas.mudaramDeVeredito` do resumo. */
+function rejulgadasDaSaude(doc, t) {
+  const desde = new Date(t.getTime() - 7 * 24 * 3_600_000).toISOString()
+  const saida = { rejulgadasDesde: desde, rejulgadas: 0, mudaramDeVeredito: 0 }
+  try {
+    for (const n of readdirSync(join(doc, 'passadas')).filter(
+      (n) => n.endsWith('.json') && n.slice(0, -5) >= desde
+    )) {
+      const r = lerJson(join(doc, 'passadas', n))
+      if (!r || typeof r !== 'object' || r.ensaio) continue
+      saida.rejulgadas += Number(r.dirigidas?.rejulgadas) || 0
+      saida.mudaramDeVeredito += Number(r.dirigidas?.mudaramDeVeredito) || 0
+    }
+  } catch {
+    /* sem passadas ainda */
+  }
+  return saida
 }
 
 /**
@@ -5270,7 +5443,7 @@ function montarSaude(home, apelido, { agora, lerRegistro = lerRegistroReal }) {
     ultimaConciliacao: conciliacaoDaSaude(doc),
     semConferencia: semConferenciaDaSaude(doc, t),
     semVeredito: semVereditoDaSaude(doc, t),
-    dirigidas: dirigidasDaSaude(doc, ultima?.r?.dirigidas),
+    dirigidas: dirigidasDaSaude(doc, ultima?.r?.dirigidas, t),
     // As decisões que um teste contestou: não valem como regra até uma pessoa responder (`decisoes-do-time.mjs resolver`).
     contestadas,
     precisaDePessoa: { total: pessoa.length, itens: pessoa.slice(0, 20) }
