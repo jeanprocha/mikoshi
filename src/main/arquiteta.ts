@@ -14908,7 +14908,9 @@ ${resp.resultado}`
           ambiente: z
             .string()
             .min(1)
-            .describe('Nome do ambiente, como está em ambientes.json (ex.: "homologacao", "producao").'),
+            .describe(
+              'Nome do ambiente, como está em ambientes.json (ex.: "homologacao", "producao"). No "sql", vale também o nome do banco da plataforma como o contexto do projeto lista: "HML_" é o banco principal, e um segundo banco tem nome próprio (ex.: "HML_CORE_").'
+            ),
           tipo: z
             .enum(['comando', 'sql'])
             .describe(

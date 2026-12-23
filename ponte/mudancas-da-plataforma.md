@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-23 10:06
+No `consultar_ambiente` com `sql`, a recusa "há 2 bancos neste ambiente" acabou: `HML_` (ou `homologacao`) é o banco principal, e um segundo banco da ficha tem nome próprio, como o contexto do projeto lista (ex.: `HML_CORE_`). O segundo banco é só leitura, também no console do chat.
+
 ## 2026-12-23 10:05
 A prova de tela (`testar_na_tela`, `ver_tela`) passa a ler e agir dentro de janela interna: iframe do mesmo site, como a janela que abre por cima da página. O texto vem com o cabeçalho `[janela interna: /caminho]` e o resultado do passo diz "na janela interna". Iframe de outro site e CAPTCHA não são lidos nem tocados.
 

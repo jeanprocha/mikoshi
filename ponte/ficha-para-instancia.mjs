@@ -10,7 +10,7 @@
 //   node ficha-para-instancia.mjs <apelido> [--home <dir>]
 // Sai com 0 e imprime, na última linha do stdout, um JSON de uma linha:
 //   {"estado":"ausente"} | {"estado":"invalida","motivo":"..."} | {"estado":"ok","markdown":"...","resumo":{tipo,deploy,identidade},"nomes":{...}}
-// `nomes` (só no estado ok, 18/12) são NOMES do ambiente do cliente, nunca valor: `{ prefixosDoBanco: ["HML_", "DEV_"], vpn: { tipo, ligarNaAtividade } }`.
+// `nomes` (só no estado ok, 18/12) são NOMES do ambiente do cliente, nunca valor: `{ prefixosDoBanco: ["HML_", "HML_CORE_", "DEV_"], vpn: { tipo, ligarNaAtividade } }`.
 // Sem `segredos.env` na instância o prompt dos agentes perdia a linha "banco da plataforma"; o executor grava isto em
 // `~/acessos/<apelido>/nomes-do-ambiente.json` (600) e a instância volta a saber que há banco para `consultar_ambiente`. Só prefixo, tipo e marca:
 // nada de valor do segredos.env, perfil, host ou alvo da VPN.
@@ -125,13 +125,14 @@ export function fichaParaInstancia({ home, apelido, modulo, fs = { existsSync, r
 }
 
 /**
- * Os prefixos de banco são os que `prefixosDoBancoDaPlataforma` (o leitor do prompt, do mesmo bundle) devolve na VPS: só `HML_` e `DEV_`,
+ * Os prefixos de banco são os que `prefixosDoBancoDaPlataforma` (o leitor do prompt, do mesmo bundle) devolve na VPS: `HML_`, `DEV_` e os secundários pelo nome exato (`HML_CORE_`),
  * pelo `<prefixo>DB_HOST` preenchido, e nunca o valor. Bundle sem a função: sem `nomes` (a instância fica como antes, sem a linha do banco).
  */
 function nomesDoAmbiente({ home, apelido, modulo, fs }) {
   if (typeof modulo.prefixosDoBancoDaPlataforma !== 'function') return null
   const prefixos = modulo.prefixosDoBancoDaPlataforma(home, apelido, fs)
-  const prefixosDoBanco = ['HML_', 'DEV_'].filter((p) => Array.isArray(prefixos) && prefixos.includes(p))
+  // Pela forma, não por lista: o secundário (`HML_CORE_`) tem de chegar inteiro ao agente da instância. Teto de 20 e 40 caracteres: o do executor.
+  const prefixosDoBanco = [...new Set(Array.isArray(prefixos) ? prefixos : [])].filter((p) => typeof p === 'string' && p.length <= 40 && /^(?:HML|DEV)_(?:[A-Z0-9]+_)*$/.test(p)).slice(0, 20)
   return { prefixosDoBanco, vpn: vpnParaNomes(home, apelido, fs) }
 }
 

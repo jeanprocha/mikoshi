@@ -51,26 +51,32 @@ export function recusadoNaInstancia(oQue: string, ambiente: Ambiente = process.e
 export const ARQUIVO_NOMES_DO_AMBIENTE = 'nomes-do-ambiente.json'
 
 export type NomesDoAmbiente = {
-  /** `HML_`, `DEV_`: só os nomes dos prefixos que têm banco na ficha da plataforma. */
+  /** `HML_`, `DEV_` e os bancos secundários pelo nome exato (`HML_CORE_`): só os nomes dos prefixos que têm banco na ficha da plataforma. */
   prefixosDoBanco: string[]
   /** Só o tipo e a marca da VPN do projeto (nunca perfil, host ou alvo). */
   vpn: { tipo: string; ligarNaAtividade: boolean }
 }
 
-const PREFIXOS_DE_BANCO = ['HML_', 'DEV_']
+/**
+ * A forma de um prefixo de banco: `HML_`/`DEV_` ou o secundário exato (`HML_CORE_`). Validada por forma e não por lista, para um banco novo da
+ * ficha chegar à instância sem mudar código. É a régua do `executor/` (`^[A-Z0-9_]{1,40}$`) mais estreita: só esses dois começos.
+ */
+const FORMA_DE_PREFIXO_DE_BANCO = /^(?:HML|DEV)_(?:[A-Z0-9]+_)*$/
+const MAX_PREFIXOS_DE_BANCO = 20
 const TIPOS_DE_VPN = ['nenhuma', 'openvpn3', 'snx-rs', 'invalida']
 
 /**
  * Valida o conteúdo de `nomes-do-ambiente.json` com régua estreita: o que não for exatamente o formato vira `null` (e a linha do banco
- * fica como antes), porque o arquivo desce de outra máquina e só pode dizer NOMES. Lista só aceita os dois prefixos conhecidos.
+ * fica como antes), porque o arquivo desce de outra máquina e só pode dizer NOMES. A lista só aceita prefixos da forma de banco (`HML_`, `DEV_`, `HML_CORE_`).
  */
 export function interpretarNomesDoAmbiente(bruto: unknown): NomesDoAmbiente | null {
   if (!bruto || typeof bruto !== 'object') return null
   const o = bruto as { prefixosDoBanco?: unknown; vpn?: unknown }
-  if (!Array.isArray(o.prefixosDoBanco) || !o.prefixosDoBanco.every((p) => typeof p === 'string' && PREFIXOS_DE_BANCO.includes(p))) return null
+  if (!Array.isArray(o.prefixosDoBanco) || o.prefixosDoBanco.length > MAX_PREFIXOS_DE_BANCO) return null
+  if (!o.prefixosDoBanco.every((p) => typeof p === 'string' && p.length <= 40 && FORMA_DE_PREFIXO_DE_BANCO.test(p))) return null
   const v = o.vpn as { tipo?: unknown; ligarNaAtividade?: unknown } | null | undefined
   if (!v || typeof v !== 'object' || typeof v.tipo !== 'string' || !TIPOS_DE_VPN.includes(v.tipo) || typeof v.ligarNaAtividade !== 'boolean') return null
-  return { prefixosDoBanco: PREFIXOS_DE_BANCO.filter((p) => (o.prefixosDoBanco as string[]).includes(p)), vpn: { tipo: v.tipo, ligarNaAtividade: v.ligarNaAtividade } }
+  return { prefixosDoBanco: [...new Set(o.prefixosDoBanco as string[])], vpn: { tipo: v.tipo, ligarNaAtividade: v.ligarNaAtividade } }
 }
 
 /**

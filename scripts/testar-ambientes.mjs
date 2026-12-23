@@ -665,7 +665,7 @@ try {
     writeFileSync(join(projetoEscrita, 'comSegredo', 'index.html'), 'x')
     writeFileSync(join(projetoEscrita, 'comSegredo', '.env.local'), 'X=1')
 
-    const { estado, vpnSubir, vpnDescer, comando, sql, vpnDoProjeto, avaliarEscrita, comandoEscrita, avaliarEnvio, enviarParaAmbiente, avaliarPlano, comandoDeProvaSemCartao, envioDeProvaSemCartao, fonteDoBanco } = await import(
+    const { estado, vpnSubir, vpnDescer, comando, sql, vpnDoProjeto, avaliarEscrita, comandoEscrita, avaliarEnvio, enviarParaAmbiente, avaliarPlano, comandoDeProvaSemCartao, envioDeProvaSemCartao, fonteDoBanco, prefixosDoBancoNoTexto } = await import(
       pathToFileURL(resolve('ponte/ambiente.mjs')).href
     )
 
@@ -1192,9 +1192,16 @@ try {
           "PROD_DB_HOST='10.0.0.9'",
           "PROD_DB_BASE='prod'",
           "PROD_DB_USUARIO='u'",
-          "PROD_DB_SENHA='p'"
+          "PROD_DB_SENHA='p'",
+          // 23/12: o segundo banco da homologação (Core). `homologacao`/`HML_` seguem no principal; `HML_CORE_` só alcança este.
+          "HML_CORE_DB_HOST='10.0.0.8'",
+          "HML_CORE_DB_BASE='core05'",
+          "HML_CORE_DB_USUARIO='leitor-core'",
+          "HML_CORE_DB_SENHA='S3nh4-Core'",
+          "HML_CORE_DB_TIPO='mariadb'"
         ])
-        segredos('perfilRuim', ["HML_DB_HOST='a'", "HML_DB_BASE='b'", "HML_DB_USUARIO='u'", "HML_DB_SENHA='s'", "HML_ERP_DB_HOST='c'"])
+        // Dois secundários e nenhum principal: sem o nome exato a ferramenta não sabe qual usar.
+        segredos('perfilRuim', ["HML_ERP_DB_HOST='c'", "HML_ERP_DB_BASE='b'", "HML_ERP_DB_USUARIO='u'", "HML_ERP_DB_SENHA='s'", "HML_CORE_DB_HOST='d'", "HML_CORE_DB_BASE='e'", "HML_CORE_DB_USUARIO='u'", "HML_CORE_DB_SENHA='s'"])
         segredos('fichaRuim', ["DEV_DB_HOST='a'", "DEV_DB_BASE='b'", "DEV_DB_USUARIO='u'", "DEV_DB_SENHA='s'"])
 
         const fonte = fonteDoBanco(projetoOpenvpn, 'homologacao', {})
@@ -1211,9 +1218,41 @@ try {
         conferir('fonteDoBanco: producao nunca usa a ficha, mesmo com PROD_DB_* salvo', prod.ok === false && prod.ausente === true, JSON.stringify(prod))
         const ambiguo = fonteDoBanco(projetoPerfilRuim, 'homologacao', {})
         conferir(
-          'fonteDoBanco: dois bancos no mesmo ambiente recusa e diz quais',
-          ambiguo.ok === false && ambiguo.ausente === false && ambiguo.motivo.includes('HML_ERP_DB_*'),
+          'fonteDoBanco: dois bancos secundários e nenhum principal recusa e diz os nomes exatos que servem',
+          ambiguo.ok === false && ambiguo.ausente === false && ambiguo.motivo.includes('HML_CORE_, HML_ERP_') && !ambiguo.motivo.includes('deixe um só'),
           JSON.stringify(ambiguo)
+        )
+        const erpExato = fonteDoBanco(projetoPerfilRuim, 'HML_ERP_', {})
+        conferir('fonteDoBanco: o nome exato do secundário (HML_ERP_) resolve o conjunto certo', erpExato.ok === true && erpExato.credencial.base === 'b', JSON.stringify({ ok: erpExato.ok, motivo: erpExato.motivo }))
+
+        // 23/12: dois conjuntos na ficha da `rein` (HML_DB_* e HML_CORE_DB_*): o nome decide.
+        for (const nome of ['homologacao', 'HML_', 'hml']) {
+          const f = fonteDoBanco(projetoOpenvpn, nome, {})
+          conferir(`fonteDoBanco: com HML_DB_* e HML_CORE_DB_* na ficha, "${nome}" usa o principal (teste05)`, f.ok === true && f.credencial.base === 'teste05', JSON.stringify({ ok: f.ok, motivo: f.motivo }))
+        }
+        const core = fonteDoBanco(projetoOpenvpn, 'HML_CORE_', {})
+        conferir('fonteDoBanco: "HML_CORE_" usa só o conjunto do Core (core05, host e usuário dele)', core.ok === true && core.credencial.base === 'core05' && core.credencial.host === '10.0.0.8' && core.credencial.usuario === 'leitor-core', JSON.stringify({ ok: core.ok, motivo: core.motivo }))
+        for (const nome of ['HML_NADA_', 'DEV_CORE_', 'PROD_CORE_', 'HML_PROD_', 'hml_core_', 'HML_CORE', 'HML__']) {
+          const f = fonteDoBanco(projetoOpenvpn, nome, {})
+          conferir(`fonteDoBanco: "${nome}" não vira banco`, f.ok === false && f.ausente === true, JSON.stringify({ ok: f.ok, ausente: f.ausente, motivo: f.motivo }))
+        }
+        // Só um secundário e nenhum principal (o que funcionava antes): "HML_" ainda o usa.
+        segredos('perfilRuim', ["HML_X_DB_HOST='h'", "HML_X_DB_BASE='bx'", "HML_X_DB_USUARIO='u'", "HML_X_DB_SENHA='s'"])
+        const soUm = fonteDoBanco(projetoPerfilRuim, 'homologacao', {})
+        conferir('fonteDoBanco: só HML_X_DB_* na ficha, "homologacao" ainda funciona', soUm.ok === true && soUm.credencial.base === 'bx', JSON.stringify({ ok: soUm.ok, motivo: soUm.motivo }))
+        segredos('perfilRuim', ["HML_ERP_DB_HOST='c'", "HML_ERP_DB_BASE='b'", "HML_ERP_DB_USUARIO='u'", "HML_ERP_DB_SENHA='s'", "HML_CORE_DB_HOST='d'", "HML_CORE_DB_BASE='e'", "HML_CORE_DB_USUARIO='u'", "HML_CORE_DB_SENHA='s'"])
+        // Os nomes que a ficha lista: base primeiro, depois os secundários; só com HOST preenchido; produção nunca.
+        const listados = prefixosDoBancoNoTexto(
+          ["HML_CORE_DB_HOST='h'", "DEV_DB_HOST='d'", "HML_DB_HOST='x'", "PROD_DB_HOST='p'", "HML_ERP_DB_HOST=", "HML_FISCAL_DB_HOST='f'", 'DEV_CORE_DB_BASE=b'].join('\n')
+        )
+        conferir('prefixosDoBancoNoTexto: lista HML_, DEV_ e os secundários com HOST (base primeiro, ordem estável), sem PROD_ nem HOST vazio', JSON.stringify(listados) === JSON.stringify(['HML_', 'DEV_', 'HML_CORE_', 'HML_FISCAL_']), JSON.stringify(listados))
+        conferir(
+          'prefixosDoBancoNoTexto: sem o principal e com um só secundário lista os dois (o base ainda funciona)',
+          JSON.stringify(prefixosDoBancoNoTexto("HML_CORE_DB_HOST='h'")) === JSON.stringify(['HML_', 'HML_CORE_'])
+        )
+        conferir(
+          'prefixosDoBancoNoTexto: sem o principal e com vários secundários não lista o base (ele recusaria)',
+          JSON.stringify(prefixosDoBancoNoTexto("HML_CORE_DB_HOST='h'\nHML_ERP_DB_HOST='h'")) === JSON.stringify(['HML_CORE_', 'HML_ERP_'])
         )
         const soDev = fonteDoBanco(projetoFichaRuim, 'homologacao', {})
         conferir(
@@ -1319,6 +1358,17 @@ try {
           escrita.r.ok === false && escrita.r.saida.startsWith('recusado:') && escrita.linhas.length === 0,
           JSON.stringify(escrita)
         )
+        // 23/12: o segundo banco pelo nome exato consulta a base do Core, e escrever nele continua recusado pela mesma guarda, antes da VPN.
+        const noCore = await chamadasDuranteA(() => sql(projetoOpenvpn, 'HML_CORE_', 'SELECT COUNT(*) AS tipos_os FROM os3_tipo_os LIMIT 1'))
+        conferir(
+          'sql() em HML_CORE_: consulta a base do Core (core05) e não a do principal',
+          noCore.r.ok === true && noCore.linhas.some((l) => l.startsWith('mariadb') && l.includes('base=core05')),
+          JSON.stringify(noCore)
+        )
+        for (const comando of ['DELETE FROM os3_tipo_os', 'UPDATE os3_tipo_os SET nome = 1', "INSERT INTO os3_tipo_os VALUES (1)", 'SELECT 1 LIMIT 1; DELETE FROM os3_tipo_os']) {
+          const w = await chamadasDuranteA(() => sql(projetoOpenvpn, 'HML_CORE_', comando))
+          conferir(`sql() em HML_CORE_: escrita "${comando.slice(0, 20)}" recusada pela guarda, sem subir a VPN`, w.r.ok === false && w.r.saida.startsWith('recusado:') && w.linhas.length === 0, JSON.stringify(w))
+        }
         const falha = await sql(projetoOpenvpn, 'homologacao', "SELECT 'FAKEMARIADB_FALHA' LIMIT 1")
         conferir(
           'sql() pela ficha: erro do cliente chega sem a senha',
@@ -1328,11 +1378,11 @@ try {
         const est = await estado(projetoOpenvpn)
         conferir('estado(): o ping ao banco da ficha usa LIMIT e responde', est.saida.includes('homologacao.banco: responde'), est.saida)
         // Num projeto sem VPN: o do perfilRuim nem chega ao banco (a VPN dele é inválida).
-        segredos('semvpn', ["HML_DB_HOST='a'", "HML_DB_BASE='b'", "HML_DB_USUARIO='u'", "HML_DB_SENHA='s'", "HML_ERP_DB_HOST='c'"])
+        segredos('semvpn', ["HML_ERP_DB_HOST='c'", "HML_ERP_DB_BASE='b'", "HML_ERP_DB_USUARIO='u'", "HML_ERP_DB_SENHA='s'", "HML_CORE_DB_HOST='d'", "HML_CORE_DB_BASE='e'", "HML_CORE_DB_USUARIO='u'", "HML_CORE_DB_SENHA='s'"])
         const estAmbiguo = await estado(projetoSemVpn)
         conferir(
           'estado(): ficha errada aparece com o motivo, em vez de sumir',
-          estAmbiguo.saida.includes('homologacao.banco:') && estAmbiguo.saida.includes('HML_ERP_DB_*'),
+          estAmbiguo.saida.includes('homologacao.banco:') && estAmbiguo.saida.includes('HML_CORE_, HML_ERP_'),
           estAmbiguo.saida
         )
       }

@@ -452,14 +452,14 @@ const ALVO = 'alvo-vpn-secreto.cliente.local'
   )
   writeFileSync(
     join(casa, 'acessos', apelido, 'segredos.env'),
-    [`HML_DB_HOST=${HOST}`, `HML_DB_SENHA=${SENHA}`, `HML_DB_USUARIO=${USUARIO}`, 'HML_DB_BASE=rein', `DEV_DB_HOST=`, `DEV_DB_SENHA=${SENHA}`, `PROD_DB_HOST=${HOST}`, `OUTRO_TOKEN=${SENHA}`].join('\n')
+    [`HML_DB_HOST=${HOST}`, `HML_DB_SENHA=${SENHA}`, `HML_DB_USUARIO=${USUARIO}`, 'HML_DB_BASE=rein', `HML_CORE_DB_HOST=${HOST}`, `HML_CORE_DB_SENHA=${SENHA}`, `DEV_DB_HOST=`, `DEV_DB_SENHA=${SENHA}`, `PROD_DB_HOST=${HOST}`, `OUTRO_TOKEN=${SENHA}`].join('\n')
   )
   writeFileSync(join(casa, 'acessos', apelido, 'vpn', 'config.json'), JSON.stringify({ tipo: 'openvpn3', perfil: PERFIL, alvos: [ALVO], ligarNaAtividade: true }))
   const r = spawnSync(process.execPath, [join(process.cwd(), 'ponte', 'ficha-para-instancia.mjs'), apelido, '--home', casa], { encoding: 'utf8', timeout: 30_000 })
   const linhas = (r.stdout ?? '').split('\n').filter(Boolean)
   const json = JSON.parse(linhas[linhas.length - 1] ?? '{}')
   ok('estado ok, código 0 e uma linha só', r.status === 0 && json.estado === 'ok' && linhas.length === 1, `${r.status} ${r.stderr}`)
-  ok('`nomes` = só os prefixos que têm banco e o tipo e a marca da VPN', JSON.stringify(json.nomes) === JSON.stringify({ prefixosDoBanco: ['HML_'], vpn: { tipo: 'openvpn3', ligarNaAtividade: true } }), JSON.stringify(json.nomes))
+  ok('`nomes` = só os prefixos que têm banco (o principal e o secundário HML_CORE_ pelo nome exato) e o tipo e a marca da VPN', JSON.stringify(json.nomes) === JSON.stringify({ prefixosDoBanco: ['HML_', 'HML_CORE_'], vpn: { tipo: 'openvpn3', ligarNaAtividade: true } }), JSON.stringify(json.nomes))
   const tudo = `${r.stdout}${r.stderr}`
   ok('NENHUM valor de segredo na saída (senha, host do banco, usuário, perfil, alvo da VPN, token)', ![SENHA, HOST, USUARIO, PERFIL, ALVO].some((v) => tudo.includes(v)), tudo)
   ok('os nomes não levam chave além de prefixosDoBanco e vpn{tipo,ligarNaAtividade}', Object.keys(json.nomes).join() === 'prefixosDoBanco,vpn' && Object.keys(json.nomes.vpn).join() === 'tipo,ligarNaAtividade')
@@ -508,13 +508,21 @@ const ALVO = 'alvo-vpn-secreto.cliente.local'
   ok('leitor do prompt, fora da instância: sem segredos.env, o arquivo de nomes NÃO vale (comportamento de hoje)', JSON.stringify(leitor(home, 'so-nomes', fs)) === '[]')
   process.env.MIKOSHI_ACAO_BASE = BASE
   ok('leitor do prompt, na instância sem segredos.env: usa os nomes do arquivo', JSON.stringify(leitor(home, 'so-nomes', fs)) === JSON.stringify(['HML_', 'DEV_']), JSON.stringify(leitor(home, 'so-nomes', fs)))
+  // 23/12: o secundário chega inteiro ao agente da instância; a régua é a FORMA, e o que sai dela é descartado (o arquivo todo vira []).
+  writeFileSync(nomesArq, JSON.stringify({ prefixosDoBanco: ['HML_', 'HML_CORE_', 'DEV_'], vpn: { tipo: 'openvpn3', ligarNaAtividade: true } }))
+  ok('leitor do prompt, na instância: o arquivo com HML_CORE_ chega com os três nomes', JSON.stringify(leitor(home, 'so-nomes', fs)) === JSON.stringify(['HML_', 'HML_CORE_', 'DEV_']), JSON.stringify(leitor(home, 'so-nomes', fs)))
+  for (const estranho of ['hml_core_', 'HML_core_', 'PROD_CORE_', 'HML_CORE', 'HML__', 'HML_/x', 'HML_CORE_ ', 'XHML_CORE_']) {
+    writeFileSync(nomesArq, JSON.stringify({ prefixosDoBanco: ['HML_', estranho], vpn: { tipo: 'openvpn3', ligarNaAtividade: true } }))
+    ok(`leitor do prompt: o nome estranho ${JSON.stringify(estranho)} no arquivo derruba o arquivo`, JSON.stringify(leitor(home, 'so-nomes', fs)) === '[]', JSON.stringify(leitor(home, 'so-nomes', fs)))
+  }
+  writeFileSync(nomesArq, JSON.stringify({ prefixosDoBanco: ['HML_', 'DEV_'], vpn: { tipo: 'openvpn3', ligarNaAtividade: true } }))
   ok('...sem o arquivo: [] como hoje', JSON.stringify(leitor(home, 'nao-existe', fs)) === '[]')
   writeFileSync(nomesArq, JSON.stringify({ prefixosDoBanco: ['PROD_'], vpn: { tipo: 'nenhuma', ligarNaAtividade: false } }))
   ok('...arquivo com prefixo desconhecido ou torto: [] (só os nomes certos descem)', JSON.stringify(leitor(home, 'so-nomes', fs)) === '[]')
   writeFileSync(nomesArq, '{torto')
   ok('...arquivo ilegível: []', JSON.stringify(leitor(home, 'so-nomes', fs)) === '[]')
   writeFileSync(nomesArq, JSON.stringify({ prefixosDoBanco: ['HML_'], vpn: { tipo: 'openvpn3', ligarNaAtividade: false } }))
-  ok('com segredos.env (VPS) ele manda: o arquivo de nomes é ignorado', JSON.stringify(leitor(home, apelido, fs)) === JSON.stringify(['HML_']))
+  ok('com segredos.env (VPS) ele manda: o arquivo de nomes é ignorado (o espelho do prompt lista HML_ e HML_CORE_)', JSON.stringify(leitor(home, apelido, fs)) === JSON.stringify(['HML_', 'HML_CORE_']), JSON.stringify(leitor(home, apelido, fs)))
   // O leitor da ponte (`prefixosDoBancoDaPlataforma` de ambiente.mjs): pasta de projeto cujo apelido é o nome da pasta.
   const pastaSoNomes = join(casa, 'projetos', 'so-nomes')
   mkdirSync(pastaSoNomes, { recursive: true })

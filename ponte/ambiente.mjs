@@ -1915,6 +1915,14 @@ export async function executarPlanoPelaVps(pastaProjeto, nomeAmbiente, avaliado,
 }
 
 /**
+ * O nome exato de um banco secundário como a plataforma o lista (`HML_CORE_`): `HML_`/`DEV_` + um ou mais trechos + `_`. A mesma forma
+ * vale no texto do prompt, na ficha da instância e no arquivo de nomes — validar por forma, nunca por lista fixa, para um banco novo
+ * (`HML_FISCAL_`) não exigir mudança de código.
+ */
+const PREFIXO_DE_SUBBANCO = /^(?:HML|DEV)_(?:[A-Z0-9]+_)+$/
+const PREFIXOS_BASE_DE_BANCO = ['HML_', 'DEV_']
+
+/**
  * O prefixo das variáveis de banco na ficha, pelo nome do ambiente — o mesmo
  * da tela (mikoshi-web, `servidor/banco.ts`): HML_ homologação, DEV_
  * desenvolvimento. Produção não tem: lá nunca há consulta SQL direta
@@ -1929,6 +1937,9 @@ function prefixoDaFicha(nomeAmbiente, bancoDaFicha) {
   // 08/12: o nome do ambiente do banco como `ambientes_do_banco` o devolve ("HML_", "DEV_") também vale (ver `sql`).
   const n = nomeAmbiente.toLowerCase().replace(/_$/, '')
   if (n.includes('prod')) return null
+  // 23/12: o segundo banco de um ambiente (`HML_CORE_DB_*`) é listado pela plataforma com o nome exato (`HML_CORE_`). Vale ANTES do teste
+  // de "dev…", que casaria `DEV_CORE_` e o devolveria como o banco base. Só a forma maiúscula exata: nome solto não vira prefixo.
+  if (PREFIXO_DE_SUBBANCO.test(nomeAmbiente)) return nomeAmbiente
   if (n.includes('homolog') || n === 'hml') return 'HML_'
   if (n.startsWith('dev') || n.startsWith('desenv')) return 'DEV_'
   return bancoDaFicha === 'HML_' || bancoDaFicha === 'DEV_' ? bancoDaFicha : null
@@ -1972,7 +1983,7 @@ export function fonteDoBanco(pastaProjeto, nomeAmbiente, amb) {
   }
   const apelido = apelidoDe(pastaProjeto)
   const arquivo = join(ACESSOS, apelido, 'segredos.env')
-  const dica = ` — o Jean configura na mikoshi-web, Configuração → Base de dados, aba ${prefixo === 'HML_' ? 'Homologação' : 'Desenvolvimento'} (${prefixo}DB_*)`
+  const dica = ` — o Jean configura na mikoshi-web, Configuração → Base de dados, aba ${prefixo.startsWith('HML_') ? 'Homologação' : 'Desenvolvimento'} (${prefixo}DB_*)`
   if (!existsSync(arquivo)) return semBanco(dica)
 
   const conjuntos = new Map()
@@ -1988,10 +1999,23 @@ export function fonteDoBanco(pastaProjeto, nomeAmbiente, amb) {
   const comHost = [...conjuntos.entries()].filter(([, g]) => g.HOST)
   if (comHost.length === 0) return semBanco(dica)
   const errado = (motivo) => ({ ok: false, ausente: false, motivo: `o banco de "${nomeAmbiente}" na ficha está incompleto ou errado: ${motivo}` })
-  if (comHost.length > 1) {
-    return errado(`há ${comHost.length} bancos neste ambiente (${comHost.map(([p]) => `${p}DB_*`).join(', ')}) e a ferramenta não sabe qual usar — deixe um só`)
+  // 23/12: o ambiente podia ter dois bancos (`HML_DB_*` e `HML_CORE_DB_*`) e toda consulta era recusada por "não sei qual usar". Agora o nome
+  // decide: o nome base (`HML_`, `homologacao`) é o banco PRINCIPAL (o conjunto exato) e ignora os secundários; o secundário só se alcança
+  // pelo próprio nome exato (`HML_CORE_`). Sem o principal, um único secundário ainda vale (era o que funcionava) e vários pedem o nome.
+  let escolhido
+  if (!PREFIXOS_BASE_DE_BANCO.includes(prefixo)) {
+    escolhido = comHost.find(([p]) => p === prefixo)
+    if (!escolhido) return semBanco(dica)
+  } else {
+    escolhido = comHost.find(([p]) => p === prefixo)
+    if (!escolhido) {
+      if (comHost.length > 1) {
+        return errado(`não há ${prefixo}DB_* e há mais de um banco neste ambiente: peça pelo nome exato (${comHost.map(([p]) => p).sort().join(', ')}) em \`ambiente\``)
+      }
+      escolhido = comHost[0]
+    }
   }
-  const [prefixoCompleto, g] = comHost[0]
+  const [prefixoCompleto, g] = escolhido
   const tipo = g.TIPO || 'mariadb'
   if (tipo !== 'mariadb') return errado(`${prefixoCompleto}DB_TIPO é "${tipo}": pela ficha, só MariaDB/MySQL por enquanto`)
   if (!/^[A-Za-z0-9.-]{1,253}$/.test(g.HOST)) return errado('o host tem caracteres estranhos')
@@ -2019,9 +2043,23 @@ export function prefixosDoBancoDaPlataforma(pastaProjeto) {
   }
 }
 
-/** Os prefixos (`HML_`, `DEV_`) com `<prefixo>DB_HOST` preenchido num `segredos.env`. Só os nomes; é o que `ficha-para-instancia.mjs` também manda para a instância. */
+/**
+ * Os prefixos exatos (`HML_`, `HML_CORE_`, `DEV_`…) com `<prefixo>DB_HOST` preenchido num `segredos.env`. Só os nomes; é o que
+ * `ficha-para-instancia.mjs` também manda para a instância. Os bases vêm primeiro (`HML_`, `DEV_`), depois os secundários em ordem
+ * alfabética. O base só entra se `fonteDoBanco` consegue usá-lo: há o conjunto exato, ou um único secundário (compatibilidade); com vários
+ * secundários e sem o principal, listar `HML_` mandaria o agente a uma recusa certa.
+ */
 export function prefixosDoBancoNoTexto(texto) {
-  return ['HML_', 'DEV_'].filter((p) => new RegExp(`^${p}(?:[A-Z0-9_]*?)DB_HOST=\\S`, 'm').test(texto))
+  const achados = new Set()
+  for (const m of String(texto).matchAll(/^((?:HML|DEV)_(?:[A-Z0-9]+_)*)DB_HOST=\S/gm)) achados.add(m[1])
+  const bases = []
+  const secundarios = []
+  for (const base of PREFIXOS_BASE_DE_BANCO) {
+    const subs = [...achados].filter((p) => p !== base && p.startsWith(base))
+    if (achados.has(base) || subs.length === 1) bases.push(base)
+    secundarios.push(...subs.filter((p) => PREFIXO_DE_SUBBANCO.test(p)))
+  }
+  return [...bases, ...secundarios.sort()]
 }
 
 /** Um valor no arquivo de opções do cliente MariaDB, entre aspas e escapado (igual à tela). */

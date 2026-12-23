@@ -494,6 +494,25 @@ export function linhasDeAmbientesComOrigem(achados: AmbienteComOrigem[]): string
 }
 
 /**
+ * Espelho de `prefixosDoBancoNoTexto` (ponte/ambiente.mjs): os prefixos exatos (`HML_`, `HML_CORE_`, `DEV_`…) com `<prefixo>DB_HOST` preenchido.
+ * Bases primeiro, depois os secundários em ordem alfabética. O base só entra quando `fonteDoBanco` consegue usá-lo (conjunto exato, ou um único
+ * secundário). Mantenha as duas iguais: a suíte `test:ambiente` confere.
+ */
+export function prefixosDoBancoNoTexto(texto: string): string[] {
+  const achados = new Set<string>()
+  for (const m of texto.matchAll(/^((?:HML|DEV)_(?:[A-Z0-9]+_)*)DB_HOST=\S/gm)) achados.add(m[1])
+  const subbanco = /^(?:HML|DEV)_(?:[A-Z0-9]+_)+$/
+  const bases: string[] = []
+  const secundarios: string[] = []
+  for (const base of ['HML_', 'DEV_']) {
+    const subs = [...achados].filter((p) => p !== base && p.startsWith(base))
+    if (achados.has(base) || subs.length === 1) bases.push(base)
+    secundarios.push(...subs.filter((p) => subbanco.test(p)))
+  }
+  return [...bases, ...secundarios.sort()]
+}
+
+/**
  * 08/12 (Reforma Tributária): os prefixos com banco na ficha da plataforma (`~/acessos/<apelido>/segredos.env`, `<prefixo>DB_HOST` preenchido) —
  * o banco que o Jean configura em Configuração → Base de dados. `consultar_ambiente` (tipo sql) o lê pelo prefixo, sem `ambientes.json` na raiz
  * (ver `sql`, ponte/ambiente.mjs). Só os nomes, nunca os valores. `[]` sem ficha.
@@ -505,7 +524,7 @@ export function prefixosDoBancoDaPlataforma(home: string, apelido: string, fs: P
     // `consultar_ambiente` lá pede a leitura à VPS. Fora da instância `lerNomesDoAmbiente` devolve null e nada muda.
     if (!fs.existsSync(arq)) return lerNomesDoAmbiente(join(home, 'acessos', apelido, ARQUIVO_NOMES_DO_AMBIENTE), fs)?.prefixosDoBanco ?? []
     const texto = fs.readFileSync(arq, 'utf8')
-    return ['HML_', 'DEV_'].filter((p) => new RegExp(`^${p}(?:[A-Z0-9_]*?)DB_HOST=\\S`, 'm').test(texto))
+    return prefixosDoBancoNoTexto(texto)
   } catch {
     return []
   }
@@ -601,7 +620,7 @@ export function blocoContextoDoProjeto(
   const ambientes = linhasDeAmbientesComOrigem(ambientesComOrigem(projeto, fs))
   const bancosDaPlataforma = prefixosDoBancoDaPlataforma(home, projeto.apelido, fs)
   if (bancosDaPlataforma.length) {
-    ambientes.push(`- banco da plataforma (Configuração → Base de dados): ${bancosDaPlataforma.join(', ')} ← \`consultar_ambiente\` com tipo "sql" e esse nome em \`ambiente\` lê este banco, mesmo sem \`ambientes.json\` na raiz`)
+    ambientes.push(`- banco da plataforma (Configuração → Base de dados): ${bancosDaPlataforma.join(', ')} ← \`consultar_ambiente\` com tipo "sql" e esse nome em \`ambiente\` lê este banco, mesmo sem \`ambientes.json\` na raiz${bancosDaPlataforma.some((b) => !['HML_', 'DEV_'].includes(b)) ? '; "HML_"/"DEV_" é o banco principal e um segundo banco só se alcança pelo próprio nome, como listado' : ''}`)
   }
   if (ambientes.length) {
     partes.push(`### Os ambientes deste projeto (de qual \`ambientes.json\` vem cada um)\n\nAntes de dizer que um ambiente não existe, procure em TODOS os arquivos abaixo.\n\n${ambientes.join('\n')}`)
