@@ -82,7 +82,7 @@ figura fiscal e quem responde pelo assunto decidiu ler da calculadora.
 - a classificação: regra, escopo, processo, pedido de ajuste, aprovação ou conversa;
 - o destino: página e linha, task, ou decisão em vigor;
 - o estado: a documentar, documentada, aguarda implementação (decidida, de card ainda não concluído, e ainda fora do código), sem efeito (com o porquê em uma linha), substituída por outra,
-  contestada (um teste viu o contrário; deixa de valer como regra até uma pessoa responder).
+  contestada (um teste viu o contrário, apontado pelo escritor ou pelo conferente com o trecho literal da base; deixa de valer como regra até uma pessoa responder).
 
 O registro é o que permite afirmar que nada se perdeu. O retrato do card não serve para isso: é reescrito a cada leitura.
 

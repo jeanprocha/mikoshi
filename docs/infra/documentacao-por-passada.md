@@ -174,6 +174,19 @@ afirma o contrário, não reescreve nada: devolve `contestadas`. A plataforma co
 marca a decisão como `contestada` (ela sai das regras em vigor que a SPEC recebe e fica à parte, com o que o teste viu), deixa a página como
 estava e abre a pergunta em "precisa de pessoa". Defeito do código que a base já descreve certo não é contestação: é pendência.
 
+Achado sem termo forte (o texto não tem crase, identificador nem código de rejeição) não é descartado: o alcance dele passa a ser o CARD da
+atividade, as 5 páginas que mais citam o card e as decisões do time dele, e o escritor o recebe marcado "alcance pelo card" (ligação fraca). O aviso
+"nenhuma página ou decisão cita" só fica quando nem termo nem card acham nada.
+
+O conferente também julga cada achado que tem página (campo `achados` do JSON dele, regra 12 do papel): `contradiz` com a página e o trecho LITERAL,
+ou `nao-contradiz` com a prova. Na primeira rodada dele (sem chamada nova); se nenhuma página mudou, uma chamada curta só dos achados, respeitando
+`--teto-usd`. O que a plataforma faz: `contradiz` com trecho que ela confirma e que o escritor não contestou abre a contestação pelo mesmo caminho
+(pergunta em "precisa de pessoa" dizendo que foi o conferente); trecho que não confere fica "contradição não localizada", sem mudar estado;
+`nao-contradiz` com prova não muda nada; sem veredito, ou sem prova, NÃO vai a pessoa (silêncio de modelo não vira dúvida de gente), só aviso e
+saúde. Se o escritor contestou e o conferente discorda, a contestação do escritor vale (quem decide é a pessoa) e o resumo marca a divergência.
+Onde ver: `achadosJulgados` no resumo (`id`, `criterio`, `alcance` termo ou card, `veredito`, `por` escritor, conferente ou ninguem) e
+`achadosJulgados` na saúde (últimos 7 dias: julgados, contradiz, naoLocalizadas, semVeredito).
+
 Onde ver: `contestacoes` no resumo da passada, `contestadas` na `saude.json` e na ferramenta `saude_da_documentacao`, e a ferramenta
 `esperando_voce`, que lista cada decisão contestada. A resposta é de uma pessoa, e o comando grava o estado com o porquê dela (20 a 400
 caracteres, gravado como "à mão: ..."); a chave está em `esperando_voce` ou em `decisoes_do_time`:

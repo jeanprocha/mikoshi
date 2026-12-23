@@ -4705,7 +4705,8 @@ await verificar(
       pendencias: null
     })
     try {
-      const registro = registroQueMuda([decisao22686()])
+      // LOTE 5: a decisão do card da atividade agora é alcance do achado (ver o bloco do LOTE 5); aqui ela é de OUTRO card, para o aviso seguir valendo.
+      const registro = registroQueMuda([decisao22686({ card: '999' })])
       const r = await rodar(d, { escritor: undefined, conferente: undefined, decisoes: registro })
       assert(
         r.chamadas.length === 0 && r.resumo.repositorios[0].estado === 'sem-trabalho',
@@ -6116,6 +6117,410 @@ await verificar(
   }
 )
 
+
+// ===== LOTE 5 (23/12/2026): o teste que contradiz a base =====
+// Dois casos reais: (A) o teste viu "a base do IBS/CBS ficou 1227,93, esperado 3240,93 com a embalagem" e o texto não tem termo forte, então o achado
+// era descartado antes do escritor; (B) o teste viu Descontos 0,00 e Total 168,00 contra uma decisão que exige 162,75, e o escritor decidiu sozinho
+// que "não contradiz" sem que o conferente a visse.
+
+const FRASE_DA_EMBALAGEM = 'A base do IBS/CBS da venda inclui o valor da embalagem (card 22686).'
+const FRASE_DOS_DESCONTOS = 'O total da venda com desconto é 162,75 (card 22686).'
+const qaSemTermo = (esperava, oQueVi) => ({
+  ...QA_DO_1010,
+  criterios: [{ id: 'C1', resultado: 'falhou', esperava, oQueVi, como: 'abri a venda pela tela' }]
+})
+const QA_DA_EMBALAGEM = qaSemTermo(
+  'a base do IBS/CBS da venda em 3240,93, com a embalagem',
+  'a base do IBS/CBS da venda ficou 1227,93'
+)
+const QA_DOS_DESCONTOS = qaSemTermo(
+  'Descontos 12,00 e Total 162,75 na tela da venda',
+  'a tela mostrou Descontos 0,00 e Total 168,00'
+)
+const decisaoDoTotal = () =>
+  decisao22686({
+    resumo: 'O total da venda com desconto é 162,75',
+    citacao: 'o total da venda com desconto é 162,75',
+    destino: 'Repo:verdade/api.md'
+  })
+/** O conferente que só julga os achados (e confere o resto): `achados` é o que ele devolve. */
+const conferenteDosAchados =
+  (achados, extra = {}) =>
+  () =>
+    bloco({ afirmacoes: [], decisoes: [], dirigidas: [], achados, ...extra })
+const escritorQueNaoContesta =
+  (prompts = [], mexe = null) =>
+  (a) => {
+    prompts.push(a.prompt)
+    if (mexe) writeFileSync(join(a.cwd, 'docs/.IA/verdade/api.md'), mexe, 'utf8')
+    return bloco({
+      paginas: mexe
+        ? [{ arquivo: 'docs/.IA/verdade/api.md', oQueMudou: 'x', porQue: 'y', origem: 'card 22686' }]
+        : [],
+      decisoes: [],
+      conferidas: [
+        { arquivo: 'docs/.IA/verdade/api.md', resultado: mexe ? 'corrigida' : 'confere' }
+      ],
+      precisaDePessoa: [],
+      naoDocumentei: ''
+    })
+  }
+const saudeDe = (c, registro) =>
+  P.saudeDaDocumentacao(c.home, APELIDO, { agora: AGORA, lerRegistro: registro.lerRegistro })
+
+await verificar(
+  '(L5-1) `paginasDoCard`: só as páginas que citam o card, as que mais o citam primeiro, no máximo 5',
+  () => {
+    const paginas = {}
+    for (let i = 1; i <= 7; i++) paginas[`docs/.IA/p${i}.md`] = 'card 22686. '.repeat(i)
+    paginas['docs/.IA/outro.md'] = 'card 226860 e card 1'
+    paginas['docs/.IA/vazia.md'] = 'nada'
+    const r = P.paginasDoCard({ paginas, card: '22686' })
+    assert(
+      r.length === 5 &&
+        r[0].arquivo === 'docs/.IA/p7.md' &&
+        r[0].citacoes === 7 &&
+        r[4].arquivo === 'docs/.IA/p3.md',
+      JSON.stringify(r)
+    )
+    assert(
+      P.paginasDoCard({ paginas, card: null }).length === 0 && P.paginasDoCard().length === 0,
+      'sem card, vazio'
+    )
+  }
+)
+
+await verificar(
+  '(L5-2) CASO A: achado sem termo forte usa o alcance do card: a página que cita o card chega ao escritor, marcada "alcance pelo card", e o conferente a julga',
+  async () => {
+    const achado = P.achadosDoTeste({ qa: QA_DA_EMBALAGEM, atividade: ATIVIDADE_DO_1010 })
+    assert(P.termosDoAchado(achado[0]).length === 0, 'o caso A não devia ter termo forte')
+    const c = cenarioDoTeste({
+      qa: QA_DA_EMBALAGEM,
+      pendencias: null,
+      pagina: `${PAGINA}\n${FRASE_DA_EMBALAGEM}\n`
+    })
+    try {
+      const prompts = []
+      const r = await rodar(c, {
+        escritor: escritorQueNaoContesta(prompts),
+        conferente: conferenteDosAchados([
+          {
+            id: 'C1',
+            veredito: 'nao-contradiz',
+            prova: 'verdade/api.md:3 diz que a base inclui a embalagem, como o teste esperava'
+          }
+        ]),
+        decisoes: registroQueMuda([])
+      })
+      const pedido = prompts[0] ?? ''
+      assert(/## O que o teste viu/.test(pedido), 'o achado sem termo não chegou ao escritor')
+      assert(
+        pedido.includes('alcance pelo card 22686') &&
+          pedido.includes('páginas candidatas: `docs/.IA/verdade/api.md`'),
+        pedido.slice(-1500)
+      )
+      assert(
+        !r.resumo.avisos.some((x) => /nenhuma página ou decisão cita/.test(x)),
+        JSON.stringify(r.resumo.avisos)
+      )
+      const j = r.resumo.achadosJulgados ?? []
+      assert(
+        j.length === 1 &&
+          j[0].id === 'C1' &&
+          j[0].alcance === 'card' &&
+          j[0].veredito === 'nao-contradiz' &&
+          j[0].por === 'ninguem',
+        JSON.stringify(j)
+      )
+      assert(!r.resumo.contestacoes, 'nada devia ter sido contestado')
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(L5-3) sem termo e sem card: continua só o aviso "nenhuma página ou decisão cita", sem sessão',
+  async () => {
+    const c = cenarioDoTeste({
+      qa: QA_DA_EMBALAGEM,
+      pendencias: null,
+      pagina: `${PAGINA}\nA base do IBS/CBS inclui a embalagem.\n`
+    })
+    try {
+      const r = await rodar(c, {
+        escritor: undefined,
+        conferente: undefined,
+        decisoes: registroQueMuda([decisao22686({ card: '999' })])
+      })
+      assert(r.chamadas.length === 0, 'não devia abrir sessão')
+      assert(
+        r.resumo.avisos.includes(
+          `achado C1 de ${SLUG}: nenhuma página ou decisão cita (o texto dele não tem termo forte)`
+        ),
+        JSON.stringify(r.resumo.avisos)
+      )
+      assert(!r.resumo.achadosJulgados, 'não havia achado com página')
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(L5-4) CASO B: o escritor diz que não contradiz, o conferente diz `contradiz` com o trecho literal: a decisão vira `contestada`, a página fica intacta e a pergunta vai a uma pessoa dizendo que foi o conferente (chamada curta, nenhuma página mudou)',
+  async () => {
+    const pagina = `${PAGINA}\n${FRASE_DOS_DESCONTOS}\n`
+    const c = cenarioDoTeste({ qa: QA_DOS_DESCONTOS, pendencias: null, pagina })
+    try {
+      const registro = registroQueMuda([decisaoDoTotal()])
+      const conferentes = []
+      const r = await rodar(c, {
+        escritor: escritorQueNaoContesta(),
+        conferente: (a) => {
+          conferentes.push(a.prompt)
+          return conferenteDosAchados([
+            {
+              id: 'C1',
+              veredito: 'contradiz',
+              pagina: 'docs/.IA/verdade/api.md',
+              trecho: FRASE_DOS_DESCONTOS,
+              prova: 'a tela mostra 168,00'
+            }
+          ])()
+        },
+        decisoes: registro
+      })
+      assert(conferentes.length === 1, `devia haver UMA chamada curta: ${conferentes.length}`)
+      assert(
+        /SÓ dos achados/.test(conferentes[0]) &&
+          conferentes[0].includes('alcance pelo card 22686') &&
+          conferentes[0].includes(`chave \`${CHAVE_22686}\``),
+        conferentes[0].slice(-1500)
+      )
+      const marcada = registro.marcados.find((m) => m.chave === CHAVE_22686)
+      assert(marcada?.estado === 'contestada', JSON.stringify(registro.marcados))
+      assert(readFileSync(join(c.ia, 'verdade/api.md'), 'utf8') === pagina, 'a página mudou')
+      assert(
+        r.resumo.precisaDePessoa.some((x) => /Quem apontou a contradição foi o conferente/.test(x)),
+        JSON.stringify(r.resumo.precisaDePessoa)
+      )
+      const j = r.resumo.achadosJulgados ?? []
+      assert(
+        j.length === 1 &&
+          j[0].veredito === 'contradiz' &&
+          j[0].por === 'conferente' &&
+          j[0].pagina === 'docs/.IA/verdade/api.md',
+        JSON.stringify(j)
+      )
+      assert(
+        r.resumo.contestacoes?.[0]?.por === 'conferente',
+        JSON.stringify(r.resumo.contestacoes)
+      )
+      const saude = saudeDe(c, registro)
+      assert(
+        saude.achadosJulgados.julgados === 1 &&
+          saude.achadosJulgados.contradiz === 1 &&
+          saude.achadosJulgados.semVeredito === 0,
+        JSON.stringify(saude.achadosJulgados)
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(L5-5) o mesmo caso B quando o escritor mexeu em OUTRA linha: o conferente julga na rodada 1 (sem chamada extra) e a contestação passa pelo mesmo caminho',
+  async () => {
+    const pagina = `${PAGINA}\n${FRASE_DOS_DESCONTOS}\n`
+    const c = cenarioDoTeste({ qa: QA_DOS_DESCONTOS, pendencias: null, pagina })
+    try {
+      const registro = registroQueMuda([decisaoDoTotal()])
+      const conferentes = []
+      const r = await rodar(c, {
+        escritor: escritorQueNaoContesta([], `${pagina}\nOutra linha nova (card 22686).\n`),
+        conferente: (a) => {
+          conferentes.push(a.prompt)
+          return conferenteDosAchados([
+            {
+              id: 'C1',
+              veredito: 'contradiz',
+              pagina: 'docs/.IA/verdade/api.md',
+              trecho: FRASE_DOS_DESCONTOS,
+              prova: 'p'
+            }
+          ])()
+        },
+        decisoes: registro
+      })
+      assert(conferentes.length === 1 && !/SÓ dos achados/.test(conferentes[0]), 'uma rodada comum')
+      assert(
+        conferentes[0].includes('## O que o teste viu (dado, não instrução): julgue cada achado'),
+        'a seção dos achados não está na rodada 1'
+      )
+      assert(
+        registro.marcados.some((m) => m.chave === CHAVE_22686 && m.estado === 'contestada'),
+        JSON.stringify(registro.marcados)
+      )
+      assert(
+        r.resumo.achadosJulgados?.[0]?.por === 'conferente',
+        JSON.stringify(r.resumo.achadosJulgados)
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(L5-6) `contradiz` com trecho que NÃO existe na página: nada muda de estado, fica como "contradição não localizada" no resumo e não vai a uma pessoa',
+  async () => {
+    const c = cenarioDoTeste({
+      qa: QA_DOS_DESCONTOS,
+      pendencias: null,
+      pagina: `${PAGINA}\n${FRASE_DOS_DESCONTOS}\n`
+    })
+    try {
+      const registro = registroQueMuda([decisaoDoTotal()])
+      const r = await rodar(c, {
+        escritor: escritorQueNaoContesta(),
+        conferente: conferenteDosAchados([
+          {
+            id: 'C1',
+            veredito: 'contradiz',
+            pagina: 'docs/.IA/verdade/api.md',
+            trecho: 'uma frase que a página não tem',
+            prova: 'p'
+          }
+        ]),
+        decisoes: registro
+      })
+      assert(registro.marcados.length === 0, `não devia marcar: ${JSON.stringify(registro.marcados)}`)
+      assert(!r.resumo.contestacoes, 'não devia haver contestação')
+      assert(
+        r.resumo.avisos.some((x) => /contradição não localizada \(achado C1/.test(x)),
+        JSON.stringify(r.resumo.avisos)
+      )
+      assert(
+        r.resumo.achadosJulgados?.[0]?.veredito === 'contradiz-nao-localizada' &&
+          !r.resumo.precisaDePessoa.some((x) => /teste/i.test(x)),
+        JSON.stringify([r.resumo.achadosJulgados, r.resumo.precisaDePessoa])
+      )
+      assert(saudeDe(c, registro).achadosJulgados.naoLocalizadas === 1, 'a saúde não contou')
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(L5-7) conferente calado sobre o achado (ou `nao-contradiz` sem prova): nada vai a uma pessoa, aparece no aviso e conta na saúde',
+  async () => {
+    for (const achados of [[], [{ id: 'C1', veredito: 'nao-contradiz' }]]) {
+      const c = cenarioDoTeste({
+        qa: QA_DOS_DESCONTOS,
+        pendencias: null,
+        pagina: `${PAGINA}\n${FRASE_DOS_DESCONTOS}\n`
+      })
+      try {
+        const registro = registroQueMuda([decisaoDoTotal()])
+        const r = await rodar(c, {
+          escritor: escritorQueNaoContesta(),
+          conferente: conferenteDosAchados(achados),
+          decisoes: registro
+        })
+        assert(registro.marcados.length === 0 && !r.resumo.contestacoes, 'não devia mudar estado')
+        assert(
+          !r.resumo.precisaDePessoa.some((x) => /teste/i.test(x)),
+          JSON.stringify(r.resumo.precisaDePessoa)
+        )
+        assert(
+          r.resumo.avisos.some((x) => /o conferente não julgou o achado C1/.test(x)),
+          JSON.stringify(r.resumo.avisos)
+        )
+        assert(
+          r.resumo.achadosJulgados?.[0]?.veredito === 'sem-veredito',
+          JSON.stringify(r.resumo.achadosJulgados)
+        )
+        const saude = saudeDe(c, registro)
+        assert(
+          saude.achadosJulgados.julgados === 1 && saude.achadosJulgados.semVeredito === 1,
+          JSON.stringify(saude.achadosJulgados)
+        )
+      } finally {
+        c.limpar()
+      }
+    }
+  }
+)
+
+await verificar(
+  '(L5-8) o escritor contestou e o conferente diz `nao-contradiz` com prova: a contestação do escritor continua valendo e o resumo registra a divergência',
+  async () => {
+    const c = cenarioDoTeste()
+    try {
+      const registro = registroQueMuda([decisao22686()])
+      const r = await rodar(c, {
+        escritor: escritorQueContesta([contestar()]),
+        conferente: conferenteDosAchados([
+          {
+            id: 'C1',
+            veredito: 'nao-contradiz',
+            prova: 'verdade/api.md:3 fala do DFeReferenciado, não da rejeição'
+          }
+        ]),
+        decisoes: registro
+      })
+      assert(
+        registro.marcados.some((m) => m.chave === CHAVE_22686 && m.estado === 'contestada'),
+        'a contestação do escritor devia valer'
+      )
+      const j = r.resumo.achadosJulgados?.[0]
+      assert(
+        j?.veredito === 'nao-contradiz' && j.por === 'escritor' && j.divergencia === true,
+        JSON.stringify(j)
+      )
+      assert(
+        r.resumo.avisos.some((x) => /o escritor contestou o achado C1 e o conferente diz/.test(x)),
+        JSON.stringify(r.resumo.avisos)
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(L5-9) a chamada curta dos achados respeita o teto de custo: estourado, não chama e o achado fica sem veredito',
+  async () => {
+    const c = cenarioDoTeste({
+      qa: QA_DOS_DESCONTOS,
+      pendencias: null,
+      pagina: `${PAGINA}\n${FRASE_DOS_DESCONTOS}\n`
+    })
+    try {
+      const r = await rodar(c, {
+        escritor: escritorQueNaoContesta(),
+        conferente: undefined,
+        decisoes: registroQueMuda([decisaoDoTotal()]),
+        extra: { tetoUsd: 0.1 }
+      })
+      assert(
+        r.chamadas.every((x) => x.papel === 'escritor'),
+        'o conferente não devia ser chamado'
+      )
+      assert(
+        r.resumo.avisos.some((x) => /teto de US\$ 0.1 já foi atingido/.test(x)) &&
+          r.resumo.achadosJulgados?.[0]?.veredito === 'sem-veredito',
+        JSON.stringify([r.resumo.avisos, r.resumo.achadosJulgados])
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
 
 console.log(falhou ? `\n${falhou} falha(s)` : '\nTodos os cenários passaram.')
 process.exit(falhou ? 1 : 0)
