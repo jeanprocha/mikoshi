@@ -14738,6 +14738,470 @@ await caso(
   }
 )
 
+// --- CLAUDE.md e AGENTS.md da raiz fora do git voltam da instância como a `.IA` --------------------------------------------------
+await caso(
+  'CLAUDE.md/AGENTS.md da raiz fora do git: voltam (gravado, mesclado, conflito) no repositório, no ignorado pelo git e na pasta do projeto; o rastreado fica com a branch; sub/CLAUDE.md e CLAUDE.md.bak nunca',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      const raizVps = join(ctx.m.vpsHome, 'projetos', 'laboratorio')
+      const { A, B } = ctx.m.repos
+      // A: dois não rastreados; B: CLAUDE.md RASTREADO, AGENTS.md IGNORADO pelo git, e dois nomes parecidos não rastreados
+      writeFileSync(join(A.dir, 'CLAUDE.md'), 'claude A\n')
+      writeFileSync(join(A.dir, 'AGENTS.md'), 'a1\na2\na3\na4\na5\na6\n')
+      writeFileSync(join(B.dir, 'CLAUDE.md'), 'claude B rastreado\n')
+      B.git('add', 'CLAUDE.md')
+      B.git('commit', '-q', '-m', 'claude')
+      writeFileSync(join(B.dir, 'AGENTS.md'), 'agents B ignorado\n')
+      appendFileSync(join(B.dir, '.git', 'info', 'exclude'), 'AGENTS.md\n')
+      mkdirSync(join(B.dir, 'sub'), { recursive: true })
+      writeFileSync(join(B.dir, 'sub', 'CLAUDE.md'), 'sub\n')
+      writeFileSync(join(B.dir, 'CLAUDE.md.bak'), 'bak\n')
+      // a pasta do projeto (não é repositório)
+      writeFileSync(join(raizVps, 'CLAUDE.md'), 'l1\nl2\nl3\n')
+      writeFileSync(join(raizVps, 'AGENTS.md'), 'agents do projeto\n')
+      await lancarMulti(ctx)
+      const s = sessaoAt(ctx, SLUG_A)
+      const soRaiz = (rel) =>
+        Object.keys(s.ia[rel])
+          .filter((c) => !c.includes('.IA'))
+          .sort()
+      igual(soRaiz('projetos/laboratorio/A'), ['AGENTS.md', 'CLAUDE.md'])
+      igual(
+        soRaiz('projetos/laboratorio/B'),
+        ['AGENTS.md'],
+        'o rastreado (CLAUDE.md), sub/CLAUDE.md e CLAUDE.md.bak não entram no retrato; o ignorado pelo git entra'
+      )
+      igual(soRaiz('projetos/laboratorio'), ['AGENTS.md', 'CLAUDE.md'])
+      assert.ok(s.iaBase)
+      assert.ok(
+        existsSync(
+          join(baseDaIA(ctx, SLUG_A), encodeURIComponent('projetos/laboratorio/A'), 'CLAUDE.md')
+        ),
+        'a base da mescla tem o CLAUDE.md'
+      )
+      // a instância edita tudo
+      const iA = repoInst(ctx, 'A')
+      const iB = repoInst(ctx, 'B')
+      const iRaiz = join(ctx.d.casa(nomeAt(SLUG_A)), 'projetos', 'laboratorio')
+      writeFileSync(join(iA, 'CLAUDE.md'), 'claude A\nmexido na instância\n')
+      writeFileSync(join(iA, 'AGENTS.md'), 'a1 inst\na2\na3\na4\na5\na6\n') // a VPS muda o fim: mescla limpa
+      writeFileSync(join(iB, 'CLAUDE.md'), 'claude B mexido na instância\n')
+      writeFileSync(join(iB, 'AGENTS.md'), 'agents B mexido\n')
+      writeFileSync(join(iB, 'sub', 'CLAUDE.md'), 'sub mexido\n')
+      writeFileSync(join(iB, 'CLAUDE.md.bak'), 'bak mexido\n')
+      writeFileSync(join(iRaiz, 'CLAUDE.md'), 'l1\nda instancia\nl3\n') // a VPS muda a mesma linha: conflito
+      writeFileSync(join(iRaiz, 'AGENTS.md'), 'agents do projeto, na instância\n')
+      writeFileSync(join(A.dir, 'AGENTS.md'), 'a1\na2\na3\na4\na5\na6 vps\n')
+      writeFileSync(join(raizVps, 'CLAUDE.md'), 'l1\nda VPS\nl3\n')
+      await ctx.exe.devolverIA(sessaoAt(ctx, SLUG_A), [SLUG_A])
+      const le = (...p) => readFileSync(join(...p), 'utf8')
+      igual(le(A.dir, 'CLAUDE.md'), 'claude A\nmexido na instância\n', 'gravado')
+      igual(le(A.dir, 'AGENTS.md'), 'a1 inst\na2\na3\na4\na5\na6 vps\n', 'mesclado')
+      igual(le(B.dir, 'AGENTS.md'), 'agents B mexido\n', 'o ignorado pelo git volta')
+      igual(le(B.dir, 'CLAUDE.md'), 'claude B rastreado\n', 'o rastreado volta pela branch, não por aqui')
+      igual(le(B.dir, 'sub', 'CLAUDE.md'), 'sub\n')
+      igual(le(B.dir, 'CLAUDE.md.bak'), 'bak\n')
+      igual(le(raizVps, 'CLAUDE.md'), 'l1\nda VPS\nl3\n', 'conflito: o da VPS fica')
+      igual(le(raizVps, `CLAUDE.md.conflito-${SLUG_A}`), 'l1\nda instancia\nl3\n')
+      igual(le(raizVps, 'AGENTS.md'), 'agents do projeto, na instância\n', 'a pasta do projeto volta')
+      assert.ok(
+        readFileSync(NOTA_CONFLITO(ctx.m, SLUG_A), 'utf8').includes('projetos/laboratorio/CLAUDE.md')
+      )
+      assert.ok(
+        !ctx.logs.some((l) => /B\/CLAUDE\.md|sub\/CLAUDE|\.bak/.test(l) && /\.IA /.test(l)),
+        'nenhum destes aparece no registro da .IA'
+      )
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+await caso(
+  'CLAUDE.md/AGENTS.md: aplicar-ia e ia-ler só aceitam o nome exato na raiz (sub/CLAUDE.md, CLAUDE.md.bak, ../CLAUDE.md e link são recusados); o retrato não lista link nem arquivo de subpasta',
+  async () => {
+    const ctx = iniciarAt({ slugs: [SLUG_A], comIA: true })
+    const { m, exe } = ctx
+    const aplicar = (caminho) =>
+      exe.vpsOp(
+        'aplicar-ia',
+        { slug: SLUG_A, repo: REPO_IA },
+        {
+          entrada: Buffer.from(
+            JSON.stringify({
+              itens: [{ caminho, b64: Buffer.from('x\n').toString('base64'), base: null }]
+            })
+          )
+        }
+      )
+    try {
+      for (const c of [
+        'sub/CLAUDE.md',
+        'CLAUDE.md.bak',
+        '../CLAUDE.md',
+        'claude.md',
+        'CLAUDE.md/x',
+        'AGENTS.markdown'
+      ])
+        await assert.rejects(aplicar(c), c)
+      assert.ok(!existsSync(join(m.repo, 'sub')) && !existsSync(join(m.repo, 'CLAUDE.md.bak')))
+      igual((await aplicar('CLAUDE.md'))['CLAUDE.md'], 'gravado')
+      igual(readFileSync(join(m.repo, 'CLAUDE.md'), 'utf8'), 'x\n')
+      // link na VPS: nunca se escreve por ele
+      writeFileSync(join(m.raiz, 'alvo.md'), 'alvo\n')
+      symlinkSync(join(m.raiz, 'alvo.md'), join(m.repo, 'AGENTS.md'))
+      igual((await aplicar('AGENTS.md'))['AGENTS.md'], 'conflito')
+      igual(readFileSync(join(m.raiz, 'alvo.md'), 'utf8'), 'alvo\n')
+    } finally {
+      await limpar(ctx)
+    }
+    // o auxiliar da instância (retrato e leitura), numa pasta que não é repositório e numa que é
+    const raiz = mkdtempSync(join(tmpdir(), 'mk-ia-raiz-'))
+    try {
+      const proj = join(raiz, 'projetos', 'p')
+      mkdirSync(join(proj, 'sub'), { recursive: true })
+      mkdirSync(join(proj, 'repo', 'sub'), { recursive: true })
+      writeFileSync(join(proj, 'CLAUDE.md'), 'c')
+      writeFileSync(join(proj, 'sub', 'AGENTS.md'), 's')
+      writeFileSync(join(proj, 'CLAUDE.md.bak'), 'b')
+      writeFileSync(join(proj, 'alvo.md'), 'alvo')
+      symlinkSync('alvo.md', join(proj, 'AGENTS.md'))
+      writeFileSync(join(proj, 'repo', 'CLAUDE.md'), 'r')
+      writeFileSync(join(proj, 'repo', 'AGENTS.md'), 'r2')
+      writeFileSync(join(proj, 'repo', 'sub', 'CLAUDE.md'), 'rs')
+      writeFileSync(join(proj, 'repo', 'CLAUDE.md.bak'), 'rb')
+      execFileSync('git', ['init', '-q'], { cwd: join(proj, 'repo') })
+      execFileSync('git', ['add', 'AGENTS.md'], { cwd: join(proj, 'repo') }) // rastreado: fora do retrato
+      const roda = (op, args) =>
+        JSON.parse(
+          execFileSync(
+            process.execPath,
+            [
+              '--input-type=module',
+              '-e',
+              readFileSync(new URL('../executor/auxiliar-instancia.mjs', import.meta.url), 'utf8'),
+              '--',
+              op,
+              Buffer.from(JSON.stringify({ ...args, base: raiz })).toString('base64')
+            ],
+            { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+          )
+        )
+      const r = roda('ia-retrato', { repos: ['projetos/p', 'projetos/p/repo'] })
+      igual(Object.keys(r.repos['projetos/p']), ['CLAUDE.md'], 'o link e as subpastas ficam de fora')
+      igual(
+        Object.keys(r.repos['projetos/p/repo']),
+        ['CLAUDE.md'],
+        'o rastreado (AGENTS.md) fica de fora'
+      )
+      igual(
+        roda('ia-ler', { repo: 'projetos/p', caminhos: ['CLAUDE.md'] })['CLAUDE.md'].b64,
+        Buffer.from('c').toString('base64')
+      )
+      for (const c of ['sub/AGENTS.md', 'CLAUDE.md.bak', 'AGENTS.md'])
+        assert.throws(() => roda('ia-ler', { repo: 'projetos/p', caminhos: [c] }), c)
+    } finally {
+      rmSync(raiz, { recursive: true, force: true })
+    }
+  }
+)
+
+// --- no onboarding, o ambientes.json criado na instância nasce na VPS se lá não existe --------------------------------------------
+const AMBIENTES_OK = JSON.stringify({
+  homolog: { host: 'h.exemplo.test', pasta: '/srv/app', branchBase: 'homolog' }
+})
+await caso(
+  'onboarding: ambientes.json criado na instância (nos dois níveis e na pasta do projeto) nasce na VPS se não existe; o existente não muda; forma inválida não grava; preview.json nunca',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      const raizVps = join(ctx.m.vpsHome, 'projetos', 'laboratorio')
+      const { A, B } = ctx.m.repos
+      // B já tem uma ficha na VPS; A e a raiz não têm
+      mkdirSync(join(B.dir, '.IA', 'environment'), { recursive: true })
+      writeFileSync(join(B.dir, '.IA', 'environment', 'ambientes.json'), '{"vps":"do dono"}')
+      await lancarMulti(ctx)
+      const s = sessaoAt(ctx, SLUG_A)
+      s.slug = null // a sessão de onboarding não tem slug; o fechamento a ancora na pasta fechada
+      const iA = repoInst(ctx, 'A')
+      const iB = repoInst(ctx, 'B')
+      const iRaiz = join(ctx.d.casa(nomeAt(SLUG_A)), 'projetos', 'laboratorio')
+      const poe = (dir, rel, texto) => {
+        mkdirSync(join(dir, rel, '..'), { recursive: true })
+        writeFileSync(join(dir, rel), texto)
+      }
+      poe(iA, '.IA/environment/ambientes.json', AMBIENTES_OK) // criado e válido
+      poe(iA, 'docs/.IA/environment/preview.json', '{"criada":true}') // preview nunca
+      poe(iB, '.IA/environment/ambientes.json', '{"adulterada":true}') // existe na VPS: não muda
+      poe(iB, 'docs/.IA/environment/ambientes.json', '{"homolog":{"host":"h","pasta":""}}') // forma inválida
+      poe(iRaiz, 'docs/.IA/environment/ambientes.json', AMBIENTES_OK) // pasta do projeto, 2º nível
+      poe(iRaiz, '.IA/environment/ambientes.json', AMBIENTES_OK) // a VPS ganha um igual no meio-tempo: não se sobrescreve
+      mkdirSync(join(raizVps, '.IA', 'environment'), { recursive: true })
+      writeFileSync(join(raizVps, '.IA', 'environment', 'ambientes.json'), '{"vps":"surgiu"}')
+      await ctx.exe.devolverIA(s, [SLUG_A])
+      const le = (...p) => readFileSync(join(...p), 'utf8')
+      igual(le(A.dir, '.IA', 'environment', 'ambientes.json'), AMBIENTES_OK)
+      igual(le(B.dir, '.IA', 'environment', 'ambientes.json'), '{"vps":"do dono"}')
+      assert.ok(
+        !existsSync(join(B.dir, 'docs', '.IA', 'environment', 'ambientes.json')),
+        'forma inválida não grava'
+      )
+      assert.ok(
+        !existsSync(join(A.dir, 'docs', '.IA', 'environment', 'preview.json')),
+        'preview.json nunca'
+      )
+      igual(le(raizVps, 'docs', '.IA', 'environment', 'ambientes.json'), AMBIENTES_OK)
+      const acha = (re) => ctx.logs.filter((l) => re.test(l))
+      assert.equal(acha(/ambientes\.json: criado na VPS/).length, 2, ctx.logs.filter((l) => /\.IA /.test(l)).join('\n'))
+      assert.equal(
+        acha(/B\/docs\/\.IA\/environment\/ambientes\.json: não criado na VPS.*pasta/).length,
+        1,
+        ctx.logs.filter((l) => /\.IA /.test(l)).join('\n')
+      )
+      assert.equal(
+        acha(/B\/\.IA\/environment\/ambientes\.json: mudança ignorada/).length,
+        1,
+        'existia no nascimento: o executor nem manda'
+      )
+      assert.equal(
+        acha(/laboratorio\/\.IA\/environment\/ambientes\.json: ignorado/).length,
+        1,
+        'surgiu na VPS no meio-tempo: a VPS não sobrescreve'
+      )
+      igual(le(raizVps, '.IA', 'environment', 'ambientes.json'), '{"vps":"surgiu"}')
+      assert.equal(acha(/preview\.json: mudança ignorada/).length, 1)
+      for (const l of ctx.logs) assert.ok(!/adulterada/.test(l), 'sem conteúdo no registro')
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+await caso(
+  'onboarding: sessão COM slug não cria o ambientes.json (a regra do onboarding não vale)',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      const iA = repoInst(ctx, 'A')
+      mkdirSync(join(iA, '.IA', 'environment'), { recursive: true })
+      writeFileSync(join(iA, '.IA', 'environment', 'ambientes.json'), AMBIENTES_OK)
+      await ctx.exe.devolverIA(sessaoAt(ctx, SLUG_A), [SLUG_A])
+      assert.ok(!existsSync(join(ctx.m.repos.A.dir, '.IA', 'environment', 'ambientes.json')))
+      assert.ok(
+        ctx.logs.some((l) => /A\/\.IA\/environment\/ambientes\.json: mudança ignorada/.test(l)),
+        ctx.logs.join('\n')
+      )
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+await caso(
+  'onboarding: aplicar-ia direto (criarSeAusente): cria só o ambientes.json ausente e válido, de forma exclusiva; formas inválidas, existente (inclusive link), preview.json e pedido sem a marca não gravam',
+  async () => {
+    const ctx = iniciarAt({ slugs: [SLUG_A], comIA: true })
+    const { m, exe } = ctx
+    const aplicar = (caminho, texto, extra = { criarSeAusente: true }) =>
+      exe
+        .vpsOp(
+          'aplicar-ia',
+          { slug: SLUG_A, repo: REPO_IA },
+          {
+            entrada: Buffer.from(
+              JSON.stringify({
+                itens: [
+                  { caminho, b64: Buffer.from(texto).toString('base64'), base: null, ...extra }
+                ]
+              })
+            )
+          }
+        )
+        .then((r) => r[caminho])
+    const alvo = join(m.repo, '.IA', 'environment', 'ambientes.json')
+    try {
+      const E = '.IA/environment/ambientes.json'
+      igual(await aplicar(E, AMBIENTES_OK, {}), 'ignorado', 'sem a marca nada nasce')
+      for (const [ruim, texto] of [
+        ['não JSON', 'nada'],
+        ['array', '[]'],
+        ['vazio', '{}'],
+        ['valor não objeto', '{"a":"x"}'],
+        ['sem host', '{"a":{"pasta":"/p","branchBase":"b"}}'],
+        ['pasta vazia', '{"a":{"host":"h","pasta":" ","branchBase":"b"}}'],
+        ['branchBase número', '{"a":{"host":"h","pasta":"/p","branchBase":1}}'],
+        [
+          'uma entrada boa e outra ruim',
+          '{"a":{"host":"h","pasta":"/p","branchBase":"b"},"b":{"host":"h"}}'
+        ]
+      ]) {
+        const r = await aplicar(E, texto)
+        assert.ok(String(r).startsWith('recusado: '), `${ruim}: ${r}`)
+      }
+      assert.ok(!existsSync(alvo), 'nada foi gravado')
+      igual(await aplicar('.IA/environment/preview.json', AMBIENTES_OK), 'ignorado')
+      assert.ok(!existsSync(join(m.repo, '.IA', 'environment', 'preview.json')))
+      igual(await aplicar(E, AMBIENTES_OK), 'criado')
+      igual(readFileSync(alvo, 'utf8'), AMBIENTES_OK)
+      // agora existe: não se altera
+      igual(
+        await aplicar(E, JSON.stringify({ b: { host: 'x', pasta: '/y', branchBase: 'z' } })),
+        'ignorado'
+      )
+      igual(readFileSync(alvo, 'utf8'), AMBIENTES_OK)
+      assert.ok(
+        readdirSync(join(m.repo, '.IA', 'environment')).every((n) => !n.includes('.novo-')),
+        'sem temporário'
+      )
+      // um link (mesmo solto) conta como existente
+      rmSync(alvo)
+      symlinkSync(join(m.raiz, 'nao-existe.json'), alvo)
+      igual(await aplicar(E, AMBIENTES_OK), 'ignorado')
+      assert.ok(!existsSync(join(m.raiz, 'nao-existe.json')))
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+// --- o pedido diz onde está o repositório: `repositoriosDoExecutor` e a dedução pela pasta do pedido -------------------------------
+await caso(
+  'repositórios da atividade: a pasta do pedido dentro de projetos/<apelido>/ vira o repositório (resolverRepositorios); a configuração e a lista vencem a dedução; pasta perigosa dá erro',
+  () => {
+    const casas = ['/h']
+    const rels = (r) => r.repositorios.map((x) => [x.rel, x.nome, x.base])
+    const R = (extra) => resolverRepositorios({ apelido: 'lab', cfgP: {}, casas, ...extra })
+    const d = resolverRepositorios({
+      apelido: 'lab',
+      cfgP: { branchBase: 'dev' },
+      casas,
+      pastaDoPedido: '/h/projetos/lab/Repo'
+    })
+    igual(rels(d), [['projetos/lab/Repo', 'Repo', 'dev']])
+    igual(d.deduzido, true)
+    igual(
+      rels(R({ pastaDoPedido: '/h/projetos/lab/a/b/' })),
+      [['projetos/lab/a/b', 'b', null]],
+      'mais de um nível e barra no fim'
+    )
+    // como hoje: sem pasta, pasta igual ao projeto, fora da casa, fora do projeto
+    for (const p of [
+      null,
+      undefined,
+      '/h/projetos/lab',
+      '/h/projetos/lab/',
+      '/x/projetos/lab/Repo',
+      '/h/projetos/outro/Repo',
+      '/h/etc'
+    ]) {
+      igual(rels(R({ pastaDoPedido: p })), [['projetos/lab', 'lab', null]], String(p))
+      assert.ok(!R({ pastaDoPedido: p }).deduzido)
+    }
+    // a configuração vence a dedução
+    const c = resolverRepositorios({
+      apelido: 'lab',
+      cfgP: { repositorios: ['projetos/lab/Cfg'] },
+      casas,
+      pastaDoPedido: '/h/projetos/lab/Repo'
+    })
+    igual(rels(c), [['projetos/lab/Cfg', 'Cfg', null]])
+    assert.ok(!c.deduzido)
+    // a lista do pedido vence a dedução
+    igual(
+      rels(R({ lista: [{ pasta: '/h/projetos/lab/L' }], pastaDoPedido: '/h/projetos/lab/Repo' })),
+      [['projetos/lab/L', 'L', null]]
+    )
+    // pasta perigosa dentro do projeto: erro, como na lista
+    for (const p of ['/h/projetos/lab/../x', '/h/projetos/lab/.git', '/h/projetos/lab/a b'])
+      assert.match(R({ pastaDoPedido: p }).erro ?? '', /dentro de projetos\/lab/, p)
+  }
+)
+await caso(
+  'repositórios da atividade pelo pedido.json: repositoriosDoExecutor, projeto.repositorios com prioridade, e a pasta do projeto deduzida (com o registro)',
+  async () => {
+    const ctx = iniciarMulti({ lista: false })
+    try {
+      const { m, exe } = ctx
+      const pedidoArq = join(m.S, `${chaveAt(SLUG_A)}.pedido.json`)
+      const base = JSON.parse(readFileSync(pedidoArq, 'utf8'))
+      const lab = join(m.vpsHome, 'projetos', 'laboratorio')
+      const resolver = async (mudar, cfgP = {}) => {
+        const p = structuredClone(base)
+        mudar(p)
+        writeFileSync(pedidoArq, JSON.stringify(p))
+        const r = await exe.resolverDaAtividade(
+          { chaveVps: chaveAt(SLUG_A) },
+          'laboratorio',
+          cfgP,
+          nomeAt(SLUG_A)
+        )
+        return r.repositorios.map((x) => [x.rel, x.base, x.somenteLeitura])
+      }
+      igual(
+        await resolver((p) => {
+          p.repositoriosDoExecutor = [
+            { nome: 'R', pasta: join(lab, 'R'), branchBase: 'dev', somenteLeitura: true }
+          ]
+        }),
+        [['projetos/laboratorio/R', 'dev', true]]
+      )
+      igual(
+        await resolver((p) => {
+          p.repositoriosDoExecutor = [{ pasta: join(lab, 'R') }]
+          p.projeto.repositorios = [{ pasta: join(lab, 'P') }]
+        }),
+        [['projetos/laboratorio/P', null, false]],
+        'projeto.repositorios vem antes'
+      )
+      igual(
+        await resolver((p) => {
+          p.repositoriosDoExecutor = [{ pasta: join(lab, 'R') }]
+          p.projeto.repositorios = []
+        }),
+        [['projetos/laboratorio/R', null, false]],
+        'lista vazia em projeto.repositorios: vale a do executor'
+      )
+      await assert.rejects(
+        resolver((p) => {
+          p.repositoriosDoExecutor = [{ pasta: '/fora/projetos/laboratorio/R' }]
+        }),
+        /casa da VPS/,
+        'a mesma validação da lista'
+      )
+      const n0 = ctx.logs.length
+      igual(
+        await resolver((p) => {
+          p.projeto.pasta = join(lab, 'Repo')
+        }),
+        [['projetos/laboratorio/Repo', null, false]]
+      )
+      assert.ok(
+        ctx.logs.slice(n0).some((l) => /deduzido pela pasta do pedido/.test(l)),
+        ctx.logs.join('\n')
+      )
+      igual(
+        await resolver(
+          (p) => {
+            p.projeto.pasta = join(lab, 'Repo')
+          },
+          { repositorios: ['projetos/laboratorio/Cfg'] }
+        ),
+        [['projetos/laboratorio/Cfg', null, false]],
+        'a configuração vence'
+      )
+      igual(
+        await resolver((p) => {
+          p.projeto.pasta = lab
+        }),
+        [['projetos/laboratorio', null, false]],
+        'pasta igual ao projeto: como hoje'
+      )
+      igual(await resolver(() => {}), [['projetos/laboratorio', null, false]], 'sem pasta: como hoje')
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
 // --- 3. O contrato do plano: o que a instância grava e o que o executor lê ----------------------------------------------------
 await caso(
   'B4 junção núcleo: `opcoes` entra no plano que o dono aprovou (cartão sem `opcoes` não vale; opção diferente do cartão é recusada); campo opcional ausente e `undefined`, e a ordem das chaves, dão o mesmo plano',

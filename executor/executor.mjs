@@ -66,14 +66,18 @@ import {
   notarCartaoDeEscrita,
   ESCRITA,
   esteCaminhoDeIAFicaNaVps,
+  esteCaminhoDeIAPodeNascerNoOnboarding,
   esteCaminhoDeIAEhMisto,
   semCredencial
 } from './nucleo.mjs'
 
-/** Caminho de `.IA` que pode virar arquivo debaixo da pasta de base (nada de `..`, de caminho absoluto ou fora da `.IA`). */
+/**
+ * Caminho de `.IA` que pode virar arquivo debaixo da pasta de base (nada de `..`, de caminho absoluto ou fora da `.IA`). Além da
+ * `.IA`, só `CLAUDE.md` e `AGENTS.md` NA RAIZ (um nível, nome exato): quando o git não os rastreia eles seguem o caminho da `.IA`.
+ */
 const caminhoDeIASeguro = (c) =>
   typeof c === 'string' &&
-  /^(\.IA|docs\/\.IA)\//.test(c) &&
+  /^((\.IA|docs\/\.IA)\/|(CLAUDE|AGENTS)\.md$)/.test(c) &&
   !c.includes('\0') &&
   !c.includes('\\') &&
   c.split('/').every((p) => p && p !== '.' && p !== '..')
@@ -1426,6 +1430,7 @@ export class Executor {
   async resolverDaAtividade(v, apelido, cfgP, nomeInst) {
     const lidos = await this.vpsOp('ler', { ids: ['c:pedido.json'], chave: v.chaveVps })
     let lista = null
+    let pastaDoPedido = null
     let casas = []
     let textoDoPedido = ''
     if (lidos['c:pedido.json']?.existe) {
@@ -1435,14 +1440,18 @@ export class Executor {
       } catch {
         throw new Error('o pedido.json da atividade na VPS não é um JSON legível')
       }
-      lista = pedido?.projeto?.repositorios ?? null
+      // A ordem: `projeto.repositorios` (lista não vazia), senão `repositoriosDoExecutor` (a mesma forma, no nível de cima do pedido).
+      // As duas passam pela mesma validação em `resolverRepositorios`.
+      const naoVazia = (l) => (Array.isArray(l) && l.length ? l : null)
+      lista = naoVazia(pedido?.projeto?.repositorios) ?? naoVazia(pedido?.repositoriosDoExecutor)
+      if (typeof pedido?.projeto?.pasta === 'string') pastaDoPedido = pedido.projeto.pasta
       // O texto que o dono escreveu (a web grava em `pedidoBase64`). Base64 ilegível ou ausente: sem texto, nenhuma branch preexistente
       // é liberada.
       if (typeof pedido?.pedidoBase64 === 'string')
         textoDoPedido = Buffer.from(pedido.pedidoBase64, 'base64')
           .toString('utf8')
           .slice(0, 64 * 1024)
-      if (Array.isArray(lista) && lista.length) {
+      if ((Array.isArray(lista) && lista.length) || pastaDoPedido) {
         const c = await this.vpsOp('casa')
         // A `pasta` do pedido pode ser o caminho da VPS ou o da INSTÂNCIA (a ponte, lá dentro, vê `<casa da instância>/projetos/...` e
         // usa o que o pedido traz como está). Em produção as duas casas são `/home/jean`; com `vps.raiz` (árvore isolada) diferem.
@@ -1450,8 +1459,12 @@ export class Executor {
         casas = [c.casa, c.real, this.homeDe(nomeInst)]
       }
     }
-    const r = resolverRepositorios({ apelido, cfgP, lista, casas })
+    const r = resolverRepositorios({ apelido, cfgP, lista, casas, pastaDoPedido })
     if (r.erro) throw new Error(`repositórios da atividade: ${r.erro}`)
+    if (r.deduzido)
+      this.log(
+        `${apelido}: repositório deduzido pela pasta do pedido (${r.repositorios[0].rel}), sem lista de repositórios no pedido nem na configuração`
+      )
     return { ...r, textoDoPedido }
   }
   /**
@@ -3402,7 +3415,16 @@ export class Executor {
         (c) => base[c] !== arquivos[c]
       )
       // A ficha das guardas (criada, alterada ou apagada na instância) não volta: a versão da VPS é a que vale. Só o caminho no registro.
-      for (const c of mudou.filter(esteCaminhoDeIAFicaNaVps).sort())
+      // Exceção do ONBOARDING (sessão sem slug): o `ambientes.json` que NÃO existia no retrato inicial segue para a VPS, que só o cria se
+      // lá também não existir (e a forma for a mínima). Em sessão com slug nada nasce.
+      const nascem = new Set(
+        s.slug == null
+          ? mudou.filter(
+              (c) => c in arquivos && !(c in base) && esteCaminhoDeIAPodeNascerNoOnboarding(c)
+            )
+          : []
+      )
+      for (const c of mudou.filter((c) => esteCaminhoDeIAFicaNaVps(c) && !nascem.has(c)).sort())
         this.log(
           `${s.chave}: .IA ${rel}/${c}: mudança ignorada (a ficha das guardas não volta da instância)`
         )
@@ -3410,7 +3432,12 @@ export class Executor {
       for (const c of mudou.filter((c) => c in arquivos && esteCaminhoDeIAEhMisto(c)).sort())
         await this.devolverRoteiros(s, slug, rel, c, base[c])
       const mudados = mudou
-        .filter((c) => c in arquivos && !esteCaminhoDeIAFicaNaVps(c) && !esteCaminhoDeIAEhMisto(c))
+        .filter(
+          (c) =>
+            c in arquivos &&
+            (nascem.has(c) || !esteCaminhoDeIAFicaNaVps(c)) &&
+            !esteCaminhoDeIAEhMisto(c)
+        )
         .sort()
       for (let i = 0; i < mudados.length; i += 50) {
         const caminhos = mudados.slice(i, i + 50)
@@ -3421,7 +3448,8 @@ export class Executor {
             caminho,
             b64: lidos[caminho].b64,
             base: base[caminho] ?? null,
-            ...(baseB64 != null ? { baseB64 } : {})
+            ...(baseB64 != null ? { baseB64 } : {}),
+            ...(nascem.has(caminho) ? { criarSeAusente: true } : {})
           }
         })
         const r = await this.vpsOp(
@@ -3434,12 +3462,18 @@ export class Executor {
           gravado: 'gravado direto',
           mesclado: 'mesclado',
           conflito: 'conflito',
-          igual: 'igual na VPS'
+          igual: 'igual na VPS',
+          criado: 'criado na VPS (a ficha de ambientes do onboarding não existia lá)',
+          ignorado: 'ignorado (a ficha das guardas que já existe na VPS não muda)'
         }
-        for (const c of caminhos)
+        for (const c of caminhos) {
+          const res = String(r[c] ?? '')
           this.log(
-            `${s.chave}: .IA ${rel}/${c}: ${dizer[r[c]] ?? `resultado desconhecido (${r[c]})`}`
+            res.startsWith('recusado: ')
+              ? `${s.chave}: .IA ${rel}/${c}: não criado na VPS, a ficha tem forma inválida (${res.slice(10, 200)})`
+              : `${s.chave}: .IA ${rel}/${c}: ${dizer[r[c]] ?? `resultado desconhecido (${r[c]})`}`
           )
+        }
         this.log(
           `${s.chave}: .IA de ${rel}: ${caminhos.length - conflitos.length} devolvido(s)${conflitos.length ? `, ${conflitos.length} em conflito (${conflitos.join(', ')})` : ''}`
         )

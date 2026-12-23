@@ -17,6 +17,7 @@ import {
   rmSync,
   statSync,
   writeFileSync,
+  linkSync,
   lstatSync,
   readSync,
   realpathSync
@@ -879,6 +880,30 @@ function rodarApi(a, texto) {
 }
 
 const sha1 = (dados) => createHash('sha1').update(dados).digest('hex')
+/**
+ * A forma mínima do `ambientes.json` que o onboarding cria: JSON objeto não vazio em que cada valor é um objeto com `host`, `pasta` e
+ * `branchBase` textos não vazios. Devolve o motivo da recusa (sem eco do conteúdo, que pode ter segredo) ou null.
+ */
+function motivoDaFichaDeAmbientesInvalida(dados) {
+  let j
+  try {
+    j = JSON.parse(dados.toString('utf8'))
+  } catch {
+    return 'não é JSON legível'
+  }
+  if (!j || typeof j !== 'object' || Array.isArray(j)) return 'não é um objeto JSON'
+  const chaves = Object.keys(j)
+  if (!chaves.length) return 'objeto vazio'
+  for (const k of chaves) {
+    const v = j[k]
+    if (!v || typeof v !== 'object' || Array.isArray(v))
+      return `a entrada "${k.slice(0, 40)}" não é um objeto`
+    for (const campo of ['host', 'pasta', 'branchBase'])
+      if (typeof v[campo] !== 'string' || !v[campo].trim())
+        return `a entrada "${k.slice(0, 40)}" sem ${campo} em texto`
+  }
+  return null
+}
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
 
 /**
@@ -1539,21 +1564,59 @@ async function main() {
     const real = realpathSync(raizRepo)
     const { itens } = JSON.parse(lerTudoDoStdin().toString('utf8') || '{"itens":[]}')
     const r = {}
-    for (const { caminho, b64, base, baseB64 } of itens) {
+    for (const { caminho, b64, base, baseB64, criarSeAusente } of itens) {
       relSeguro(caminho)
-      if (!/^(\.IA|docs\/\.IA)\//.test(caminho)) throw new Error('caminho fora da .IA')
-      // Defesa em profundidade: a ficha das guardas do cliente (o que pode ser lido e escrito lá) é do dono, na VPS; o executor já não a
-      // devolve, e se um pedido a trouxer mesmo assim a VPS a ignora.
-      if (/^(docs\/)?\.IA\/environment\/(ambientes|preview)\.json$/.test(caminho)) {
-        r[caminho] = 'ignorado'
-        continue
-      }
+      // Além da `.IA`, só `CLAUDE.md` e `AGENTS.md` NA RAIZ (nome exato, um nível): `sub/CLAUDE.md`, `CLAUDE.md.bak` e afins não passam.
+      if (!/^((\.IA|docs\/\.IA)\/|(CLAUDE|AGENTS)\.md$)/.test(caminho))
+        throw new Error('caminho fora da .IA')
       const alvo = join(raizRepo, caminho)
       // Nada de escrever por um link: o caminho tem de sair debaixo do repositório de verdade.
       let pai = dirname(alvo)
       while (!existsSync(pai)) pai = dirname(pai)
       if (!(realpathSync(pai) + sep).startsWith(real + sep))
         throw new Error('caminho sai do repositório')
+      // Defesa em profundidade: a ficha das guardas do cliente (o que pode ser lido e escrito lá) é do dono, na VPS; o executor já não a
+      // devolve, e se um pedido a trouxer mesmo assim a VPS a ignora. ÚNICA exceção: o `ambientes.json` que o ONBOARDING criou na instância
+      // (`criarSeAusente`, que só o executor manda e só para a sessão sem slug) vale se NÃO existe nada nesse caminho na VPS e a forma é a
+      // mínima. Nunca altera nem apaga um existente; o `preview.json` nunca volta.
+      if (/^(docs\/)?\.IA\/environment\/(ambientes|preview)\.json$/.test(caminho)) {
+        if (criarSeAusente !== true || !/\/ambientes\.json$/.test(caminho)) {
+          r[caminho] = 'ignorado'
+          continue
+        }
+        let existe = true
+        try {
+          lstatSync(alvo)
+        } catch {
+          existe = false // `lstat`: um link solto também conta como "existe" (não se escreve por ele)
+        }
+        if (existe) {
+          r[caminho] = 'ignorado'
+          continue
+        }
+        const motivo = motivoDaFichaDeAmbientesInvalida(Buffer.from(b64, 'base64'))
+        if (motivo) {
+          r[caminho] = `recusado: ${motivo}`
+          continue
+        }
+        // Criação EXCLUSIVA: o arquivo vai inteiro para um temporário e `link` só cria o nome final se ele não existir (EEXIST = surgiu
+        // no meio, fica o que está lá). O `rename` do `escreverAtomico` sobrescreveria.
+        mkdirSync(dirname(alvo), { recursive: true })
+        if (!(realpathSync(dirname(alvo)) + sep).startsWith(real + sep))
+          throw new Error('caminho sai do repositório')
+        const tmp = `${alvo}.novo-${process.pid}-${Date.now()}`
+        writeFileSync(tmp, Buffer.from(b64, 'base64'), { flag: 'wx' })
+        try {
+          linkSync(tmp, alvo)
+          r[caminho] = 'criado'
+        } catch (e) {
+          if (e.code !== 'EEXIST') throw e
+          r[caminho] = 'ignorado'
+        } finally {
+          rmSync(tmp, { force: true })
+        }
+        continue
+      }
       const dados = Buffer.from(b64, 'base64')
       // Base sem o hash que o executor registrou na criação não é base: sem mescla.
       let baseDados = baseB64 != null ? Buffer.from(baseB64, 'base64') : null

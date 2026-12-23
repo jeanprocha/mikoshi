@@ -304,6 +304,8 @@ function relSeguro(rel, o = 'caminho') {
 
 const LIMITE_IA = 4 * 1024 * 1024
 const PASTAS_IA = ['.IA', 'docs/.IA']
+// Fora das pastas, só estes dois nomes e só na raiz de cada raiz (o git os devolve pela branch quando os rastreia).
+const ARQUIVOS_DA_RAIZ_IA = ['CLAUDE.md', 'AGENTS.md']
 
 /**
  * Os arquivos da base de conhecimento que NÃO estão no git, por repositório: `{ rel: { 'caminho': sha1 } }`. Num repositório são os
@@ -319,7 +321,8 @@ function retratoDaIA(rels) {
     if (!existsSync(raiz)) continue
     let nomes
     if (existsSync(join(raiz, '.git'))) {
-      const g = spawnSync('git', ['-C', raiz, 'ls-files', '--others', '-z', '--', ...PASTAS_IA], {
+      const pathspec = [...PASTAS_IA, ...ARQUIVOS_DA_RAIZ_IA]
+      const g = spawnSync('git', ['-C', raiz, 'ls-files', '--others', '-z', '--', ...pathspec], {
         maxBuffer: 1 << 26
       })
       if (g.status !== 0) continue
@@ -344,6 +347,8 @@ function retratoDaIA(rels) {
       }
       // As DUAS pastas, como no git (`PASTAS_IA`): a pasta de um projeto de vários repositórios não é um repositório e tem a `.IA` e a `docs/.IA` dela.
       for (const pasta of PASTAS_IA) andar(join(raiz, pasta), pasta)
+      // O `lstat` abaixo descarta o que não é arquivo comum (link, pasta) e o que não existe.
+      nomes.push(...ARQUIVOS_DA_RAIZ_IA)
     }
     const arquivos = {}
     tamanhos[rel] = {}
@@ -676,7 +681,10 @@ try {
     const r = {}
     for (const caminho of a.caminhos ?? []) {
       relSeguro(caminho)
-      if (!/^(\.IA|docs\/\.IA)\//.test(caminho)) throw new Error('caminho fora da .IA')
+      if (!/^((\.IA|docs\/\.IA)\/|(CLAUDE|AGENTS)\.md$)/.test(caminho))
+        throw new Error('caminho fora da .IA')
+      // Nunca por um link: o arquivo lido tem de ser comum (o retrato já os descarta; aqui vale para pedido feito à mão).
+      if (!lstatSync(join(raiz, caminho)).isFile()) throw new Error('caminho não é arquivo comum')
       const dados = readFileSync(join(raiz, caminho))
       r[caminho] = { b64: dados.toString('base64'), hash: sha1(dados) }
     }

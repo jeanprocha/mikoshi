@@ -606,9 +606,18 @@ export function motivoProtegidoInvalido(p) {
  * ela vale a configuração do executor. Os protegidos efetivos são a UNIÃO do pedido e da configuração.
  *  - `lista`: o que o pedido trouxe (ou null); `casas`: os caminhos absolutos que valem como "casa" da VPS (HOME e o realpath dele).
  *  - `base` nula = "a branch em uso quando o clone chegar à instância" (o executor a lê depois da cópia).
- * Devolve `{ erro }` ou `{ repositorios: [{ rel, nome, base, somenteLeitura }], protegidos: { rel: [..] } }`.
+ * Sem lista e sem `cfgP.repositorios`, `pastaDoPedido` (o `projeto.pasta` do pedido) DENTRO de `projetos/<apelido>/` (um nível ou mais
+ * abaixo; é o projeto de um repositório só cujo clone fica numa subpasta) vale como o único repositório e vem `deduzido: true`.
+ * Pasta igual a `projetos/<apelido>`, fora da casa ou fora do projeto: como antes (a configuração ou a pasta do projeto).
+ * Devolve `{ erro }` ou `{ repositorios: [{ rel, nome, base, somenteLeitura }], protegidos: { rel: [..] }, deduzido? }`.
  */
-export function resolverRepositorios({ apelido, cfgP, lista = null, casas = [] }) {
+export function resolverRepositorios({
+  apelido,
+  cfgP,
+  lista = null,
+  casas = [],
+  pastaDoPedido = null
+}) {
   const cfgBase = cfgP.branchBase ?? null
   const cfgProt = cfgP.protegidos ?? {}
   if (
@@ -638,6 +647,7 @@ export function resolverRepositorios({ apelido, cfgP, lista = null, casas = [] }
     if (e) return { erro: e }
   }
   let repositorios
+  let deduzido = false
   if (Array.isArray(lista) && lista.length) {
     repositorios = []
     for (const [i, it] of lista.entries()) {
@@ -665,16 +675,41 @@ export function resolverRepositorios({ apelido, cfgP, lista = null, casas = [] }
       })
     }
   } else {
-    repositorios = (cfgP.repositorios ?? [`projetos/${apelido}`]).map((rel) => ({
-      rel,
-      nome: rel.split('/').pop(),
-      base: baseDaConfig(rel),
-      somenteLeitura: false
-    }))
+    let relDaPasta = null
+    if (cfgP.repositorios == null && typeof pastaDoPedido === 'string') {
+      const casa = casas.find((c) => c && pastaDoPedido.startsWith(`${c.replace(/\/$/, '')}/`))
+      const rel = casa
+        ? pastaDoPedido.slice(casa.replace(/\/$/, '').length + 1).replace(/\/$/, '')
+        : null
+      if (rel?.startsWith(`projetos/${apelido}/`)) {
+        if (!repositorioDoProjeto(rel, apelido))
+          return {
+            erro: `a pasta ${rel} do pedido não é um caminho válido dentro de projetos/${apelido}/`
+          }
+        relDaPasta = rel
+      }
+    }
+    if (relDaPasta) {
+      deduzido = true
+      repositorios = [
+        {
+          rel: relDaPasta,
+          nome: relDaPasta.split('/').pop(),
+          base: baseDaConfig(relDaPasta),
+          somenteLeitura: false
+        }
+      ]
+    } else
+      repositorios = (cfgP.repositorios ?? [`projetos/${apelido}`]).map((rel) => ({
+        rel,
+        nome: rel.split('/').pop(),
+        base: baseDaConfig(rel),
+        somenteLeitura: false
+      }))
   }
   for (const r of repositorios)
     if (r.base != null && !refValida(r.base)) return { erro: `base de ${r.rel} fora do padrão` }
-  return { repositorios, protegidos }
+  return deduzido ? { repositorios, protegidos, deduzido } : { repositorios, protegidos }
 }
 
 /**
@@ -1591,6 +1626,14 @@ export function decidirEscrita({ registro, cartao, pedido, agoraMs }) {
 export const esteCaminhoDeIAFicaNaVps = (caminho) =>
   typeof caminho === 'string' &&
   /^(docs\/)?\.IA\/environment\/(ambientes|preview)\.json$/.test(caminho)
+
+/**
+ * Única ficha das guardas que pode NASCER na instância: o `ambientes.json` que o onboarding (sessão sem slug) cria quando o projeto
+ * ainda não tem um. A VPS só o grava se não existir nada ali e a forma for a mínima; um existente nunca é tocado e o `preview.json`
+ * nunca volta.
+ */
+export const esteCaminhoDeIAPodeNascerNoOnboarding = (caminho) =>
+  typeof caminho === 'string' && /^(docs\/)?\.IA\/environment\/ambientes\.json$/.test(caminho)
 
 /**
  * O `navegador.json` da `.IA/environment` é MISTO: o dono grava pela web a guarda da prova de tela (endereços, logins, ambiente de teste,

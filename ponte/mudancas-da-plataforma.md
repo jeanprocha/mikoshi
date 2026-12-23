@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-23 18:01
+Em instância, `CLAUDE.md` e `AGENTS.md` da raiz do repositório (e os da pasta do projeto), quando o git não os rastreia, passam a voltar para a VPS no fechamento, como a `docs/.IA`; antes se perdiam. No onboarding em instância, o `ambientes.json` criado volta se ainda não existe na VPS; um existente nunca muda. Em projeto de um repositório só o executor passa a achar o clone sozinho.
+
 ## 2026-12-23 17:35
 Projeto no nível "branch da atividade" com um ambiente só no `ambientes.json` (que não seja produção): a atividade aberta sem `ambiente` passa a herdá-lo. A branch nasce de `origin/<base>` e o `concluir_atividade` a publica; antes ficava local e nada era publicado. PR e merge continuam do Jean.
 `vendor/bin/phpunit` agora é comando de teste aceito (sem variável de ambiente na frente).
