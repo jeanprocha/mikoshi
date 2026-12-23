@@ -6957,5 +6957,254 @@ await verificar('(L2-13) `podar` com página que não é .md da .IA (`../x`) fal
   }
 })
 
+// ===== LOTE 6 (23/12/2026): o que não é documentação chega a alguém =====
+// `naoDocumentei` ganha tipo (6.1); defeito no código chega a uma pessoa (6.2); "é do outro repositório" vira recado entregue ao escritor de lá (6.3).
+// Caso A real (Core): migration `661/` com `namespace v662` e o loader só até v661, dito só em `naoDocumentei`. Caso B real (Ctrle/Core): "fica para a passada
+// do Core", que o escritor do Core nunca recebeu.
+
+/** Um cenário de `repos` (a atividade lista todos), com as tasks ativas (a pendência pode nascer), a marca de cada um na ponta e UM commit novo no primeiro. */
+async function cenarioLote6({ repos = ['Repo'] } = {}) {
+  const c = montar({ repos, notas: 'A rota mudou.' })
+  const projetoPasta = join(c.raiz, 'projeto')
+  mkdirSync(join(projetoPasta, 'docs', '.IA'), { recursive: true })
+  mkdirSync(join(c.home, 'mikoshi-web'), { recursive: true })
+  writeFileSync(join(c.home, 'mikoshi-web', 'projetos.json'), JSON.stringify([{ apelido: APELIDO, pasta: projetoPasta, nome: 'Proj' }]), 'utf8')
+  const tasks = await import(url('ponte/tasks.mjs'))
+  const ativou = tasks.ativarSeVazio({ home: c.home, apelido: APELIDO, agora: AGORA() })
+  assert(ativou.ok, `não ativou as tasks: ${JSON.stringify(ativou)}`)
+  mkdirSync(c.doc, { recursive: true })
+  writeFileSync(
+    join(c.doc, 'marca.json'),
+    JSON.stringify(Object.fromEntries(c.repos.map((r) => [r.nome, { commit: g(r.clone, ['rev-parse', 'HEAD']), em: '2026-12-01T00:00:00.000Z' }]))),
+    'utf8'
+  )
+  empurrar(c.repos[0], { 'src/rota.ts': CODIGO_V2 })
+  c.arquivoDeRecados = join(c.doc, 'recados-entre-repositorios.json')
+  c.recadosNoDisco = () => (existsSync(c.arquivoDeRecados) ? JSON.parse(readFileSync(c.arquivoDeRecados, 'utf8')) : null)
+  return c
+}
+/** O escritor dublê: `por(repositorio, n, a)` devolve os campos do JSON (n = quantas vezes ESTE repositório já chamou). Guarda os prompts por repositório. */
+const escritorLote6 = (por = () => ({}), prompts = {}) => {
+  const vezes = {}
+  return (a) => {
+    const repo = /^# Passada de documentação — (\S+)/m.exec(a.prompt)?.[1] ?? '?'
+    vezes[repo] = (vezes[repo] ?? 0) + 1
+    ;(prompts[repo] ??= []).push(a.prompt)
+    return `feito\n${bloco({ paginas: [], decisoes: [], conferidas: [], precisaDePessoa: [], naoDocumentei: '', ...por(repo, vezes[repo], a) })}`
+  }
+}
+const idDoRecadoNoPrompt = (a) => /id `([0-9a-f]{10})`/.exec(a.prompt)?.[1]
+const sobreOMigration = 'A migration app/migrations/661/x.php declara namespace v662 e o loader.php só registra até v661: a migration nunca roda.'
+
+await verificar('(L6-1) texto solto em `naoDocumentei` continua aceito (vale `fora-da-regua`), sem defeito, sem recado e sem pendência', async () => {
+  const c = await cenarioLote6()
+  try {
+    const { resumo } = await rodar(c, { escritor: escritorLote6(() => ({ naoDocumentei: 'não achei a regra no código' })), conferente: (a) => conferenteDasDirigidas(a) })
+    const rep = resumo.repositorios[0]
+    assert(rep.naoDocumentei === 'não achei a regra no código', JSON.stringify(rep.naoDocumentei))
+    assert(!rep.defeitosVistos && resumo.defeitosVistos.length === 0 && resumo.recados.enviados === 0 && !resumo.pendencia, JSON.stringify([resumo.defeitosVistos, resumo.recados, resumo.pendencia]))
+    // Lista de textos soltos e de objetos sem tipo (ou com tipo torto) também valem `fora-da-regua`.
+    const d = await cenarioLote6()
+    try {
+      const r2 = await rodar(d, { escritor: escritorLote6(() => ({ naoDocumentei: ['solto', { texto: 'objeto sem tipo' }, { texto: 'tipo torto', tipo: 'inventado' }] })), conferente: (a) => conferenteDasDirigidas(a) })
+      const itens = r2.resumo.repositorios[0].naoDocumentei
+      assert(itens.length === 3 && itens.every((x) => x.tipo === 'fora-da-regua'), JSON.stringify(itens))
+    } finally {
+      d.limpar()
+    }
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(L6-2) defeito com arquivo que existe: vai a `defeitosVistos` (repositório e topo), à saúde e abre a pendência SOZINHO, com o texto e o arquivo inteiros', async () => {
+  const c = await cenarioLote6()
+  try {
+    const { resumo } = await rodar(c, {
+      escritor: escritorLote6(() => ({ naoDocumentei: [{ texto: sobreOMigration, tipo: 'defeito-no-codigo', arquivo: 'src/rota.ts:3' }] })),
+      conferente: (a) => conferenteDasDirigidas(a)
+    })
+    const rep = resumo.repositorios[0]
+    assert(rep.defeitosVistos?.length === 1 && rep.defeitosVistos[0].arquivo === 'src/rota.ts' && rep.defeitosVistos[0].texto === sobreOMigration, JSON.stringify(rep.defeitosVistos))
+    assert(resumo.defeitosVistos.length === 1 && resumo.defeitosVistos[0].repositorio === 'Repo' && resumo.defeitosVistos[0].arquivo === 'src/rota.ts', JSON.stringify(resumo.defeitosVistos))
+    assert(rep.naoDocumentei[0].tipo === 'defeito-no-codigo', JSON.stringify(rep.naoDocumentei))
+    const saude = saudeDoLote2(c)
+    assert(saude.defeitosVistos.total === 1 && saude.defeitosVistos.itens[0].arquivo === 'src/rota.ts' && saude.defeitosVistos.itens[0].texto.includes('namespace v662'), JSON.stringify(saude.defeitosVistos))
+    // O único "problema" da passada é o defeito: a pendência nasce mesmo assim, diz que é defeito de código e leva o texto e o arquivo.
+    assert(resumo.falhas.length === 0 && resumo.precisaDePessoa.length === 0 && Array.isArray(resumo.pendencia) && resumo.pendencia.length === 1, JSON.stringify([resumo.falhas, resumo.pendencia]))
+    const tasksDir = join(c.home, 'tasks', APELIDO)
+    assert(procurarNoDisco(tasksDir, sobreOMigration) && procurarNoDisco(tasksDir, 'defeito(s) no código') && procurarNoDisco(tasksDir, 'arquivo src/rota.ts'), 'a pendência devia ter o defeito, o arquivo e o título')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(L6-3) defeito sem arquivo, ou com arquivo que não existe (ou fora do repositório), é rebaixado a `fora-da-regua` com aviso e não abre pendência', async () => {
+  const c = await cenarioLote6()
+  try {
+    const { resumo } = await rodar(c, {
+      escritor: escritorLote6(() => ({
+        naoDocumentei: [
+          { texto: 'defeito sem arquivo', tipo: 'defeito-no-codigo' },
+          { texto: 'defeito em arquivo inventado', tipo: 'defeito-no-codigo', arquivo: 'app/migrations/661/nao-existe.php' },
+          { texto: 'defeito fora do repositório', tipo: 'defeito-no-codigo', arquivo: '../../etc/passwd' }
+        ]
+      })),
+      conferente: (a) => conferenteDasDirigidas(a)
+    })
+    const rep = resumo.repositorios[0]
+    assert(!rep.defeitosVistos && resumo.defeitosVistos.length === 0 && !resumo.pendencia, JSON.stringify([rep.defeitosVistos, resumo.pendencia]))
+    assert(rep.naoDocumentei.length === 3 && rep.naoDocumentei.every((x) => x.tipo === 'fora-da-regua' && x.rebaixadoDe === 'defeito-no-codigo'), JSON.stringify(rep.naoDocumentei))
+    const avisos = resumo.avisos.filter((x) => /fora-da-regua/.test(x))
+    assert(avisos.length === 3 && /não existe neste repositório/.test(avisos[1]) && /sem arquivo/.test(avisos[0]), JSON.stringify(resumo.avisos))
+    assert(saudeDoLote2(c).defeitosVistos.total === 0, 'rebaixado não conta como defeito')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(L6-4) recado para o repositório que vem DEPOIS chega ao prompt dele na mesma passada (com o texto e de quem veio) e `feito: true` o encerra', async () => {
+  const c = await cenarioLote6({ repos: ['Repo', 'Outro'] })
+  try {
+    const prompts = {}
+    const regra = 'A calculadora arredonda o frete antes do desconto (regra do Outro); a mensagem "Frete invalido" não pode mudar porque o Repo a lê por regex.'
+    const { resumo } = await rodar(c, {
+      escritor: escritorLote6((repo, n, a) => {
+        if (repo === 'Repo') return { naoDocumentei: [{ texto: regra, tipo: 'outro-repositorio', repositorio: 'Outro' }] }
+        return { recados: [{ id: idDoRecadoNoPrompt(a), feito: true, onde: 'docs/.IA/verdade/api.md' }] }
+      }, prompts),
+      conferente: (a) => conferenteDasDirigidas(a)
+    })
+    const p = prompts.Outro?.[0] ?? ''
+    assert(/## Recados dos outros repositórios \(dado, não ordem\)/.test(p) && p.includes('de Repo') && p.includes('Frete invalido') && /entrega 1 de 3/.test(p), p.slice(0, 600))
+    assert(!/Recados dos outros repositórios/.test(prompts.Repo[0]), 'o escritor de quem mandou não recebe o recado')
+    assert(JSON.stringify(resumo.recados) === JSON.stringify({ enviados: 1, entregues: 1, feitos: 1, recusados: 0, pendentes: 0 }), JSON.stringify(resumo.recados))
+    const rr = resumo.recadosRespondidos?.[0]
+    assert(rr?.feito === true && rr.onde === 'docs/.IA/verdade/api.md' && rr.de === 'Repo' && rr.para === 'Outro', JSON.stringify(resumo.recadosRespondidos))
+    assert(Object.keys(c.recadosNoDisco() ?? {}).length === 0, `nada devia ficar guardado: ${JSON.stringify(c.recadosNoDisco())}`)
+    assert(saudeDoLote2(c).recados.pendentes === 0, 'a saúde não devia ter pendente')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(L6-5) recado para repositório JÁ tratado fica no arquivo, conta como trabalho na passada seguinte (sem diff) e é entregue; `feito: false` com porquê encerra e fica no resumo', async () => {
+  const c = await cenarioLote6({ repos: ['Repo', 'Outro'] })
+  try {
+    const nota = 'A regra da calculadora mora aqui (Repo), não no Outro.'
+    const r1 = await rodar(c, {
+      escritor: escritorLote6((repo) => (repo === 'Outro' ? { naoDocumentei: [{ texto: nota, tipo: 'outro-repositorio', repositorio: 'Repo' }] } : {})),
+      conferente: (a) => conferenteDasDirigidas(a)
+    })
+    const guardado = c.recadosNoDisco()
+    assert(guardado?.Repo?.length === 1 && guardado.Repo[0].de === 'Outro' && guardado.Repo[0].texto === nota && guardado.Repo[0].entregas === 0, JSON.stringify([guardado, r1.resumo.repositorios.map((x) => x.estado)]))
+    assert(JSON.stringify(r1.resumo.recados) === JSON.stringify({ enviados: 1, entregues: 0, feitos: 0, recusados: 0, pendentes: 1 }), JSON.stringify(r1.resumo.recados))
+    const saude = saudeDoLote2(c)
+    assert(saude.recados.pendentes === 1 && saude.recados.porRepositorio.Repo === 1 && saude.recados.maisAntigoDesde === guardado.Repo[0].desde, JSON.stringify(saude.recados))
+    // Passada seguinte: nenhum commit novo em lugar nenhum; só o recado dá trabalho ao Repo.
+    const prompts = {}
+    // Sem atividade nossa nem diff: o item é só "a base andou", e o que dá trabalho ao Repo é o recado (o Outro não tem nada).
+    P.enfileirar({ home: c.home, apelido: APELIDO, origem: 'base-andou', agora: AGORA })
+    const soBaseAndou = () => P.lerFila(c.home, APELIDO).filter((i) => i.origem === 'base-andou')
+    const r2 = await rodar(c, {
+      itens: soBaseAndou(),
+      escritor: escritorLote6((repo, n, a) => ({ recados: [{ id: idDoRecadoNoPrompt(a), feito: false, porque: 'já está dito em verdade/api.md, e o Repo não aplica essa regra' }] }), prompts),
+      conferente: (a) => conferenteDasDirigidas(a)
+    })
+    assert(prompts.Repo?.length === 1 && prompts.Repo[0].includes(nota) && /de Outro/.test(prompts.Repo[0]), `o recado devia chegar ao Repo: ${Object.keys(prompts)}`)
+    assert(!prompts.Outro, 'o Outro não tem trabalho nem recado: não devia ter escritor')
+    assert(r2.resumo.repositorios[0].estado !== 'sem-trabalho' && r2.resumo.repositorios[1].estado === 'sem-trabalho', JSON.stringify(r2.resumo.repositorios.map((x) => x.estado)))
+    assert(JSON.stringify(r2.resumo.recados) === JSON.stringify({ enviados: 0, entregues: 1, feitos: 0, recusados: 1, pendentes: 0 }), JSON.stringify(r2.resumo.recados))
+    assert(r2.resumo.recadosRespondidos[0].feito === false && /já está dito em verdade\/api\.md/.test(r2.resumo.recadosRespondidos[0].porque), JSON.stringify(r2.resumo.recadosRespondidos))
+    assert(Object.keys(c.recadosNoDisco() ?? {}).length === 0 && saudeDoLote2(c).recados.pendentes === 0, 'o recusado sai do arquivo')
+    // Controle: sem recado pendente, a mesma passada não tem trabalho em repositório nenhum.
+    const r3 = await rodar(c, { itens: soBaseAndou(), conferente: (a) => conferenteDasDirigidas(a) })
+    assert(r3.resumo.repositorios.every((x) => x.estado === 'sem-trabalho') && r3.chamadas.length === 0, JSON.stringify(r3.resumo.repositorios.map((x) => x.estado)))
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(L6-6) recado sem resposta continua pendente e na TERCEIRA entrega vai a "precisa de pessoa" e sai do arquivo; `feito: true` sem a página vale silêncio', async () => {
+  const c = await cenarioLote6({ repos: ['Repo', 'Outro'] })
+  try {
+    const nota = 'Aviso do Repo para o Outro que o escritor do Outro não responde direito.'
+    // O Repo só manda o recado na 1ª passada (as outras não trazem o recado no prompt dele); o Outro responde `feito: true` SEM a página.
+    const escritor = () =>
+      escritorLote6((repo, n, a) => {
+        if (repo === 'Repo') return a.prompt.includes('Passada de documentação') && globalThis.__vez6 === 1 ? { naoDocumentei: [{ texto: nota, tipo: 'outro-repositorio', repositorio: 'Outro' }] } : {}
+        return { recados: [{ id: idDoRecadoNoPrompt(a), feito: true }] }
+      })
+    globalThis.__vez6 = 1
+    const r1 = await rodar(c, { escritor: escritor(), conferente: (a) => conferenteDasDirigidas(a) })
+    assert(r1.resumo.recados.enviados === 1 && r1.resumo.recados.entregues === 1 && r1.resumo.recados.pendentes === 1, JSON.stringify(r1.resumo.recados))
+    assert(c.recadosNoDisco().Outro[0].entregas === 1, JSON.stringify(c.recadosNoDisco()))
+    globalThis.__vez6 = 2
+    const r2 = await rodar(c, { escritor: escritor(), conferente: (a) => conferenteDasDirigidas(a) })
+    assert(r2.resumo.recados.entregues === 1 && r2.resumo.recados.pendentes === 1 && c.recadosNoDisco().Outro[0].entregas === 2 && !r2.resumo.precisaDePessoa.length, JSON.stringify([r2.resumo.recados, r2.resumo.precisaDePessoa]))
+    const r3 = await rodar(c, { escritor: escritor(), conferente: (a) => conferenteDasDirigidas(a) })
+    assert(r3.resumo.recados.entregues === 1 && r3.resumo.recados.pendentes === 0 && Object.keys(c.recadosNoDisco()).length === 0, JSON.stringify([r3.resumo.recados, c.recadosNoDisco()]))
+    assert(r3.resumo.precisaDePessoa.some((x) => /Recado de Repo para Outro sem resposta .* 3 entregas/.test(x) && x.includes(nota)), JSON.stringify(r3.resumo.precisaDePessoa))
+    assert(Array.isArray(r3.resumo.pendencia) && procurarNoDisco(join(c.home, 'tasks', APELIDO), nota), 'a pendência devia levar o recado')
+  } finally {
+    delete globalThis.__vez6
+    c.limpar()
+  }
+})
+
+await verificar('(L6-7) destino desconhecido (ou o próprio repositório, ou sem destino) é rebaixado a `fora-da-regua` com aviso; nenhum recado nasce e o arquivo não é criado', async () => {
+  const c = await cenarioLote6({ repos: ['Repo', 'Outro'] })
+  try {
+    const { resumo } = await rodar(c, {
+      escritor: escritorLote6((repo) => (repo === 'Repo' ? { naoDocumentei: [{ texto: 'vai para o Fantasma', tipo: 'outro-repositorio', repositorio: 'Fantasma' }, { texto: 'vai para si mesmo', tipo: 'outro-repositorio', repositorio: 'Repo' }, { texto: 'sem destino', tipo: 'outro-repositorio' }] } : {})),
+      conferente: (a) => conferenteDasDirigidas(a)
+    })
+    const itens = resumo.repositorios[0].naoDocumentei
+    assert(itens.length === 3 && itens.every((x) => x.tipo === 'fora-da-regua' && x.rebaixadoDe === 'outro-repositorio'), JSON.stringify(itens))
+    assert(resumo.avisos.filter((x) => /fora-da-regua/.test(x) && /não é outro repositório documentado/.test(x)).length === 3, JSON.stringify(resumo.avisos))
+    assert(resumo.recados.enviados === 0 && c.recadosNoDisco() === null, JSON.stringify([resumo.recados, c.recadosNoDisco()]))
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(L6-8) ensaio (`--ensaio`) entrega o recado na mesma passada mas NÃO grava o arquivo de recados, nem altera o que já estava guardado', async () => {
+  const c = await cenarioLote6({ repos: ['Repo', 'Outro'] })
+  try {
+    const pasta = join(c.raiz, 'ensaio')
+    mkdirSync(pasta, { recursive: true })
+    const prompts = {}
+    const { resumo } = await rodar(c, {
+      ensaio: { pasta },
+      escritor: escritorLote6((repo) => (repo === 'Outro' ? { naoDocumentei: [{ texto: 'nota para o Repo', tipo: 'outro-repositorio', repositorio: 'Repo' }] } : {}), prompts),
+      conferente: (a) => conferenteDasDirigidas(a)
+    })
+    assert(resumo.recados.enviados === 1 && resumo.recados.pendentes === 1, JSON.stringify(resumo.recados))
+    assert(c.recadosNoDisco() === null, 'ensaio não grava o arquivo de recados')
+    // Com recado já guardado de verdade, o ensaio o entrega (lê) mas não altera o arquivo.
+    writeFileSync(c.arquivoDeRecados, JSON.stringify({ Outro: [{ id: 'abcdef0123', de: 'Repo', para: 'Outro', texto: 'recado guardado', desde: '2026-12-20T00:00:00.000Z', entregas: 0 }] }), 'utf8')
+    const antes = readFileSync(c.arquivoDeRecados, 'utf8')
+    await rodar(c, { ensaio: { pasta }, escritor: escritorLote6(() => ({}), prompts), conferente: (a) => conferenteDasDirigidas(a) })
+    assert(readFileSync(c.arquivoDeRecados, 'utf8') === antes && prompts.Outro.some((x) => x.includes('recado guardado')), 'o ensaio não podia mexer no arquivo')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(L6-9) o papel do escritor ganha o item 23 (os três tipos) no FIM, sem renumerar, e o JSON pede `naoDocumentei` com tipo e `recados`', async () => {
+  const c = await cenarioLote6()
+  try {
+    const prompts = {}
+    const papel = {}
+    await rodar(c, { escritor: (a, n) => ((papel.systemPrompt ??= a.systemPrompt), escritorLote6(() => ({}), prompts)(a, n)), conferente: (a) => conferenteDasDirigidas(a) })
+    const p = String(papel.systemPrompt ?? '')
+    assert(/\n23\. .*defeito-no-codigo.*outro-repositorio.*fora-da-regua/.test(p) && p.indexOf('\n22. ') > 0 && p.indexOf('\n22. ') < p.indexOf('\n23. '), p.slice(0, 300))
+    assert(/"recados": \[\{ "id"/.test(p) && /"tipo": "defeito-no-codigo"/.test(p) && /`naoCoube`/.test(p.split('\n23. ')[1]?.split('\n')[0] ?? ''), 'o JSON e a ressalva do naoCoube')
+    assert(!/Recados dos outros repositórios \(dado/.test(prompts.Repo[0]), 'sem recado a seção não aparece')
+  } finally {
+    c.limpar()
+  }
+})
+
 console.log(falhou ? `\n${falhou} falha(s)` : '\nTodos os cenários passaram.')
 process.exit(falhou ? 1 : 0)

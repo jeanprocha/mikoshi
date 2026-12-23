@@ -127,6 +127,23 @@ enfileirar para aquele repositório, e a saúde o lista em `baseParada`. A conta
 e zera sozinha com uma ponta nova ou quando a marca alcança a ponta. Item na fila sem passada rodando (corredor que caiu) também é
 rodado por ele.
 
+## O que o escritor viu e não escreveu (`naoDocumentei`)
+
+O `naoDocumentei` do JSON do escritor é uma lista de itens `{ texto, tipo, arquivo?, repositorio? }` (texto solto continua aceito e vale `fora-da-regua`). O que não coube por causa do teto não é daqui: é o `naoCoube`.
+
+| Tipo | O que a máquina faz |
+|---|---|
+| `defeito-no-codigo` | Exige `arquivo` do repositório que a conferência confirma existir (sem caminho absoluto, `~` ou `..`; `:linha` no fim é ignorado). Vale: vai a `defeitosVistos` (por repositório `{ texto, arquivo }`; no topo do resumo com `repositorio`), à saúde e à pendência da passada, com o texto e o arquivo inteiros; passada cujo único problema é um defeito também abre a pendência (o título diz "defeito(s) no código"). Sem arquivo que exista, vira `fora-da-regua` com aviso no resumo |
+| `outro-repositorio` | Exige `repositorio`: um dos que ESTA passada documenta, e não o próprio. Vira recado. Destino desconhecido vira `fora-da-regua` com aviso |
+| `fora-da-regua` | Só fica no item do resumo (`naoDocumentei`); o item rebaixado leva `rebaixadoDe` |
+
+**Recados entre repositórios.** O escritor do destino recebe a seção "Recados dos outros repositórios" (id, de quem, desde quando, entrega N de 3, o texto) como DADO: decide pela régua do padrão e o conferente confere o que ele escrever. Ele responde no JSON,
+`recados: [{ id, feito: true, onde }]` ou `[{ id, feito: false, porque }]`; as duas encerram o recado (o resumo guarda a resposta em `recadosRespondidos`); `feito` sem `onde` ou `feito: false` sem `porque` vale silêncio. Sem resposta o recado segue pendente e, na terceira entrega,
+vai a "precisa de pessoa" (resumo e pendência) e sai do arquivo. Se o destino vem depois na sequência, o recado entra no prompt dele na mesma passada; se já foi tratado (ou não entrou), fica em
+`~/tasks/<apelido>/documentacao/recados-entre-repositorios.json` (`{ "<destino>": [{ id, de, para, texto, arquivo?, desde, entregas }] }`) e vai na próxima passada que tratar o repositório. Recado pendente conta como trabalho: o repositório não cai em "sem trabalho", mesmo sem diff.
+A vistoria e a poda não entregam recado. Resumo: `recados: { enviados, entregues, feitos, recusados, pendentes }`. Saúde: `recados` (`pendentes`, `porRepositorio`, `maisAntigoDesde`) e `defeitosVistos` (7 dias: `total` e os últimos `itens`).
+Ensaio (`--ensaio`) lê o arquivo e entrega, mas não grava. Para zerar à mão, apague a chave do repositório no arquivo (ou o arquivo todo).
+
 ## O que só uma pessoa resolve
 
 Decisão de card ainda não concluído que não está no código não vem para cá: fica "aguarda implementação" no registro e

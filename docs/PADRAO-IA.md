@@ -172,6 +172,9 @@ docs/.IA/
   de saída antes de acrescentar). Cada item (`## `) que ele tira vai declarado, com a regra de saída (`teste-pega`, `foi-para-a-verdade`, `juntado` ou `ficou-falso`) e o destino; a máquina
   recusa o item que sumiu sem declaração, a declaração que ela desmente (página inexistente, título que não está lá) e o espaçamento entre itens tirado para caber. O que não cabe no teto
   não se perde: o escritor o devolve em `naoCoube`, e o fato inteiro vai ao resumo, à saúde e à pendência. A poda geral é o comando `podar` (§16).
+- **O que o escritor vê e não documenta também chega a alguém.** O `naoDocumentei` tem tipo: `defeito-no-codigo` (cita um arquivo que existe; vai ao resumo, à saúde e à pendência da passada, e sem arquivo
+  vale `fora-da-regua`), `outro-repositorio` (vira recado ao escritor do repositório dito, na mesma passada se ele vem depois, senão na seguinte; ele o confere como dado, pela régua deste padrão, e responde `feito` ou
+  `feito: false` com o porquê; sem resposta em 3 entregas vai a uma pessoa) e `fora-da-regua` (só o resumo).
 - Decisão de processo que vale para o projeto todo (como o review proporcional) fica uma vez só, no repositório-dono; os outros apontam para ela e não a copiam.
 
 ## 8. Num projeto (a pasta acima dos repositórios)
@@ -393,6 +396,8 @@ O merge da atividade não aprova a base da verdade, porque a documentação vem 
 | Medida de teste fora da base | Linha nova com ambiente de teste (`teste04`, `HML_`, `DEV_`, "banco de teste") e uma medida (N de M, valor com 2 casas, s/ms, MB/GB, contagem) volta ao escritor e sai como dado de banco |
 | Nada some calado do ARMADILHAS.md | Item (`## `) que saiu sem declarar a regra de saída e o destino, ou com declaração desmentida, e o espaçamento entre itens tirado para caber, voltam ao escritor; o que saiu fica em `retirados` do resumo e da saúde (com as linhas removidas de qualquer página) |
 | O que não cabe no teto não se perde | `naoCoube` do escritor (fato inteiro e porquê) vai ao resumo, à saúde e à pendência da passada |
+| Defeito visto no código chega a uma pessoa | `naoDocumentei` do tipo `defeito-no-codigo` com arquivo que existe vai ao resumo, à saúde e à pendência; sem o arquivo, é rebaixado a `fora-da-regua` com aviso |
+| O que é de outro repositório chega ao escritor dele | `naoDocumentei` do tipo `outro-repositorio` vira recado entregue (no prompt da mesma passada ou, guardado, na seguinte); 3 entregas sem resposta vão a uma pessoa |
 | Cada fato numa página | Linha nova que repete 10 palavras seguidas de outra página é só aviso (resumo e saúde), por ora |
 | Arquivo gerado não é ponteiro quebrado | Caminho citado que não existe mas o git ignora (`bootstrap/cache/config.php`) passa |
 | Mudou a decisão, muda o que depende dela | A plataforma lista o que cita a decisão substituída; a passada só fecha com a lista zerada |
