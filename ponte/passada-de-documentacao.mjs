@@ -2202,10 +2202,12 @@ export function promptDoPedido({ repositorio, worktree, clone, prefixoIA, autor,
 }
 
 /** O pedido do conferente do pedido: por item, o pedido, a resposta do escritor e o diff da página. `itens`: `[{ ...item, resposta, diff }]`. Pura. */
-export function promptDoConferenteDoPedido({ repositorio, clone, prefixoIA, autor, itens, outras = [], rodada = 1 }) {
+export function promptDoConferenteDoPedido({ repositorio, clone, prefixoIA, autor, itens, outras = [], rodada = 1, repergunta = false }) {
   return [
     `# Conferência do pedido${rodada > 1 ? ` (rodada ${rodada}: só o que ainda estava em questão)` : ''} — ${repositorio} (de ${autor})`,
     '',
+    // Pergunta de novo: a resposta anterior deixou estes itens de fora (ou deu veredito que não existe) e sem veredito nada é publicado.
+    repergunta ? 'ATENÇÃO: a sua resposta anterior deixou estes itens SEM veredito válido. Dê, no bloco JSON, um veredito (`atendido`, `recusa-justa` ou `errado`, com a prova) para CADA item abaixo.\n' : '',
     `O código da base está AQUI, na pasta de trabalho atual. As páginas ficam em \`${clone}/${prefixoIA}/\`.`,
     '',
     outras.length
@@ -5920,7 +5922,8 @@ async function documentarRepositorio(ctx, p) {
       return { item, decisoes: [] }
     }
     /** Desfaz o pedido inteiro. `travados`: os ids que o motivo acusa (ficam com o motivo; os outros dizem só que foram desfeitos junto). */
-    const desistir = (porque, travados = []) => {
+    // `oQueFazer`: o fim da frase que vai à pessoa. O padrão manda corrigir o item; no silêncio do conferente não há o que corrigir e o motivo já diz "peça de novo".
+    const desistir = (porque, travados = [], oQueFazer = 'corrija o item e peça de novo') => {
       desfazer(desfazerTudo())
       mudados = medir().mudados
       item.pedido.desfeito = true
@@ -5929,15 +5932,18 @@ async function documentarRepositorio(ctx, p) {
         x.estado = 'desfeito'
         x.porque = travados.includes(x.id) ? curto(porque, 300) : 'desfeito junto com o pedido (tudo ou nada)'
       }
-      relatorio.precisaDePessoa.push(`pedido de ${pedido.autor}${travados.length ? `, item ${travados.join(', ')} travou` : ''}: ${porque}. O pedido inteiro foi desfeito (tudo ou nada); corrija o item e peça de novo.`)
+      relatorio.precisaDePessoa.push(`pedido de ${pedido.autor}${travados.length ? `, item ${travados.join(', ')} travou` : ''}: ${porque}. O pedido inteiro foi desfeito (tudo ou nada)${oQueFazer ? `; ${oQueFazer}` : ''}.`)
       item.estado = 'precisa-de-pessoa'
       return fim()
     }
 
     if (!validos.length) return fim()
 
-    /** O conferente julga cada item. O que ele não devolve, sem prova ou com veredito que contradiz o que o escritor fez vale `errado`. */
-    const conferirItens = async (ids, rodada) => {
+    /** O conferente julga cada item. Sem prova ou com veredito que contradiz o que o escritor fez vale `errado`. O que ele não devolve (ou devolve com
+     * veredito que não existe) fica `sem-veredito`, estado próprio: é silêncio do modelo, não reprovação, e não pode mandar o escritor "corrigir" nada.
+     * Caso real de 24/12/2026: o item omitido virou `errado`, o escritor foi mandado corrigir o que ninguém apontou, se atrapalhou e o pedido inteiro foi
+     * desfeito por um texto que estava certo (reenviado igual, o conferente o julgou `atendido`). Por isso o item sem veredito é perguntado de novo UMA vez. */
+    const julgarItens = async (ids, rodada, repergunta) => {
       const lista = ids.map((id) => {
         const i = validoPorId.get(id)
         const resp = respostas.get(id)
@@ -5946,19 +5952,21 @@ async function documentarRepositorio(ctx, p) {
         diffVisto.set(id, diff)
         return { ...i, pagina: i.pagina ?? (alvo ? alvo.slice(prefixoIA.length + 1) : undefined), resposta: resp, diff }
       })
-      const x = await conferir(promptDoConferenteDoPedido({ repositorio: r.nome, clone: cwd, prefixoIA, autor: pedido.autor, itens: lista, outras: p.outras ?? [], rodada }))
+      const x = await conferir(promptDoConferenteDoPedido({ repositorio: r.nome, clone: cwd, prefixoIA, autor: pedido.autor, itens: lista, outras: p.outras ?? [], rodada, repergunta }))
       if (x.erro) return { erro: x.erro }
       const v = ultimoBlocoJson(x.resultado)
       if (!v || !Array.isArray(v.itens)) return { erro: 'o conferente terminou sem o bloco JSON com o veredito dos itens' }
       for (const id of ids) {
         const e = v.itens.find((y) => y && String(y.id) === id)
         const resp = respostas.get(id)
-        let veredito = VEREDITOS_DO_PEDIDO.includes(e?.veredito) ? e.veredito : 'errado'
-        const prova = curto(e?.prova, 240)
-        let porque = curto(e?.porque, 300)
-        if (!e) porque = 'o conferente não julgou este item'
-        else if (!VEREDITOS_DO_PEDIDO.includes(e.veredito)) porque = `o conferente deu um veredito que não existe (${curto(e.veredito, 40)})`
-        else if (veredito !== 'errado' && prova.length < 3) {
+        if (!VEREDITOS_DO_PEDIDO.includes(e?.veredito)) {
+          veredictos.set(id, { veredito: 'sem-veredito', prova: '', porque: e ? `o conferente deu um veredito que não existe (${curto(e.veredito, 40)})` : 'o conferente não julgou este item' })
+          continue
+        }
+        let veredito = e.veredito
+        const prova = curto(e.prova, 240)
+        let porque = curto(e.porque, 300)
+        if (veredito !== 'errado' && prova.length < 3) {
           veredito = 'errado'
           porque = `veredito "${e.veredito}" sem prova`
         } else if (veredito === 'atendido' && !resp.feito) {
@@ -5972,6 +5980,23 @@ async function documentarRepositorio(ctx, p) {
       }
       return {}
     }
+    const semVeredito = (ids) => ids.filter((id) => veredictos.get(id)?.veredito === 'sem-veredito')
+    /** Julga os itens e, se algum ficou sem veredito e o teto de custo deixa, pergunta só por ele mais uma vez. Devolve `{ erro }` ou `{ semVeredito, semCusto }`. */
+    const conferirItens = async (ids, rodada) => {
+      const j = await julgarItens(ids, rodada, false)
+      if (j.erro) return j
+      let sem = semVeredito(ids)
+      if (!sem.length) return { semVeredito: [] }
+      if (estourouOCusto()) return { semVeredito: sem, semCusto: true }
+      resumo.avisos.push(`${r.nome}: o conferente do pedido não julgou o item ${sem.join(', ')}${rodada > 1 ? ` (rodada ${rodada})` : ''}: perguntado de novo`)
+      const j2 = await julgarItens(sem, rodada, true)
+      if (j2.erro) resumo.avisos.push(`${r.nome}: a repergunta ao conferente do pedido falhou: ${j2.erro}`)
+      sem = semVeredito(ids)
+      return { semVeredito: sem }
+    }
+    /** O motivo de desfazer quando o conferente ficou mudo: não culpa o escritor e diz o que fazer. */
+    const motivoDoSilencio = (c) =>
+      `o conferente não julgou o item ${c.semVeredito.join(', ')} ${c.semCusto ? `e o teto de custo de US$ ${ctx.tetoUsd} já tinha sido atingido, então não foi perguntado de novo` : 'em duas tentativas'}: nada foi publicado e o pedido foi desfeito sem pedir correção ao escritor; peça de novo`
     const erradosAgora = (ids) => ids.filter((id) => veredictos.get(id)?.veredito === 'errado')
 
     const e1 = await escrever(
@@ -6005,6 +6030,8 @@ async function documentarRepositorio(ctx, p) {
     if (aConferir.length) {
       const v1 = await conferirItens(aConferir, 1)
       if (v1.erro) return falha(`o conferente do pedido não entregou (${v1.erro}): nada foi publicado e o pedido foi desfeito`)
+      // O silêncio manda sobre o `errado`: com item sem veredito o pedido não pode ser publicado, então não se gasta a correção do escritor.
+      if (v1.semVeredito.length) return desistir(motivoDoSilencio(v1), v1.semVeredito, '')
       const errados = erradosAgora(aConferir)
       if (errados.length) {
         const textos = errados.map((id) => {
@@ -6026,6 +6053,7 @@ async function documentarRepositorio(ctx, p) {
         const outraVez = [...new Set([...errados, ...devolvidos, ...mexidos])].filter((id) => respostas.has(id))
         const v2 = await conferirItens(outraVez, 2)
         if (v2.erro) return falha(`a segunda conferência do pedido não entregou (${v2.erro}): nada foi publicado e o pedido foi desfeito`)
+        if (v2.semVeredito.length) return desistir(motivoDoSilencio(v2), v2.semVeredito, '')
         const aindaErrados = erradosAgora(outraVez)
         if (aindaErrados.length)
           return desistir(`o conferente continuou achando errado o item ${aindaErrados.join(', ')} (${aindaErrados.map((id) => curto(veredictos.get(id).porque, 160)).join(' | ')})`, aindaErrados)

@@ -7665,7 +7665,7 @@ await verificar('(PED-8) conferente que dá `errado` duas vezes: tudo é desfeit
   } finally {
     d.limpar()
   }
-  // Veredito sem prova e item sem veredito valem `errado`.
+  // Veredito sem prova e contradição com o escritor valem `errado`; veredito inventado é falta de veredito (PED-14): repergunta e, mudo, desfaz.
   for (const [nome, decide] of Object.entries({ 'sem prova': () => ({ prova: '' }), 'veredito inventado': () => ({ veredito: 'talvez' }), 'contradiz o que o escritor fez': () => ({ veredito: 'recusa-justa' }) })) {
     const e = await cenarioPedido()
     try {
@@ -7674,7 +7674,7 @@ await verificar('(PED-8) conferente que dá `errado` duas vezes: tudo é desfeit
         escritor: escritorPed((cwd) => writeFileSync(join(cwd, 'docs/.IA/verdade/api.md'), PAGINA, 'utf8'), () => [{ id: '1', feito: true, pagina: 'verdade/api.md', porque: 'tirei' }]),
         conferente: conferentePed(decide)
       })
-      assert(e.api() === antes && resumoDoPedidoPed(e).repositorios[0].pedido.desfeito === true, `${nome}: devia valer errado e desfazer`)
+      assert(e.api() === antes && resumoDoPedidoPed(e).repositorios[0].pedido.desfeito === true, `${nome}: devia desfazer`)
     } finally {
       e.limpar()
     }
@@ -7842,6 +7842,152 @@ await verificar('(PED-13) a correção pedida por causa de UM item mexe na pági
     assert(/^pedido: 2 de 2 /.test(commitsDaDoc(c)[0].assunto), JSON.stringify(commitsDaDoc(c)))
   } finally {
     c.limpar()
+  }
+})
+
+// ---- 24/12/2026: o conferente que NÃO julga um item não reprova o escritor (caso real: texto certo, pedido inteiro desfeito por silêncio de modelo).
+/** O escritor que tira a linha de banco (item 1) e, se pedido, acrescenta o item de ARMADILHAS (item 2). */
+const escritorSilencioPed = (c, comItem2) => escritorPed(
+  (cwd) => {
+    writeFileSync(join(cwd, 'docs/.IA/verdade/api.md'), PAGINA, 'utf8')
+    if (comItem2) writeFileSync(join(cwd, 'docs/.IA/ARMADILHAS.md'), `${c.arm()}\n${NOVO_ITEM_ARM_PED}`, 'utf8')
+  },
+  () => [{ id: '1', feito: true, pagina: 'verdade/api.md', porque: 'tirei' }, ...(comItem2 ? [{ id: '2', feito: true, pagina: 'ARMADILHAS.md', porque: 'acrescentei' }] : [])]
+)
+/** O conferente mudo: devolve só os ids que `fala(id, vez)` manda falar (o resto some do bloco); quem fala diz `atendido` com prova. */
+const conferenteMudoPed = (fala) => (a, vez) =>
+  bloco({ itens: idsDoPromptPed(a.prompt).filter((id) => fala(id, vez)).map((id) => ({ id, veredito: 'atendido', prova: 'src/rota.ts:1', porque: 'confere' })) })
+
+await verificar('(PED-14) o conferente que não julga um item é perguntado de novo UMA vez; se continua mudo o pedido é desfeito sem culpar o escritor; `errado` e "sem prova" seguem como eram', async () => {
+  // Omitiu na 1ª resposta e julgou na repergunta: o item vale, o escritor não é chamado de novo.
+  const c = await cenarioPedido()
+  try {
+    const { r, n } = await pedirPed(c, { autor: 'jean', itens: [ITEM_RETIRAR_PED] }, {
+      escritor: escritorSilencioPed(c, false),
+      conferente: conferenteMudoPed((id, vez) => vez === 2)
+    })
+    assert(r.ok, JSON.stringify(r))
+    assert(n.escritor === 1 && n.conferente === 2, `o escritor não volta: ${JSON.stringify(n)}`)
+    assert(c.api() === PAGINA && /^pedido: 1 de 1/.test(commitsDaDoc(c)[0].assunto), 'o pedido devia ser publicado')
+    const resumo = resumoDoPedidoPed(c)
+    const rep = resumo.repositorios[0]
+    assert(rep.pedido.desfeito !== true && rep.pedido.itens[0].estado === 'atendido', JSON.stringify(rep.pedido))
+    assert(/não julgou o item 1.*perguntado de novo/.test(JSON.stringify(resumo.avisos)), JSON.stringify(resumo.avisos))
+  } finally {
+    c.limpar()
+  }
+  // Mudo nas duas: desfeito com o motivo novo, "precisa de pessoa", sem correção do escritor e sem a frase do "ERRADO".
+  const d = await cenarioPedido()
+  try {
+    const antes = d.api()
+    const { r, n, chamadas } = await pedirPed(d, { autor: 'jean', itens: [ITEM_RETIRAR_PED] }, {
+      escritor: escritorSilencioPed(d, false),
+      conferente: conferenteMudoPed(() => false)
+    })
+    assert(r.ok, JSON.stringify(r))
+    assert(n.escritor === 1 && n.conferente === 2, `sem correção do escritor: ${JSON.stringify(n)}`)
+    assert(chamadas.filter((x) => x.papel === 'conferente')[1].prompt.includes('SEM veredito válido'), 'a repergunta devia dizer que faltou veredito')
+    assert(d.api() === antes && !commitsDaDoc(d).some((h) => /^pedido:/.test(h.assunto)), 'nada devia ser publicado')
+    const resumo = resumoDoPedidoPed(d)
+    const rep = resumo.repositorios[0]
+    assert(rep.pedido.desfeito === true && rep.estado === 'precisa-de-pessoa' && rep.pedido.itens[0].estado === 'desfeito', JSON.stringify(rep.pedido))
+    assert(/o conferente não julgou o item 1 em duas tentativas.*sem pedir correção ao escritor; peça de novo/.test(rep.pedido.itens[0].porque), rep.pedido.itens[0].porque)
+    assert(!JSON.stringify(rep).includes('julgou ERRADO'), 'silêncio não é reprovação')
+    assert(/item 1 travou/.test(resumo.precisaDePessoa.join(' ')), JSON.stringify(resumo.precisaDePessoa))
+  } finally {
+    d.limpar()
+  }
+  // Dois itens: um atendido e o outro mudo nas duas: tudo ou nada, com o mudo nomeado e o outro "desfeito junto".
+  const e = await cenarioPedido()
+  try {
+    const antes = { api: e.api(), arm: e.arm() }
+    const { n } = await pedirPed(e, { autor: 'jean', itens: [ITEM_RETIRAR_PED, { ...ITEM_ACRESCENTAR_PED, id: '2' }] }, {
+      escritor: escritorSilencioPed(e, true),
+      conferente: conferenteMudoPed((id) => id === '1')
+    })
+    assert(n.escritor === 1 && n.conferente === 2, JSON.stringify(n))
+    assert(e.api() === antes.api && e.arm() === antes.arm && !commitsDaDoc(e).some((h) => /^pedido:/.test(h.assunto)), 'nada devia ficar')
+    const [i1, i2] = resumoDoPedidoPed(e).repositorios[0].pedido.itens
+    assert(i1.estado === 'desfeito' && /tudo ou nada/.test(i1.porque) && i2.estado === 'desfeito' && /não julgou o item 2 em duas tentativas/.test(i2.porque), JSON.stringify([i1, i2]))
+  } finally {
+    e.limpar()
+  }
+  // Teto de custo estourado (cada sessão do dublê custa US$ 0,20): não repergunta e diz isso.
+  const f = await cenarioPedido()
+  try {
+    const { n } = await pedirPed(f, { autor: 'jean', itens: [ITEM_RETIRAR_PED] }, {
+      tetoUsd: 0.3,
+      escritor: escritorSilencioPed(f, false),
+      conferente: conferenteMudoPed(() => false)
+    })
+    assert(n.escritor === 1 && n.conferente === 1, `sem repergunta: ${JSON.stringify(n)}`)
+    const porque = resumoDoPedidoPed(f).repositorios[0].pedido.itens[0].porque
+    assert(/não foi perguntado de novo/.test(porque) && /teto de custo/.test(porque), porque)
+  } finally {
+    f.limpar()
+  }
+  // Veredito que não existe ("ok") é falta de veredito: repergunta; julgado na repergunta, vale.
+  const g2 = await cenarioPedido()
+  try {
+    const { n } = await pedirPed(g2, { autor: 'jean', itens: [ITEM_RETIRAR_PED] }, {
+      escritor: escritorSilencioPed(g2, false),
+      conferente: (a, vez) => bloco({ itens: idsDoPromptPed(a.prompt).map((id) => ({ id, veredito: vez === 1 ? 'ok' : 'atendido', prova: 'src/rota.ts:1', porque: 'confere' })) })
+    })
+    assert(n.escritor === 1 && n.conferente === 2 && g2.api() === PAGINA, JSON.stringify(n))
+  } finally {
+    g2.limpar()
+  }
+  // Silêncio na SEGUNDA conferência (depois de um `errado` de verdade e de uma correção): repergunta; se persiste, desfaz com o motivo novo.
+  const h = await cenarioPedido()
+  try {
+    const antes = h.api()
+    const { n } = await pedirPed(h, { autor: 'jean', itens: [ITEM_RETIRAR_PED] }, {
+      escritor: escritorSilencioPed(h, false),
+      conferente: (a, vez) => (vez === 1 ? bloco({ itens: [{ id: '1', veredito: 'errado', prova: 'x', porque: 'faltou a prova' }] }) : bloco({ itens: [] }))
+    })
+    assert(n.escritor === 2 && n.conferente === 3, `1 errado, 2ª e repergunta mudas: ${JSON.stringify(n)}`)
+    assert(h.api() === antes, 'devia ficar desfeito')
+    const it = resumoDoPedidoPed(h).repositorios[0].pedido.itens[0]
+    assert(it.estado === 'desfeito' && /não julgou o item 1 em duas tentativas/.test(it.porque), JSON.stringify(it))
+  } finally {
+    h.limpar()
+  }
+  // ...e a repergunta da segunda conferência que acerta publica.
+  const k = await cenarioPedido()
+  try {
+    const { n } = await pedirPed(k, { autor: 'jean', itens: [ITEM_RETIRAR_PED] }, {
+      escritor: escritorSilencioPed(k, false),
+      conferente: (a, vez) => bloco({ itens: vez === 2 ? [] : [{ id: '1', veredito: vez === 1 ? 'errado' : 'atendido', prova: 'src/rota.ts:1', porque: 'x' }] })
+    })
+    assert(n.escritor === 2 && n.conferente === 3 && k.api() === PAGINA, JSON.stringify(n))
+  } finally {
+    k.limpar()
+  }
+  // `errado` de verdade ("sem prova" na 1ª, errado na 2ª) segue como era: volta ao escritor uma vez, sem repergunta, e desfaz.
+  const m = await cenarioPedido()
+  try {
+    const antes = m.api()
+    const { n } = await pedirPed(m, { autor: 'jean', itens: [ITEM_RETIRAR_PED] }, {
+      escritor: escritorSilencioPed(m, false),
+      conferente: conferentePed((id, vez) => (vez === 1 ? { prova: '' } : { veredito: 'errado', porque: 'a linha era verdadeira' }))
+    })
+    assert(n.escritor === 2 && n.conferente === 2 && m.api() === antes, JSON.stringify(n))
+    const resumo = resumoDoPedidoPed(m)
+    assert(!JSON.stringify(resumo).includes('perguntado de novo'), 'errado de verdade não é repergunta')
+    assert(/a linha era verdadeira/.test(resumo.repositorios[0].pedido.itens[0].porque), JSON.stringify(resumo.repositorios[0].pedido))
+  } finally {
+    m.limpar()
+  }
+  // Um item `errado` e outro mudo: o silêncio manda e o escritor NÃO é chamado para corrigir.
+  const o = await cenarioPedido()
+  try {
+    const { n } = await pedirPed(o, { autor: 'jean', itens: [ITEM_RETIRAR_PED, { ...ITEM_ACRESCENTAR_PED, id: '2' }] }, {
+      escritor: escritorSilencioPed(o, true),
+      conferente: (a) => bloco({ itens: idsDoPromptPed(a.prompt).filter((id) => id === '1').map((id) => ({ id, veredito: 'errado', prova: 'x', porque: 'ruim' })) })
+    })
+    assert(n.escritor === 1 && n.conferente === 2, JSON.stringify(n))
+  } finally {
+    o.limpar()
   }
 })
 

@@ -97,6 +97,7 @@ erro e nada roda. Item cuja página não existe, cujo trecho não está nela ou 
 - `atendido`: feito e confirmado pelo conferente. `recusado`: o escritor recusou e o conferente confirmou (`recusa-justa`); o motivo e a prova ficam no resumo e na saúde, e NÃO é "precisa de pessoa".
 - `invalido`, `sem-resposta` (o escritor não devolveu o item) e `desfeito` vão para "precisa de pessoa". Recusa da máquina e `errado` voltam ao escritor uma vez; se persistirem, o pedido INTEIRO é desfeito
   (`desfeito: true`): é tudo ou nada, porque desfazer por item exigiria separar o diff por item e um pedido meio aplicado é pior do que um que volta inteiro para ser corrigido.
+  Item que o conferente não julga (some do bloco ou vem com veredito que não existe) é perguntado de novo uma vez; se continuar sem veredito, o pedido inteiro é desfeito sem pedir correção ao escritor e vai a "precisa de pessoa": basta pedir de novo.
 - Sai como as outras passadas: resumo com `origem: 'pedido'` e `pedido` (quem pediu, atendidos, recusados com motivo, o que foi a uma pessoa), `retirados` com `regra: 'pedido'` (o destino é o id do item), a saúde
   em `pedidos`, e um commit "pedido: N de M item(ns) atendido(s) (autor)" com uma linha por item. **Não move a marca.**
 - **Ensaio:** `--ensaio /tmp/pedido` trabalha numa cópia, não commita nem mexe na fila, e deixa `documentacao.diff` e `resumo.json` na pasta. Para aplicar, rode o mesmo comando sem `--ensaio`.
