@@ -330,6 +330,26 @@ export function assuntoDaAtividade(a, slug = undefined) {
   return umaLinha(linha || (ehTexto(slug) ? slug : ehTexto(a?.slug) ? a.slug : 'atividade sem título'), TETO_DO_ASSUNTO)
 }
 
+/**
+ * O `assunto` de uma task (24/12/2026): uma linha "<id> · <título>"; quando o título já traz o id como palavra inteira (o título de task
+ * vinda do Azure costuma começar pelo número do card), só o título, para o cartão não dizer "22143 · 22143 ...". Sem título, só o id.
+ * Cortado em 110 caracteres, com "…". É o que Responder_PO, Mudar_Status_da_Task e Comentar_Task conferem.
+ */
+export function assuntoDaTask(task) {
+  const id = ehTexto(task?.id) ? task.id.trim() : ''
+  const titulo = ehTexto(task?.titulo) ? task.titulo.replace(/\s+/g, ' ').trim() : ''
+  // O id não conta dentro de outra palavra, de um número maior ("T3" em "T3.1") nem de um id pai ("22143" em "22143.1").
+  const jaTem =
+    id !== '' && new RegExp(`(?<![\\p{L}\\p{N}]|\\d\\.)${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}]|\\.\\d)`, 'u').test(titulo)
+  const linha = id !== '' && !jaTem ? (titulo ? `${id} · ${titulo}` : id) : titulo || id
+  return umaLinha(linha || 'task sem título', TETO_DO_ASSUNTO)
+}
+
+/** O `assunto` de um grupo do registro de dificuldades: o problema do grupo numa linha (sem título, o id do grupo). */
+export function assuntoDaDificuldade(g) {
+  return umaLinha(g?.titulo, TETO_DO_ASSUNTO) || (ehTexto(g?.grupo) ? g.grupo : 'dificuldade sem título')
+}
+
 const SUFIXO_DO_OK = {
   'gate-spec': 'SPEC',
   'gate-plano': 'Plano',
@@ -908,6 +928,7 @@ const origemDe = (t) =>
 
 function linhaDaTask({ t, status }) {
   return soOQueTem({
+    assunto: assuntoDaTask(t),
     id: t.id,
     titulo: umaLinha(t.titulo, 160),
     status,
@@ -1117,6 +1138,7 @@ export function ferramentasDeLeitura({ casa, pastaDeLidos = pastaDeLidosPadrao()
             tasks.push(
               soOQueTem({
                 projeto: apelido,
+                assunto: assuntoDaTask(t),
                 id: t.id,
                 titulo: umaLinha(t.titulo, 160),
                 status,
@@ -1395,7 +1417,7 @@ export function ferramentasDeLeitura({ casa, pastaDeLidos = pastaDeLidosPadrao()
       // fecha; aqui a sessão só LÊ. Não varre nem chama modelo. O módulo é importado na hora de usar, como o da passada.
       name: 'dificuldades',
       description:
-        'SÓ LEITURA. As dificuldades que as atividades de um projeto deixaram registradas (recusas, falhas de ferramenta, impasses e lições), cada problema como um grupo com quantas vezes e em quais atividades apareceu, ordenados pelo que aconteceu nos últimos 14 dias (`recentes`) e depois pelo total (`vezes`). Sem `estado`, vêm as abertas; `voltou` traz as resolvidas que reapareceram; `todas` não filtra. Traz os totais, os indicadores de 7 e 30 dias e o caminho da página gerada.',
+        'SÓ LEITURA. As dificuldades que as atividades de um projeto deixaram registradas (recusas, falhas de ferramenta, impasses e lições), cada problema como um grupo com quantas vezes e em quais atividades apareceu, ordenados pelo que aconteceu nos últimos 14 dias (`recentes`) e depois pelo total (`vezes`). Sem `estado`, vêm as abertas; `voltou` traz as resolvidas que reapareceram; `todas` não filtra. Traz os totais, os indicadores, a página e o `assunto` de cada grupo (Marcar_Dificuldade o pede).',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1423,6 +1445,7 @@ export function ferramentasDeLeitura({ casa, pastaDeLidos = pastaDeLidosPadrao()
           ...(categoria ? { categoria } : {}),
           total: escolhidos.length,
           grupos: escolhidos.slice(0, n).map((g) => ({
+            assunto: assuntoDaDificuldade(g),
             grupo: g.grupo,
             problema: g.titulo,
             categoria: g.categoria,
@@ -1450,7 +1473,7 @@ export function ferramentasDeLeitura({ casa, pastaDeLidos = pastaDeLidosPadrao()
     {
       name: 'listar_tasks',
       description:
-        'As tasks de um projeto, com o status que a tela mostra. Sem `status`, vêm as que ainda pedem trabalho (ficam de fora finalizada e cancelada); `status: "todas"` traz tudo. Use para "temos task para isso?", "o que está aberto?" e antes de sugerir registrar uma task nova. O número de cada status vem sempre em `contagem`.',
+        'As tasks de um projeto, com o status que a tela mostra. Sem `status`, vêm as que ainda pedem trabalho (ficam de fora finalizada e cancelada); `status: "todas"` traz tudo. Use para "temos task para isso?", "o que está aberto?" e antes de sugerir registrar uma task nova. O número de cada status vem sempre em `contagem`. Cada task traz o `assunto` que as ferramentas que gravam pedem.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1487,7 +1510,7 @@ export function ferramentasDeLeitura({ casa, pastaDeLidos = pastaDeLidosPadrao()
     {
       name: 'ver_task',
       description:
-        'Uma task inteira: pedido, status exibido, a SPEC que a PO escreveu, as perguntas da PO (com opções e recomendação), a proposta de divisão, os comentários, as atividades que a executaram e as que a citam. Use antes de discutir, dividir ou entregar uma task. `com_azure: true` junta o retrato do card do Azure, que é texto de terceiros.',
+        'Uma task inteira: pedido, status exibido, a SPEC que a PO escreveu, as perguntas da PO (com opções e recomendação), a proposta de divisão, os comentários, as atividades que a executaram e as que a citam. Use antes de discutir, dividir ou entregar uma task. `com_azure: true` junta o retrato do card do Azure, que é texto de terceiros. O `assunto` dela é o que as ferramentas que gravam pedem.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1520,6 +1543,7 @@ export function ferramentasDeLeitura({ casa, pastaDeLidos = pastaDeLidosPadrao()
         const azure = comAzure ? lerTexto(join(pasta, 'azure.md')) : null
         return soOQueTem({
           projeto: apelido,
+          assunto: assuntoDaTask(t),
           id: t.id,
           titulo: t.titulo,
           status: statusAtual(t, { home: casa }),

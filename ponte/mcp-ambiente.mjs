@@ -27,7 +27,7 @@
 //     são segredo: host, usuário), nenhum endereço da rede do cliente, nem o texto livre da ficha de acessos, nem o que se digita
 //     nos passos de um login da ficha de QA. A tela mostra isso a quem está olhando; a conversa guarda tudo o que recebe.
 
-import { atividadesVivas, exigirProjeto } from './mcp-leitura.mjs'
+import { assuntoDaDificuldade, atividadesVivas, exigirProjeto, normalizarTextoDoCartao } from './mcp-leitura.mjs'
 import { criarChamadaAWeb } from './mcp-web.mjs'
 
 // O porquê que o Jean lê no cartão de permissão (os mesmos tetos do responder_cartao).
@@ -826,7 +826,7 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
     },
     {
       name: 'decisoes_em_vigor',
-      description: `As decisões em vigor de um projeto: as regras que o Jean registrou e que valem além de uma conversa ("por ora todo teste da homologação é logado no usuário Suporte"). A PO e a Arquiteta as leem no começo de toda atividade do projeto, e cada uma vale até ele tirar. Devolve o texto, desde quando vale e o \`id\` (é o que Retirar_Decisao pede). Só lê. Cabem até ${MAX_DECISOES} por projeto.`,
+      description: `As decisões em vigor de um projeto: as regras que o Jean registrou e que valem além de uma conversa ("por ora todo teste da homologação é logado no usuário Suporte"). A PO e a Arquiteta as leem no começo de toda atividade do projeto, e cada uma vale até ele tirar. Devolve o texto, desde quando vale e o \`id\` (Retirar_Decisao pede o id e o texto, este em \`assunto\`). Só lê. Cabem até ${MAX_DECISOES} por projeto.`,
       inputSchema: {
         type: 'object',
         properties: { projeto: { type: 'string', description: 'O apelido do projeto.' } },
@@ -893,23 +893,44 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
       title: 'Marcar Dificuldade',
       grava: true,
       description:
-        'MARCA, em nome do Jean, o estado de um grupo do registro de dificuldades do projeto: resolvida (com o commit que a resolveu), de-proposito (trava de segurança, não se conserta), do-projeto (vira documentação) ou aberta de novo. Só quando ele pedir, com o `grupo` como a ferramenta dificuldades o devolve e o porquê nas palavras dele. Marcar de novo desfaz.',
+        'MARCA, em nome do Jean, o estado de um grupo do registro de dificuldades do projeto: resolvida (com o commit que a resolveu), de-proposito (trava de segurança, não se conserta), do-projeto (vira documentação) ou aberta de novo. Só quando ele pedir, com o `grupo` e o `assunto` como a ferramenta dificuldades os devolve (a plataforma confere o assunto) e o porquê nas palavras dele. Marcar de novo desfaz.',
       inputSchema: {
         type: 'object',
         properties: {
-          projeto: { type: 'string', description: 'O apelido do projeto.' },
-          grupo: { type: 'string', description: 'O id do grupo, como a ferramenta dificuldades o devolve.' },
-          estado: { type: 'string', enum: ['aberta', 'resolvida', 'de-proposito', 'do-projeto'], description: 'O novo estado do grupo.' },
-          commit: { type: 'string', description: 'O commit (ou PR) que resolveu; para o estado resolvida.' },
+          assunto: { type: 'string', description: 'O problema do grupo, COPIADO de `assunto` em dificuldades: a plataforma o confere e recusa se mudar.' },
           categoria: { type: 'string', enum: ['defeito', 'falta', 'trava', 'falha', 'acesso', 'fluxo', 'projeto', 'outro'], description: 'Corrige a categoria do grupo, se estiver errada.' },
-          porque: { type: 'string', description: 'O porquê, nas palavras do Jean (de 10 a 400 caracteres).' }
+          commit: { type: 'string', description: 'O commit (ou PR) que resolveu; para o estado resolvida.' },
+          estado: { type: 'string', enum: ['aberta', 'resolvida', 'de-proposito', 'do-projeto'], description: 'O novo estado do grupo.' },
+          grupo: { type: 'string', description: 'O id do grupo, como a ferramenta dificuldades o devolve.' },
+          porque: { type: 'string', description: 'O porquê, nas palavras do Jean (de 10 a 400 caracteres).' },
+          projeto: { type: 'string', description: 'O apelido do projeto.' }
         },
-        required: ['projeto', 'grupo', 'estado', 'porque'],
+        required: ['assunto', 'estado', 'grupo', 'porque', 'projeto'],
         additionalProperties: false
       },
-      async executar({ projeto, grupo, estado, commit, categoria, porque } = {}) {
+      // 24/12/2026: a sessão aberta antes do `assunto` chama sem ele; entra vazio só para passar os obrigatórios e a conferência é dispensada.
+      adaptar(argumentos) {
+        if (argumentos === null || typeof argumentos !== 'object' || argumentos.assunto !== undefined) return { argumentos }
+        return { argumentos: { ...argumentos, assunto: '' }, formatoAntigo: true }
+      },
+      async executar({ assunto, projeto, grupo, estado, commit, categoria, porque } = {}, { formatoAntigo = false } = {}) {
         exigirProjeto(casa, projeto)
-        const { marcar } = await import('./dificuldades.mjs')
+        const { marcar, lerRegistro } = await import('./dificuldades.mjs')
+        // O `assunto` é a primeira linha do cartão: tem de ser o que a plataforma escreve para o grupo (`assuntoDaDificuldade`), senão o
+        // Jean aprova um problema que a sessão inventou. Grupo que a visão não mostra (não existe ou foi juntado a outro) não tem
+        // assunto a conferir: recusa com a mesma mensagem do `marcar` e não grava.
+        if (!formatoAntigo) {
+          const achado = lerRegistro(casa, projeto).grupos.find((g) => g.grupo === grupo)
+          if (!achado)
+            throw new Error(
+              `grupo desconhecido: ${JSON.stringify(grupo)}. Veja os ids com a ferramenta dificuldades (um grupo juntado a outro some da lista). Nada foi gravado.`
+            )
+          const certo = assuntoDaDificuldade(achado)
+          if (normalizarTextoDoCartao(assunto) !== normalizarTextoDoCartao(certo))
+            throw new Error(
+              `assunto: não é o da plataforma para este grupo. Use exatamente: ${JSON.stringify(certo)} (é o \`assunto\` de dificuldades). Nada foi gravado.`
+            )
+        }
         // O evento leva `por: 'jean'`: quem chama esta ferramenta o faz com o cartão de permissão dele (`grava: true`).
         const r = marcar({ home: casa, apelido: projeto, grupo, estado, commit: commit ?? null, categoria: categoria ?? null, porque, por: 'jean' })
         if (!r.ok) throw new Error(`${r.erro}. Nada foi gravado.`)
@@ -921,24 +942,30 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
       title: 'Retirar Decisão',
       grava: true,
       description:
-        'GRAVA em nome do Jean a RETIRADA de uma decisão em vigor do projeto: ela deixa de valer para as próximas atividades. Só quando ele pedir. `id` é o da decisão, como decisoes_em_vigor o devolve, e `texto` é o texto dela copiado de lá: é o que o Jean lê no cartão de permissão, e a ferramenta recusa se ele não bater com a decisão desse `id`.',
+        'GRAVA em nome do Jean a RETIRADA de uma decisão em vigor do projeto: ela deixa de valer para as próximas atividades. Só quando ele pedir. `id` é o da decisão, como decisoes_em_vigor o devolve, e `assunto` é o `texto` dela copiado de lá: é o que o Jean lê no cartão de permissão, e a ferramenta recusa se ele não bater com a decisão desse `id`.',
       inputSchema: {
         type: 'object',
         properties: {
-          projeto: { type: 'string', description: 'O apelido do projeto.' },
+          assunto: {
+            type: 'string',
+            description: 'O texto da decisão a retirar, inteiro, COPIADO de `texto` em decisoes_em_vigor: a plataforma o confere e recusa se mudar.'
+          },
           id: {
             type: 'string',
             description: 'O `id` da decisão, como decisoes_em_vigor o devolve.'
           },
-          texto: {
-            type: 'string',
-            description: 'O texto da decisão a retirar, copiado de decisoes_em_vigor.'
-          }
+          projeto: { type: 'string', description: 'O apelido do projeto.' }
         },
-        required: ['projeto', 'id', 'texto'],
+        required: ['assunto', 'id', 'projeto'],
         additionalProperties: false
       },
-      async executar({ projeto, id, texto } = {}) {
+      // 24/12/2026: o campo `texto` virou `assunto` (primeiro do cartão). A sessão aberta antes da mudança manda `texto`; a conferência vale também nela.
+      adaptar(argumentos) {
+        if (argumentos === null || typeof argumentos !== 'object' || argumentos.texto === undefined) return { argumentos }
+        const { texto, ...resto } = argumentos
+        return { argumentos: { ...resto, ...(resto.assunto === undefined ? { assunto: texto } : {}) }, formatoAntigo: true }
+      },
+      async executar({ assunto, projeto, id } = {}) {
         exigirProjeto(casa, projeto)
         if (!ehTexto(id) || !id.trim())
           throw new Error(
@@ -950,10 +977,10 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
           throw new Error(
             `Essa decisão não está na lista de ${projeto} (${atuais.length} em vigor). Veja os ids com decisoes_em_vigor. Nada foi gravado.`
           )
-        // O cartão de permissão mostra o `texto` que veio, não o que está guardado: os dois têm de ser a mesma frase.
-        if (!ehTexto(texto) || umaLinha(texto) !== umaLinha(alvo.texto))
+        // O cartão de permissão mostra o `assunto` que veio, não o que está guardado: os dois têm de ser a mesma frase.
+        if (!ehTexto(assunto) || umaLinha(assunto) !== umaLinha(alvo.texto))
           throw new Error(
-            `texto: não bate com a decisão desse id, que é "${alvo.texto}". Copie o texto de decisoes_em_vigor, para o Jean ler no cartão o que vai sair. Nada foi gravado.`
+            `assunto: não bate com a decisão desse id, que é "${alvo.texto}". Copie o texto de decisoes_em_vigor, para o Jean ler no cartão o que vai sair. Nada foi gravado.`
           )
         const r = await chamarAWeb(
           `/api/projetos/${projeto}/decisoes`,

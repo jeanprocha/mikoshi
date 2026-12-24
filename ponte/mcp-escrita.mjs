@@ -44,6 +44,7 @@ import { join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   assuntoDaAtividade,
+  assuntoDaTask,
   atividadesComOAssunto,
   cartaoDoProjeto,
   cartoesAbertos,
@@ -570,6 +571,32 @@ function adaptarDaAtividade({ textoVira } = {}) {
     }
   }
 }
+
+/**
+ * O `assunto` das três ferramentas que agem numa task que já existe (Responder_PO, Mudar_Status_da_Task, Comentar_Task) tem de ser o que
+ * a plataforma escreve para ela (`assuntoDaTask`): é a primeira linha do cartão de permissão, e um assunto que a sessão inventou
+ * deixaria o Jean aprovando o que não leu. Não bateu, recusa dizendo o texto certo, antes de gravar qualquer coisa. Formato antigo
+ * (sem `assunto`): dispensado, como em `conferirAssunto`.
+ */
+function conferirAssuntoDaTask(task, assunto, formatoAntigo, nada) {
+  if (formatoAntigo) return
+  const certo = assuntoDaTask(task)
+  if (normalizarTextoDoCartao(assunto) !== normalizarTextoDoCartao(certo))
+    throw new Error(
+      `assunto: não é o da plataforma para esta task. Use exatamente: ${JSON.stringify(certo)} (é o \`assunto\` de ver_task e de listar_tasks). ${nada}`
+    )
+}
+
+/** O `adaptar` das três ferramentas de task: a sessão aberta antes do `assunto` chama sem ele. Entra vazio só para passar os obrigatórios. */
+function adaptarDaTask() {
+  return (argumentos) => {
+    if (!ehObjeto(argumentos) || argumentos.assunto !== undefined) return { argumentos }
+    return { argumentos: { ...argumentos, assunto: '' }, formatoAntigo: true }
+  }
+}
+
+const DESCRICAO_DO_ASSUNTO_DA_TASK =
+  'O assunto da task, COPIADO de `assunto` em ver_task ou listar_tasks: a plataforma o confere e recusa se mudar.'
 
 const DESCRICAO_DO_ASSUNTO_DA_ATIVIDADE =
   'O assunto da atividade, COPIADO de `assunto` em ver_atividade ou listar_atividades: a plataforma o confere e recusa se mudar.'
@@ -1239,27 +1266,30 @@ export function ferramentasDeEscrita({
       title: 'Responder PO',
       grava: true,
       description:
-        'GRAVA em nome do Jean. Responde às perguntas (ou à proposta de divisão) que a PO deixou numa task parada em "espera você": registra a resposta como comentário do Jean e devolve a task à fila da PO, que roda de novo sozinha e lê a resposta. `resposta` é o que o Jean disse nesta conversa, nas palavras dele, cobrindo cada pergunta (para a divisão: "sim" ou o ajuste). Só chame depois de ele dar a resposta; nunca responda por ele. Leia a task com ver_task antes. Não serve para cartão de atividade (SPEC, plano, merge): esse se responde na web.',
+        'GRAVA em nome do Jean. Responde às perguntas (ou à proposta de divisão) que a PO deixou numa task parada em "espera você": registra a resposta como comentário do Jean e devolve a task à fila da PO, que roda de novo sozinha e lê a resposta. `resposta` é o que o Jean disse nesta conversa, nas palavras dele, cobrindo cada pergunta (para a divisão: "sim" ou o ajuste). Só chame depois de ele dar a resposta; nunca responda por ele. Leia a task com ver_task antes e copie dela o `assunto`, que a plataforma confere. Não serve para cartão de atividade (SPEC, plano, merge): esse se responde na web.',
       inputSchema: {
         type: 'object',
         properties: {
-          projeto: { type: 'string', description: 'Apelido do projeto (ex.: rein).' },
+          assunto: { type: 'string', description: DESCRICAO_DO_ASSUNTO_DA_TASK },
           id: { type: 'string', description: 'Id da task que espera a resposta (ex.: T3).' },
+          projeto: { type: 'string', description: 'Apelido do projeto (ex.: rein).' },
           resposta: {
             type: 'string',
             description: `A resposta do Jean, nas palavras dele, de 1 a ${MAX_TEXTO} caracteres.`
           }
         },
-        required: ['projeto', 'id', 'resposta'],
+        required: ['assunto', 'id', 'projeto', 'resposta'],
         additionalProperties: false
       },
-      executar({ projeto, id, resposta } = {}) {
+      adaptar: adaptarDaTask(),
+      executar({ assunto, projeto, id, resposta } = {}, { formatoAntigo = false } = {}) {
         const apelido = exigirProjeto(casa, projeto)
         const base = { home: casa, apelido, id: exigirId(id) }
         const texto = exigirTexto(resposta, 'resposta')
         const lida = lerTask(base)
         if (!lida.ok) throw new Error(`${lida.erro}.${dicaDeCard(casa, apelido, id)}`)
         const task = lida.task
+        conferirAssuntoDaTask(task, assunto, formatoAntigo, 'Nada foi gravado.')
         const exibido = statusAtual(task, { home: casa })
         // A mesma regra da web (`responderAPo`): só a task parada NA PO. O "espera você" que vem de uma atividade
         // correndo é um cartão da Arquiteta, e responder a PO ali devolveria à fila uma task que está executando.
@@ -1301,26 +1331,28 @@ export function ferramentasDeEscrita({
       name: 'Mudar_Status_da_Task',
       title: 'Mudar Status da Task',
       grava: true,
-      description: `GRAVA em nome do Jean o status de uma task, só quando ele pedir. \`para\` é um dos que a tela oferece: ${STATUS_QUE_O_JEAN_MUDA.join(', ')}. Os outros ("aberta", "executando", "espera-voce", "erro") são da plataforma e não se mudam por aqui. \`motivo\` (até ${MAX_MOTIVO_DO_STATUS} caracteres) vai só com "bloqueada" ou "cancelada", nas palavras dele. Finalizar ou cancelar a task não mexe na atividade ligada a ela: para parar uma atividade é Cancelar_Atividade.`,
+      description: `GRAVA em nome do Jean o status de uma task, só quando ele pedir. \`para\` é um dos que a tela oferece: ${STATUS_QUE_O_JEAN_MUDA.join(', ')}. Os outros ("aberta", "executando", "espera-voce", "erro") são da plataforma e não se mudam por aqui. \`motivo\` (até ${MAX_MOTIVO_DO_STATUS} caracteres) vai só com "bloqueada" ou "cancelada", nas palavras dele. Copie de ver_task o \`assunto\`, que a plataforma confere. Finalizar ou cancelar a task não mexe na atividade ligada a ela: para parar uma atividade é Cancelar_Atividade.`,
       inputSchema: {
         type: 'object',
         properties: {
-          projeto: { type: 'string', description: 'O apelido do projeto.' },
+          assunto: { type: 'string', description: DESCRICAO_DO_ASSUNTO_DA_TASK },
           id: { type: 'string', description: 'O id da task (por exemplo 22143.1 ou T3).' },
+          motivo: {
+            type: 'string',
+            description: `Só com "bloqueada" ou "cancelada": o porquê, nas palavras do Jean (até ${MAX_MOTIVO_DO_STATUS} caracteres).`
+          },
           para: {
             type: 'string',
             enum: [...STATUS_QUE_O_JEAN_MUDA],
             description: 'O status novo.'
           },
-          motivo: {
-            type: 'string',
-            description: `Só com "bloqueada" ou "cancelada": o porquê, nas palavras do Jean (até ${MAX_MOTIVO_DO_STATUS} caracteres).`
-          }
+          projeto: { type: 'string', description: 'O apelido do projeto.' }
         },
-        required: ['projeto', 'id', 'para'],
+        required: ['assunto', 'id', 'para', 'projeto'],
         additionalProperties: false
       },
-      async executar({ projeto, id, para, motivo } = {}) {
+      adaptar: adaptarDaTask(),
+      async executar({ assunto, projeto, id, para, motivo } = {}, { formatoAntigo = false } = {}) {
         const apelido = exigirProjeto(casa, projeto)
         exigirId(id)
         if (!STATUS_QUE_O_JEAN_MUDA.includes(para))
@@ -1338,6 +1370,13 @@ export function ferramentasDeEscrita({
           throw new Error(
             `motivo: passa do limite de ${MAX_MOTIVO_DO_STATUS} caracteres (tem ${porque.length}). Nada foi gravado.`
           )
+        // Até 24/12/2026 esta ferramenta não lia a task (só a web a achava); lê agora para conferir o `assunto` que o Jean vê no cartão.
+        // No formato antigo não há assunto a conferir, e quem decide se a task existe segue sendo a web (como era).
+        if (!formatoAntigo) {
+          const lida = lerTask({ home: casa, apelido, id })
+          if (!lida.ok) throw new Error(`${lida.erro}.${dicaDeCard(casa, apelido, id)} Nada foi gravado.`)
+          conferirAssuntoDaTask(lida.task, assunto, formatoAntigo, 'Nada foi gravado.')
+        }
         const { ok, corpo, mensagem } = await chamarAWeb(
           `/api/projetos/${apelido}/tasks/${id}/status`,
           soOQueTemNaResposta({ para, motivo: porque }),
@@ -1360,26 +1399,28 @@ export function ferramentasDeEscrita({
       title: 'Comentar Task',
       grava: true,
       description:
-        'GRAVA um comentário numa task. Com `autor: "jean"` (o padrão) é o que o Jean disse nesta conversa, nas palavras dele; com `autor: "chat"` é uma nota SUA (uma análise, um achado, um resumo do que foi combinado), que nunca é atribuída a ele. Não muda o status nem acorda a PO: para responder às perguntas dela use Responder_PO.',
+        'GRAVA um comentário numa task. Com `autor: "jean"` (o padrão) é o que o Jean disse nesta conversa, nas palavras dele; com `autor: "chat"` é uma nota SUA (uma análise, um achado, um resumo do que foi combinado), que nunca é atribuída a ele. Não muda o status nem acorda a PO: para responder às perguntas dela use Responder_PO. Copie de ver_task o `assunto`, que a plataforma confere.',
       inputSchema: {
         type: 'object',
         properties: {
-          projeto: { type: 'string', description: 'Apelido do projeto (ex.: rein).' },
-          id: {
-            type: 'string',
-            description: 'Id da task (ex.: T3, P4). Card do Azure não é task.'
-          },
-          texto: { type: 'string', description: `O comentário, de 1 a ${MAX_TEXTO} caracteres.` },
+          assunto: { type: 'string', description: DESCRICAO_DO_ASSUNTO_DA_TASK },
           autor: {
             type: 'string',
             enum: ['jean', 'chat'],
             description: '"jean": palavras do Jean (padrão). "chat": nota sua, do assistente.'
-          }
+          },
+          id: {
+            type: 'string',
+            description: 'Id da task (ex.: T3, P4). Card do Azure não é task.'
+          },
+          projeto: { type: 'string', description: 'Apelido do projeto (ex.: rein).' },
+          texto: { type: 'string', description: `O comentário, de 1 a ${MAX_TEXTO} caracteres.` }
         },
-        required: ['projeto', 'id', 'texto'],
+        required: ['assunto', 'id', 'projeto', 'texto'],
         additionalProperties: false
       },
-      executar({ projeto, id, texto, autor = 'jean' } = {}) {
+      adaptar: adaptarDaTask(),
+      executar({ assunto, projeto, id, texto, autor = 'jean' } = {}, { formatoAntigo = false } = {}) {
         const apelido = exigirProjeto(casa, projeto)
         const base = { home: casa, apelido, id: exigirId(id) }
         if (autor !== 'jean' && autor !== 'chat')
@@ -1387,6 +1428,9 @@ export function ferramentasDeEscrita({
             `autor inválido: ${JSON.stringify(autor)}. Use "jean" (palavras do Jean) ou "chat" (nota sua)`
           )
         const corpo = exigirTexto(texto, 'texto')
+        const lida = lerTask(base)
+        if (!lida.ok) throw new Error(`${lida.erro}.${dicaDeCard(casa, apelido, id)} Nada foi gravado.`)
+        conferirAssuntoDaTask(lida.task, assunto, formatoAntigo, 'Nada foi gravado.')
         const comentou = comentar({ ...base, de: autor, texto: corpo, via: VIA })
         if (!comentou.ok)
           throw new Error(
@@ -1411,33 +1455,47 @@ export function ferramentasDeEscrita({
       title: 'Registrar Task',
       grava: true,
       description:
-        'GRAVA em nome do Jean. Registra uma task nova num projeto: o que o Jean pediu nesta conversa para registrar. `titulo` é uma linha com o que fazer; `pedido` (opcional) é o pedido dele inteiro, nas palavras dele, com o que ele contou do contexto (onde aparece, um exemplo, o número do chamado). A task fica registrada em "nova", para depois; a PO das tasks só a pega se estiver ligada (desde 02/12 está desligada). Não abre atividade: para executar agora, o caminho é Iniciar_Atividade. Só chame quando ele pedir para registrar; achado ou ideia sua não vira task por conta própria. Antes, confira com listar_tasks se já não existe uma task aberta para o mesmo assunto.',
+        'GRAVA em nome do Jean. Registra uma task nova num projeto: o que o Jean pediu nesta conversa para registrar. `assunto` é o título da task, uma linha com o que fazer (você o escreve: a task ainda não existe, não há o que copiar); `texto` (opcional) é o pedido dele inteiro, nas palavras dele, com o que ele contou do contexto (onde aparece, um exemplo, o número do chamado). A task fica registrada em "nova", para depois; a PO das tasks só a pega se estiver ligada (desde 02/12 está desligada). Não abre atividade: para executar agora, o caminho é Iniciar_Atividade. Só chame quando ele pedir para registrar; achado ou ideia sua não vira task por conta própria. Antes, confira com listar_tasks se já não existe uma task aberta para o mesmo assunto.',
       inputSchema: {
         type: 'object',
         properties: {
-          projeto: { type: 'string', description: 'Apelido do projeto (ex.: dkt, rein).' },
-          titulo: {
+          assunto: {
             type: 'string',
-            description: `O que fazer, numa linha só, de 1 a ${MAX_TITULO} caracteres.`
-          },
-          pedido: {
-            type: 'string',
-            description: `O pedido do Jean, nas palavras dele, com até ${MAX_PEDIDO} caracteres. Deixe de fora se ele só deu o título.`
+            description: `O título da task: o que fazer, numa linha só, de 1 a ${MAX_TITULO} caracteres.`
           },
           pai: {
             type: 'string',
             description: 'Id da task-mãe, quando o Jean pediu uma subtarefa (ex.: T3, 22143).'
+          },
+          projeto: { type: 'string', description: 'Apelido do projeto (ex.: dkt, rein).' },
+          texto: {
+            type: 'string',
+            description: `O pedido do Jean, nas palavras dele, com até ${MAX_PEDIDO} caracteres. Deixe de fora se ele só deu o título.`
           }
         },
-        required: ['projeto', 'titulo'],
+        required: ['assunto', 'projeto'],
         additionalProperties: false
       },
-      executar({ projeto, titulo, pedido, pai } = {}) {
+      // 24/12/2026: `titulo` virou `assunto` e `pedido` virou `texto`, para a ordem alfabética do cartão ler título, pai, projeto e pedido.
+      // A sessão aberta antes da mudança manda os nomes antigos; um nome novo que já veio não é pisado. O que se grava não muda.
+      adaptar(argumentos) {
+        if (!ehObjeto(argumentos) || (argumentos.titulo === undefined && argumentos.pedido === undefined)) return { argumentos }
+        const { titulo, pedido, ...resto } = argumentos
+        return {
+          argumentos: {
+            ...resto,
+            ...(resto.assunto === undefined && titulo !== undefined ? { assunto: titulo } : {}),
+            ...(resto.texto === undefined && pedido !== undefined ? { texto: pedido } : {})
+          },
+          formatoAntigo: true
+        }
+      },
+      executar({ projeto, assunto: titulo, texto: pedido, pai } = {}) {
         const apelido = exigirProjeto(casa, projeto)
         const base = { home: casa, apelido }
-        if (!ehTexto(titulo) || !titulo.trim()) throw new Error('titulo: não pode ficar vazio')
+        if (!ehTexto(titulo) || !titulo.trim()) throw new Error('assunto: não pode ficar vazio')
         const linha = titulo.trim()
-        if (pedido !== undefined && !ehTexto(pedido)) throw new Error('pedido: tem de ser texto')
+        if (pedido !== undefined && !ehTexto(pedido)) throw new Error('texto: tem de ser texto')
         // Pedido em branco é pedido que não veio: a task nasce só com o título, como na tela.
         const corpo = pedido?.trim() ? pedido.trim() : undefined
         const mae = pai === undefined ? undefined : exigirId(pai)

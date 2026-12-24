@@ -2062,7 +2062,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
       { projeto: 'naoexiste', titulo: 'Uma task' },
       'projeto desconhecido'
     ],
-    ['Registrar_Task sem o título', 'Registrar_Task', { projeto: 'rein' }, 'falta: titulo'],
+    ['Registrar_Task sem o título', 'Registrar_Task', { projeto: 'rein' }, 'falta: assunto'],
     [
       'Registrar_Task com título em branco',
       'Registrar_Task',
@@ -7966,8 +7966,8 @@ else {
     // A ordem de leitura do cartão de permissão continua sendo a alfabética: `assunto` abre; o `protocolo` não é obrigatório em nenhuma.
     const comAssunto = lista.filter((t) => t.annotations?.readOnlyHint === false && t.inputSchema.properties.assunto)
     ok(
-      'a ordem alfabética das chaves segue sendo a ordem de leitura: assunto primeiro nas 14 do lote e protocolo não é obrigatório em nenhuma das que gravam',
-      comAssunto.length === 14 &&
+      'a ordem alfabética das chaves segue sendo a ordem de leitura: assunto primeiro nas 18 deste servidor (14 do lote 1 e as quatro de task do lote 2; Marcar_Dificuldade e Retirar_Decisao são do ambiente e o bloco 8 as confere) e protocolo não é obrigatório em nenhuma das que gravam',
+      comAssunto.length === 18 &&
         comAssunto.every((t) => Object.keys(t.inputSchema.properties).sort()[0] === 'assunto' && j(Object.keys(t.inputSchema.properties)) === j(Object.keys(t.inputSchema.properties).sort())) &&
         lista.filter((t) => t.annotations?.readOnlyHint === false).every((t) => !(t.inputSchema.required ?? []).includes('protocolo'))
     )
@@ -7985,6 +7985,310 @@ else {
       j(lista.map((t) => [t.name, t.description.length]).filter(([, n]) => n > 1900))
     )
   }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 8. Lote 2 do cartão de permissão (24/12/2026): `assunto` nas ferramentas de task, de dificuldade e de decisão
+// ---------------------------------------------------------------------------------------------------------------------
+// Uma casa só deste bloco: os casos criam task, comentam e mexem no registro, e as suítes de cima conferem o que mudou em disco.
+{
+  const casaL2 = join(raiz, 'casa-assunto-lote2')
+  for (const p of ['mikoshi-web', 'atividades', 'backlog', join('mikoshi-ponte', 'sessoes')])
+    mkdirSync(join(casaL2, p), { recursive: true })
+  writeFileSync(join(casaL2, 'mikoshi-web', 'projetos.json'), j([{ apelido: 'rein', pasta: '/proj/rein' }]))
+  mkdirSync(pastaDaMemoria(casaL2, '/proj/rein'), { recursive: true })
+  const bL2 = { home: casaL2, apelido: 'rein' }
+  const nova = (titulo, extras = {}) => {
+    const r = T.criarTask({ ...bL2, titulo, origem: { tipo: 'jean' }, agora: dia(22), ...extras })
+    if (!r.ok) throw new Error(`cenário do lote 2: não criei "${titulo}": ${r.erro}`)
+    return r.task
+  }
+  const esperaVoce = (titulo) => {
+    const t = nova(titulo)
+    T.mudarStatus({ ...bL2, id: t.id, para: 'espera-voce', perguntas: ['Qual a ordem?'], agora: dia(23) })
+    return t.id
+  }
+  const lerTaskL2 = (id) => lerJ(join(casaL2, 'tasks', 'rein', id, 'task.json'))
+  const eventosL2 = (id) =>
+    readFileSync(join(casaL2, 'tasks', 'rein', id, 'eventos.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
+
+  // A web de mentira: anota "MÉTODO caminho" e responde o que cada rota responde de verdade.
+  const chamadasL2 = []
+  let decisoesL2 = [
+    { id: 'd-1', texto: 'Mensagem de erro sempre em português.', desde: '2026-11-02' },
+    { id: 'd-2', texto: 'Preview sempre com dados de demonstração.', desde: '2026-11-03' }
+  ]
+  const fetchL2 = async (url, init) => {
+    const metodo = init?.method ?? 'GET'
+    const caminho = new URL(url).pathname
+    chamadasL2.push(`${metodo} ${caminho}`)
+    if (caminho.endsWith('/status')) {
+      const corpo = JSON.parse(init.body)
+      return new Response(j({ ok: true, task: { id: caminho.split('/').at(-2), status: corpo.para } }), { status: 200 })
+    }
+    if (caminho.endsWith('/decisoes')) {
+      if (metodo === 'GET') return new Response(j({ decisoes: decisoesL2 }), { status: 200 })
+      const corpo = JSON.parse(init.body)
+      decisoesL2 = decisoesL2.filter((d) => d.id !== corpo.id)
+      return new Response(j({ ok: true, decisoes: decisoesL2 }), { status: 200 })
+    }
+    return new Response(j({ erro: 'rota' }), { status: 404 })
+  }
+  const depsL2 = { fetchFn: fetchL2, chaveDaConversa: () => 'c0de'.repeat(16) }
+  const servidorL2 = M.criarServidor([
+    ...L.ferramentasDeLeitura({ casa: casaL2 }),
+    ...E.ferramentasDeEscrita({ casa: casaL2, pastaDaSessao: '/proj/rein/Ctrle7Api', ...depsL2 }),
+    ...A.ferramentasDoAmbiente({ casa: casaL2, ...depsL2 })
+  ])
+  let idL2 = 0
+  const chamarL2 = async (name, args) => {
+    const r = await servidorL2.atender({ jsonrpc: '2.0', id: ++idL2, method: 'tools/call', params: { name, arguments: args } })
+    const texto = r.result?.content?.[0]?.text
+    let dados = null
+    try {
+      dados = JSON.parse(texto)
+    } catch {
+      // erro de ferramenta vem em texto corrido
+    }
+    return { texto, dados, erro: r.result?.isError === true }
+  }
+  /** Chama e diz se a casa e a web ficaram como estavam (a recusa não grava e não fala com a web). */
+  const semGravarL2 = async (name, args) => {
+    const antesDisco = j(retrato(casaL2))
+    const antesWeb = chamadasL2.length
+    const r = await chamarL2(name, args)
+    return { ...r, intacto: j(retrato(casaL2)) === antesDisco && chamadasL2.length === antesWeb }
+  }
+
+  // --- assuntoDaTask ---
+  const longo = 'Ordenar a listagem de ordens de serviço por data e por cliente, com filtro por situação e busca por número, sem quebrar a paginação atual'
+  ok(
+    'assuntoDaTask: "<id> · <título>"; com o id já no título (palavra inteira) só o título; sem título só o id',
+    L.assuntoDaTask({ id: 'T3', titulo: 'Ordenar a listagem' }) === 'T3 · Ordenar a listagem' &&
+      L.assuntoDaTask({ id: '22143', titulo: '22143 - Endereço do cliente' }) === '22143 - Endereço do cliente' &&
+      L.assuntoDaTask({ id: '22143.1', titulo: 'Parte 22143.1 do app' }) === 'Parte 22143.1 do app' &&
+      L.assuntoDaTask({ id: 'T3', titulo: '  ' }) === 'T3' &&
+      L.assuntoDaTask({ id: 'T3' }) === 'T3',
+    j([L.assuntoDaTask({ id: '22143', titulo: '22143 - Endereço do cliente' }), L.assuntoDaTask({ id: 'T3', titulo: '  ' })])
+  )
+  ok(
+    'assuntoDaTask: o id dentro de outra palavra ou de um id maior não conta como já presente',
+    L.assuntoDaTask({ id: 'T3', titulo: 'Refazer o AT3' }) === 'T3 · Refazer o AT3' &&
+      L.assuntoDaTask({ id: 'T3', titulo: 'Filha T3.1 do app' }) === 'T3 · Filha T3.1 do app' &&
+      L.assuntoDaTask({ id: '22143', titulo: 'Card 22143.1 do app' }) === '22143 · Card 22143.1 do app' &&
+      L.assuntoDaTask({ id: '1', titulo: 'Card 22143 do app' }) === '1 · Card 22143 do app',
+    j([L.assuntoDaTask({ id: 'T3', titulo: 'Refazer o AT3' }), L.assuntoDaTask({ id: 'T3', titulo: 'Filha T3.1 do app' })])
+  )
+  const cortado = L.assuntoDaTask({ id: 'T3', titulo: longo })
+  ok(
+    'assuntoDaTask: acima de 110 caracteres corta com "…" e fica numa linha; espaço e quebra de linha do título viram um espaço',
+    cortado.length === 110 && cortado.endsWith('…') && cortado.startsWith('T3 · Ordenar a listagem') && L.assuntoDaTask({ id: 'T3', titulo: 'Duas\n  linhas' }) === 'T3 · Duas linhas',
+    cortado
+  )
+
+  // --- as leituras devolvem o assunto ---
+  const tA = nova('Ordenar a listagem')
+  const assuntoA = `${tA.id} · Ordenar a listagem`
+  const idEspera = esperaVoce('Mostrar as arquivadas')
+  const assuntoEspera = `${idEspera} · Mostrar as arquivadas`
+  const lista = await chamarL2('listar_tasks', { projeto: 'rein' })
+  const ver = await chamarL2('ver_task', { projeto: 'rein', id: tA.id })
+  const espera = await chamarL2('esperando_voce', { projeto: 'rein' })
+  ok(
+    'listar_tasks, ver_task e as tasks de esperando_voce devolvem o assunto da plataforma',
+    lista.dados?.tasks?.find((t) => t.id === tA.id)?.assunto === assuntoA &&
+      ver.dados?.assunto === assuntoA &&
+      espera.dados?.tasks?.find((t) => t.id === idEspera)?.assunto === assuntoEspera,
+    j([lista.dados?.tasks?.map((t) => t.assunto), ver.dados?.assunto, espera.dados?.tasks?.map((t) => t.assunto)])
+  )
+
+  // --- Responder_PO ---
+  const respostaPo = 'Ordene pela data; arquivadas só a pedido.'
+  const idErrado = esperaVoce('Outra pergunta da PO')
+  const certoErrado = `${idErrado} · Outra pergunta da PO`
+  const poErrada = await semGravarL2('Responder_PO', { assunto: 'T99 · Outra coisa', id: idErrado, projeto: 'rein', resposta: respostaPo })
+  ok(
+    'Responder_PO: assunto diferente do da plataforma recusa com o texto certo, sem gravar nada e sem falar com a web',
+    poErrada.erro && poErrada.texto.includes(`Use exatamente: ${j(certoErrado)}`) && poErrada.texto.includes('Nada foi gravado') && poErrada.intacto && lerTaskL2(idErrado).status === 'espera-voce',
+    poErrada.texto
+  )
+  const poCerta = await chamarL2('Responder_PO', { assunto: `  ${assuntoEspera}  `, id: idEspera, projeto: 'rein', resposta: respostaPo })
+  ok(
+    'Responder_PO no formato novo (assunto com espaço sobrando): grava como antes (comentário do Jean, task volta a nova)',
+    !poCerta.erro && poCerta.dados?.gravado === true && poCerta.dados.resposta === respostaPo && lerTaskL2(idEspera).status === 'nova' && eventosL2(idEspera).some((e) => e.tipo === 'comentario' && e.por === 'jean' && e.texto === respostaPo),
+    poCerta.texto
+  )
+  const poAntiga = await chamarL2('Responder_PO', { id: idErrado, projeto: 'rein', resposta: respostaPo })
+  ok(
+    'Responder_PO no formato antigo (sem assunto): segue atendido e grava o mesmo',
+    !poAntiga.erro && poAntiga.dados?.gravado === true && lerTaskL2(idErrado).status === 'nova' && eventosL2(idErrado).some((e) => e.tipo === 'comentario' && e.texto === respostaPo),
+    poAntiga.texto
+  )
+
+  // --- Mudar_Status_da_Task ---
+  const semStatus = chamadasL2.length
+  const msErrado = await semGravarL2('Mudar_Status_da_Task', { assunto: 'outra coisa', id: tA.id, para: 'bloqueada', motivo: 'Falta o acesso.', projeto: 'rein' })
+  ok(
+    'Mudar_Status_da_Task: assunto diferente recusa com o texto certo e não chama a web',
+    msErrado.erro && msErrado.texto.includes(`Use exatamente: ${j(assuntoA)}`) && msErrado.texto.includes('Nada foi gravado') && msErrado.intacto,
+    msErrado.texto
+  )
+  const msInexistente = await semGravarL2('Mudar_Status_da_Task', { assunto: 'T99', id: 'T99', para: 'nova', projeto: 'rein' })
+  ok(
+    'Mudar_Status_da_Task: task que não existe recusa dizendo isso (como as outras), sem chamar a web',
+    msInexistente.erro && msInexistente.texto.includes('T99') && msInexistente.texto.includes('não existe') && msInexistente.texto.includes('Nada foi gravado') && msInexistente.intacto,
+    msInexistente.texto
+  )
+  const msCerta = await chamarL2('Mudar_Status_da_Task', { assunto: assuntoA, id: tA.id, motivo: ' Falta o acesso. ', para: 'bloqueada', projeto: 'rein' })
+  ok(
+    'Mudar_Status_da_Task no formato novo: manda à web o mesmo corpo de antes (para e motivo, sem o assunto)',
+    !msCerta.erro && msCerta.dados?.gravado === true && msCerta.dados.statusAgora === 'bloqueada' && chamadasL2.length === semStatus + 1 && chamadasL2.at(-1) === `POST /api/projetos/rein/tasks/${tA.id}/status`,
+    msCerta.texto
+  )
+  const msAntiga = await chamarL2('Mudar_Status_da_Task', { id: tA.id, para: 'nova', projeto: 'rein' })
+  ok(
+    'Mudar_Status_da_Task no formato antigo (sem assunto): segue atendido; quem diz se a task existe continua sendo a web',
+    !msAntiga.erro && msAntiga.dados?.statusAgora === 'nova' && chamadasL2.at(-1) === `POST /api/projetos/rein/tasks/${tA.id}/status`,
+    msAntiga.texto
+  )
+
+  // --- Comentar_Task ---
+  const cmErrado = await semGravarL2('Comentar_Task', { assunto: assuntoA.toUpperCase(), id: tA.id, projeto: 'rein', texto: 'Um comentário.' })
+  ok(
+    'Comentar_Task: assunto diferente recusa com o texto certo e não grava o comentário',
+    cmErrado.erro && cmErrado.texto.includes(`Use exatamente: ${j(assuntoA)}`) && cmErrado.texto.includes('Nada foi gravado') && cmErrado.intacto,
+    cmErrado.texto
+  )
+  const cmCerto = await chamarL2('Comentar_Task', { assunto: assuntoA, autor: 'chat', id: tA.id, projeto: 'rein', texto: 'Nota do chat.' })
+  ok(
+    'Comentar_Task no formato novo: grava como antes (autor, marca e texto)',
+    !cmCerto.erro && cmCerto.dados?.autor === 'chat' && eventosL2(tA.id).at(-1).por === 'chat' && eventosL2(tA.id).at(-1).texto === 'Nota do chat.',
+    cmCerto.texto
+  )
+  const cmAntigo = await chamarL2('Comentar_Task', { id: tA.id, projeto: 'rein', texto: 'Comentário no formato antigo.' })
+  ok(
+    'Comentar_Task no formato antigo (sem assunto): segue atendido, como do Jean',
+    !cmAntigo.erro && cmAntigo.dados?.autor === 'jean' && eventosL2(tA.id).at(-1).por === 'jean',
+    cmAntigo.texto
+  )
+  const cmInexistente = await semGravarL2('Comentar_Task', { assunto: 'x', id: 'P999', projeto: 'rein', texto: 'oi' })
+  ok('Comentar_Task em task que não existe: recusa, mesmo com assunto', cmInexistente.erro && cmInexistente.texto.includes('não existe') && cmInexistente.intacto, cmInexistente.texto)
+
+  // --- Registrar_Task ---
+  const PEDIDO_L2 = 'No cadastro, o CNPJ aceita letra.\nQuero a validação também no app.'
+  const rtNova = await chamarL2('Registrar_Task', { assunto: '  Validar o CNPJ no cadastro  ', projeto: 'rein', texto: `\n${PEDIDO_L2} ` })
+  ok(
+    'Registrar_Task no formato novo (assunto, texto): grava como antes (titulo e pedido) e a resposta devolve titulo e pedido',
+    !rtNova.erro && rtNova.dados?.titulo === 'Validar o CNPJ no cadastro' && rtNova.dados.pedido === PEDIDO_L2 && lerTaskL2(rtNova.dados.id).titulo === 'Validar o CNPJ no cadastro' && lerTaskL2(rtNova.dados.id).pedido === PEDIDO_L2,
+    rtNova.texto
+  )
+  const rtFilha = await chamarL2('Registrar_Task', { assunto: 'A parte do app', pai: rtNova.dados?.id, projeto: 'rein' })
+  ok('Registrar_Task com pai no formato novo: nasce filha e sem pedido', !rtFilha.erro && rtFilha.dados?.pai === rtNova.dados?.id && !('pedido' in rtFilha.dados), rtFilha.texto)
+  const rtAntiga = await chamarL2('Registrar_Task', { projeto: 'rein', titulo: 'Título no formato antigo', pedido: 'Pedido no formato antigo.' })
+  ok(
+    'Registrar_Task no formato antigo (titulo, pedido): segue atendido e grava o mesmo',
+    !rtAntiga.erro && lerTaskL2(rtAntiga.dados.id).titulo === 'Título no formato antigo' && lerTaskL2(rtAntiga.dados.id).pedido === 'Pedido no formato antigo.',
+    rtAntiga.texto
+  )
+  const rtMista = await chamarL2('Registrar_Task', { assunto: 'Nome novo vence', titulo: 'Nome antigo perde', projeto: 'rein' })
+  ok('Registrar_Task com titulo e assunto juntos: o nome novo não é pisado', !rtMista.erro && rtMista.dados?.titulo === 'Nome novo vence', rtMista.texto)
+  const rtVazia = await semGravarL2('Registrar_Task', { assunto: '   ', projeto: 'rein' })
+  const rtLonga = await semGravarL2('Registrar_Task', { assunto: 'x'.repeat(161), projeto: 'rein' })
+  const rtDuas = await semGravarL2('Registrar_Task', { assunto: 'duas\nlinhas', projeto: 'rein' })
+  ok(
+    'Registrar_Task: as recusas citam os nomes novos (assunto em branco, de 161 caracteres ou de duas linhas) e nada é gravado',
+    rtVazia.erro && rtVazia.texto.includes('assunto') && rtVazia.intacto && rtLonga.erro && rtLonga.intacto && rtDuas.erro && rtDuas.intacto,
+    j([rtVazia.texto, rtLonga.texto, rtDuas.texto])
+  )
+
+  // --- Marcar_Dificuldade ---
+  const arqDif = join(casaL2, 'tasks', 'rein', 'dificuldades.jsonl')
+  const TITULO_LONGO_DIF = `Bash: recusado ${'y'.repeat(300)}`
+  writeFileSync(
+    arqDif,
+    [
+      { v: 1, tipo: 'grupo', grupo: 'm-aaaaaaaa', titulo: 'Bash: recusado', categoria: 'trava', em: '2026-12-01T00:00:00.000Z' },
+      { v: 1, tipo: 'grupo', grupo: 'm-bbbbbbbb', titulo: TITULO_LONGO_DIF, categoria: 'falha', em: '2026-12-01T00:00:00.000Z' },
+      { v: 1, tipo: 'grupo', grupo: 'm-cccccccc', titulo: 'Leitura recusada', categoria: 'trava', em: '2026-12-01T00:00:00.000Z' }
+    ].map(j).join('\n') + '\n',
+    'utf8'
+  )
+  const difLida = await chamarL2('dificuldades', { projeto: 'rein' })
+  const gA = difLida.dados?.grupos?.find((g) => g.grupo === 'm-aaaaaaaa')
+  const gB = difLida.dados?.grupos?.find((g) => g.grupo === 'm-bbbbbbbb')
+  ok(
+    'dificuldades devolve o assunto de cada grupo (o título numa linha, cortado em 110 com "…") e mantém o problema',
+    gA?.assunto === 'Bash: recusado' && gA.problema === 'Bash: recusado' && gB?.assunto.length === 110 && gB.assunto.endsWith('…') && gB.assunto.startsWith('Bash: recusado yyy') && gB.problema.length > 110,
+    j([gA?.assunto, gB?.assunto?.length])
+  )
+  const linhasDif = () => readFileSync(arqDif, 'utf8').split('\n').filter(Boolean).length
+  const PORQUE_DIF = 'O conserto foi feito no commit abc1234 e não voltou.'
+  const dfErrada = await semGravarL2('Marcar_Dificuldade', { assunto: 'Outro problema', estado: 'resolvida', grupo: 'm-aaaaaaaa', porque: PORQUE_DIF, projeto: 'rein' })
+  ok(
+    'Marcar_Dificuldade: assunto diferente recusa com o texto certo, sem gravar o evento nem regravar a página',
+    dfErrada.erro && dfErrada.texto.includes(`Use exatamente: ${j('Bash: recusado')}`) && dfErrada.texto.includes('é o `assunto` de dificuldades') && dfErrada.texto.includes('Nada foi gravado') && dfErrada.intacto && linhasDif() === 3,
+    dfErrada.texto
+  )
+  const dfFantasma = await semGravarL2('Marcar_Dificuldade', { assunto: 'Bash: recusado', estado: 'resolvida', grupo: 'm-ffffffff', porque: PORQUE_DIF, projeto: 'rein' })
+  ok('Marcar_Dificuldade: grupo que não existe recusa dizendo isso, sem gravar', dfFantasma.erro && dfFantasma.texto.includes('grupo desconhecido') && dfFantasma.texto.includes('Nada foi gravado') && dfFantasma.intacto, dfFantasma.texto)
+  const dfCerta = await chamarL2('Marcar_Dificuldade', { assunto: ' Bash: recusado ', categoria: 'defeito', commit: 'abc1234', estado: 'resolvida', grupo: 'm-aaaaaaaa', porque: PORQUE_DIF, projeto: 'rein' })
+  ok(
+    'Marcar_Dificuldade no formato novo: grava o evento como antes (por "jean", commit e categoria)',
+    !dfCerta.erro && dfCerta.dados?.estado === 'resolvida' && linhasDif() === 4 && JSON.parse(readFileSync(arqDif, 'utf8').trim().split('\n').at(-1)).por === 'jean' && JSON.parse(readFileSync(arqDif, 'utf8').trim().split('\n').at(-1)).commit === 'abc1234',
+    dfCerta.texto
+  )
+  const dfLonga = await chamarL2('Marcar_Dificuldade', { assunto: gB?.assunto, estado: 'de-proposito', grupo: 'm-bbbbbbbb', porque: PORQUE_DIF, projeto: 'rein' })
+  ok('Marcar_Dificuldade: o assunto cortado em 110 (o que dificuldades devolve) é aceito', !dfLonga.erro && dfLonga.dados?.estado === 'de-proposito', dfLonga.texto)
+  const dfAntiga = await chamarL2('Marcar_Dificuldade', { estado: 'do-projeto', grupo: 'm-cccccccc', porque: PORQUE_DIF, projeto: 'rein' })
+  ok('Marcar_Dificuldade no formato antigo (sem assunto): segue atendido', !dfAntiga.erro && dfAntiga.dados?.estado === 'do-projeto', dfAntiga.texto)
+
+  // --- Retirar_Decisao ---
+  const aposDif = chamadasL2.length
+  const rdErrada = await semGravarL2('Retirar_Decisao', { assunto: decisoesL2[0].texto, id: 'd-2', projeto: 'rein' })
+  ok(
+    'Retirar_Decisao: assunto que não é o texto da decisão desse id recusa citando o texto certo, sem POST',
+    rdErrada.erro && rdErrada.texto.includes(`que é "${decisoesL2[1].texto}"`) && rdErrada.texto.includes('assunto:') && rdErrada.texto.includes('Nada foi gravado') && chamadasL2.slice(aposDif).every((c) => c.startsWith('GET ')),
+    rdErrada.texto
+  )
+  const rdCerta = await chamarL2('Retirar_Decisao', { assunto: `  ${decisoesL2[1].texto}  `, id: 'd-2', projeto: 'rein' })
+  ok(
+    'Retirar_Decisao no formato novo: grava a retirada pelo id, como antes',
+    !rdCerta.erro && rdCerta.dados?.retirada === true && rdCerta.dados.decisao.id === 'd-2' && chamadasL2.at(-1) === 'POST /api/projetos/rein/decisoes' && decisoesL2.length === 1,
+    rdCerta.texto
+  )
+  const rdAntigaErrada = await chamarL2('Retirar_Decisao', { id: 'd-1', projeto: 'rein', texto: 'Outra frase.' })
+  const rdAntiga = await chamarL2('Retirar_Decisao', { id: 'd-1', projeto: 'rein', texto: decisoesL2[0].texto })
+  ok(
+    'Retirar_Decisao no formato antigo (texto): a conferência vale também nele; com o texto certo, retira',
+    rdAntigaErrada.erro && rdAntigaErrada.texto.includes('assunto:') && !rdAntiga.erro && rdAntiga.dados?.retirada === true && decisoesL2.length === 0,
+    j([rdAntigaErrada.texto, rdAntiga.texto])
+  )
+
+  // --- tools/list ---
+  const defsL2 = (await servidorL2.atender({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).result.tools
+  const ORDEM_DAS_SEIS = {
+    Responder_PO: ['assunto', 'id', 'projeto', 'resposta'],
+    Mudar_Status_da_Task: ['assunto', 'id', 'motivo', 'para', 'projeto'],
+    Comentar_Task: ['assunto', 'autor', 'id', 'projeto', 'texto'],
+    Registrar_Task: ['assunto', 'pai', 'projeto', 'texto'],
+    Marcar_Dificuldade: ['assunto', 'categoria', 'commit', 'estado', 'grupo', 'porque', 'projeto'],
+    Retirar_Decisao: ['assunto', 'id', 'projeto']
+  }
+  for (const [nome, ordem] of Object.entries(ORDEM_DAS_SEIS)) {
+    const d = defsL2.find((t) => t.name === nome)
+    ok(
+      `${nome}: as chaves, em ordem alfabética, são ${ordem.join(', ')}; assunto é obrigatório e a descrição cabe em 2048`,
+      d && j(Object.keys(d.inputSchema.properties).sort()) === j(ordem) && j(Object.keys(d.inputSchema.properties)) === j(ordem) && d.inputSchema.required.includes('assunto') && d.description.length <= 2048 && /assunto/.test(d.description),
+      j([d && Object.keys(d.inputSchema.properties), d?.inputSchema.required])
+    )
+  }
+  ok(
+    'Registrar_Task: o assunto não é "copiado" (a task ainda não existe) e o texto é opcional; Retirar_Decisao não tem mais o campo texto',
+    !/COPIAD/.test(defsL2.find((t) => t.name === 'Registrar_Task').inputSchema.properties.assunto.description) &&
+      !defsL2.find((t) => t.name === 'Registrar_Task').inputSchema.required.includes('texto') &&
+      !('texto' in defsL2.find((t) => t.name === 'Retirar_Decisao').inputSchema.properties),
+    j(defsL2.find((t) => t.name === 'Registrar_Task').inputSchema)
+  )
 }
 
 rmSync(raiz, { recursive: true, force: true })
