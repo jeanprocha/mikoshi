@@ -40,8 +40,9 @@ chave vale nas duas pistas.
 | Pedir a passada de um card ou de uma atividade | `node passada-de-documentacao.mjs enfileirar --projeto <apelido> --card <N>` (ou `--atividade <slug>`) e depois `rodar` |
 | Reconferir um intervalo que já passou | `node passada-de-documentacao.mjs redirigir --projeto <apelido> --desde <AAAA-MM-DD>` (`--contar` só conta; veja "Reconferir um intervalo") |
 | Enxugar uma página (poda) | `node passada-de-documentacao.mjs podar --projeto <apelido> --so <Repositório> [--pagina ARMADILHAS.md] [--alvo 200] [--ensaio <pasta>] [--teto-usd N]` (veja "Podar uma página") |
+| Pedir uma correção da documentação | `node passada-de-documentacao.mjs pedir --projeto <apelido> --so <Repositório> --pedido <arquivo.json> [--ensaio <pasta>] [--teto-usd N]` (veja "Pedir uma correção") |
 
-`conciliar`, `varredura`, `podar` e `rodar` aceitam `--ensaio <pasta>`: trabalham numa cópia da documentação, não commitam, não
+`conciliar`, `varredura`, `podar`, `pedir` e `rodar` aceitam `--ensaio <pasta>`: trabalham numa cópia da documentação, não commitam, não
 movem marca e não mexem no registro. O diff e o resumo ficam na pasta. Com `--pendentes` o ensaio roda uma passada só (o registro não
 muda, então o laço repetiria as mesmas decisões), e `--so` não vale com `--pendentes`. Todos têm `--teto-usd`.
 
@@ -83,6 +84,23 @@ máquina continuar recusando (item novo que não é junção declarada, página 
 - **Ensaio, para ler antes de aplicar:** `podar --projeto <apelido> --so <Repositório> --ensaio /tmp/poda` trabalha numa cópia, não commita, não move marca nem mexe no registro e deixa na pasta
   `documentacao.diff`, `resumo.json` e `ARMADILHAS.podada.md` (a página podada inteira). Para aplicar, rode o mesmo comando sem `--ensaio`.
 - Para desfazer uma poda, o commit dela está no git da documentação (abaixo).
+
+## Pedir uma correção
+
+`node passada-de-documentacao.mjs pedir --projeto <apelido> --so <Repositório> --pedido <arquivo.json> [--ensaio <pasta>] [--teto-usd N]` (teto padrão US$ 4). Só em projeto com `documentacaoPorPassada`.
+O arquivo é `{ "autor": "jean", "itens": [...] }` (1 a 12 itens; cada texto até 1200 caracteres). Cada item tem `id` (único, até 20 caracteres), `tipo` e:
+- `retirar` e `corrigir`: `pagina` (relativa à `.IA`, ex.: `ARMADILHAS.md`, `verdade/produto/x.md`), `trecho` (literal, como está na página) e `porque` (a regra do padrão ou a prova no código);
+- `acrescentar`: `fato`, `prova` (o arquivo do código que o prova) e, se quiser, `pagina` (sem ela o escritor escolhe pela tabela do §6 do padrão).
+
+Quem pede traz a prova; o escritor confere no código e pode recusar; o conferente julga cada item (`atendido`, `recusa-justa`, `errado`). Pedido torto (não é JSON, sem itens, mais de 12, id repetido) é
+erro e nada roda. Item cuja página não existe, cujo trecho não está nela ou cuja prova não existe é `invalido` e nem chega ao escritor; os outros seguem. Estado de cada item (`pedido.itens` do resumo):
+- `atendido`: feito e confirmado pelo conferente. `recusado`: o escritor recusou e o conferente confirmou (`recusa-justa`); o motivo e a prova ficam no resumo e na saúde, e NÃO é "precisa de pessoa".
+- `invalido`, `sem-resposta` (o escritor não devolveu o item) e `desfeito` vão para "precisa de pessoa". Recusa da máquina e `errado` voltam ao escritor uma vez; se persistirem, o pedido INTEIRO é desfeito
+  (`desfeito: true`): é tudo ou nada, porque desfazer por item exigiria separar o diff por item e um pedido meio aplicado é pior do que um que volta inteiro para ser corrigido.
+- Sai como as outras passadas: resumo com `origem: 'pedido'` e `pedido` (quem pediu, atendidos, recusados com motivo, o que foi a uma pessoa), `retirados` com `regra: 'pedido'` (o destino é o id do item), a saúde
+  em `pedidos`, e um commit "pedido: N de M item(ns) atendido(s) (autor)" com uma linha por item. **Não move a marca.**
+- **Ensaio:** `--ensaio /tmp/pedido` trabalha numa cópia, não commita nem mexe na fila, e deixa `documentacao.diff` e `resumo.json` na pasta. Para aplicar, rode o mesmo comando sem `--ensaio`.
+- Para voltar atrás, o commit "pedido: ..." está no git da documentação: veja "Voltar atrás" abaixo.
 
 ## Voltar atrás
 

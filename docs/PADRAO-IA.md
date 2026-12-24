@@ -321,7 +321,8 @@ documentação: o executor escreve código, testes e comentários, e relata no f
 3. Atividade encerrada sem código, com nota: verificação ou cancelada. O teste entra com o que viu (os critérios que falharam), não só com a nota.
 4. Vistoria semanal (§16).
 5. Pedido de documentação: uma atividade do tipo documentação, em que uma pessoa pede que algo vire documentação ou que um documento errado seja corrigido. A análise pergunta: o
-   fato é verdade no código de hoje? O código ou um comentário já não diz isso? Já está escrito em outro lugar? Recusado, diz o porquê em uma linha.
+   fato é verdade no código de hoje? O código ou um comentário já não diz isso? Já está escrito em outro lugar? Recusado, diz o porquê em uma linha. Em projeto com `documentacaoPorPassada`
+   o pedido entra pela passada (comando `pedir`), em itens `retirar`, `corrigir` ou `acrescentar`: quem pede traz a prova, o escritor confere no código e pode recusar, o conferente julga cada item.
 
 **Passos.**
 1. **Atualiza.** Puxa o código e a documentação. Sem conseguir atualizar, o repositório fica para a próxima passada e a marca não anda.
@@ -380,6 +381,7 @@ O merge da atividade não aprova a base da verdade, porque a documentação vem 
 | Semanal | Toda página contra o código; toda decisão do registro com destino, e o destino ainda dizendo aquilo; decisão aceita cujo código sumiu; índice completo; tetos; regra sem origem | Correções pela passada; o resto num cartão só |
 | Sempre visível | A última passada, a fila, o atraso de cada repositório, as decisões por estado, o que espera uma pessoa o que entrou sem conferência, por tipo, e o que saiu das páginas (itens retirados por regra, linhas removidas e o que não coube no teto) | A saúde da documentação, consultada pela conversa |
 | A pedido (`podar`) | O `ARMADILHAS.md` (ou outra página `.md` da `.IA`) enxugado sem fato novo: cada item retirado conferido, um a um, como preservado em outro lugar ou falso no código | Commit "poda: ..." no git da documentação; um item `perdido` volta ao escritor uma vez e, se persistir, a poda inteira é desfeita |
+| A pedido (`pedir`) | Cada item que uma pessoa pediu (`retirar`, `corrigir`, `acrescentar`), com a prova que ela traz: conferido no código, e recusado se o código não o sustenta | Commit "pedido: ..." no git da documentação; item `errado` volta ao escritor uma vez e, se persistir, o pedido inteiro é desfeito |
 
 ## 17. Garantia por máquina
 

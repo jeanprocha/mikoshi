@@ -7367,5 +7367,479 @@ await verificar('(PSP-5) o papel da poda e o do conferente pedem encurtar e as t
   assert(/"sintoma": \{ "veredito"/.test(conf) && /"comoEvitar"/.test(conf) && /nao-tinha/.test(conf), 'papel do conferente')
 })
 
+// ===== PEDIDO DE CORREÇÃO (23/12/2026) =====
+// `pedir`: uma pessoa pede itens (retirar, corrigir, acrescentar); o escritor confere no código e age ou recusa; a máquina e o conferente conferem; tudo ou nada. Sem modelo: as
+// sessões do escritor e do conferente são dublês, como nos blocos da poda.
+const ENV_PED = { MIKOSHI_DOCUMENTACAO_POR_PASSADA: APELIDO }
+const LINHA_BANCO_PED = 'Em 20/12 o banco de teste tinha 562 de 574 baixas.'
+const PEDIDO_VALIDO_PED = {
+  autor: 'jean',
+  itens: [
+    { id: '1', tipo: 'retirar', pagina: 'ARMADILHAS.md', trecho: 'Sintoma: Item um quebra.', porque: 'dado de teste' },
+    { id: '2', tipo: 'corrigir', pagina: 'verdade/produto/x.md', trecho: 'a rota', porque: 'o código diz outra coisa (src/rota.ts)' },
+    { id: '3', tipo: 'acrescentar', pagina: 'ARMADILHAS.md', fato: 'A busca repete peças sem a filial.', prova: 'src/rota.ts' }
+  ]
+}
+const ITEM_RETIRAR_PED = { id: '1', tipo: 'retirar', pagina: 'verdade/api.md', trecho: LINHA_BANCO_PED, porque: 'é dado de banco de teste' }
+const ITEM_RETIRAR_ARM_PED = { id: '1', tipo: 'retirar', pagina: 'ARMADILHAS.md', trecho: 'Sintoma: Item tres quebra. Como evitar: confira Item tres.', porque: 'o item não vale mais' }
+const ITEM_CORRIGIR_PED = { id: '1', tipo: 'corrigir', pagina: 'verdade/api.md', trecho: 'A rota vive em `src/rota.ts`', porque: 'a rota mudou' }
+const ITEM_ACRESCENTAR_PED = { id: '1', tipo: 'acrescentar', pagina: 'ARMADILHAS.md', fato: 'A busca por peça repete peças se a filial não vier.', prova: 'src/rota.ts' }
+const NOVO_ITEM_ARM_PED = '## Busca sem filial repete peças\nSintoma: a segunda página repete peças. Causa: `src/rota.ts` só usa a filial no código novo. Como evitar: passe sempre a filial.\n'
+
+/** O cenário do pedido: o da poda (ARMADILHAS com seis itens, marca atrás da ponta, repositórios conhecidos) com uma linha de banco na página da verdade. */
+async function cenarioPedido() {
+  const c = await cenarioPoda()
+  writeFileSync(join(c.ia, 'verdade', 'api.md'), `${PAGINA}\n${LINHA_BANCO_PED}\n`, 'utf8')
+  c.api = () => readFileSync(join(c.ia, 'verdade', 'api.md'), 'utf8')
+  return c
+}
+const idsDoPromptPed = (prompt) => [...String(prompt).matchAll(/^### Item (\S+) — /gm)].map((m) => m[1])
+/** O escritor dublê: `age(cwd, n)` escreve o que quiser; `resposta(n)` devolve a lista do bloco json. */
+const escritorPed = (age, resposta, aoChamar) => (a, n) => {
+  aoChamar?.(a, n)
+  age?.(a.cwd, n)
+  return `feito\n${bloco({ itens: resposta(n) })}`
+}
+/** O conferente dublê: por padrão, `atendido` com prova; `decide(id, n, prompt)` troca campos. */
+const conferentePed = (decide = () => ({}), aoChamar) => (a, n) => {
+  aoChamar?.(a, n)
+  return bloco({ itens: idsDoPromptPed(a.prompt).map((id) => ({ id, veredito: 'atendido', prova: 'src/rota.ts:1', porque: 'confere', ...decide(id, n, a.prompt) })) })
+}
+async function pedirPed(c, pedido, { escritor, conferente, ensaio, env = ENV_PED, tetoUsd } = {}) {
+  const n = { escritor: 0, conferente: 0 }
+  const chamadas = []
+  const rodarSessao = async (a) => {
+    chamadas.push(a)
+    n[a.papel] = (n[a.papel] ?? 0) + 1
+    const f = a.papel === 'escritor' ? escritor : conferente
+    if (!f) throw new Error(`sessão de ${a.papel} inesperada`)
+    return { resultado: await f(a, n[a.papel]), custoUsd: 0.2 }
+  }
+  const r = await P.pedir({ home: c.home, apelido: APELIDO, so: 'Repo', pedido, ensaio, tetoUsd, agora: AGORA, env, decisoes: registroDe(), rodarSessao })
+  return { r, n, chamadas }
+}
+const resumoDoPedidoPed = (c) => {
+  const [arquivo] = readdirSync(join(c.doc, 'passadas'))
+  return JSON.parse(readFileSync(join(c.doc, 'passadas', arquivo), 'utf8'))
+}
+const mensagemDoUltimoCommitPed = (c) =>
+  g(c.raiz, [`--git-dir=${G.pastaDoGit(c.home, APELIDO, 'Repo')}`, 'log', '-1', '--format=%B'])
+
+await verificar('(PED-1) `validarPedido` aceita o exemplo e recusa cada defeito de forma, dizendo o item e o porquê', () => {
+  const ok = P.validarPedido(JSON.stringify(PEDIDO_VALIDO_PED))
+  assert(ok.ok && ok.pedido.autor === 'jean' && ok.pedido.itens.length === 3 && ok.pedido.itens[2].pagina === 'ARMADILHAS.md', JSON.stringify(ok))
+  assert(P.validarPedido(PEDIDO_VALIDO_PED).ok, 'o objeto já lido também vale')
+  // `acrescentar` sem página vale (o escritor escolhe pela tabela do §6).
+  assert(P.validarPedido({ autor: 'a', itens: [{ id: 'x', tipo: 'acrescentar', fato: 'f', prova: 'src/rota.ts' }] }).ok, 'acrescentar sem página')
+  const com = (mudar) => ({ autor: 'jean', itens: [{ ...ITEM_RETIRAR_PED, ...mudar }] })
+  const recusas = {
+    'não é JSON': ['{torto', /não é um JSON/],
+    'sem itens': [{ autor: 'jean' }, /"itens"/],
+    'lista vazia': [{ autor: 'jean', itens: [] }, /"itens"/],
+    'mais de 12 itens': [{ autor: 'jean', itens: Array.from({ length: 13 }, (_, i) => ({ ...ITEM_RETIRAR_PED, id: `i${i}` })) }, /máximo é 12/],
+    'sem autor': [{ itens: [ITEM_RETIRAR_PED] }, /"autor"/],
+    'autor comprido': [{ autor: 'a'.repeat(41), itens: [ITEM_RETIRAR_PED] }, /"autor" passa de 40/],
+    'id repetido': [{ autor: 'jean', itens: [ITEM_RETIRAR_PED, ITEM_RETIRAR_PED] }, /"1" se repete/],
+    'id com espaço': [com({ id: 'a b' }), /"id"/],
+    'id comprido': [com({ id: 'a'.repeat(21) }), /"id"/],
+    'tipo desconhecido': [com({ tipo: 'apagar' }), /"tipo"/],
+    'página com ..': [com({ pagina: '../CLAUDE.md' }), /"pagina"/],
+    'página sem .md': [com({ pagina: 'verdade/api.txt' }), /"pagina"/],
+    'página com barra no começo': [com({ pagina: '/verdade/api.md' }), /"pagina"/],
+    'página com ".." no meio': [com({ pagina: 'verdade/../x.md' }), /"pagina"/],
+    'retirar sem página': [com({ pagina: undefined }), /falta "pagina"/],
+    'retirar sem trecho': [com({ trecho: '  ' }), /falta "trecho"/],
+    'retirar sem porque': [com({ porque: undefined }), /falta "porque"/],
+    'acrescentar sem fato': [{ autor: 'jean', itens: [{ id: '1', tipo: 'acrescentar', prova: 'src/rota.ts' }] }, /falta "fato"/],
+    'acrescentar sem prova': [{ autor: 'jean', itens: [{ id: '1', tipo: 'acrescentar', fato: 'f' }] }, /falta "prova"/],
+    'texto acima do limite': [com({ trecho: 'x'.repeat(1201) }), /"trecho" passa de 1200/],
+    'campo que não é texto': [com({ porque: 5 }), /"porque" tem de ser um texto/]
+  }
+  for (const [nome, [entrada, dito]] of Object.entries(recusas)) {
+    const v = P.validarPedido(entrada)
+    assert(!v.ok && dito.test(v.erro), `${nome}: ${JSON.stringify(v)}`)
+  }
+  assert(P.validarPedido(com({ trecho: 'x'.repeat(1200) })).ok, 'o limite é de 1200: 1200 passa')
+  assert(P.validarPedido({ autor: 'jean', itens: Array.from({ length: 12 }, (_, i) => ({ ...ITEM_RETIRAR_PED, id: `i${i}` })) }).ok, '12 itens passam')
+  assert(P.validarPedido({ autor: 'jean', itens: [{ ...ITEM_RETIRAR_PED, id: 7 }] }).pedido.itens[0].id === '7', 'id numérico vira texto')
+  assert(P.TETO_DO_PEDIDO_USD === 4, 'o teto padrão do pedido é US$ 4')
+})
+
+await verificar('(PED-2) o CLI `pedir` exige `--so` e `--pedido`, e `--pedido` só vale com `pedir`', () => {
+  const rodarCli = (...args) => spawnSync(process.execPath, ['ponte/passada-de-documentacao.mjs', ...args], { cwd: process.cwd(), encoding: 'utf8' })
+  const semSo = rodarCli('pedir', '--projeto', 'x', '--pedido', 'p.json')
+  assert(semSo.status === 2 && /pedir: diga --so/.test(semSo.stdout), `${semSo.status} ${semSo.stdout}`)
+  const semPedido = rodarCli('pedir', '--projeto', 'x', '--so', 'R')
+  assert(semPedido.status === 2 && /pedir: diga --pedido/.test(semPedido.stdout), `${semPedido.status} ${semPedido.stdout}`)
+  const comOutro = rodarCli('podar', '--projeto', 'x', '--so', 'R', '--pedido', 'p.json')
+  assert(comOutro.status === 2 && /--pedido só vale com `pedir`/.test(comOutro.stdout), comOutro.stdout)
+  const uso = rodarCli('inventar', '--projeto', 'x')
+  assert(uso.status === 2 && /podar\|pedir/.test(uso.stdout), uso.stdout)
+})
+
+await verificar('(PED-3) `retirar` atendido: o trecho sai, o conferente dá `atendido`, o commit abre com "pedido: 1 de 1 ...", e resumo e saúde trazem o pedido; marca e fila intactas', async () => {
+  const c = await cenarioPedido()
+  try {
+    const prompts = []
+    const doConferente = []
+    const { r, n } = await pedirPed(c, { autor: 'jean', itens: [ITEM_RETIRAR_PED] }, {
+      escritor: escritorPed((cwd) => writeFileSync(join(cwd, 'docs/.IA/verdade/api.md'), PAGINA, 'utf8'), () => [{ id: '1', feito: true, pagina: 'verdade/api.md', porque: 'é medida de banco de teste' }], (a) => prompts.push(a.prompt)),
+      conferente: conferentePed(undefined, (a) => doConferente.push(a.prompt))
+    })
+    // O conferente recebe o pedido, a resposta do escritor e o diff da página (a linha tirada).
+    assert(/Item 1 — retirar/.test(doConferente[0]) && /O escritor FEZ/.test(doConferente[0]) && doConferente[0].includes(`-${LINHA_BANCO_PED}`), doConferente[0].slice(0, 1200))
+    assert(r.ok && r.passadas === 1 && /^pedido-/.test(r.enfileirado), JSON.stringify(r))
+    assert(n.escritor === 1 && n.conferente === 1, JSON.stringify(n))
+    assert(prompts[0].includes(LINHA_BANCO_PED) && /Item 1 — retirar/.test(prompts[0]), prompts[0].slice(0, 900))
+    assert(c.api() === PAGINA, 'a linha devia ter saído')
+    assert(P.lerFila(c.home, APELIDO).length === 0 && !existsSync(join(c.doc, '.trava')), 'fila ou trava ficou')
+    assert(lerMarca(c).Repo.commit === c.marca, 'o pedido moveu a marca')
+    const historico = commitsDaDoc(c)
+    assert(/^pedido: 1 de 1 item\(ns\) atendido\(s\) \(jean\)$/.test(historico[0].assunto), JSON.stringify(historico))
+    const corpo = mensagemDoUltimoCommitPed(c)
+    assert(/- 1 \(retirar, verdade\/api\.md\): atendido/.test(corpo), corpo)
+    const resumo = resumoDoPedidoPed(c)
+    const rep = resumo.repositorios[0]
+    assert(resumo.origem === 'pedido' && resumo.itens[0].origem === 'pedido' && rep.estado === 'documentado' && rep.commit, JSON.stringify(rep))
+    assert(rep.pedido.autor === 'jean' && rep.pedido.itens.length === 1 && rep.pedido.itens[0].estado === 'atendido' && rep.pedido.itens[0].prova === 'src/rota.ts:1' && !rep.pedido.desfeito, JSON.stringify(rep.pedido))
+    assert(resumo.pedido.autor === 'jean' && resumo.pedido.atendidos === 1 && resumo.pedido.total === 1 && resumo.pedido.recusados.length === 0 && resumo.pedido.paraPessoa.length === 0 && resumo.pedido.custoUsd === 0.4, JSON.stringify(resumo.pedido))
+    assert(resumo.precisaDePessoa.length === 0, JSON.stringify(resumo.precisaDePessoa))
+    const saude = saudeDoLote2(c)
+    assert(saude.pedidos.pedidos === 1 && saude.pedidos.atendidos === 1 && saude.pedidos.itens === 1 && saude.pedidos.ultimos[0].autor === 'jean', JSON.stringify(saude.pedidos))
+    assert(JSON.parse(readFileSync(join(c.doc, 'saude.json'), 'utf8')).pedidos.atendidos === 1, 'o saude.json devia trazer o pedido')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(PED-4) `corrigir` que o escritor recusa e o conferente confirma (`recusa-justa`): nada muda, o estado é `recusado` e NÃO vai para "precisa de pessoa"', async () => {
+  const c = await cenarioPedido()
+  try {
+    const antes = c.api()
+    const { r, n } = await pedirPed(c, { autor: 'jean', itens: [ITEM_CORRIGIR_PED] }, {
+      escritor: escritorPed(null, () => [{ id: '1', feito: false, porque: 'o trecho confere com src/rota.ts: a rota vive lá' }]),
+      conferente: conferentePed(() => ({ veredito: 'recusa-justa', prova: 'src/rota.ts:1' }))
+    })
+    assert(r.ok && n.escritor === 1 && n.conferente === 1, JSON.stringify([r, n]))
+    assert(c.api() === antes, 'a página não devia mudar')
+    assert(!commitsDaDoc(c).some((h) => /^pedido:/.test(h.assunto)), 'sem mudança não há commit do pedido')
+    const resumo = resumoDoPedidoPed(c)
+    const rep = resumo.repositorios[0]
+    assert(rep.pedido.itens[0].estado === 'recusado' && /confere com src\/rota\.ts/.test(rep.pedido.itens[0].porque), JSON.stringify(rep.pedido))
+    assert(rep.estado === 'sem-mudanca' && !rep.precisaDePessoa && resumo.precisaDePessoa.length === 0 && resumo.pendencia === undefined, JSON.stringify(rep))
+    assert(resumo.pedido.recusados.length === 1 && resumo.pedido.recusados[0].id === '1' && /src\/rota\.ts/.test(resumo.pedido.recusados[0].porque) && resumo.pedido.paraPessoa.length === 0, JSON.stringify(resumo.pedido))
+    const saude = saudeDoLote2(c)
+    assert(saude.pedidos.recusados === 1 && saude.pedidos.ultimos[0].recusados[0].porque.includes('src/rota.ts') && saude.pedidos.paraPessoa === 0, JSON.stringify(saude.pedidos))
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(PED-5) `acrescentar` atendido numa página que existe: o item novo entra, sem retirados, e o commit conta o item', async () => {
+  const c = await cenarioPedido()
+  try {
+    const { r } = await pedirPed(c, { autor: 'jean', itens: [ITEM_ACRESCENTAR_PED] }, {
+      escritor: escritorPed((cwd) => writeFileSync(join(cwd, 'docs/.IA/ARMADILHAS.md'), `${c.arm()}\n${NOVO_ITEM_ARM_PED}`, 'utf8'), () => [{ id: '1', feito: true, pagina: 'ARMADILHAS.md', porque: 'src/rota.ts só recebe a filial no código novo' }]),
+      conferente: conferentePed()
+    })
+    assert(r.ok, JSON.stringify(r))
+    assert(c.arm().endsWith(NOVO_ITEM_ARM_PED) && /Busca sem filial repete peças/.test(c.arm()), c.arm().slice(-400))
+    const rep = resumoDoPedidoPed(c).repositorios[0]
+    assert(rep.estado === 'documentado' && rep.commit && rep.pedido.itens[0].estado === 'atendido' && !rep.retirados, JSON.stringify(rep))
+    assert(/^pedido: 1 de 1 /.test(commitsDaDoc(c)[0].assunto), JSON.stringify(commitsDaDoc(c)))
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(PED-6) trecho que não está na página, e prova que não existe: item `invalido`, não vai ao escritor, vai para "precisa de pessoa"; os outros itens seguem', async () => {
+  const c = await cenarioPedido()
+  try {
+    const prompts = []
+    const pedido = {
+      autor: 'jean',
+      itens: [
+        { ...ITEM_RETIRAR_PED, id: 'ruim', trecho: 'Esta frase nunca esteve na página.' },
+        { ...ITEM_ACRESCENTAR_PED, id: 'semprova', prova: 'src/nao-existe.ts' },
+        { ...ITEM_RETIRAR_PED, id: 'bom' }
+      ]
+    }
+    const { r } = await pedirPed(c, pedido, {
+      escritor: escritorPed((cwd) => writeFileSync(join(cwd, 'docs/.IA/verdade/api.md'), PAGINA, 'utf8'), () => [{ id: 'bom', feito: true, pagina: 'verdade/api.md', porque: 'dado de banco de teste' }], (a) => prompts.push(a.prompt)),
+      conferente: conferentePed()
+    })
+    assert(r.ok, JSON.stringify(r))
+    assert(!prompts[0].includes('Esta frase nunca esteve') && !prompts[0].includes('src/nao-existe.ts') && /Item bom/.test(prompts[0]), prompts[0].slice(0, 800))
+    assert(c.api() === PAGINA, 'o item bom devia ter sido feito')
+    const resumo = resumoDoPedidoPed(c)
+    const estados = Object.fromEntries(resumo.repositorios[0].pedido.itens.map((x) => [x.id, x.estado]))
+    assert(estados.ruim === 'invalido' && estados.semprova === 'invalido' && estados.bom === 'atendido', JSON.stringify(estados))
+    assert(/o trecho não está em ARMADILHAS\.md|trecho não está/.test(JSON.stringify(resumo.repositorios[0].pedido.itens[0])), 'o motivo devia estar no item')
+    assert(resumo.precisaDePessoa.length === 2 && resumo.precisaDePessoa.some((x) => /item ruim.*inválido/.test(x)) && resumo.precisaDePessoa.some((x) => /item semprova.*não é um caminho que existe/.test(x)), JSON.stringify(resumo.precisaDePessoa))
+    assert(resumo.pedido.atendidos === 1 && resumo.pedido.paraPessoa.length === 2 && resumo.pedido.paraPessoa.every((x) => x.estado === 'invalido'), JSON.stringify(resumo.pedido))
+    assert(/^pedido: 1 de 3 item\(ns\) atendido\(s\) \(jean\)$/.test(commitsDaDoc(c)[0].assunto), JSON.stringify(commitsDaDoc(c)))
+    assert(Array.isArray(resumo.pendencia), `a pendência devia nascer: ${JSON.stringify(resumo.pendencia)}`)
+  } finally {
+    c.limpar()
+  }
+  // Nenhum item vale: nenhuma sessão abre.
+  const d = await cenarioPedido()
+  try {
+    const { r, n } = await pedirPed(d, { autor: 'jean', itens: [{ ...ITEM_RETIRAR_PED, trecho: 'não existe' }] }, {})
+    assert(r.ok && n.escritor === 0 && n.conferente === 0, JSON.stringify([r, n]))
+    const rep = resumoDoPedidoPed(d).repositorios[0]
+    assert(rep.pedido.itens[0].estado === 'invalido' && rep.estado === 'precisa-de-pessoa', JSON.stringify(rep))
+  } finally {
+    d.limpar()
+  }
+})
+
+await verificar('(PED-7) escritor diz `feito` mas o trecho continua na página: a máquina recusa, volta UMA vez; se persiste, tudo é desfeito e `desfeito: true`', async () => {
+  const c = await cenarioPedido()
+  try {
+    const antes = c.api()
+    const prompts = []
+    const { r, n } = await pedirPed(c, { autor: 'jean', itens: [ITEM_RETIRAR_PED] }, {
+      escritor: escritorPed(null, () => [{ id: '1', feito: true, pagina: 'verdade/api.md', porque: 'tirei' }], (a) => prompts.push(a.prompt)),
+      conferente: conferentePed()
+    })
+    assert(r.ok, JSON.stringify(r))
+    assert(/o trecho pedido ainda está em docs\/\.IA\/verdade\/api\.md/.test(prompts[1] ?? '') && /não mudou/.test(prompts[1]), String(prompts[1]).slice(0, 800))
+    assert(n.escritor === 2 && n.conferente === 0, `uma volta só e sem conferente: ${JSON.stringify(n)}`)
+    assert(c.api() === antes && !commitsDaDoc(c).some((h) => /^pedido:/.test(h.assunto)), 'o pedido devia ficar desfeito')
+    const resumo = resumoDoPedidoPed(c)
+    const rep = resumo.repositorios[0]
+    assert(rep.pedido.desfeito === true && rep.pedido.itens[0].estado === 'desfeito' && rep.estado === 'precisa-de-pessoa', JSON.stringify(rep.pedido))
+    assert(/item 1 travou/.test(resumo.precisaDePessoa.join(' ')) && /tudo ou nada/.test(resumo.precisaDePessoa.join(' ')), JSON.stringify(resumo.precisaDePessoa))
+    assert(resumo.pedido.desfeito === true && resumo.pedido.paraPessoa[0].estado === 'desfeito', JSON.stringify(resumo.pedido))
+    assert(saudeDoLote2(c).pedidos.desfeitos === 1, 'a saúde devia contar o desfeito')
+  } finally {
+    c.limpar()
+  }
+  // Na correção ele tira o trecho: o pedido passa.
+  const d = await cenarioPedido()
+  try {
+    const { n } = await pedirPed(d, { autor: 'jean', itens: [ITEM_RETIRAR_PED] }, {
+      escritor: escritorPed((cwd, vez) => vez === 2 && writeFileSync(join(cwd, 'docs/.IA/verdade/api.md'), PAGINA, 'utf8'), () => [{ id: '1', feito: true, pagina: 'verdade/api.md', porque: 'tirei' }]),
+      conferente: conferentePed()
+    })
+    assert(d.api() === PAGINA && n.escritor === 2 && n.conferente === 1, JSON.stringify(n))
+  } finally {
+    d.limpar()
+  }
+})
+
+await verificar('(PED-8) conferente que dá `errado` duas vezes: tudo é desfeito (a página volta byte a byte), `desfeito: true`, e o item que travou vai para "precisa de pessoa"', async () => {
+  const c = await cenarioPedido()
+  try {
+    const antes = c.api()
+    const prompts = []
+    const { r, n } = await pedirPed(c, { autor: 'jean', itens: [ITEM_RETIRAR_PED] }, {
+      escritor: escritorPed((cwd) => writeFileSync(join(cwd, 'docs/.IA/verdade/api.md'), PAGINA, 'utf8'), () => [{ id: '1', feito: true, pagina: 'verdade/api.md', porque: 'tirei' }], (a) => prompts.push(a.prompt)),
+      conferente: conferentePed(() => ({ veredito: 'errado', porque: 'a linha era verdadeira' }))
+    })
+    assert(r.ok, JSON.stringify(r))
+    assert(n.escritor === 2 && n.conferente === 2, `uma volta só: ${JSON.stringify(n)}`)
+    assert(/o conferente julgou ERRADO: a linha era verdadeira/.test(prompts[1] ?? ''), String(prompts[1]).slice(0, 800))
+    assert(c.api() === antes && Buffer.from(c.api()).equals(Buffer.from(antes)), 'a página devia voltar ao que era')
+    assert(!commitsDaDoc(c).some((h) => /^pedido:/.test(h.assunto)), 'não devia commitar')
+    const resumo = resumoDoPedidoPed(c)
+    const rep = resumo.repositorios[0]
+    assert(rep.pedido.desfeito === true && rep.pedido.itens[0].estado === 'desfeito' && /a linha era verdadeira/.test(rep.pedido.itens[0].porque), JSON.stringify(rep.pedido))
+    assert(/item 1 travou/.test(resumo.precisaDePessoa.join(' ')), JSON.stringify(resumo.precisaDePessoa))
+  } finally {
+    c.limpar()
+  }
+  // Se o conferente muda de ideia depois da correção, o pedido fica.
+  const d = await cenarioPedido()
+  try {
+    const { n } = await pedirPed(d, { autor: 'jean', itens: [ITEM_RETIRAR_PED] }, {
+      escritor: escritorPed((cwd) => writeFileSync(join(cwd, 'docs/.IA/verdade/api.md'), PAGINA, 'utf8'), () => [{ id: '1', feito: true, pagina: 'verdade/api.md', porque: 'tirei' }]),
+      conferente: conferentePed((id, vez) => (vez === 1 ? { veredito: 'errado', porque: 'faltou a prova' } : {}))
+    })
+    assert(d.api() === PAGINA && n.conferente === 2 && /^pedido: 1 de 1/.test(commitsDaDoc(d)[0].assunto), JSON.stringify(n))
+  } finally {
+    d.limpar()
+  }
+  // Veredito sem prova e item sem veredito valem `errado`.
+  for (const [nome, decide] of Object.entries({ 'sem prova': () => ({ prova: '' }), 'veredito inventado': () => ({ veredito: 'talvez' }), 'contradiz o que o escritor fez': () => ({ veredito: 'recusa-justa' }) })) {
+    const e = await cenarioPedido()
+    try {
+      const antes = e.api()
+      await pedirPed(e, { autor: 'jean', itens: [ITEM_RETIRAR_PED] }, {
+        escritor: escritorPed((cwd) => writeFileSync(join(cwd, 'docs/.IA/verdade/api.md'), PAGINA, 'utf8'), () => [{ id: '1', feito: true, pagina: 'verdade/api.md', porque: 'tirei' }]),
+        conferente: conferentePed(decide)
+      })
+      assert(e.api() === antes && resumoDoPedidoPed(e).repositorios[0].pedido.desfeito === true, `${nome}: devia valer errado e desfazer`)
+    } finally {
+      e.limpar()
+    }
+  }
+})
+
+await verificar('(PED-9) escritor que muda uma página que nenhum item explica: recusado, volta uma vez; se desfaz a mudança passa, se persiste o pedido é desfeito', async () => {
+  const c = await cenarioPedido()
+  try {
+    const prompts = []
+    const mexeNoReadme = (cwd) => {
+      writeFileSync(join(cwd, 'docs/.IA/verdade/api.md'), PAGINA, 'utf8')
+      writeFileSync(join(cwd, 'docs/.IA/README.md'), '# .IA\n\n- verdade/api.md\n- ARMADILHAS.md\n', 'utf8')
+    }
+    const { n } = await pedirPed(c, { autor: 'jean', itens: [ITEM_RETIRAR_PED] }, {
+      escritor: escritorPed(mexeNoReadme, () => [{ id: '1', feito: true, pagina: 'verdade/api.md', porque: 'tirei' }], (a) => prompts.push(a.prompt)),
+      conferente: conferentePed()
+    })
+    assert(/docs\/\.IA\/README\.md mudou e nenhum item dado como feito a explica/.test(prompts[1] ?? ''), String(prompts[1]).slice(0, 800))
+    assert(n.escritor === 2 && n.conferente === 0, JSON.stringify(n))
+    assert(c.api() === `${PAGINA}\n${LINHA_BANCO_PED}\n` && readFileSync(join(c.ia, 'README.md'), 'utf8') === '# .IA\n\n- verdade/api.md\n', 'tudo devia voltar ao que era')
+    assert(resumoDoPedidoPed(c).repositorios[0].pedido.desfeito === true, 'devia ficar desfeito')
+  } finally {
+    c.limpar()
+  }
+  const d = await cenarioPedido()
+  try {
+    const { n } = await pedirPed(d, { autor: 'jean', itens: [ITEM_RETIRAR_PED] }, {
+      escritor: escritorPed((cwd, vez) => {
+        writeFileSync(join(cwd, 'docs/.IA/verdade/api.md'), PAGINA, 'utf8')
+        if (vez === 1) writeFileSync(join(cwd, 'docs/.IA/README.md'), '# .IA\n\n- mexi\n', 'utf8')
+        else writeFileSync(join(cwd, 'docs/.IA/README.md'), '# .IA\n\n- verdade/api.md\n', 'utf8')
+      }, () => [{ id: '1', feito: true, pagina: 'verdade/api.md', porque: 'tirei' }]),
+      conferente: conferentePed()
+    })
+    assert(d.api() === PAGINA && n.escritor === 2 && n.conferente === 1, JSON.stringify(n))
+  } finally {
+    d.limpar()
+  }
+})
+
+await verificar('(PED-10) item inteiro do ARMADILHAS que some SEM `retirouItem` é recusado; com `retirouItem` passa e aparece em `retirados` com `regra: "pedido"` e o id do item', async () => {
+  const semItemTres = PAGINA_ARM(['Item um', 'Item dois', 'Item quatro', 'Item cinco', 'Item seis'])
+  const c = await cenarioPedido()
+  try {
+    const original = c.arm()
+    const prompts = []
+    const { n } = await pedirPed(c, { autor: 'jean', itens: [ITEM_RETIRAR_ARM_PED] }, {
+      escritor: escritorPed((cwd) => writeFileSync(join(cwd, 'docs/.IA/ARMADILHAS.md'), semItemTres, 'utf8'), () => [{ id: '1', feito: true, pagina: 'ARMADILHAS.md', porque: 'tirei o item' }], (a) => prompts.push(a.prompt)),
+      conferente: conferentePed()
+    })
+    assert(/"Item tres" saiu sem estar em "retirouItem" de um item "retirar" dado como feito: nada some calado/.test(prompts[1] ?? ''), String(prompts[1]).slice(0, 900))
+    assert(n.escritor === 2 && n.conferente === 0 && c.arm() === original, `${JSON.stringify(n)}: o pedido devia ficar desfeito`)
+    assert(resumoDoPedidoPed(c).repositorios[0].pedido.desfeito === true, 'devia ficar desfeito')
+  } finally {
+    c.limpar()
+  }
+  // A correção diz o título: passa.
+  const d = await cenarioPedido()
+  try {
+    const { n } = await pedirPed(d, { autor: 'jean', itens: [ITEM_RETIRAR_ARM_PED] }, {
+      escritor: escritorPed((cwd) => writeFileSync(join(cwd, 'docs/.IA/ARMADILHAS.md'), semItemTres, 'utf8'), (vez) => [{ id: '1', feito: true, pagina: 'ARMADILHAS.md', porque: 'tirei o item', ...(vez === 2 ? { retirouItem: 'Item tres' } : {}) }]),
+      conferente: conferentePed()
+    })
+    assert(d.arm() === semItemTres && n.escritor === 2 && n.conferente === 1, JSON.stringify(n))
+  } finally {
+    d.limpar()
+  }
+  // Já na primeira vez: passa, e o resumo e a saúde contam a retirada como pedida.
+  const e = await cenarioPedido()
+  try {
+    const { n } = await pedirPed(e, { autor: 'jean', itens: [ITEM_RETIRAR_ARM_PED] }, {
+      escritor: escritorPed((cwd) => writeFileSync(join(cwd, 'docs/.IA/ARMADILHAS.md'), semItemTres, 'utf8'), () => [{ id: '1', feito: true, pagina: 'ARMADILHAS.md', porque: 'tirei o item', retirouItem: '## Item tres' }]),
+      conferente: conferentePed()
+    })
+    assert(e.arm() === semItemTres && n.escritor === 1 && n.conferente === 1, JSON.stringify(n))
+    const resumo = resumoDoPedidoPed(e)
+    const rep = resumo.repositorios[0]
+    assert(rep.retirados.length === 1 && rep.retirados[0].titulo === 'Item tres' && rep.retirados[0].regra === 'pedido' && rep.retirados[0].para === '1', JSON.stringify(rep.retirados))
+    assert(resumo.retirados.length === 1 && resumo.retirados[0].regra === 'pedido' && resumo.pedido.retirados.length === 1, JSON.stringify(resumo.retirados))
+    const saude = saudeDoLote2(e).retirados
+    assert(saude.itens === 1 && saude.porRegra.pedido === 1 && saude.porRegra.semRegra === 0, JSON.stringify(saude))
+  } finally {
+    e.limpar()
+  }
+  // Um `retirouItem` não vale para tirar o que um item `corrigir` não pediu: o título sumido de um item `corrigir` continua sem declaração.
+  const f = await cenarioPedido()
+  try {
+    const original = f.arm()
+    await pedirPed(f, { autor: 'jean', itens: [{ ...ITEM_RETIRAR_ARM_PED, tipo: 'corrigir' }] }, {
+      escritor: escritorPed((cwd) => writeFileSync(join(cwd, 'docs/.IA/ARMADILHAS.md'), semItemTres, 'utf8'), () => [{ id: '1', feito: true, pagina: 'ARMADILHAS.md', porque: 'corrigi', retirouItem: 'Item tres' }]),
+      conferente: conferentePed()
+    })
+    assert(f.arm() === original, 'só item `retirar` pode tirar um item inteiro')
+  } finally {
+    f.limpar()
+  }
+})
+
+await verificar('(PED-11) `pedir --ensaio`: trabalha numa cópia, não commita no git de verdade, não move a marca, não mexe na fila, e deixa `documentacao.diff` e o resumo na pasta', async () => {
+  const c = await cenarioPedido()
+  const pasta = join(c.raiz, 'ensaio-pedido')
+  try {
+    const antes = c.api()
+    const { r, n } = await pedirPed(c, { autor: 'jean', itens: [ITEM_RETIRAR_PED] }, {
+      ensaio: pasta,
+      escritor: escritorPed((cwd) => writeFileSync(join(cwd, 'docs/.IA/verdade/api.md'), PAGINA, 'utf8'), () => [{ id: '1', feito: true, pagina: 'verdade/api.md', porque: 'tirei' }]),
+      conferente: conferentePed()
+    })
+    assert(r.ok && r.passadas === 1 && n.escritor === 1 && n.conferente === 1, JSON.stringify([r, n]))
+    assert(c.api() === antes, 'o ensaio escreveu no clone')
+    assert(commitsDaDoc(c).length === 0 && lerMarca(c).Repo.commit === c.marca, 'o ensaio commitou ou moveu a marca')
+    assert(P.lerFila(c.home, APELIDO).length === 0 && !existsSync(join(c.doc, 'passadas')), 'o ensaio mexeu na fila ou nas passadas')
+    assert(/562 de 574 baixas/.test(readFileSync(join(pasta, 'documentacao.diff'), 'utf8')), 'sem o diff')
+    const resumo = JSON.parse(readFileSync(join(pasta, 'resumo.json'), 'utf8'))
+    assert(resumo.ensaio === true && resumo.origem === 'pedido' && resumo.itens[0].origem === 'pedido' && resumo.pedido.atendidos === 1, JSON.stringify(resumo.pedido))
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(PED-12) projeto sem `documentacaoPorPassada` não roda: devolve o `motivo`, sem sessão e sem fila; pedido torto nem enfileira', async () => {
+  const c = await cenarioPedido()
+  try {
+    const { r, n } = await pedirPed(c, { autor: 'jean', itens: [ITEM_RETIRAR_PED] }, { env: {} })
+    assert(r.ok === false && r.motivo === 'o projeto não ligou documentacaoPorPassada' && n.escritor === 0 && n.conferente === 0, JSON.stringify([r, n]))
+    assert(P.lerFila(c.home, APELIDO).length === 0 && !existsSync(join(c.doc, 'passadas')), 'não devia enfileirar nem rodar')
+    const torto = await pedirPed(c, { autor: 'jean', itens: [] }, {})
+    assert(torto.r.ok === false && /"itens"/.test(torto.r.erro) && P.lerFila(c.home, APELIDO).length === 0, JSON.stringify(torto.r))
+    // O arquivo do pedido: o caminho é lido e o conteúdo viaja DENTRO do item da fila.
+    const arquivo = join(c.raiz, 'pedido.json')
+    writeFileSync(arquivo, JSON.stringify({ autor: 'jean', itens: [ITEM_RETIRAR_PED] }), 'utf8')
+    const f = P.enfileirar({ home: c.home, apelido: APELIDO, origem: 'pedido', so: 'Repo', pedido: JSON.parse(readFileSync(arquivo, 'utf8')), agora: AGORA })
+    rmSync(arquivo)
+    const [naFila] = P.lerFila(c.home, APELIDO)
+    assert(f.ok && naFila.origem === 'pedido' && naFila.so === 'Repo' && naFila.pedido.itens[0].trecho === LINHA_BANCO_PED && /^pedido-20261221120000$/.test(naFila.slug), JSON.stringify(naFila))
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(PED-13) a correção pedida por causa de UM item mexe na página de OUTRO já aprovado: o conferente julga os dois de novo, mesmo sem o escritor devolver o outro', async () => {
+  const c = await cenarioPedido()
+  try {
+    const vistos = []
+    const { r, n } = await pedirPed(c, { autor: 'jean', itens: [ITEM_RETIRAR_PED, { ...ITEM_ACRESCENTAR_PED, id: '2' }] }, {
+      escritor: escritorPed(
+        (cwd, vez) => {
+          if (vez === 1) {
+            writeFileSync(join(cwd, 'docs/.IA/verdade/api.md'), PAGINA, 'utf8')
+            writeFileSync(join(cwd, 'docs/.IA/ARMADILHAS.md'), `${c.arm()}\n${NOVO_ITEM_ARM_PED}`, 'utf8')
+          } else writeFileSync(join(cwd, 'docs/.IA/verdade/api.md'), `${PAGINA}\nOutra linha, que ninguém pediu.\n`, 'utf8')
+        },
+        (vez) =>
+          vez === 1
+            ? [{ id: '1', feito: true, pagina: 'verdade/api.md', porque: 'tirei' }, { id: '2', feito: true, pagina: 'ARMADILHAS.md', porque: 'acrescentei' }]
+            : [{ id: '2', feito: true, pagina: 'ARMADILHAS.md', porque: 'mantive: a prova é src/rota.ts' }]
+      ),
+      conferente: conferentePed((id, vez) => (vez === 1 && id === '2' ? { veredito: 'errado', porque: 'faltou a prova' } : {}), (a) => vistos.push(idsDoPromptPed(a.prompt)))
+    })
+    assert(r.ok, JSON.stringify(r))
+    assert(n.escritor === 2 && n.conferente === 2, JSON.stringify(n))
+    // O item 1 já estava `atendido` e o escritor não o devolveu na correção, mas a página dele mudou: tem de voltar ao conferente junto com o 2.
+    assert(vistos[1]?.includes('1') && vistos[1]?.includes('2'), `a segunda conferência viu ${JSON.stringify(vistos[1])}`)
+    assert(/^pedido: 2 de 2 /.test(commitsDaDoc(c)[0].assunto), JSON.stringify(commitsDaDoc(c)))
+  } finally {
+    c.limpar()
+  }
+})
+
 console.log(falhou ? `\n${falhou} falha(s)` : '\nTodos os cenários passaram.')
 process.exit(falhou ? 1 : 0)
