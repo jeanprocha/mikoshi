@@ -1200,13 +1200,20 @@ console.log('\n(15) L1-L3 (avaliação de 14/11, focos 3.1 e 5.1): as descriçõ
     ACRESCIMO_APROVAR_SPEC_DA_PO: 2214,
     DESCRICAO_CHAMAR_API: 2063,
     // 21/11: +252 para `recados_ao_chat` e `licoes_da_plataforma` (1962 para 2214): sem eles a fase de documentação não tinha como entregar recado e lição ao chat.
-    ACRESCIMO_CONCLUIR_ATIVIDADE: 2214,
+    // 23/12: -13 (saiu o detalhe de qual modelo faz o documentador, que a Arquiteta não usa). A descrição tinha passado deste teto em 31 desde 15/12.
+    ACRESCIMO_CONCLUIR_ATIVIDADE: 2201,
     DESCRICAO_DOCUMENTAR: 1920,
-    DESCRICAO_VER_TELA: 1850,
+    // 15/12: +301 para o arquivo que a URL entrega (PDF, XML, zip, CSV: salvo e lido) e 23/12: +54 para a janela interna (iframe do mesmo site):
+    // duas capacidades novas que a PO e a QA precisam conhecer. O teto só foi ajustado em 23/12, com o trecho do arquivo já encurtado: a
+    // catraca ficou vermelha por 8 dias porque esta suíte já falhava no caso 37.9 e ninguém abria o detalhe dela.
+    DESCRICAO_VER_TELA: 2205,
     DESCRICAO_ESCREVER_SPEC: 973,
     // 16/11 (rodada 6 da REIN): +266 para a leitura antes da 1ª prova (recusada uma vez), o teto próprio das falhas de seletor/leitura, o `repetir` do `digitar` e a conferência por faixa — regras novas que a QA precisa conhecer.
     // 13/12: +101 para o `oculto` do passo `ler` (lê input hidden) — a QA perdia ~20 provas por não poder ler campo oculto.
-    ACRESCIMO_TESTAR_NA_TELA: 2104,
+    // 15/12: +985 para o ARQUIVO BAIXADO (a QA lê o PDF, o XML, o zip e o CSV que a tela baixa; sem a regra, critério de impresso virava
+    // "não testável aqui") e 23/12: +232 para a JANELA INTERNA (iframe do mesmo site, onde a QA não lia nem clicava). Teto ajustado em 23/12,
+    // com os dois trechos já encurtados (de 3427 para 3321).
+    ACRESCIMO_TESTAR_NA_TELA: 3321,
     // 15/11 (ambiente por atividade, etapa 3a): +148 para a frase do repositório coberto (a entrega exige o ambiente de pé, sem publicação antes, e a fumaça roda nele) — o techlead precisa saber o que a recusa vai pedir.
     // 15/11 (massa de teste): +249 para a frase da massa (depois de reprovação por massa, a entrega leva `massa` ou `massa_impossivel`) — regra nova que o techlead precisa conhecer.
     // 15/11 (rodada 4 da REIN): +171 para a massa valer também com só nao-provado, e massa_impossivel não valer para o dado que o critério cria pela tela — duas recusas novas que o techlead precisa conhecer.
