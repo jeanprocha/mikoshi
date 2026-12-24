@@ -47,7 +47,7 @@ import { documentacaoPorPassada, enfileirarEDispararPassada } from './passada-de
 // 23/12 — o registro de dificuldades: a varredura do projeto é solta num processo à parte quando a atividade conclui (nenhum agente muda).
 import { dispararVarredura as dispararVarreduraDeDificuldades } from './dificuldades.mjs'
 import { lerCardPelaWeb } from './mcp-web.mjs'
-import { abreComCardNaAbertura, blocoDoCardNaAbertura, ehArquitetaQueEscreveASpec, passoDoCardNaAbertura } from './card-na-abertura.mjs'
+import { abreComCardNaAbertura, blocoDoCardNaAbertura, blocoDosTrabalhosDaAtividade, ehArquitetaQueEscreveASpec, passoDoCardNaAbertura } from './card-na-abertura.mjs'
 import { lerCardPelaVps } from './ambiente-por-procuracao.mjs'
 // G.28 E8/E6 (docs/G28-EVOLUCAO-DO-FLUXO-DA-ARQUITETA.md §3/§6) — o índice
 // consultável sobre o log e o juiz de trajetória, os dois em segundo plano,
@@ -6029,6 +6029,19 @@ export async function main({
       return null
     }
   }
+  /**
+   * 24/12/2026: os trabalhos rápidos do card (`card/<N>.trabalhos.json` da pasta da atividade, que a abertura da PO grava na VPS e a leitura do card traz
+   * para a instância) na abertura de QUALQUER perna: a QA que abre a tela pela URL de novo, depois de uma sessão do chat provar que só o menu serve, é o caso
+   * que o originou. Só a leitura da pasta; nunca lança (erro vira bloco vazio), porque nada daqui pode impedir uma sessão de abrir.
+   */
+  const trabalhosDoCardNaPerna = (perna) => {
+    try {
+      if (!perna || perna.legado) return ''
+      return blocoDosTrabalhosDaAtividade(perna.pasta ?? atividadeViva(home, projeto?.apelido)?.pasta)
+    } catch {
+      return ''
+    }
+  }
   const promptDaPernaNova = (perna, { lancamento = false, anterior = null, semOCard = false } = {}) => {
     const literal = pedidoDoGate(home, projeto?.apelido, mensagemDoJean)?.texto ?? ''
     // Item 3: o plano traz o material inline, e o índice da `.IA` vem de cada repositório do projeto (ou da pasta, se for de um só).
@@ -6052,7 +6065,9 @@ export async function main({
     const escreveASpecSemPo = ehArquitetaQueEscreveASpec(perna)
     const recebeOCard = (perna.papel === 'po' && lancamento) || (escreveASpecSemPo && !semOCard && (lancamento || anterior?.papel === 'po'))
     const cardNaAberturaDaPo = recebeOCard ? blocoDoCardNaAbertura(cardNaAbertura, cardNaAbertura?.pasta ?? perna.pasta, { papel: perna.papel }) : ''
-    return comOCaderno(comOQueAcompanhou(`${abertura}${blocoDoLegadoNaAbertura(perna, home, projeto?.apelido)}${assumirNaAbertura}${cardNaAberturaDaPo}`, { lancamento, literal }), perna)
+    // Quem recebe o bloco do card (a PO e a Arquiteta que escreve a SPEC) já tem os trabalhos nele: não vão duas vezes.
+    const trabalhosDoCard = recebeOCard ? '' : trabalhosDoCardNaPerna(perna)
+    return comOCaderno(comOQueAcompanhou(`${abertura}${blocoDoLegadoNaAbertura(perna, home, projeto?.apelido)}${assumirNaAbertura}${cardNaAberturaDaPo}${trabalhosDoCard}`, { lancamento, literal }), perna)
   }
   /** Avaliação de 30/10 (triagem): a sessão NOVA da triagem leva as decisões do gate do plano (jsonl) e os complementos do Jean nos cartões. */
   const extrasDaAberturaDaTriagem = (perna) => {
@@ -6186,7 +6201,8 @@ ${lancado}` : abertura
     } else {
       abertura = promptDeAbertura(perna.papel, perna.momento, { pedido: literal || pedido, comPo: perna.atividade?.comPo === true, pasta: perna.pasta ?? null, sessao: 'retomada', ferramentas })
     }
-    return comOCaderno(comOQueAcompanhou(abertura, { lancamento, literal }), perna)
+    // 24/12: a sessão retomada de OUTRA perna (ou o fork do techlead) também abre sabendo dos trabalhos rápidos do card; a da MESMA perna (acima) já os viu.
+    return comOCaderno(comOQueAcompanhou(`${abertura}${trabalhosDoCardNaPerna(perna)}`, { lancamento, literal }), perna)
   }
 
   // --- Item 19: os prompts de cada perna na pasta da atividade -----------------------------------------------------------------

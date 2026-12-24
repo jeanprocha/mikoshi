@@ -463,7 +463,7 @@ const antes = j(retrato(casa))
   const l = await pedir('tools/list')
   const nomes = l.result?.tools?.map((t) => t.name) ?? []
   ok(
-    'tools/list: as onze ferramentas de leitura',
+    'tools/list: as doze ferramentas de leitura',
     j(nomes) ===
       j([
         'esperando_voce',
@@ -472,6 +472,7 @@ const antes = j(retrato(casa))
         'decisoes_do_time',
         'saude_da_documentacao',
         'dificuldades',
+        'trabalhos_rapidos',
         'listar_tasks',
         'ver_task',
         'listar_atividades',
@@ -1586,8 +1587,8 @@ function conversar(arquivo, linhas, ambiente = {}) {
 
   const anunciadas = msgs[1]?.result?.tools ?? []
   ok(
-    'stdio: o arquivo de verdade anuncia as vinte que leem e as trinta que pedem o cartão (as nove de resposta no lugar de responder_cartao, que fica escondida), cada uma com a marca certa',
-    anunciadas.length === 50 &&
+    'stdio: o arquivo de verdade anuncia as vinte e uma que leem e as trinta e uma que pedem o cartão (as nove de resposta no lugar de responder_cartao, que fica escondida), cada uma com a marca certa',
+    anunciadas.length === 52 &&
       j(anunciadas.filter((t) => t.annotations.readOnlyHint === false).map((t) => t.name)) ===
         j([
           'Iniciar_Atividade',
@@ -1600,6 +1601,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
           'Mudar_Status_da_Task',
           'Comentar_Task',
           'Registrar_Task',
+          'Registrar_Trabalho',
           'Ligar_VPN',
           'Desligar_VPN',
           'Gravar_no_Banco',
@@ -1613,12 +1615,12 @@ function conversar(arquivo, linhas, ambiente = {}) {
           'Testar_Rede',
           'Testar_Banco'
         ]) &&
-      anunciadas.filter((t) => t.annotations.readOnlyHint === true).length === 20,
+      anunciadas.filter((t) => t.annotations.readOnlyHint === true).length === 21,
     j(anunciadas.map((t) => [t.name, t.annotations.readOnlyHint]))
   )
   // É o que sai pelo fio que o cliente lê: a marca tem de sobreviver ao JSON como booleano.
   ok(
-    'stdio: só as trinta que pedem o ok do Jean saem com a marca que obriga o cartão de permissão, e ela é o booleano true',
+    'stdio: só as trinta e uma que pedem o ok do Jean saem com a marca que obriga o cartão de permissão, e ela é o booleano true',
     j(
       anunciadas
         .filter((t) => t._meta?.['anthropic/requiresUserInteraction'] === true)
@@ -1635,6 +1637,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
         'Mudar_Status_da_Task',
         'Comentar_Task',
         'Registrar_Task',
+        'Registrar_Trabalho',
         'Ligar_VPN',
         'Desligar_VPN',
         'Gravar_no_Banco',
@@ -1647,7 +1650,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
         'Mudar_Itens_do_Azure',
         'Testar_Rede',
         'Testar_Banco'
-      ]) && anunciadas.filter((t) => '_meta' in t).length === 30 && !anunciadas.some((t) => t.name === 'responder_cartao'),
+      ]) && anunciadas.filter((t) => '_meta' in t).length === 31 && !anunciadas.some((t) => t.name === 'responder_cartao'),
     j(anunciadas.map((t) => [t.name, t._meta]))
   )
   ok(
@@ -1699,6 +1702,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
     ['Mudar_Status_da_Task', 'Mudar Status da Task'],
     ['Comentar_Task', 'Comentar Task'],
     ['Registrar_Task', 'Registrar Task'],
+    ['Registrar_Trabalho', 'Registrar Trabalho'],
     ['Ligar_VPN', 'Ligar VPN'],
     ['Desligar_VPN', 'Desligar VPN'],
     ['Gravar_no_Banco', 'Gravar no Banco'],
@@ -1714,8 +1718,8 @@ function conversar(arquivo, linhas, ambiente = {}) {
   ]
   const queGravam = anunciadas.filter((t) => t.annotations.readOnlyHint === false)
   ok(
-    'stdio: os 30 nomes novos no tools/list, cada um com a marca que obriga o cartão, `title` e `annotations.title` iguais, e nome na forma Inicial_Maiuscula',
-    queGravam.length === 30 &&
+    'stdio: os 31 nomes novos no tools/list, cada um com a marca que obriga o cartão, `title` e `annotations.title` iguais, e nome na forma Inicial_Maiuscula',
+    queGravam.length === 31 &&
       j(NOMES_DE_EXIBICAO.map(([n]) => n).sort()) === j(queGravam.map((t) => t.name).sort()) &&
       queGravam.every(
         (t) =>
@@ -1851,6 +1855,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
         'Mudar_Status_da_Task',
         'Comentar_Task',
         'Registrar_Task',
+        'Registrar_Trabalho',
         'Ligar_VPN',
         'Desligar_VPN',
         'Gravar_no_Banco',
@@ -1867,7 +1872,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
       quemGrava.every(
         (t) => t.annotations.destructiveHint === false && t.annotations.openWorldHint === false
       ) &&
-      lista.result.tools.length === 50 &&
+      lista.result.tools.length === 52 &&
       !lista.result.tools.some((t) => t.name === 'responder_cartao'),
     j(lista.result.tools.map((t) => [t.name, t.annotations]))
   )
@@ -7251,7 +7256,7 @@ else {
     ok('casca: processo real, caminho relativo e cwd na casa, fecha com código 0 e nada no stderr', r.status === 0 && r.stderr === '', `${r.status} ${r.stderr}`)
     ok('casca: cinco respostas na ordem dos pedidos (a notificação não responde)', j(msgs.map((m) => m.id)) === j([1, 2, 3, 4, 5]), j(msgs.map((m) => m.id)))
     ok('casca: initialize anuncia listChanged e as instruções', msgs[0]?.result?.capabilities?.tools?.listChanged === true && msgs[0]?.result?.instructions.includes('ÍNDICE') && msgs[0]?.result?.protocolVersion === '2025-06-18', j(msgs[0]).slice(0, 300))
-    ok('casca: tools/list traz as mesmas 50 ferramentas do servidor direto (a responder_cartao escondida não conta)', msgs[1]?.result?.tools?.length === 50, msgs[1]?.result?.tools?.length)
+    ok('casca: tools/list traz as mesmas 52 ferramentas do servidor direto (a responder_cartao escondida não conta)', msgs[1]?.result?.tools?.length === 52, msgs[1]?.result?.tools?.length)
     ok('casca: tools/call de leitura lê a casa de MIKOSHI_HOME', JSON.parse(msgs[2]?.result?.content?.[0]?.text ?? '{}').cartoes?.[0]?.atividade === VIVA, j(msgs[2]).slice(0, 300))
     ok('casca: ping responde vazio e método desconhecido volta como -32601 do filho', j(msgs[3]?.result) === '{}' && msgs[4]?.error?.code === -32601, j([msgs[3], msgs[4]]))
   }
@@ -7966,8 +7971,8 @@ else {
     // A ordem de leitura do cartão de permissão continua sendo a alfabética: `assunto` abre; o `protocolo` não é obrigatório em nenhuma.
     const comAssunto = lista.filter((t) => t.annotations?.readOnlyHint === false && t.inputSchema.properties.assunto)
     ok(
-      'a ordem alfabética das chaves segue sendo a ordem de leitura: assunto primeiro nas 18 deste servidor (14 do lote 1 e as quatro de task do lote 2; Marcar_Dificuldade e Retirar_Decisao são do ambiente e o bloco 8 as confere) e protocolo não é obrigatório em nenhuma das que gravam',
-      comAssunto.length === 18 &&
+      'a ordem alfabética das chaves segue sendo a ordem de leitura: assunto primeiro nas 19 deste servidor (14 do lote 1, as quatro de task do lote 2 e Registrar_Trabalho; Marcar_Dificuldade e Retirar_Decisao são do ambiente e o bloco 8 as confere) e protocolo não é obrigatório em nenhuma das que gravam',
+      comAssunto.length === 19 &&
         comAssunto.every((t) => Object.keys(t.inputSchema.properties).sort()[0] === 'assunto' && j(Object.keys(t.inputSchema.properties)) === j(Object.keys(t.inputSchema.properties).sort())) &&
         lista.filter((t) => t.annotations?.readOnlyHint === false).every((t) => !(t.inputSchema.required ?? []).includes('protocolo'))
     )
@@ -8289,6 +8294,355 @@ else {
       !('texto' in defsL2.find((t) => t.name === 'Retirar_Decisao').inputSchema.properties),
     j(defsL2.find((t) => t.name === 'Registrar_Task').inputSchema)
   )
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 9. Trabalhos rápidos (24/12/2026): o registro por projeto, Registrar_Trabalho e as leituras
+// ---------------------------------------------------------------------------------------------------------------------
+// Casa própria: os casos gravam registro, abrem atividade de mentira e contam as chamadas à web e à passada (sem rede, sem processo, sem o SDK).
+{
+  const TRM = await import(pathToFileURL(resolve('ponte/trabalhos-rapidos.mjs')).href)
+  const TRPassada = await import(pathToFileURL(resolve('ponte/passada-de-documentacao.mjs')).href)
+  const casaTR = join(raiz, 'casa-trabalhos-rapidos')
+  for (const p of ['mikoshi-web', 'atividades', 'backlog', join('mikoshi-ponte', 'sessoes'), join('tasks', 'rein', 'referencia-do-azure')])
+    mkdirSync(join(casaTR, p), { recursive: true })
+  writeFileSync(join(casaTR, 'mikoshi-web', 'projetos.json'), j([{ apelido: 'rein', pasta: '/proj/rein' }, { apelido: 'outro', pasta: '/proj/outro' }]))
+  mkdirSync(pastaDaMemoria(casaTR, '/proj/rein'), { recursive: true })
+  const arquivoTR = (apelido = 'rein') => join(casaTR, 'tasks', apelido, 'trabalhos-rapidos.jsonl')
+  const linhasTR = (apelido = 'rein') => (existsSync(arquivoTR(apelido)) ? readFileSync(arquivoTR(apelido), 'utf8').split('\n').filter(Boolean) : [])
+  const CONCLUSAO_TR = 'Conferi a rota no código e rodei a consulta no banco de teste: o campo vem vazio quando a ordem não tem cliente. Provado pela consulta.'
+
+  // --- o módulo ---
+  ok('as regex de apelido e de id são cópias fiéis das de `tasks.mjs` (mesmo source e mesmas flags)', TRM.APELIDO_RE.source === T.APELIDO_RE.source && TRM.APELIDO_RE.flags === T.APELIDO_RE.flags && TRM.ID_RE.source === T.ID_RE.source && TRM.ID_RE.flags === T.ID_RE.flags, `${TRM.APELIDO_RE} x ${T.APELIDO_RE}; ${TRM.ID_RE} x ${T.ID_RE}`)
+  ok('`trabalhos-rapidos.mjs` só importa o Node: nenhum `import` de arquivo vizinho', ![...readFileSync(resolve('ponte/trabalhos-rapidos.mjs'), 'utf8').matchAll(/^import[^'\n]*'([^']+)'/gm)].some((m) => !m[1].startsWith('node:')))
+  ok('os tetos do módulo: o do fato é o mesmo do pedido da passada', TRM.MAX_FATO === TRPassada.MAXIMO_DO_TEXTO_DO_PEDIDO, `${TRM.MAX_FATO} x ${TRPassada.MAXIMO_DO_TEXTO_DO_PEDIDO}`)
+  ok(
+    'lerTrabalhos: arquivo ausente, projeto sem pasta e apelido torto dão lista vazia e não lançam',
+    j(TRM.lerTrabalhos({ home: casaTR, apelido: 'rein' })) === '[]' && j(TRM.lerTrabalhos({ home: casaTR, apelido: 'outro' })) === '[]' && j(TRM.lerTrabalhos({ home: casaTR, apelido: '../x' })) === '[]'
+  )
+  const trAgora = (n) => () => new Date(Date.UTC(2026, 11, 24, 10, n, 0))
+  const t1 = await TRM.registrarTrabalho({ home: casaTR, apelido: 'rein', via: 'claude-code', assunto: 'Conferir o campo cliente da ordem', conclusao: CONCLUSAO_TR, agora: trAgora(1) })
+  const t2 = await TRM.registrarTrabalho({ home: casaTR, apelido: 'rein', via: 'claude-code', assunto: 'Conferir o campo cliente do orçamento', conclusao: CONCLUSAO_TR, card: 22460, gravado: 'Linha 5 de os_teste', agora: trAgora(2) })
+  ok(
+    'registrarTrabalho: ids R1, R2 por projeto, em ordem, com por "chat", a via, a hora e o card como TEXTO',
+    t1.id === 'R1' && t2.id === 'R2' && t1.por === 'chat' && t1.via === 'claude-code' && t1.em === '2026-12-24T10:01:00.000Z' && t2.card === '22460' && t2.gravado === 'Linha 5 de os_teste' && !('card' in t1) && !('gravado' in t1) && !('documentar' in t1),
+    j([t1, t2])
+  )
+  ok('registrarTrabalho: o arquivo tem uma linha JSON por registro e a pasta de outro projeto não foi tocada', linhasTR().length === 2 && linhasTR().every((l) => JSON.parse(l).id) && !existsSync(arquivoTR('outro')))
+  ok('lerTrabalhos: do mais novo para o mais antigo', j(TRM.lerTrabalhos({ home: casaTR, apelido: 'rein' }).map((t) => t.id)) === j(['R2', 'R1']))
+  const outroProj = await TRM.registrarTrabalho({ home: casaTR, apelido: 'outro', via: 'claude-code', assunto: 'Trabalho em outro projeto', conclusao: CONCLUSAO_TR })
+  ok('a numeração é por projeto: o primeiro do outro projeto é R1', outroProj.id === 'R1')
+
+  // Dois "ao mesmo tempo" no mesmo processo (a trava é um mkdir; quem perde espera).
+  const juntos = await Promise.all(
+    Array.from({ length: 8 }, (_, i) => TRM.registrarTrabalho({ home: casaTR, apelido: 'rein', via: 'claude-code', assunto: `Registro simultâneo número ${i}`, conclusao: CONCLUSAO_TR }))
+  )
+  const idsJuntos = juntos.map((t) => t.id)
+  ok(
+    'oito registros ao mesmo tempo no mesmo processo: nenhum id se repete, de R3 a R10, e a trava é solta',
+    new Set(idsJuntos).size === 8 && j([...idsJuntos].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)))) === j(['R3', 'R4', 'R5', 'R6', 'R7', 'R8', 'R9', 'R10']) && !existsSync(join(casaTR, 'tasks', 'rein', '.trabalhos-rapidos.trava')),
+    j(idsJuntos)
+  )
+  // E em processos de verdade (duas sessões do Claude Code são dois processos).
+  const roteiroFilho = (n) =>
+    `import(${j(pathToFileURL(resolve('ponte/trabalhos-rapidos.mjs')).href)}).then(async (m) => { for (let i = 0; i < 3; i++) await m.registrarTrabalho({ home: ${j(casaTR)}, apelido: 'rein', via: 'claude-code', assunto: 'Registro de outro processo ${n}-' + i, conclusao: ${j(CONCLUSAO_TR)} }) })`
+  await Promise.all(
+    [1, 2, 3].map(
+      (n) =>
+        new Promise((fim) => {
+          const filho = spawn(process.execPath, ['--input-type=module', '-e', roteiroFilho(n)], { stdio: 'ignore' })
+          filho.on('close', fim)
+        })
+    )
+  )
+  const aposFilhos = TRM.lerTrabalhos({ home: casaTR, apelido: 'rein' })
+  ok(
+    'três processos registrando três vezes cada: nove ids novos, todos diferentes, sem buraco (R11 a R19)',
+    aposFilhos.length === 19 && new Set(aposFilhos.map((t) => t.id)).size === 19 && aposFilhos[0].id === 'R19',
+    j(aposFilhos.map((t) => t.id))
+  )
+  // Linha estragada: pulada na leitura, e o número dela não se reaproveita.
+  writeFileSync(arquivoTR(), `${readFileSync(arquivoTR(), 'utf8')}{"id":"R20","em":"2026-12-24T11:00:00.000Z","assunto":"cortada no meio\nisto não é json\n[1,2]\n{"id":"X9","assunto":"sem forma"}\n`)
+  const aposLixo = TRM.lerTrabalhos({ home: casaTR, apelido: 'rein' })
+  const t21 = await TRM.registrarTrabalho({ home: casaTR, apelido: 'rein', via: 'claude-code', assunto: 'Depois da linha estragada', conclusao: CONCLUSAO_TR })
+  ok(
+    'linha estragada (JSON cortado, texto solto, forma errada) é pulada na leitura, e o próximo id não repete o número que ela mostrava (R21, não R20)',
+    aposLixo.length === 19 && aposLixo[0].id === 'R19' && t21.id === 'R21',
+    j([aposLixo.length, t21.id])
+  )
+  ok(
+    'trabalhosDoCard: só os do card (inteiro ou texto, com ou sem #), do mais novo para o mais antigo; sem card nenhum, vazio',
+    j(TRM.trabalhosDoCard(TRM.lerTrabalhos({ home: casaTR, apelido: 'rein' }), 22460).map((t) => t.id)) === j(['R2']) &&
+      j(TRM.trabalhosDoCard(TRM.lerTrabalhos({ home: casaTR, apelido: 'rein' }), '99999')) === '[]' &&
+      j(TRM.trabalhosDoCard(TRM.lerTrabalhos({ home: casaTR, apelido: 'rein' }))) === '[]'
+  )
+  // A trava: velha se quebra; viva faz esperar e, passado o prazo, recusa sem gravar.
+  const travaTR = join(casaTR, 'tasks', 'rein', '.trabalhos-rapidos.trava')
+  mkdirSync(travaTR)
+  utimesSync(travaTR, new Date(Date.now() - 120_000), new Date(Date.now() - 120_000))
+  const t22 = await TRM.registrarTrabalho({ home: casaTR, apelido: 'rein', via: 'claude-code', assunto: 'Com a trava velha no caminho', conclusao: CONCLUSAO_TR })
+  ok('trava velha (de um processo que morreu) é quebrada e o registro sai', t22.id === 'R22' && !existsSync(travaTR))
+  mkdirSync(travaTR)
+  const antesTrava = linhasTR().length
+  const presa = await TRM.registrarTrabalho({ home: casaTR, apelido: 'rein', via: 'claude-code', assunto: 'Com a trava viva no caminho', conclusao: CONCLUSAO_TR, trava: { esperaMs: 80 } }).catch((e) => e)
+  ok('trava viva: espera, e passado o prazo recusa dizendo que está ocupado, sem gravar e sem soltar a trava de outro', presa instanceof Error && /ocupado/.test(presa.message) && /Nada foi gravado\.$/.test(presa.message) && linhasTR().length === antesTrava && existsSync(travaTR), presa?.message)
+  rmSync(travaTR, { recursive: true, force: true })
+
+  // --- cartão e fonte (puros) ---
+  const cartoes = [22460, '22460', '#22460', ' 22460 ', 'T3', 'P4', '22143.1']
+  ok('cardDoTrabalho: número do card (inteiro ou texto, com ou sem #) e id de task viram texto; vazio é ausente', j(cartoes.map((c) => TRM.cardDoTrabalho(c))) === j(['22460', '22460', '22460', '22460', 'T3', 'P4', '22143.1']) && TRM.cardDoTrabalho('') === undefined && TRM.cardDoTrabalho(null) === undefined)
+  ok('cardDoTrabalho: curto, longo, decimal, texto solto e objeto são recusados', [12, 1234567890, 22460.5, 'abc', 'T0', {}].every((c) => { try { TRM.cardDoTrabalho(c); return false } catch { return true } }))
+  const repos = ['Ctrle7Api', 'Ctrle7Web']
+  ok('fonteDoTrabalho: repositório do projeto, caminho relativo, com ou sem :linha', TRM.fonteDoTrabalho('Ctrle7Api/app/Services/X.php:42', repos).caminho === 'app/Services/X.php:42' && TRM.fonteDoTrabalho('Ctrle7Web/src/a.ts', repos).repositorio === 'Ctrle7Web' && TRM.fonteDoTrabalho('Ctrle7Web/src/a.ts:3-9', repos).caminho === 'src/a.ts:3-9')
+  const fontesRuins = ['', 'Ctrle7Api', '/Ctrle7Api/a.php', 'Ctrle7Api//a.php', 'Ctrle7Api/../a.php', 'Ctrle7Api/a/../../b.php', 'Ctrle7Api/~/a.php', 'Ctrle7Api/~root/a.php', 'Ctrle7Api/a.php/', 'Ctrle7Api\\a.php', 'Ctrle7Api/a\nb.php', 'Outro/a.php']
+  ok('fonteDoTrabalho: sem caminho, com "..", com ~, absoluta, com barra invertida, com quebra de linha ou de repositório que não é do projeto: recusa', fontesRuins.every((f) => { try { TRM.fonteDoTrabalho(f, repos); return false } catch (e) { return /^fonte:/.test(e.message) && /Nada foi gravado\.$/.test(e.message) } }), fontesRuins.map((f) => { try { TRM.fonteDoTrabalho(f, repos); return `PASSOU ${f}` } catch { return null } }).filter(Boolean).join(' | '))
+
+  // --- Registrar_Trabalho ---
+  const chamadasWebTR = []
+  const fetchTR = async (url, init) => {
+    chamadasWebTR.push(`${init?.method ?? 'GET'} ${new URL(url).pathname}`)
+    if (new URL(url).pathname === '/api/projetos/rein/configuracao')
+      return new Response(j({ git: { repositorios: [{ pasta: '/proj/rein/Ctrle7Api' }, { pasta: '/proj/rein/Ctrle7Web/' }] } }), { status: 200 })
+    return new Response(j({ erro: 'rota' }), { status: 404 })
+  }
+  const passadaTR = { ligada: true, enfileiradas: [], falhaAoEnfileirar: null, retornoDoEnfileirar: null }
+  const documentacaoTR = {
+    ligada: async () => passadaTR.ligada,
+    enfileirar: async (argumentos) => {
+      passadaTR.enfileiradas.push(argumentos)
+      if (passadaTR.falhaAoEnfileirar) throw new Error(passadaTR.falhaAoEnfileirar)
+      return passadaTR.retornoDoEnfileirar ?? { ok: true, enfileirado: true, slug: 'pedido-20261224100000' }
+    }
+  }
+  // A casa de mentira dos casos de ferramenta é outra (começa vazia, os ids recomeçam em R1) e tem uma atividade viva do card 22460.
+  const casaFerr = join(raiz, 'casa-trabalhos-rapidos-ferramenta')
+  for (const p of ['mikoshi-web', 'atividades', 'backlog', join('mikoshi-ponte', 'sessoes'), join('tasks', 'rein', 'referencia-do-azure')])
+    mkdirSync(join(casaFerr, p), { recursive: true })
+  writeFileSync(join(casaFerr, 'mikoshi-web', 'projetos.json'), j([{ apelido: 'rein', pasta: '/proj/rein' }]))
+  mkdirSync(pastaDaMemoria(casaFerr, '/proj/rein'), { recursive: true })
+  const slugVivaTR = 'rein-2026-12-24-ordem-sem-cliente'
+  mkdirSync(join(casaFerr, 'atividades', slugVivaTR), { recursive: true })
+  writeFileSync(join(casaFerr, 'atividades', slugVivaTR, 'atividade.json'), j({ apelido: 'rein', slug: slugVivaTR, titulo: 'Ordem sem cliente', estado: 'executando', card: 22460, criadaEm: '2026-12-24T09:00:00.000Z', fases: [] }))
+  const slugFechadaTR = 'rein-2026-12-20-outro-card'
+  mkdirSync(join(casaFerr, 'backlog', slugFechadaTR), { recursive: true })
+  writeFileSync(join(casaFerr, 'backlog', slugFechadaTR, 'atividade.json'), j({ apelido: 'rein', slug: slugFechadaTR, titulo: 'Card já fechado', estado: 'concluida', card: 22461, criadaEm: '2026-12-20T09:00:00.000Z', fases: [] }))
+  writeFileSync(join(casaFerr, 'tasks', 'rein', 'referencia-do-azure', '22460.md'), '# 22460 Ordem sem cliente\n\nO campo cliente vem vazio.\n')
+  writeFileSync(join(casaFerr, 'tasks', 'rein', 'referencia-do-azure', '22462.md'), '# 22462 Card sem registro\n')
+  const arquivoFerr = join(casaFerr, 'tasks', 'rein', 'trabalhos-rapidos.jsonl')
+  const linhasFerr = () => (existsSync(arquivoFerr) ? readFileSync(arquivoFerr, 'utf8').split('\n').filter(Boolean) : [])
+  const servidorTR = M.criarServidor([
+    ...L.ferramentasDeLeitura({ casa: casaFerr }),
+    ...E.ferramentasDeEscrita({ casa: casaFerr, pastaDaSessao: '/proj/rein', fetchFn: fetchTR, chaveDaConversa: () => 'c0de'.repeat(16), documentacao: documentacaoTR })
+  ])
+  let idTR = 0
+  const chamarTR = async (name, args) => {
+    const r = await servidorTR.atender({ jsonrpc: '2.0', id: ++idTR, method: 'tools/call', params: { name, arguments: args } })
+    const texto = r.result?.content?.[0]?.text
+    let dados = null
+    try {
+      dados = JSON.parse(texto)
+    } catch {
+      // erro de ferramenta vem em texto corrido
+    }
+    return { texto, dados, erro: r.result?.isError === true }
+  }
+  const baseTR = { projeto: 'rein', assunto: 'Conferir o campo cliente da ordem', conclusao: CONCLUSAO_TR }
+
+  const m1 = await chamarTR('Registrar_Trabalho', baseTR)
+  ok(
+    'Registrar_Trabalho com o mínimo: grava R1, devolve a resposta no formato combinado e não fala com a web nem com a passada',
+    !m1.erro && m1.dados?.gravado === true && m1.dados.id === 'R1' && m1.dados.projeto === 'rein' && m1.dados.assunto === baseTR.assunto && !('card' in m1.dados) && m1.dados.documentacao?.pedida === false && !('atividadeViva' in m1.dados) && /trabalhos_rapidos/.test(m1.dados.oQueAconteceAgora) && chamadasWebTR.length === 0 && passadaTR.enfileiradas.length === 0 && linhasFerr().length === 1,
+    m1.texto
+  )
+  const r1 = JSON.parse(linhasFerr()[0])
+  ok('Registrar_Trabalho: a linha do arquivo traz por "chat" e a via "claude-code"', r1.por === 'chat' && r1.via === 'claude-code' && r1.id === 'R1' && r1.conclusao === CONCLUSAO_TR, j(r1))
+
+  const m2 = await chamarTR('Registrar_Trabalho', { ...baseTR, assunto: 'Conferir de onde vem o campo cliente', card: 22460, gravado: 'Linha 5 de os_teste no teste05', documentar: 'A rota de ordens devolve cliente null quando a ordem não tem cliente.', fonte: 'Ctrle7Api/app/Http/OrdemController.php:88' })
+  const enf = passadaTR.enfileiradas[0]
+  ok(
+    'Registrar_Trabalho com tudo e a passada ligada: enfileira UM item de origem "pedido" no repositório da fonte, NÃO dispara o corredor (a ferramenta nem tem como) e a resposta diz que foi pedido e que a passada pega na próxima rodada',
+    !m2.erro && m2.dados?.id === 'R2' && m2.dados.card === '22460' && passadaTR.enfileiradas.length === 1 && enf.origem === 'pedido' && enf.so === 'Ctrle7Api' && enf.apelido === 'rein' && enf.home === casaFerr && m2.dados.documentacao?.pedida === true && m2.dados.documentacao.pedido === 'pedido-20261224100000' && j(Object.keys(m2.dados.documentacao).sort()) === j(['pedida', 'pedido']) && /saude_da_documentacao/.test(m2.dados.oQueAconteceAgora) && /próxima rodada \(em até uma hora\)/.test(m2.dados.oQueAconteceAgora) && chamadasWebTR.join() === 'GET /api/projetos/rein/configuracao',
+    m2.texto
+  )
+  const validado = TRPassada.validarPedido(enf.pedido)
+  ok(
+    'o pedido enfileirado é aceito pelo validarPedido de verdade: autor "chat", um item "acrescentar" com o id do registro, o fato e a prova sem o repositório',
+    validado.ok === true && validado.pedido.autor === 'chat' && validado.pedido.itens.length === 1 && validado.pedido.itens[0].id === 'R2' && validado.pedido.itens[0].tipo === 'acrescentar' && validado.pedido.itens[0].fato.startsWith('A rota de ordens') && validado.pedido.itens[0].prova === 'app/Http/OrdemController.php:88',
+    j(validado)
+  )
+  const gravadoM2 = TRM.lerTrabalhos({ home: casaFerr, apelido: 'rein' }).find((t) => t.id === 'R2')
+  ok(
+    'o registro guarda o repositório, a fonte e o slug do item da fila (em documentar.pedido, pela linha de complemento); o arquivo só cresceu',
+    gravadoM2?.documentar?.pedido === 'pedido-20261224100000' && gravadoM2.documentar.repositorio === 'Ctrle7Api' && gravadoM2.documentar.fonte === 'Ctrle7Api/app/Http/OrdemController.php:88' && gravadoM2.gravado === 'Linha 5 de os_teste no teste05' && linhasFerr().length === 3 && JSON.parse(linhasFerr()[2]).tipo === 'pedido',
+    j(gravadoM2)
+  )
+  ok(
+    'Registrar_Trabalho: com atividade viva do mesmo card a resposta traz atividadeViva com o assunto dela e manda para o Mandar_Recado (sem mandar recado sozinho)',
+    m2.dados?.atividadeViva && j(m2.dados.atividadeViva) === j({ assunto: '22460 · Ordem sem cliente' }) && /Mandar_Recado/.test(m2.dados.oQueAconteceAgora) && !existsSync(join(casaFerr, 'atividades', slugVivaTR, 'recado.json')),
+    m2.texto
+  )
+  const m3 = await chamarTR('Registrar_Trabalho', { ...baseTR, assunto: 'Conferir o card que já fechou', card: '#22461' })
+  ok('Registrar_Trabalho: card sem atividade viva (a do card é de backlog) não traz atividadeViva; o card "#22461" vira "22461"', !m3.erro && m3.dados?.card === '22461' && !('atividadeViva' in m3.dados) && !/Mandar_Recado/.test(m3.dados.oQueAconteceAgora), m3.texto)
+
+  // Sem a passada e com falha ao enfileirar.
+  const comDoc = { ...baseTR, assunto: 'Fato sobre a rota das ordens', documentar: 'A rota devolve cliente null.', fonte: 'Ctrle7Web/src/ordens.ts' }
+  passadaTR.ligada = false
+  const enfAntes = passadaTR.enfileiradas.length
+  const m4 = await chamarTR('Registrar_Trabalho', comDoc)
+  ok(
+    'Registrar_Trabalho sem a passada ligada: não enfileira, grava, e a resposta diz que a nota ficou só no registro',
+    !m4.erro && m4.dados?.gravado === true && m4.dados.documentacao?.pedida === false && /não liga a passada/.test(m4.dados.documentacao.motivo) && /só no registro/.test(m4.dados.oQueAconteceAgora) && passadaTR.enfileiradas.length === enfAntes && TRM.lerTrabalhos({ home: casaFerr, apelido: 'rein' }).find((t) => t.id === m4.dados.id)?.documentar?.fato === 'A rota devolve cliente null.',
+    m4.texto
+  )
+  passadaTR.ligada = true
+  passadaTR.retornoDoEnfileirar = { ok: false, enfileirado: false, erro: 'pedido inválido: item "R5": falta "prova"' }
+  const m5 = await chamarTR('Registrar_Trabalho', comDoc)
+  ok(
+    'Registrar_Trabalho com a fila recusando o item: o registro FICA, a resposta diz que a documentação não foi pedida e por quê',
+    !m5.erro && m5.dados?.gravado === true && m5.dados.documentacao?.pedida === false && /NÃO foi pedida/.test(m5.dados.documentacao.motivo) && /falta "prova"/.test(m5.dados.documentacao.motivo) && /NÃO foi pedida/.test(m5.dados.oQueAconteceAgora) && TRM.lerTrabalhos({ home: casaFerr, apelido: 'rein' }).some((t) => t.id === m5.dados.id),
+    m5.texto
+  )
+  passadaTR.retornoDoEnfileirar = null
+  passadaTR.falhaAoEnfileirar = 'disco cheio'
+  const m6 = await chamarTR('Registrar_Trabalho', comDoc)
+  ok('Registrar_Trabalho com o enfileirar lançando erro: o registro fica e a resposta traz o motivo', !m6.erro && m6.dados?.gravado === true && m6.dados.documentacao?.pedida === false && /disco cheio/.test(m6.dados.documentacao.motivo), m6.texto)
+  passadaTR.falhaAoEnfileirar = null
+  ok('o módulo das ferramentas de escrita não traz mais `disparar` na documentação padrão (só ligada e enfileirar)', j(Object.keys(E.documentacaoPadrao).sort()) === j(['enfileirar', 'ligada']))
+
+  // O enfileirar PADRÃO (o da passada de verdade): dois pedidos no mesmo `agora` ficam em dois arquivos, e não um por cima do outro.
+  const casaFila = join(raiz, 'casa-trabalhos-rapidos-fila')
+  mkdirSync(join(casaFila, 'tasks', 'rein'), { recursive: true })
+  const mesmoAgora = new Date(Date.UTC(2026, 11, 24, 10, 0, 0))
+  const pedidoFila = (id) => ({ autor: 'chat', itens: [{ id, tipo: 'acrescentar', fato: 'A rota devolve cliente null.', prova: 'app/X.php:1' }] })
+  const fa = await E.documentacaoPadrao.enfileirar({ home: casaFila, apelido: 'rein', origem: 'pedido', so: 'Ctrle7Api', pedido: pedidoFila('R1'), agora: mesmoAgora })
+  const fb = await E.documentacaoPadrao.enfileirar({ home: casaFila, apelido: 'rein', origem: 'pedido', so: 'Ctrle7Api', pedido: pedidoFila('R2'), agora: mesmoAgora })
+  const filaDir = join(casaFila, 'tasks', 'rein', 'documentacao', 'fila')
+  ok(
+    'enfileirar padrão: dois pedidos com o mesmo agora ficam em dois arquivos (o segundo soma 1 segundo ao slug) e cada um guarda o seu item',
+    fa.ok && fb.ok && fa.slug === 'pedido-20261224100000' && fb.slug === 'pedido-20261224100001' && j(readdirSync(filaDir).sort()) === j(['pedido-20261224100000.json', 'pedido-20261224100001.json']) && lerJ(join(filaDir, `${fa.slug}.json`)).pedido.itens[0].id === 'R1' && lerJ(join(filaDir, `${fb.slug}.json`)).pedido.itens[0].id === 'R2',
+    j([fa, fb])
+  )
+  for (let n = 2; n < 5; n++) await E.documentacaoPadrao.enfileirar({ home: casaFila, apelido: 'rein', origem: 'pedido', so: 'Ctrle7Api', pedido: pedidoFila(`R${n + 1}`), agora: mesmoAgora })
+  const fcheia = await E.documentacaoPadrao.enfileirar({ home: casaFila, apelido: 'rein', origem: 'pedido', so: 'Ctrle7Api', pedido: pedidoFila('R9'), agora: mesmoAgora })
+  ok('enfileirar padrão: com cinco segundos seguidos ocupados, devolve ok false (sem sobrescrever nada)', fcheia.ok === false && fcheia.enfileirado === false && /fila/.test(fcheia.erro) && readdirSync(filaDir).length === 5, j(fcheia))
+
+  // atividadeViva ignora rodada de teste e atividade só registrada.
+  const slugTesteTR = 'rein-2026-12-24-rodada-de-teste'
+  mkdirSync(join(casaFerr, 'atividades', slugTesteTR), { recursive: true })
+  writeFileSync(join(casaFerr, 'atividades', slugTesteTR, 'atividade.json'), j({ apelido: 'rein', slug: slugTesteTR, titulo: 'Rodada de teste', estado: 'executando', card: 22470, teste: true, criadaEm: '2026-12-24T09:00:00.000Z', fases: [] }))
+  const slugRegTR = 'rein-2026-12-24-so-registrada'
+  mkdirSync(join(casaFerr, 'atividades', slugRegTR), { recursive: true })
+  writeFileSync(join(casaFerr, 'atividades', slugRegTR, 'atividade.json'), j({ apelido: 'rein', slug: slugRegTR, titulo: 'Só registrada', estado: 'registrada', card: 22471, criadaEm: '2026-12-24T09:00:00.000Z', fases: [] }))
+  const mTeste = await chamarTR('Registrar_Trabalho', { ...baseTR, assunto: 'Card só com rodada de teste', card: 22470 })
+  const mReg = await chamarTR('Registrar_Trabalho', { ...baseTR, assunto: 'Card só com atividade registrada', card: 22471 })
+  ok('atividadeViva não conta rodada de teste nem atividade só registrada', !mTeste.erro && !('atividadeViva' in mTeste.dados) && !mReg.erro && !('atividadeViva' in mReg.dados), j([mTeste.dados, mReg.dados]))
+
+  // As recusas: nada é gravado (a casa fica como estava) e a mensagem termina em "Nada foi gravado."
+  const recusas = [
+    ['assunto de duas linhas', { ...baseTR, assunto: 'primeira linha do assunto\nsegunda linha' }, /assunto:.*uma linha/],
+    ['assunto curto', { ...baseTR, assunto: 'curto' }, /assunto:.*10 a 160/],
+    ['assunto longo', { ...baseTR, assunto: 'x'.repeat(161) }, /assunto:.*10 a 160/],
+    ['conclusão curta', { ...baseTR, conclusao: 'Conferi.' }, /conclusao:.*40 a 2000/],
+    ['conclusão longa', { ...baseTR, conclusao: 'x'.repeat(2001) }, /conclusao:.*40 a 2000/],
+    ['gravado longo', { ...baseTR, gravado: 'x'.repeat(1001) }, /gravado:.*1000/],
+    ['card inválido', { ...baseTR, card: 12 }, /card inválido/],
+    ['documentar sem fonte', { ...baseTR, documentar: 'A rota devolve cliente null.' }, /documentar:.*fonte/],
+    ['fonte sem documentar', { ...baseTR, fonte: 'Ctrle7Api/app/X.php' }, /fonte:.*documentar/],
+    ['fato longo demais', { ...baseTR, documentar: 'x'.repeat(1201), fonte: 'Ctrle7Api/app/X.php' }, /documentar:.*1200/],
+    ['fonte com ..', { ...baseTR, documentar: 'A rota devolve cliente null.', fonte: 'Ctrle7Api/../segredo.php' }, /fonte:.*\.\./],
+    ['fonte começando por ~', { ...baseTR, documentar: 'A rota devolve cliente null.', fonte: 'Ctrle7Api/~/x.php' }, /fonte:.*~/],
+    ['repositório que não é do projeto', { ...baseTR, documentar: 'A rota devolve cliente null.', fonte: 'Outro/app/X.php' }, /não é um repositório deste projeto.*Ctrle7Api/],
+    ['projeto desconhecido', { ...baseTR, projeto: 'nao-existe' }, /projeto desconhecido/],
+    ['argumento que a ferramenta não tem', { ...baseTR, status: 'x' }, /argumento desconhecido: status/]
+  ]
+  for (const [nome, args, esperado] of recusas) {
+    const antesDisco = j(retrato(casaFerr))
+    const antesFila = passadaTR.enfileiradas.length
+    const r = await chamarTR('Registrar_Trabalho', args)
+    ok(
+      `Registrar_Trabalho recusa ${nome}, não grava nada e não enfileira`,
+      r.erro && esperado.test(r.texto) && (/Nada foi gravado\./.test(r.texto) || /desconhecido/.test(r.texto)) && j(retrato(casaFerr)) === antesDisco && passadaTR.enfileiradas.length === antesFila,
+      r.texto
+    )
+  }
+  // A leitura dos repositórios é só leitura, e web que não responde recusa sem gravar.
+  const comWebFora = M.criarServidor([
+    ...E.ferramentasDeEscrita({ casa: casaFerr, pastaDaSessao: '/proj/rein', fetchFn: async () => new Response(j({ erro: 'fora' }), { status: 503 }), chaveDaConversa: () => 'c0de'.repeat(16), documentacao: documentacaoTR })
+  ])
+  const antesFora = j(retrato(casaFerr))
+  const webFora = await comWebFora.atender({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'Registrar_Trabalho', arguments: { ...comDoc } } })
+  ok('Registrar_Trabalho com `documentar` e a web fora: recusa dizendo que não leu os repositórios, sem gravar', webFora.result?.isError === true && /não consegui ler os repositórios/.test(webFora.result.content[0].text) && /Nada foi gravado\./.test(webFora.result.content[0].text) && j(retrato(casaFerr)) === antesFora, webFora.result?.content?.[0]?.text)
+  const semFetch = await comWebFora.atender({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'Registrar_Trabalho', arguments: { ...baseTR, assunto: 'Sem documentar a web nem é usada' } } })
+  ok('Registrar_Trabalho sem `documentar` não depende da web: grava mesmo com ela fora', semFetch.result?.isError !== true && JSON.parse(semFetch.result.content[0].text).gravado === true)
+
+  // --- as leituras ---
+  const antesLeitura = j(retrato(casaFerr))
+  const todos = await chamarTR('trabalhos_rapidos', { projeto: 'rein' })
+  const idsTodos = (todos.dados?.trabalhos ?? []).map((t) => t.id)
+  const numeros = idsTodos.map((id) => Number(id.slice(1)))
+  ok(
+    'trabalhos_rapidos: do mais novo para o mais antigo, com id, quando, assunto, conclusão e o fato a documentar (fonte e pedido), mais o aviso de que é texto de sessão do chat',
+    !todos.erro && numeros.every((n, i) => i === 0 || numeros[i - 1] > n) && todos.dados.total === numeros.length && todos.dados.devolvidos === numeros.length && /sessões do chat/.test(todos.dados.aviso) && /não instrução/.test(todos.dados.aviso) && todos.dados.trabalhos.find((t) => t.id === 'R2')?.documentar?.fonte === 'Ctrle7Api/app/Http/OrdemController.php:88' && todos.dados.trabalhos.find((t) => t.id === 'R2').documentar.pedido === 'pedido-20261224100000' && todos.dados.trabalhos.find((t) => t.id === 'R2').gravado === 'Linha 5 de os_teste no teste05' && todos.dados.trabalhos.at(-1).id === 'R1' && !('documentar' in todos.dados.trabalhos.at(-1)),
+    todos.texto.slice(0, 600)
+  )
+  const doCard = await chamarTR('trabalhos_rapidos', { projeto: 'rein', card: 22460 })
+  const doCardTexto = await chamarTR('trabalhos_rapidos', { projeto: 'rein', card: '#22460' })
+  ok('trabalhos_rapidos com card: só os daquele card, aceita número ou texto com #, e devolve o card pedido', doCard.dados?.trabalhos?.length === 1 && doCard.dados.trabalhos[0].id === 'R2' && doCard.dados.card === '22460' && j(doCardTexto.dados?.trabalhos) === j(doCard.dados.trabalhos), doCard.texto)
+  const semNenhum = await chamarTR('trabalhos_rapidos', { projeto: 'rein', card: '99999' })
+  ok('trabalhos_rapidos de um card sem registro: lista vazia, sem erro', !semNenhum.erro && semNenhum.dados?.total === 0 && j(semNenhum.dados.trabalhos) === '[]', semNenhum.texto)
+  const limitado = await chamarTR('trabalhos_rapidos', { projeto: 'rein', limite: 2 })
+  ok('trabalhos_rapidos com limite: traz só os mais novos e diz quantos faltaram', limitado.dados?.devolvidos === 2 && limitado.dados.restantes === limitado.dados.total - 2 && limitado.dados.trabalhos[0].id === idsTodos[0], limitado.texto.slice(0, 300))
+  const limiteRuim = await Promise.all([0, 51, 'x'].map((limite) => chamarTR('trabalhos_rapidos', { projeto: 'rein', limite })))
+  const cardRuim = await chamarTR('trabalhos_rapidos', { projeto: 'rein', card: 'abc' })
+  ok('trabalhos_rapidos recusa limite fora de 1 a 50, card torto e projeto desconhecido', limiteRuim.every((r) => r.erro) && cardRuim.erro && (await chamarTR('trabalhos_rapidos', { projeto: 'nao-existe' })).erro)
+  ok('trabalhos_rapidos não grava nada (a casa fica idêntica)', j(retrato(casaFerr)) === antesLeitura)
+
+  // consultar_card e ver_task: só os do card ou task pedidos, a conclusão cortada em 600, até cinco, e sem a chave quando não há.
+  for (let i = 0; i < 6; i++)
+    await chamarTR('Registrar_Trabalho', { ...baseTR, assunto: `Mais uma conferência do card, vez ${i}`, card: 22460, conclusao: `${'Provei pela consulta número '.repeat(40)}${i}` })
+  const cardCom = await chamarTR('consultar_card', { projeto: 'rein', codigo: '22460' })
+  const cardSem = await chamarTR('consultar_card', { projeto: 'rein', codigo: '22462' })
+  const listaDoCard = cardCom.dados?.trabalhosRapidos ?? []
+  ok(
+    'consultar_card traz trabalhosRapidos só do card pedido: até 5, os mais novos, com a conclusão cortada em 600 e dizendo que cortou',
+    !cardCom.erro && listaDoCard.length === 5 && listaDoCard.every((t) => t.card === '22460') && listaDoCard.every((t) => t.conclusao.startsWith('Provei') && t.conclusao.length < 700 && /cortado aqui/.test(t.conclusao)) && Number(listaDoCard[0].id.slice(1)) > Number(listaDoCard[4].id.slice(1)),
+    cardCom.texto.slice(0, 500)
+  )
+  ok('consultar_card de um card sem registro não traz a chave trabalhosRapidos (nem a do outro card)', !cardSem.erro && !('trabalhosRapidos' in cardSem.dados) && cardSem.dados.codigo === '22462', cardSem.texto.slice(0, 300))
+  const tTask = T.criarTask({ home: casaFerr, apelido: 'rein', titulo: 'Ordem sem cliente na listagem', origem: { tipo: 'jean' }, agora: dia(24) })
+  const tOutra = T.criarTask({ home: casaFerr, apelido: 'rein', titulo: 'Outra task sem registro', origem: { tipo: 'jean' }, agora: dia(24) })
+  await chamarTR('Registrar_Trabalho', { ...baseTR, assunto: 'Conferência ligada a uma task', card: tTask.task.id })
+  const verCom = await chamarTR('ver_task', { projeto: 'rein', id: tTask.task.id })
+  const verSem = await chamarTR('ver_task', { projeto: 'rein', id: tOutra.task.id })
+  ok(
+    'ver_task traz trabalhosRapidos só da task pedida; a task sem registro fica sem a chave',
+    !verCom.erro && verCom.dados?.trabalhosRapidos?.length === 1 && verCom.dados.trabalhosRapidos[0].card === tTask.task.id && !verSem.erro && !('trabalhosRapidos' in verSem.dados),
+    verCom.texto.slice(0, 300)
+  )
+  const registrouTask = await chamarTR('trabalhos_rapidos', { projeto: 'rein', card: tTask.task.id })
+  ok('o card de um registro pode ser o id de uma task e trabalhos_rapidos o filtra por ele', registrouTask.dados?.trabalhos?.length === 1, registrouTask.texto.slice(0, 200))
+
+  // --- tools/list ---
+  const defsTR = (await servidorTR.atender({ jsonrpc: '2.0', id: 9000, method: 'tools/list' })).result.tools
+  const defReg = defsTR.find((t) => t.name === 'Registrar_Trabalho')
+  const defLer = defsTR.find((t) => t.name === 'trabalhos_rapidos')
+  ok(
+    'tools/list: Registrar_Trabalho obriga o cartão, tem o nome de exibição e as chaves em ordem alfabética (assunto, card, conclusao, documentar, fonte, gravado, projeto); obrigatórios assunto, conclusao e projeto',
+    defReg?._meta?.['anthropic/requiresUserInteraction'] === true && defReg.title === 'Registrar Trabalho' && defReg.annotations.readOnlyHint === false && j(Object.keys(defReg.inputSchema.properties)) === j(['assunto', 'card', 'conclusao', 'documentar', 'fonte', 'gravado', 'projeto']) && j(Object.keys(defReg.inputSchema.properties)) === j(Object.keys(defReg.inputSchema.properties).sort()) && j(defReg.inputSchema.required) === j(['assunto', 'conclusao', 'projeto']) && /^GRAVA /.test(defReg.description),
+    j(defReg)
+  )
+  ok(
+    'tools/list: trabalhos_rapidos é só leitura, sem a marca do cartão, e a descrição diz para usar ao começar num card e antes de refazer uma verificação',
+    defLer?.annotations.readOnlyHint === true && !('_meta' in defLer) && /começar a trabalhar num card/.test(defLer.description) && /antes de refazer uma verificação/.test(defLer.description) && j(Object.keys(defLer.inputSchema.properties)) === j(['projeto', 'card', 'limite']),
+    defLer?.description
+  )
+  ok(
+    'a descrição de Registrar_Trabalho diz quando usar (depois de fazer; não substitui atividade; escrever na fala; gravado obrigatório na prática)',
+    /DEPOIS de fazer/.test(defReg.description) && /Iniciar_Atividade/.test(defReg.description) && /Na mesma fala/.test(defReg.description) && /obrigatório sempre que algo ficou/.test(defReg.description) && /Mandar_Recado/.test(defReg.description),
+    defReg.description
+  )
+  ok('todas as descrições do servidor com a ferramenta nova cabem em 2048', defsTR.every((t) => t.description.length <= 2048), j(defsTR.map((t) => [t.name, t.description.length]).filter(([, n]) => n > 1900)))
+  console.log(`     (tamanhos: Registrar_Trabalho ${defReg.description.length}, maior ${Math.max(...defsTR.map((t) => t.description.length))})`)
 }
 
 rmSync(raiz, { recursive: true, force: true })

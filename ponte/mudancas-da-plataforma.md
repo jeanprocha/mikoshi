@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-24 10:11
+Trabalhos rápidos: o que o Jean pede direto na conversa do Claude Code fica registrado no projeto (ids R1, R2...) e agora chega a você. Quem escreve a SPEC recebe os do card no bloco do card; as outras pernas, um bloco curto na abertura; na VPS, o contexto do projeto lista os dos últimos 14 dias. Valem como evidência: não refaça o que provaram, cite o id. O que ficou gravado pode seguir no ambiente de teste.
+
 ## 2026-12-23 19:43
 A documentação passou a recusar por máquina, em linha nova de página: nota de pendência ou de andamento ("p-2", "Entrega 2", "segue em aberto"), número medido em ambiente de teste e "decisão de fulano, card N" sem comentário dele no card. Não peça para documentar isso: pendência vai em pendências, e o que foi decidido na conversa entra como nota da atividade, não como decisão do time.
 

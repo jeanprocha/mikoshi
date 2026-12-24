@@ -5,7 +5,7 @@
  *
  * Confere: o sucesso com imagens (marcador no texto, arquivos copiados byte a byte, o que é de outro card, link e arquivo fora da pasta NÃO copiados, sem
  * `arquivo` na leitura); a recusa da web (inclusive projeto sem Azure) com o mesmo código; a web fora do ar e a conversa não liberada; o retrato fora de
- * `~/tasks/<apelido>`; os argumentos tortos; a chave que nunca sai; e que importar o módulo não roda nada.
+ * `~/tasks/<apelido>`; os trabalhos rápidos do card (`<N>.trabalhos.json`, 24/12); os argumentos tortos; a chave que nunca sai; e que importar o módulo não roda nada.
  */
 import { spawn } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -259,6 +259,55 @@ console.log('\n(5) as decisões do time e o estado da documentação (21/12)')
   const s3 = join(casa, 'espera-dec3')
   const r3 = await modulo.lerCardParaPasta({ apelido: apelido5, card: '50500', saida: s3, casa, lerCard: async () => corpoOk({ card: 50500, arquivo: retrato5 }), classificar: async () => { throw new Error('o modelo caiu') }, estadoDaDocumentacao: async () => { throw new Error('sem passada') } })
   ok('classificador que lança e estado da documentação que lança NÃO derrubam a leitura: o retrato sai, sem arquivo de decisões e sem `documentacao`', r3.ok === true && existsSync(join(s3, '50500.md')) && !existsSync(join(s3, '50500.decisoes.json')) && r3.documentacao === undefined, JSON.stringify(r3))
+}
+
+console.log('\n(6) os trabalhos rápidos do card (24/12/2026)')
+{
+  const apelido6 = 'rapidos'
+  const tasks6 = join(casa, 'tasks', apelido6)
+  mkdirSync(join(tasks6, 'referencia-do-azure'), { recursive: true })
+  const retrato6 = join(tasks6, 'referencia-do-azure', '60600.md')
+  writeFileSync(retrato6, '# Card 60600\n\nSem comentários.\n')
+  respostaDaWeb = () => ({ status: 200, corpo: corpoOk({ card: 60600, arquivo: retrato6 }) })
+  const tr = (n, extra = {}) => ({ id: `R${n}`, em: `2026-12-1${n}T12:00:00.000Z`, por: 'chat', via: 'teste', assunto: `a tela só recebe o numtemp pelo menu (${n})`, card: '60600', conclusao: `Abri pelo menu e pela URL: só o menu manda o numtemp (${n}).`, ...extra })
+  const grava = (linhas) => writeFileSync(join(tasks6, 'trabalhos-rapidos.jsonl'), `${linhas.map((l) => (typeof l === 'string' ? l : JSON.stringify(l))).join('\n')}\n`)
+
+  // sem registro: a leitura é a de sempre, sem arquivo e sem o campo `trabalhos` na linha
+  const s0 = join(casa, 'espera-tr0')
+  const r0 = await rodar(['ler', '--projeto', apelido6, '--card', '60600', '--saida', s0])
+  ok('sem registro de trabalhos: a leitura segue, nenhum `.trabalhos.json` e a linha não ganha campo a mais', r0.linha?.ok === true && !existsSync(join(s0, '60600.trabalhos.json')) && !('trabalhos' in r0.linha), `${r0.stdout} ${Object.keys(arvore(s0)).join()}`)
+
+  // com registro: só os do card, até 5, os mais novos; o longo vem cortado dizendo que cortou
+  grava([tr(1), tr(2), tr(3), tr(4), tr(5), tr(6), tr(7, { card: '12345' }), tr(8, { card: undefined }), tr(9, { conclusao: 'y'.repeat(900), gravado: 'a linha 5 de api_x', documentar: { fato: 'f', fonte: 'Repo/a.php', repositorio: 'Repo' } }), 'lixo que não é json'])
+  const s1 = join(casa, 'espera-tr1')
+  const r1 = await rodar(['ler', '--projeto', apelido6, '--card', '60600', '--saida', s1])
+  const f1 = existsSync(join(s1, '60600.trabalhos.json')) ? JSON.parse(readFileSync(join(s1, '60600.trabalhos.json'), 'utf8')) : null
+  ok('a CLI grava `<N>.trabalhos.json` ao lado do retrato só com os do card: até 5, os mais novos primeiro (R9, R6, R5, R4, R3)', r1.linha?.ok === true && f1?.card === 60600 && f1.trabalhos.map((t) => t.id).join() === 'R9,R6,R5,R4,R3', `${r1.stdout} ${JSON.stringify(f1)}`)
+  ok('cada trabalho leva id, em, assunto, conclusão e, se houver, gravado; nunca `documentar`, `fonte` nem `card`', f1.trabalhos.every((t) => t.id && t.em && t.assunto && t.conclusao && !('documentar' in t) && !('fonte' in t) && !('card' in t)) && f1.trabalhos[0].gravado === 'a linha 5 de api_x' && !('gravado' in f1.trabalhos[1]))
+  ok('a conclusão acima de 600 sai cortada e dizendo que cortou', f1.trabalhos[0].conclusao.startsWith('y'.repeat(600)) && f1.trabalhos[0].conclusao.includes('cortado em 600') && f1.trabalhos[0].conclusao.length < 700, f1.trabalhos[0].conclusao.slice(580))
+  ok('a linha de sucesso diz quantos desceram (`trabalhos: 5`) e o resto da saída não mudou (retrato, decisões e anexos como sempre)', r1.linha.trabalhos === 5 && existsSync(join(s1, '60600.md')) && r1.linha.leitura.card === 60600, JSON.stringify(r1.linha))
+
+  // registro estragado inteiro: a leitura do card não quebra
+  writeFileSync(join(tasks6, 'trabalhos-rapidos.jsonl'), '{{{\n\u0000\n[1]\n')
+  const s2 = join(casa, 'espera-tr2')
+  const r2 = await rodar(['ler', '--projeto', apelido6, '--card', '60600', '--saida', s2])
+  ok('registro estragado: a leitura do card segue (retrato gravado, sem arquivo de trabalhos, sem campo a mais)', r2.linha?.ok === true && existsSync(join(s2, '60600.md')) && !existsSync(join(s2, '60600.trabalhos.json')) && !('trabalhos' in r2.linha), r2.stdout)
+  // o registro virou DIRETÓRIO (a leitura lança por dentro): idem
+  rmSync(join(tasks6, 'trabalhos-rapidos.jsonl'), { force: true })
+  mkdirSync(join(tasks6, 'trabalhos-rapidos.jsonl'))
+  const s3 = join(casa, 'espera-tr3')
+  const r3 = await rodar(['ler', '--projeto', apelido6, '--card', '60600', '--saida', s3])
+  ok('registro que nem é arquivo: a leitura do card segue igual', r3.linha?.ok === true && existsSync(join(s3, '60600.md')) && !existsSync(join(s3, '60600.trabalhos.json')), r3.stdout)
+  rmSync(join(tasks6, 'trabalhos-rapidos.jsonl'), { recursive: true, force: true })
+
+  // pasta de saída que sobrou de uma leitura anterior: sem trabalhos agora, o arquivo velho não passa por esta leitura
+  grava([tr(1)])
+  const s4 = join(casa, 'espera-tr4')
+  await rodar(['ler', '--projeto', apelido6, '--card', '60600', '--saida', s4])
+  ok('(preparo) a primeira leitura gravou o arquivo', existsSync(join(s4, '60600.trabalhos.json')))
+  rmSync(join(tasks6, 'trabalhos-rapidos.jsonl'), { force: true })
+  await rodar(['ler', '--projeto', apelido6, '--card', '60600', '--saida', s4])
+  ok('leitura nova na mesma pasta, agora sem trabalhos: o arquivo velho é apagado', !existsSync(join(s4, '60600.trabalhos.json')))
 }
 
 servidor.close()

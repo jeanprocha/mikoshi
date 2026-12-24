@@ -13,6 +13,8 @@
 // aqui o prefixo da pasta de anexos vira o marcador `@PASTA_DO_CARD@/anexos`, e quem recebe põe o caminho real da pasta onde a cópia caiu.
 // Também classifica os comentários do card (o registro de decisões do time, `decisoes-do-time.mjs`; falhar não impede a leitura) e grava
 // `<saida>/<N>.decisoes.json`, que desce junto com o retrato: a PO da atividade abre sabendo o que o time decidiu ali (21/12/2026).
+// 24/12/2026: e, só quando há, `<saida>/<N>.trabalhos.json` com os trabalhos rápidos DAQUELE card (o registro do projeto mora na casa da VPS; a
+// instância não a tem). Falhar nisso nunca impede a leitura; a saída ganha `trabalhos: <quantos>` só quando desceu algum.
 // Saída:
 //   { ok: true, leitura: { card, titulo, lidoEm, comentarios, comentariosDeOutros, anexos, leitura }, documentacao: { ligada, emDia, rodando, pendentes } }
 //   (sem `arquivo`: o caminho é da VPS; `documentacao` é o estado da passada de documentação do projeto, que a instância não alcança)
@@ -26,7 +28,7 @@ import { homedir } from 'node:os'
 import { isAbsolute, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { lerCardPelaWeb } from './mcp-web.mjs'
-import { classificarEListarDecisoes, gravarDecisoesDoCard, lerEstadoDaDocumentacao, TETO_DA_CLASSIFICACAO_MS } from './card-na-abertura.mjs'
+import { classificarEListarDecisoes, gravarDecisoesDoCard, gravarTrabalhosDoCard, lerEstadoDaDocumentacao, TETO_DA_CLASSIFICACAO_MS, trabalhosDoCardParaDescer } from './card-na-abertura.mjs'
 
 /** O texto que ocupa o lugar da pasta de anexos da VPS dentro do retrato copiado (o mesmo que `ambiente-por-procuracao.mjs` troca de volta). */
 export const MARCADOR_DA_PASTA_DO_CARD = '@PASTA_DO_CARD@'
@@ -144,6 +146,12 @@ export async function lerCardParaPasta({ apelido, card, saida, casa = homedir(),
       // sem o arquivo de decisões: o resto da leitura vale
     }
   }
+  let trabalhos = 0
+  try {
+    trabalhos = gravarTrabalhosDoCard(saida, card, trabalhosDoCardParaDescer({ home: casa, apelido, card }))
+  } catch {
+    // sem o arquivo: a atividade abre como abria, sem os trabalhos do card
+  }
   let documentacao = null
   try {
     documentacao = await estadoDaDocumentacao(casa, apelido)
@@ -163,7 +171,8 @@ export async function lerCardParaPasta({ apelido, card, saida, casa = homedir(),
       anexos: { lidos: Number(r.anexos?.lidos) || 0, naoLidos },
       leitura: r.leitura === 'incompleta' ? 'incompleta' : 'completa'
     },
-    ...(documentacao ? { documentacao } : {})
+    ...(documentacao ? { documentacao } : {}),
+    ...(trabalhos > 0 ? { trabalhos } : {})
   }
 }
 
