@@ -232,6 +232,27 @@ console.log('\n(A) o roteador da VPS: o caso bom e o que ele ignora do pedido')
   const entrada = JSON.parse(readFileSync(join(r.saida, 'passos.json'), 'utf8'))
   ok('url_inicial vira o primeiro `abrir`; sem login não há `sessao` nem `login`; um teto menor é respeitado', r.status === 0 && entrada.passos[0].acao === 'abrir' && entrada.passos[0].url === `https://${HOST}/inicio` && entrada.login === undefined && entrada.sessao === undefined && entrada.tetoMs === 5000, JSON.stringify(entrada).slice(0, 300))
 }
+// 24/12/2026: o passo `confirmar` (a confirmação de senha declarada no login) passa por TODOS os validadores do caminho: o roteador o revalida com a
+// ficha DA VPS, e a confirmação (só nomes de chave) vai dentro do `login` do passos.json que o filho lê. Nome que a ficha não declara é recusado.
+{
+  const caminhoDaFicha = join(PROJ, 'docs', '.IA', 'environment', 'navegador.json')
+  const comConfirmacao = { hosts: [HOST], logins: { suporte: { ...LOGIN, confirmacoes: { 'modo-manual': { descricao: 'o modal pede login e senha', passos: [{ acao: 'digitar', alvo: '#s', texto: '{{senha}}' }, { acao: 'clicar', alvo: 'Confirmar' }], segredos: { senha: 'NAVEGADOR_LAB_MANUAL_SENHA' } } } } } }
+  writeFileSync(caminhoDaFicha, JSON.stringify(comConfirmacao))
+  try {
+    const bom = rodarRoteador({ entrar_como: 'suporte', passos: [...PASSOS_BONS, { acao: 'confirmar', nome: 'modo-manual' }] })
+    const entrada = bom.json?.ok ? JSON.parse(readFileSync(join(bom.saida, 'passos.json'), 'utf8')) : null
+    ok('confirmar: o roteador aceita o passo e o passos.json leva a confirmação declarada (nomes de chave, sem valor)', bom.status === 0 && bom.json?.ok === true && entrada?.passos.at(-1)?.acao === 'confirmar' && entrada.passos.at(-1).nome === 'modo-manual' && entrada.login.confirmacoes['modo-manual'].segredos.senha === 'NAVEGADOR_LAB_MANUAL_SENHA' && nenhumSegredo(bom.stdout, bom.stderr, JSON.stringify(entrada)), `${bom.status} ${bom.stdout} ${bom.stderr}`)
+    const outro = rodarRoteador({ entrar_como: 'suporte', passos: [...PASSOS_BONS, { acao: 'confirmar', nome: 'outra' }] })
+    ok('confirmar: nome que a ficha da VPS não declara é recusado, listando as declaradas, antes de abrir o navegador', outro.status === 1 && outro.json?.ok === false && outro.json.saida.startsWith('recusado: ') && outro.json.saida.includes('não declara a confirmação "outra"') && outro.json.saida.includes('"modo-manual" (o modal pede login e senha)') && !existsSync(join(outro.saida, 'resultado.json')), `${outro.status} ${outro.stdout}`)
+    const semLogin = rodarRoteador({ passos: [...PASSOS_BONS, { acao: 'confirmar', nome: 'modo-manual' }] })
+    ok('confirmar: sem login a chamada é recusada na VPS também', semLogin.status === 1 && semLogin.json?.saida.includes('só vale numa chamada com login'), `${semLogin.status} ${semLogin.stdout}`)
+    const forjado = rodarRoteador({ entrar_como: 'suporte', passos: [...PASSOS_BONS, { acao: 'confirmar', nome: 'modo-manual' }], login: { confirmacoes: { 'modo-manual': { passos: [{ acao: 'abrir', url: 'https://phishing.exemplo.test/' }] } } } })
+    const entradaForjada = forjado.json?.ok ? JSON.parse(readFileSync(join(forjado.saida, 'passos.json'), 'utf8')) : null
+    ok('confirmar: a confirmação forjada no pedido é ignorada (vale a da ficha da VPS)', entradaForjada?.login.confirmacoes['modo-manual'].passos.length === 2 && entradaForjada.login.confirmacoes['modo-manual'].passos[0].acao === 'digitar', `${forjado.status} ${forjado.stdout}`)
+  } finally {
+    writeFileSync(caminhoDaFicha, JSON.stringify(FICHA))
+  }
+}
 {
   const saida = novaSaida()
   mkdirSync(saida, { recursive: true })

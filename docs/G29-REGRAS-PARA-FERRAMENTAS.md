@@ -170,6 +170,27 @@
 | `dados_de_teste({ acao: 'criar' \| 'limpar', ambiente? })`: roda os comandos de `dadosDeTeste.criar\|limpar` da ficha no `ambienteDeTeste` da ficha, pela via de `executar_no_ambiente` (a guarda de escrita antes, na lista inteira); SEM cartão quando `podeCriarDados` e o ambiente não é produção, COM o cartão caso contrário; produção (nome com "prod") recusada SEMPRE; a saída mascarada vai para `provas/qa/dados-<acao>-<n>.txt`; a PO não a tem (item 20) | a lista e a regra de produção, na QA e na situacional `qa: sem tela` | `dados_de_teste` |
 | A ficha de QA (`navegador.json`: `ambienteDeTeste`, `podeCriarDados`, `dadosDeTeste`, `observacoes`) é lida pela ponte com tolerância; a QA a recebe na linha "Ficha de QA: …" do `estado_da_atividade` (a ponte não monta o prompt de abertura dela) (item 20) | a QA sabe onde ler | `estado_da_atividade` (só na perna da QA), `lerConfigNavegador` |
 
+**Confirmação de senha declarada no login (24/12/2026).** Alguns sistemas pedem a senha de novo no meio do uso (modal "Confirme sua senha", "Modo Manual" com login e senha). A QA nunca digita senha (os passos dela recusam `{{...}}`); quem declara a confirmação é o dono, DENTRO do login da ficha, editando o `navegador.json` (a tela de Configuração da web preserva o campo), e a QA a chama pelo nome com o passo `{ "acao": "confirmar", "nome": "modo-manual" }` (até 3 por chamada, só com `entrar_como`). Sem a declaração, a chamada é recusada antes de abrir o navegador e a prova daquele ponto vai para o dono. A confirmação tem de 1 a 8 passos, só `digitar`, `clicar`, `teclar` e `esperar`; `{{usuario}}` e `{{senha}}` valem só no `texto` de um `digitar` (nunca `{{url}}`), `segredos` é opcional e traz NOMES de chaves do `segredos.env` (ausente, valem as do login), e até 8 confirmações por login. A senha só é digitada em `<input type="password">`: em outro campo o passo falha sem digitar nada. A declaração tem de enviar a senha (depois do passo que a digita precisa vir um `clicar` ou `teclar`), e ao terminar, com sucesso ou não, a plataforma apaga a senha do campo se ele ainda estiver na tela: assim ela nunca fica parada num campo que o agente possa revelar e fotografar.
+
+```json
+"logins": {
+  "suporte": {
+    "...": "como hoje",
+    "confirmacoes": {
+      "modo-manual": {
+        "descricao": "Modo Manual da NF-e: o modal pede login e senha",
+        "passos": [
+          { "acao": "digitar", "alvo": "#usuarioManual", "texto": "{{usuario}}" },
+          { "acao": "digitar", "alvo": "#senhaManual", "texto": "{{senha}}" },
+          { "acao": "clicar", "alvo": "Confirmar" }
+        ],
+        "segredos": { "usuario": "NAVEGADOR_MANUAL_USUARIO", "senha": "NAVEGADOR_MANUAL_SENHA" }
+      }
+    }
+  }
+}
+```
+
 ## 10. Dependências entre esta rodada e o resto
 
 - **`scripts/testar-contexto-arquiteta.mjs` §2, `scripts/testar-publicacao.mjs` §9 e `scripts/testar-multi-repo.mjs` (executor)** leem `ponte/metodologia.md` inteiro e procuram frases do contrato v1 (`Antes de afirmar como o sistema funciona`, `Atividade que supera uma ADR`, `Pergunta depois de falha repetida`, `O hook de qualidade nunca é atalho`, `declare sempre \`conferir\``, `<destino>.novo`, `\`corrigir_commit(`, `\`reabrir_fase\``, `\`simular_guarda\``). Hoje passam porque o v1 está colado no fim do arquivo e os contratos novos **não repetem** essas frases (os testes contam linhas e exigem exatamente uma). Quando o v1 sumir, na implantação, esses testes precisam passar a ler a descrição da ferramenta que ficou com a regra (esta tabela diz qual).

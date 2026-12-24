@@ -14992,7 +14992,7 @@ ${resp.resultado}`
           passos: z
             .array(
               z.object({
-                acao: z.string().describe('abrir | clicar | digitar | escolher | teclar | esperar | ler | foto | conferir | resposta | janela | medir'),
+                acao: z.string().describe('abrir | clicar | digitar | escolher | teclar | esperar | ler | foto | conferir | resposta | janela | medir | confirmar'),
                 url: z.string().optional().describe('abrir: o endereço completo (http:// ou https://). resposta: um trecho do endereço da chamada à Api que a tela fez (ex.: "/api/os/25").'),
                 alvo: z.string().optional().describe('clicar/digitar/escolher/esperar/ler/conferir: texto visível ("Salvar") ou com prefixo: papel=button:Salvar, rotulo=Usuário, placeholder=Buscar, texto-exato=Salvar, css=#id. Em `escolher` é o próprio <select> (ex.: rotulo=Loja, css=[data-testid=os-loja]).'),
                 opcao: z.string().optional().describe('escolher: a opção do <select>, pelo value ou pelo rótulo visível EXATO dela (sem diferenciar caixa). Não casou: a falha lista as opções (até 20).'),
@@ -15003,7 +15003,7 @@ ${resp.resultado}`
                 exato: z.boolean().optional().describe('conferir: true compara SEM normalizar (um espaço a mais ou a menos, e a caixa, contam); com alvo de campo, o valor inteiro tem de ser igual a `texto`.'),
                 ausente: z.boolean().optional().describe('conferir: true passa quando `texto` NÃO está visível (some até `ms`) — prova de que um botão ou aviso sumiu.'),
                 oculto: z.boolean().optional().describe('ler com alvo: true lê o valor do campo mesmo oculto (input type="hidden"); sem isso só o visível.'),
-                nome: z.string().optional().describe('foto: o nome do arquivo, sem extensão (letras, números, - e _).'),
+                nome: z.string().optional().describe('foto: o nome do arquivo, sem extensão (letras, números, - e _). confirmar: o nome de uma confirmação de senha que o dono declarou no login (a ficha da QA lista); só vale com `entrar_como`.'),
                 pagina: z.number().optional().describe('ler/conferir/foto sobre o ARQUIVO BAIXADO pelo passo anterior: a página do PDF, a partir de 1.'),
                 arquivo: z.string().optional().describe('ler/conferir/foto sobre um ZIP baixado: o nome (ou um pedaço do nome) do arquivo de dentro.'),
                 largura: z.number().optional().describe('janela: a largura da janela em px (320 a 1920; 390 = celular), para os passos seguintes — prova de critério no celular.'),

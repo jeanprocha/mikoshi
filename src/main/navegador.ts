@@ -34,7 +34,7 @@ import { ehAmbienteDeProducao } from './escritasNaVps'
 export * from './arquivoBaixado'
 
 /** Um passo é uma das ações simples abaixo. A lista é fechada de propósito: o que não está aqui não existe. */
-export const ACOES_DE_TELA = ['abrir', 'clicar', 'digitar', 'escolher', 'teclar', 'esperar', 'ler', 'foto', 'conferir', 'resposta', 'janela', 'medir'] as const
+export const ACOES_DE_TELA = ['abrir', 'clicar', 'digitar', 'escolher', 'teclar', 'esperar', 'ler', 'foto', 'conferir', 'resposta', 'janela', 'medir', 'confirmar'] as const
 export type AcaoDeTela = (typeof ACOES_DE_TELA)[number]
 
 export type PassoDeTela = {
@@ -82,7 +82,7 @@ export type PassoDeTela = {
   tecla?: string
   /** `esperar`: até quando (ms); sem `alvo` é uma pausa. `conferir`: quanto esperar o texto aparecer. */
   ms?: number
-  /** `foto`: o nome do arquivo (sem extensão). */
+  /** `foto`: o nome do arquivo (sem extensão). `confirmar`: o nome de uma confirmação declarada no login da ficha (`logins.<login>.confirmacoes`). */
   nome?: string
   /** `conferir`: compara SEM normalizar (espaço, quebra e caixa contam); com alvo de campo, o valor inteiro tem de ser igual. */
   exato?: boolean
@@ -116,6 +116,18 @@ export function corpoDaRespostaParaProva(corpo: string, segredos: readonly strin
 export const MAX_PASSOS_DE_TELA = 40
 /** Teto de passos do login declarado na ficha. */
 export const MAX_PASSOS_DE_LOGIN = 15
+/**
+ * 24/12/2026: a confirmação de senha declarada na ficha (o modal "Confirme sua senha", o "Modo Manual" que pede login e senha). A QA nunca
+ * digita senha; o dono declara, DENTRO do login, passos curtos com `{{usuario}}`/`{{senha}}`, e a QA só os chama pelo nome (`confirmar`).
+ * Os tetos são pequenos de propósito: confirmação é um modal, não um fluxo.
+ */
+export const MAX_CONFIRMACOES_POR_LOGIN = 8
+export const MAX_PASSOS_DE_CONFIRMACAO = 8
+/** Quantos `confirmar` cabem numa chamada de tela. */
+export const MAX_CONFIRMAR_POR_CHAMADA = 3
+/** Só estas ações valem dentro de uma confirmação: nada abre endereço, lê a tela, tira foto ou confere (e nada de `confirmar` dentro de `confirmar`). */
+export const ACOES_DA_CONFIRMACAO = ['digitar', 'clicar', 'teclar', 'esperar'] as const
+const RE_NOME_DE_LOGIN = /^[a-z0-9][a-z0-9_-]{0,40}$/i
 /** Tempo máximo de UMA chamada (login incluso). */
 export const TETO_DE_TELA_MS = 120_000
 /** Maior espera/pausa de um passo. */
@@ -324,7 +336,7 @@ export function validarPassos(entrada: unknown, opcoes: { max?: number; permitir
     }
     if (!opcoes.permitirPlaceholders) {
       for (const v of Object.values(p)) {
-        if (typeof v === 'string' && /\{\{/.test(v)) return { ok: false, motivo: `passo ${n} (${acao}): "{{...}}" não existe aqui — o login é feito por \`entrar_como\`, e a senha nunca passa pelos passos` }
+        if (typeof v === 'string' && /\{\{/.test(v)) return { ok: false, motivo: `passo ${n} (${acao}): "{{...}}" não existe aqui — o login é feito por \`entrar_como\`, e a senha nunca passa pelos passos. Se a tela pedir usuário e senha de novo, o caminho é o passo \`confirmar\` com o nome de uma confirmação que o dono declarou no login (só existe se declarada)` }
       }
     }
     switch (acao) {
@@ -440,6 +452,12 @@ export function validarPassos(entrada: unknown, opcoes: { max?: number; permitir
           if (limpo.propriedades && p.semRolagem) return { ok: false, motivo: `passo ${n} (medir): \`semRolagem\` mede a rolagem, \`propriedades\` o estilo — meça cada um num passo` }
           if (p.semRolagem) limpo.semRolagem = true
         }
+        break
+      }
+      case 'confirmar': {
+        const nome = texto('nome', 41)
+        if (!nome || !RE_NOME_DE_LOGIN.test(nome)) return { ok: false, motivo: `passo ${n} (confirmar): falta \`nome\` — o nome de uma confirmação declarada no login (letras, números, "-" e "_")` }
+        limpo.nome = nome
         break
       }
       case 'conferir': {
@@ -1219,6 +1237,18 @@ export type LoginDeclarado = {
    * do projeto (`validarConfigNavegador`) nunca a grava.
    */
   semSegredos?: boolean
+  /**
+   * 24/12/2026: as confirmações de senha que o DONO declarou para este login (nome → passos). Sem a declaração a QA não tem como digitar a senha
+   * de novo e a prova daquele ponto vai para o dono. Só a ficha as grava (o `preview` sintético e o `semSegredos` não têm).
+   */
+  confirmacoes?: Record<string, ConfirmacaoDeclarada>
+}
+
+/** Uma confirmação do login: passos curtos (`digitar`, `clicar`, `teclar`, `esperar`) com `{{usuario}}`/`{{senha}}`, e as chaves PRÓPRIAS do `segredos.env`, se não forem as do login. */
+export type ConfirmacaoDeclarada = {
+  descricao?: string
+  passos: PassoDeTela[]
+  segredos?: { usuario?: string; senha?: string }
 }
 
 // ------------------------------------------------------------------------------------------------ o preview da atividade (D1)
@@ -1407,6 +1437,8 @@ export function validarConfigNavegador(bruto: unknown, origem = 'navegador.json'
     const l = valor as Record<string, unknown>
     const v = validarPassos(l.passos, { max: MAX_PASSOS_DE_LOGIN, permitirPlaceholders: true })
     if (!v.ok) throw erro(`login "${nome}": ${v.motivo}`)
+    if (v.passos.some((p) => p.acao === 'confirmar')) throw erro(`login "${nome}": \`confirmar\` não vale nos passos do login — a confirmação é um passo da prova, declarada em "confirmacoes"`)
+    const confirmacoes = validarConfirmacoesDoLogin(nome, l.confirmacoes, erro)
     const q = l.entrouQuando as Record<string, unknown> | undefined
     if (!q || typeof q !== 'object' || (typeof q.texto !== 'string' && typeof q.urlContem !== 'string')) {
       throw erro(`login "${nome}": falta "entrouQuando" ({ "texto": "..." } e/ou { "urlContem": "..." }) — é como a ferramenta sabe que o login deu certo`)
@@ -1425,6 +1457,7 @@ export function validarConfigNavegador(bruto: unknown, origem = 'navegador.json'
       ...(typeof l.descricao === 'string' ? { descricao: l.descricao } : {}),
       ...(typeof l.url === 'string' ? { url: l.url } : {}),
       ...(segredos ? { segredos } : {}),
+      ...(confirmacoes ? { confirmacoes } : {}),
       passos: v.passos,
       entrouQuando: { ...(typeof q.texto === 'string' ? { texto: q.texto } : {}), ...(typeof q.urlContem === 'string' ? { urlContem: q.urlContem } : {}) },
       ...(listaDeHosts(l.hosts, `login "${nome}".hosts`) ? { hosts: listaDeHosts(l.hosts, `login "${nome}".hosts`) } : {})
@@ -1462,6 +1495,82 @@ export function validarConfigNavegador(bruto: unknown, origem = 'navegador.json'
     ...(brutoDados ? { dadosDeTeste: { criar: comandos(brutoDados.criar), limpar: comandos(brutoDados.limpar) } } : {}),
     ...(observacoes ? { observacoes } : {})
   }
+}
+
+/**
+ * As confirmações de senha de UM login, lidas da ficha. Cada falha diz o login, a confirmação e o que corrigir. É mais restrita que o login de
+ * propósito: quatro ações, até 8 passos, e `{{usuario}}`/`{{senha}}` só no `texto` de um `digitar` (nem `{{url}}`, nem placeholder em alvo,
+ * opção ou tecla — a senha só pode ser DIGITADA, e o filho ainda exige campo de senha para ela).
+ */
+function validarConfirmacoesDoLogin(nomeDoLogin: string, bruto: unknown, erro: (m: string) => Error): Record<string, ConfirmacaoDeclarada> | undefined {
+  if (bruto === undefined) return undefined
+  if (typeof bruto !== 'object' || bruto === null || Array.isArray(bruto)) throw erro(`login "${nomeDoLogin}": "confirmacoes" precisa ser um objeto nome → { passos, descricao?, segredos? }`)
+  const entradas = Object.entries(bruto as Record<string, unknown>)
+  if (entradas.length > MAX_CONFIRMACOES_POR_LOGIN) throw erro(`login "${nomeDoLogin}": "confirmacoes" tem ${entradas.length}; o máximo é ${MAX_CONFIRMACOES_POR_LOGIN} por login`)
+  const saida: Record<string, ConfirmacaoDeclarada> = {}
+  for (const [nome, valor] of entradas) {
+    const em = (m: string): Error => erro(`login "${nomeDoLogin}", confirmação "${nome}": ${m}`)
+    if (!RE_NOME_DE_LOGIN.test(nome)) throw em('o nome só aceita letras, números, "-" e "_" (até 41 caracteres)')
+    if (Object.keys(saida).some((x) => x.toLowerCase() === nome.toLowerCase())) throw em('o nome está repetido (maiúscula e minúscula contam como o mesmo)')
+    if (typeof valor !== 'object' || valor === null || Array.isArray(valor)) throw em('precisa ser um objeto { passos, descricao?, segredos? }')
+    const c = valor as Record<string, unknown>
+    if (c.descricao !== undefined && (typeof c.descricao !== 'string' || !c.descricao.trim() || c.descricao.length > 200)) throw em('"descricao" precisa ser um texto de até 200 caracteres')
+    if (!Array.isArray(c.passos)) throw em('"passos" precisa ser uma lista de 1 a ' + MAX_PASSOS_DE_CONFIRMACAO + ' passos')
+    for (const [i, p] of c.passos.entries()) {
+      const acao = p && typeof p === 'object' ? (p as Record<string, unknown>).acao : undefined
+      if (typeof acao === 'string' && (ACOES_DE_TELA as readonly string[]).includes(acao) && !(ACOES_DA_CONFIRMACAO as readonly string[]).includes(acao)) {
+        throw em(`passo ${i + 1} (${acao}): a confirmação só aceita as ações ${ACOES_DA_CONFIRMACAO.join(', ')}`)
+      }
+    }
+    const v = validarPassos(c.passos, { max: MAX_PASSOS_DE_CONFIRMACAO, permitirPlaceholders: true, unidade: 'confirmação' })
+    if (!v.ok) throw em(v.motivo)
+    for (const [i, p] of v.passos.entries()) {
+      for (const [campo, valorDoCampo] of Object.entries(p)) {
+        if (typeof valorDoCampo !== 'string' || !valorDoCampo.includes('{{')) continue
+        const soUsuarioESenha = !valorDoCampo.replace(RE_PLACEHOLDER_DE_CONFIRMACAO, '').includes('{{')
+        if (p.acao !== 'digitar' || campo !== 'texto' || !soUsuarioESenha) {
+          throw em(`passo ${i + 1} (${p.acao}): só o "texto" de um passo digitar pode levar {{usuario}} ou {{senha}} (o campo "${campo}" não pode, e {{url}} não vale em confirmação)`)
+        }
+      }
+    }
+    // A senha digitada tem de ser ENVIADA pela própria confirmação: parada no campo, ela esperaria o próximo passo do agente (o filho
+    // apaga o que sobrar no campo ao terminar, mas declaração que nem tenta enviar é erro de quem declarou, e é melhor dizer aqui).
+    const ultimaSenha = v.passos.map((p) => p.acao === 'digitar' && /\{\{\s*senha\s*\}\}/.test(p.texto ?? '')).lastIndexOf(true)
+    if (ultimaSenha >= 0 && !v.passos.slice(ultimaSenha + 1).some((p) => p.acao === 'clicar' || p.acao === 'teclar')) {
+      throw em('depois do passo que digita {{senha}} tem de vir um clicar ou teclar que envie a confirmação (a senha não pode ficar parada no campo)')
+    }
+    let segredos: ConfirmacaoDeclarada['segredos']
+    if (c.segredos !== undefined) {
+      if (typeof c.segredos !== 'object' || c.segredos === null || Array.isArray(c.segredos)) throw em('"segredos" precisa ser um objeto { usuario?, senha? } com NOMES de chave do segredos.env')
+      const s = c.segredos as Record<string, unknown>
+      for (const campo of Object.keys(s)) if (campo !== 'usuario' && campo !== 'senha') throw em(`segredos.${campo} não existe aqui — a confirmação só tem usuario e senha`)
+      for (const campo of ['usuario', 'senha'] as const) {
+        if (s[campo] !== undefined && (typeof s[campo] !== 'string' || !/^[A-Z][A-Z0-9_]*$/.test(s[campo] as string))) throw em(`segredos.${campo} precisa ser o NOME de uma chave do segredos.env (ex.: NAVEGADOR_${nomeDoLogin.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_MANUAL_${campo.toUpperCase()}), nunca o valor`)
+      }
+      segredos = { ...(s.usuario !== undefined ? { usuario: s.usuario as string } : {}), ...(s.senha !== undefined ? { senha: s.senha as string } : {}) }
+    }
+    saida[nome] = { ...(typeof c.descricao === 'string' ? { descricao: c.descricao.trim() } : {}), passos: v.passos, ...(segredos ? { segredos } : {}) }
+  }
+  return Object.keys(saida).length ? saida : undefined
+}
+
+const RE_PLACEHOLDER_DE_CONFIRMACAO = /\{\{\s*(usuario|senha)\s*\}\}/g
+
+/** Quais placeholders os passos de uma confirmação usam: é o que decide as chaves do `segredos.env` que o filho exige dela. */
+export function placeholdersDaConfirmacao(c: ConfirmacaoDeclarada): { usuario: boolean; senha: boolean } {
+  const textos = c.passos.flatMap((p) => Object.values(p)).filter((v): v is string => typeof v === 'string')
+  return { usuario: textos.some((t) => /\{\{\s*usuario\s*\}\}/.test(t)), senha: textos.some((t) => /\{\{\s*senha\s*\}\}/.test(t)) }
+}
+
+/** As chaves do `segredos.env` de uma confirmação: as próprias, e na falta delas as do login. */
+export function chavesDaConfirmacao(nomeDoLogin: string, login: LoginDeclarado, confirmacao: ConfirmacaoDeclarada): { usuario: string; senha: string } {
+  const doLogin = chavesDeSegredo(nomeDoLogin, login)
+  return { usuario: confirmacao.segredos?.usuario ?? doLogin.usuario, senha: confirmacao.segredos?.senha ?? doLogin.senha }
+}
+
+/** As confirmações declaradas de um login em uma linha cada: `"nome" (descrição)`. É o que as frases de recusa e a ficha dos agentes mostram. */
+export function confirmacoesDoLoginEmFrases(login: Pick<LoginDeclarado, 'confirmacoes'> | null | undefined): string[] {
+  return Object.entries(login?.confirmacoes ?? {}).map(([nome, c]) => `"${nome}"${c.descricao ? ` (${c.descricao})` : ''}`)
 }
 
 /** Os nomes das chaves do `segredos.env` de um login: o que a ficha declara, ou `NAVEGADOR_<NOME>_URL|USUARIO|SENHA`. */
@@ -1673,7 +1782,30 @@ export function validarChamadaDeTela(c: { passos?: unknown; urlInicial?: string;
       }
     }
   }
+  const recusaDeConfirmar = recusaDosPassosConfirmar(passos, c.entrarComo, login, opcoes.semFicha === true)
+  if (recusaDeConfirmar) return { ok: false, motivo: recusaDeConfirmar }
   return { ok: true, passos, passosPedidos, login }
+}
+
+/**
+ * O passo `confirmar` (24/12/2026): só vale numa chamada com login, e o login precisa declarar a confirmação. A recusa vem ANTES de abrir o
+ * navegador e diz o que há (as declaradas) ou quem declara (o dono); nunca sugere digitar a senha. `semFicha`: a instância não confia na ficha que
+ * tem — confere só que há login; quem decide o nome é a VPS, com a ficha dela.
+ */
+function recusaDosPassosConfirmar(passos: readonly PassoDeTela[], entrarComo: string | undefined, login: LoginDeclarado | null, semFicha: boolean): string | null {
+  const pedidos = passos.filter((p) => p.acao === 'confirmar')
+  if (!pedidos.length) return null
+  if (pedidos.length > MAX_CONFIRMAR_POR_CHAMADA) return `${pedidos.length} passos \`confirmar\`; o máximo por chamada é ${MAX_CONFIRMAR_POR_CHAMADA}`
+  if (!entrarComo) return `\`confirmar\` só vale numa chamada com login (\`entrar_como\`): a confirmação é declarada dentro de um login da ficha do projeto, e esta chamada não tem login. Sem ele, a prova desse ponto vai para o dono`
+  if (semFicha || !login) return null
+  const declaradas = Object.keys(login.confirmacoes ?? {})
+  for (const p of pedidos) {
+    if (declaradas.includes(p.nome ?? '')) continue
+    return declaradas.length
+      ? `o login "${entrarComo}" não declara a confirmação "${p.nome}"; as declaradas são: ${confirmacoesDoLoginEmFrases(login).join(', ')}`
+      : `o login "${entrarComo}" não declara nenhuma confirmação; quem declara é o dono, na ficha do projeto (${ARQUIVO_NAVEGADOR} → logins.${entrarComo}.confirmacoes). Sem declaração, a prova desse ponto vai para o dono`
+  }
+  return null
 }
 
 // ------------------------------------------------------------------------------------------------ produção: a prova de tela não a abre

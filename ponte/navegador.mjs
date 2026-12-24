@@ -27,7 +27,9 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  chavesDaConfirmacao,
   chavesDeSegredo,
+  placeholdersDaConfirmacao,
   classificarCaptcha,
   detalheDeCaptchaNoLogin,
   diagnosticarEntrada,
@@ -110,6 +112,8 @@ function descrever(p) {
       return `foto${p.nome ? ` ${p.nome}` : ''}`
     case 'conferir':
       return `conferir que ${p.ausente ? 'NÃO aparece' : p.exato ? 'é exatamente' : 'aparece'} ${JSON.stringify(p.texto)}${alvo ? ` em${alvo}` : ''}`
+    case 'confirmar':
+      return `confirmar ${JSON.stringify(p.nome ?? '')} (a confirmação de senha declarada no login)`
     case 'janela':
       return `janela de ${p.largura}${p.altura ? `×${p.altura}` : ''} px`
     case 'medir':
@@ -339,7 +343,7 @@ export async function comNovaTentativaDeRede(executar, { pausaMs = 2000, dormir:
 const SEM_ARQUIVO_NA_FRENTE =
   '`pagina` e `arquivo` são do arquivo BAIXADO, e não há nenhum na frente: o passo que baixa (o `abrir` do endereço do PDF, ou o `clicar` no ícone) tem de vir antes, na MESMA chamada, sem outro `abrir`/`clicar`/`digitar` no meio'
 /** As ações que mexem na página: depois delas o arquivo baixado sai da frente e `ler`/`conferir`/`foto` voltam a olhar a tela. */
-const ACOES_QUE_MEXEM_NA_TELA = ['abrir', 'clicar', 'digitar', 'escolher', 'teclar']
+const ACOES_QUE_MEXEM_NA_TELA = ['abrir', 'clicar', 'digitar', 'escolher', 'teclar', 'confirmar']
 
 const comPrazo = (promessa, ms, aoEstourar) => Promise.race([promessa, new Promise((ok) => setTimeout(() => ok(aoEstourar), ms))])
 
@@ -662,7 +666,7 @@ function traduzir(e, passo, ctx) {
     return `não achei${alvo || ' o elemento'} visível a tempo — confira o texto/rótulo exato ou use papel=, rotulo=, css=`
   }
   // `escolher` devolve a lista das opções (até 20) quando a opção não casa: cortar em 240 esconderia justamente o que ela veio dizer.
-  return msg.split('\n')[0].slice(0, passo.acao === 'escolher' ? 1200 : 240)
+  return msg.split('\n')[0].slice(0, passo.acao === 'escolher' ? 1200 : passo.acao === 'confirmar' ? 700 : 240)
 }
 
 async function sossegar(pagina) {
@@ -971,12 +975,28 @@ async function executarPasso(ctx, p) {
       const campo = r.alvo.first()
       await campo.waitFor({ state: 'attached', timeout: Math.max(250, t - r.gasto) })
       const texto = p.texto ?? ''
+      // 24/12/2026: a senha da confirmação só entra em <input type="password">. Confere ANTES de limpar ou digitar: em campo de
+      // texto ela ficaria à vista na tela, na foto e no que a página guarda. O alvo vem da ficha (sem segredo): a frase pode citá-lo.
+      if (p.soEmCampoDeSenha) {
+        const ehSenha = await campo.evaluate(
+          (el) => el.tagName === 'INPUT' && String(el.type).toLowerCase() === 'password'
+        )
+        if (!ehSenha) {
+          throw new Error(
+            `a confirmação não digita a senha em campo que não é de senha (alvo ${JSON.stringify(p.alvo)})`
+          )
+        }
+        // Anotado ANTES de digitar: se o passo cair no meio, o que já entrou no campo também é apagado (ver `limparSenhasDaConfirmacao`).
+        ctx.camposComSenhaDaConfirmacao.push(campo)
+      }
       await campo.fill('', { timeout: t })
       // Teclas de verdade: campo de busca com sugestão (a Nova OS) reage a keydown/keyup, não só ao `input` que o `fill` dispara.
       if (texto.length > 0 && texto.length <= 200) await campo.pressSequentially(texto, { delay: 15, timeout: t })
       else if (texto.length > 0) await campo.fill(texto, { timeout: t })
       return comJanela({}, r.janela)
     }
+    case 'confirmar':
+      return executarConfirmacao(ctx, p)
     case 'escolher': {
       // Quinta atividade da REIN (30/10): a loja de um <select> nativo só trocou com ArrowDown, e a letra "T" caiu em TUBIS e criou três
       // OS na loja errada. Aqui a opção é escolhida pelo value ou pelo rótulo, e o que não casa volta com a lista das opções.
@@ -1219,7 +1239,87 @@ async function executarPasso(ctx, p) {
   }
 }
 
-/** Troca os placeholders em todos os campos de texto do passo (só o login da ficha tem placeholder). */
+/**
+ * O passo `confirmar` (24/12/2026): roda, na ordem, os passos que o DONO declarou em `logins.<login>.confirmacoes.<nome>` da ficha,
+ * com `{{usuario}}`/`{{senha}}` trocados pelos valores do `segredos.env` (já em `ctx.segredos`, mascarados em tudo o que sai). É UM
+ * passo no resumo: ok = "confirmação feita (N passos)"; falha = qual subpasso, em palavras e com o placeholder, nunca o valor. As
+ * guardas de host valem entre os subpassos, como entre os passos de sempre, e a senha só é digitada em campo de senha (ver `digitar`).
+ */
+async function executarConfirmacao(ctx, p) {
+  const conf = ctx.confirmacoes[p.nome]
+  const valores = ctx.valoresDeConfirmacao[p.nome]
+  if (!conf || !valores) {
+    throw new Error(
+      `a confirmação ${JSON.stringify(p.nome)} não está declarada neste login (quem declara é o dono, na ficha do projeto)`
+    )
+  }
+  const usaSenha = (declarado) =>
+    Object.values(declarado).some((v) => typeof v === 'string' && /\{\{\s*senha\s*\}\}/.test(v))
+  try {
+    await rodarPassosDaConfirmacao(ctx, p, conf, valores, usaSenha)
+  } finally {
+    await limparSenhasDaConfirmacao(ctx)
+  }
+  const n = conf.passos.length
+  return {
+    detalhe: `confirmação ${JSON.stringify(p.nome)} feita (${n} passo${n === 1 ? '' : 's'})`
+  }
+}
+
+/**
+ * Esvazia os campos de senha em que a confirmação digitou. Por quê: se ela cai no meio (ou a tela recusa a senha e o modal fica
+ * aberto), a senha continuaria no campo, e bastaria ao agente clicar no "mostrar senha" e tirar uma foto para ela sair em claro
+ * numa imagem, que nenhuma máscara de texto alcança. Sem esperar: campo que saiu da tela (o modal fechou) não tem o que limpar.
+ */
+async function limparSenhasDaConfirmacao(ctx) {
+  for (const campo of ctx.camposComSenhaDaConfirmacao.splice(0)) {
+    try {
+      if ((await campo.count()) === 0) continue
+      await campo.evaluate(
+        (el) => {
+          if (!el.value) return
+          el.value = ''
+          el.dispatchEvent(new Event('input', { bubbles: true }))
+        },
+        undefined,
+        { timeout: 1500 }
+      )
+    } catch {
+      // a página navegou, fechou ou o campo sumiu no meio: não há mais campo com a senha
+    }
+  }
+}
+
+async function rodarPassosDaConfirmacao(ctx, p, conf, valores, usaSenha) {
+  for (const [i, declarado] of conf.passos.entries()) {
+    const onde = `a confirmação ${JSON.stringify(p.nome)} falhou no passo ${i + 1} de ${conf.passos.length} (${descrever(declarado)})`
+    try {
+      await exigirHostPermitido(ctx)
+      const passo = comValores(declarado, valores)
+      if (usaSenha(declarado)) passo.soEmCampoDeSenha = true
+      const vistasAntes = ctx.navegacoesVistas
+      await comNovaTentativaDeRede(() => executarPasso(ctx, passo), { pausaMs: ctx.pausaDaRedeMs })
+      if (declarado.acao === 'clicar' || declarado.acao === 'teclar') {
+        await esperarOQueOCliqueDisparou(ctx, vistasAntes)
+      }
+      await exigirHostPermitido(ctx)
+    } catch (e) {
+      if (ctx.encerrado) throw e
+      let motivo = traduzir(e, declarado, ctx)
+      const seletorFalhou = /visível a tempo|intercepts pointer events/.test(motivo)
+      if (declarado.alvo && ['clicar', 'digitar'].includes(declarado.acao) && seletorFalhou) {
+        const pagina = ctx.atual()
+        const d = pagina ? await diagnosticarAlvo(pagina, declarado.alvo, declarado.acao) : null
+        if (d) motivo = d
+        const naTela = pagina ? await oQueHaNaTela(pagina) : ''
+        if (naTela) motivo += ` — ${naTela}`
+      }
+      throw new Error(mascararTexto(`${onde}: ${motivo}`, ctx.segredos).replace(/\s+/g, ' '))
+    }
+  }
+}
+
+/** Troca os placeholders em todos os campos de texto do passo (só o login da ficha e as confirmações dele têm placeholder). */
 function comValores(passo, valores) {
   const novo = { ...passo }
   for (const campo of ['url', 'alvo', 'texto', 'opcao']) if (typeof novo[campo] === 'string') novo[campo] = substituirPlaceholders(novo[campo], valores)
@@ -1286,6 +1386,11 @@ export async function executarTela(entrada, { playwright } = {}) {
     navegacoesVistas: 0,
     bloqueadas: [],
     segredos: [],
+    // As confirmações de senha do login (nome → passos declarados) e os valores de cada uma (só as que a chamada usa; ver o passo `confirmar`).
+    confirmacoes: {},
+    valoresDeConfirmacao: {},
+    // Os campos de senha em que uma confirmação digitou: são esvaziados quando ela termina, com sucesso ou não.
+    camposComSenhaDaConfirmacao: [],
     // 25/10, primeira prova da REIN: o que a página de LOGIN tinha de CAPTCHA, visto durante os passos do login (antes do clique
     // de envio é o momento certo: depois dele a ficha já pode ter seguido para outro endereço). `fotosDoLogin`: as fotos tiradas
     // logo depois do envio, para a prova mostrar a tela do login e não só o fim.
@@ -1326,7 +1431,34 @@ export async function executarTela(entrada, { playwright } = {}) {
     const arquivo = join(ACESSOS, entrada.apelido, 'segredos.env')
     const env = existsSync(arquivo) ? lerSegredosEnv(readFileSync(arquivo, 'utf8')) : null
     // D1: o login `preview` (entrada de demonstração) não tem usuário nem senha — nenhuma chave é exigida.
-    const exigidas = loginDeclarado.semSegredos ? [] : [chaves.usuario, chaves.senha, ...(loginDeclarado.url ? [] : [chaves.url])]
+    // 24/12/2026: as confirmações que ESTA chamada usa trazem as chaves delas (as próprias ou as do login), só as dos placeholders
+    // que os passos têm. Chave que falta é o mesmo bloqueio `segredos`, antes de qualquer passo, dizendo só os nomes.
+    const nomesConfirmados = [
+      ...new Set(entrada.passos.filter((x) => x.acao === 'confirmar').map((x) => x.nome))
+    ]
+    const chavesDasConfirmacoes = {}
+    const daConfirmacao = []
+    if (!loginDeclarado.semSegredos) {
+      for (const nomeDaConf of nomesConfirmados) {
+        const conf = loginDeclarado.confirmacoes?.[nomeDaConf]
+        if (!conf) continue
+        const usa = placeholdersDaConfirmacao(conf)
+        const ch = chavesDaConfirmacao(entrada.entrarComo, loginDeclarado, conf)
+        chavesDasConfirmacoes[nomeDaConf] = ch
+        if (usa.usuario) daConfirmacao.push(ch.usuario)
+        if (usa.senha) daConfirmacao.push(ch.senha)
+      }
+    }
+    const exigidas = loginDeclarado.semSegredos
+      ? []
+      : [
+          ...new Set([
+            chaves.usuario,
+            chaves.senha,
+            ...(loginDeclarado.url ? [] : [chaves.url]),
+            ...daConfirmacao
+          ])
+        ]
     const faltam = env ? exigidas.filter((k) => !env[k]) : exigidas
     if (faltam.length) {
       ctx.bloqueio = 'segredos'
@@ -1340,6 +1472,13 @@ export async function executarTela(entrada, { playwright } = {}) {
       ? { url: loginDeclarado.url }
       : { usuario: env[chaves.usuario], senha: env[chaves.senha], url: loginDeclarado.url ?? env[chaves.url] }
     ctx.segredos = loginDeclarado.semSegredos ? [] : [valores.usuario, valores.senha]
+    // Os valores das confirmações entram na máscara AGORA, antes de qualquer passo (texto lido, rede, console, resumo, erro).
+    for (const [nomeDaConf, ch] of Object.entries(chavesDasConfirmacoes)) {
+      const conf = loginDeclarado.confirmacoes[nomeDaConf]
+      ctx.confirmacoes[nomeDaConf] = conf
+      ctx.valoresDeConfirmacao[nomeDaConf] = { usuario: env[ch.usuario], senha: env[ch.senha] }
+      for (const v of [env[ch.usuario], env[ch.senha]]) if (v && !ctx.segredos.includes(v)) ctx.segredos.push(v)
+    }
     const h = hostPermitido(valores.url, entrada.hosts)
     if (!h.ok) {
       ctx.bloqueio = 'login'

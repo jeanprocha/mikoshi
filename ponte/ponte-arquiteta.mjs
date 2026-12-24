@@ -2954,6 +2954,15 @@ export function contextoDoProjetoPorPapel(bloco, perna) {
 }
 
 /**
+ * 24/12/2026: as confirmações de senha que o dono declarou num login (nome e descrição). A QA as chama pelo passo `confirmar` e nunca digita a
+ * senha; sem declaração o texto não muda (e a prova do modal de senha vai para o dono). Só nomes e descrições: os passos e as chaves não vão ao prompt.
+ */
+function confirmacoesParaOPrompt(login) {
+  const nomes = Object.entries(login?.confirmacoes ?? {}).map(([nome, c]) => `"${nome}"${c?.descricao ? ` (${emUmaLinha(c.descricao, 120)})` : ''}`)
+  return nomes.length ? `; confirmações de senha declaradas (passo confirmar, pelo nome): ${nomes.join(', ')}` : ''
+}
+
+/**
  * A ficha de QA do projeto (`navegador.json`, lida por `agentes.lerConfigNavegador`) para o prompt da QA: hosts, os LOGINS POR NOME
  * (é pelo nome que `testar_na_tela` entra), o ambiente de teste e as observações do Jean. `null` = o projeto não tem ficha.
  */
@@ -2963,7 +2972,7 @@ export function fichaDeQaParaOPrompt(cfg) {
   // do sistema, e o resultado do passo de login de testar_na_tela diz o host em que ele entrou.
   const logins = Object.entries(cfg.logins ?? {}).map(
     ([nome, l]) =>
-      `"${nome}"${l?.descricao ? ` (${emUmaLinha(l.descricao, 120)})` : ''}${l?.url ? ` — tela de login: ${l.url}` : ''}${l?.entrouQuando?.urlContem ? `; o sistema abre em "…${l.entrouQuando.urlContem}" (o host pode ser outro: o passo de login do resultado diz "entrou em …" — abra as telas nesse host)` : ''}`
+      `"${nome}"${l?.descricao ? ` (${emUmaLinha(l.descricao, 120)})` : ''}${l?.url ? ` — tela de login: ${l.url}` : ''}${l?.entrouQuando?.urlContem ? `; o sistema abre em "…${l.entrouQuando.urlContem}" (o host pode ser outro: o passo de login do resultado diz "entrou em …" — abra as telas nesse host)` : ''}${confirmacoesParaOPrompt(l)}`
   )
   const partes = [
     `hosts: ${cfg.hosts?.length ? cfg.hosts.join(', ') : 'nenhum declarado'}`,

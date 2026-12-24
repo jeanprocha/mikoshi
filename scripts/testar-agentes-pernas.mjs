@@ -2452,6 +2452,21 @@ try {
     conferir('QA: o que o plano avisou sobre o preview (as frases do comoProvar que o citam)', p.includes('O que o plano avisou sobre o preview') && p.includes('(fase 1) O preview não alcança o Ctrl-e: o C2 se prova no teste05, OS de id 17.'), p)
     conferir('QA: a ficha (hosts, logins por nome, ambiente de teste) e o fecho pede o veredito; sem "Leia"', p.includes('hosts: teste.local') && p.includes('"admin" (o administrador do Ctrl-e) — tela de login: http://teste.local/login') && p.includes('ambiente de teste: teste05') && p.includes('entregue com `entregar_veredito_qa`') && !/[Ll]eia (na pasta|`spec\.json`|`plano\.json`|`qa\.json`)/.test(p) && !p.includes('qa.json: a rodada anterior'), p)
     conferir('QA: cabe no teto de 12 mil', p.length <= TETO_PROMPT_DE_ABERTURA, `${p.length}`)
+    // 24/12/2026: a ficha lista, por login, as confirmações de senha que o dono declarou (nome e descrição) — e sem declaração o texto não muda.
+    {
+      const arquivoDaFicha = join(pastaProjeto, '.IA', 'environment', 'navegador.json')
+      const original = readFileSync(arquivoDaFicha, 'utf8')
+      const comConfirmacao = JSON.parse(original)
+      comConfirmacao.logins.admin.confirmacoes = { 'modo-manual': { descricao: 'Modo Manual da NF-e: o modal pede login e senha', passos: [{ acao: 'digitar', alvo: '#senha', texto: '{{senha}}' }, { acao: 'clicar', alvo: 'Confirmar' }] } }
+      writeFileSync(arquivoDaFicha, JSON.stringify(comConfirmacao))
+      try {
+        const pc = (await rodar(ponte)).pernas[0].prompt
+        conferir('QA: a ficha lista as confirmações de senha declaradas do login (nome e descrição), sem os passos nem chaves', pc.includes('confirmações de senha declaradas (passo confirmar, pelo nome): "modo-manual" (Modo Manual da NF-e: o modal pede login e senha)') && !pc.includes('{{senha}}'), pc.match(/"admin".{0,400}/)?.[0])
+        conferir('QA: sem confirmação declarada o texto da ficha não muda', !p.includes('confirmações de senha') && !p.includes('passo confirmar'))
+      } finally {
+        writeFileSync(arquivoDaFicha, original)
+      }
+    }
     console.log(`\n----- EXEMPLO REAL: prompt de abertura da QA (${p.length} caracteres) -----\n${p}\n----- fim do exemplo -----\n`)
     // (f) a rodada 2: o qa.json da rodada 1 e a ÚLTIMA resposta do Jean a uma pergunta da QA, do jsonl
     svc.registrarVereditoQa(reprovaC2)

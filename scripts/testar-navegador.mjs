@@ -480,6 +480,93 @@ if (!NA_VPS) {
     ok('ficha: roteiro com passo ruim, sem nome, sem "para", sem passos, repetido ou fora de lista é recusado dizendo qual', falhaRoteiro([{ nome: 'a', para: 'b', passos: [{ acao: 'escolher', alvo: 'x' }] }], 'roteiro "a": passo 1 (escolher): falta `opcao`') && falhaRoteiro([{ para: 'b', passos: [{ acao: 'ler' }] }], 'roteiro 1: falta "nome"') && falhaRoteiro([{ nome: 'a', passos: [{ acao: 'ler' }] }], 'falta "para"') && falhaRoteiro([{ nome: 'a', para: 'b' }], 'roteiro "a"') && falhaRoteiro([{ nome: 'a', para: 'b', passos: [{ acao: 'ler' }] }, { nome: 'A', para: 'c', passos: [{ acao: 'ler' }] }], 'repetido') && falhaRoteiro('x', 'lista') && falhaRoteiro([{ nome: 'a', para: 'b', passos: [{ acao: 'digitar', alvo: 'x', texto: '{{senha}}' }] }], '{{'))
   }
   ok('ficha: chaves do segredos.env — as declaradas, ou NAVEGADOR_<NOME>_*', N.chavesDeSegredo('suporte', cfg.logins.suporte).senha === 'NAVEGADOR_CTRLE_SENHA' && N.chavesDeSegredo('c7-teste').usuario === 'NAVEGADOR_C7_TESTE_USUARIO')
+  // --- 24/12/2026: a confirmação de senha declarada no login (modal "Confirme sua senha", "Modo Manual"). A QA só a chama pelo nome.
+  {
+    const confManual = {
+      descricao: 'Modo Manual da NF-e: o modal pede login e senha',
+      passos: [
+        { acao: 'digitar', alvo: '#usuarioManual', texto: '{{usuario}}' },
+        { acao: 'digitar', alvo: '#senhaManual', texto: '{{senha}}' },
+        { acao: 'clicar', alvo: 'Confirmar' }
+      ],
+      segredos: { usuario: 'NAVEGADOR_MANUAL_USUARIO', senha: 'NAVEGADOR_MANUAL_SENHA' }
+    }
+    const comConf = (confs) => {
+      const f = JSON.parse(JSON.stringify(ficha))
+      f.logins.suporte.confirmacoes = confs
+      return f
+    }
+    const erroDaFicha = (confs) => {
+      try {
+        N.validarConfigNavegador(comConf(confs))
+        return null
+      } catch (e) {
+        return String(e.message)
+      }
+    }
+    const lida = N.validarConfigNavegador(comConf({ 'modo-manual': confManual }))
+    const c1 = lida.logins.suporte.confirmacoes?.['modo-manual']
+    ok('confirmação: a declaração válida é lida (descrição, 3 passos com placeholder, chaves próprias)', c1?.descricao === confManual.descricao && c1.passos.length === 3 && c1.passos[1].texto === '{{senha}}' && c1.segredos.senha === 'NAVEGADOR_MANUAL_SENHA', JSON.stringify(c1))
+    ok('confirmação: sem "confirmacoes" a chave não aparece (a ficha antiga continua igual), e as chaves da confirmação caem nas do login', !('confirmacoes' in cfg.logins.suporte) && N.chavesDaConfirmacao('suporte', lida.logins.suporte, { passos: c1.passos }).senha === 'NAVEGADOR_CTRLE_SENHA' && N.chavesDaConfirmacao('suporte', lida.logins.suporte, c1).usuario === 'NAVEGADOR_MANUAL_USUARIO')
+    ok('confirmação: os placeholders usados decidem as chaves exigidas (os dois, só senha, nenhum)', JSON.stringify(N.placeholdersDaConfirmacao(c1)) === '{"usuario":true,"senha":true}' && JSON.stringify(N.placeholdersDaConfirmacao({ passos: [{ acao: 'digitar', alvo: 'a', texto: '{{ senha }}' }] })) === '{"usuario":false,"senha":true}' && JSON.stringify(N.placeholdersDaConfirmacao({ passos: [{ acao: 'clicar', alvo: 'Sim' }] })) === '{"usuario":false,"senha":false}')
+    ok('confirmação: as frases dos agentes trazem nome e descrição, e nada quando não há declaração', N.confirmacoesDoLoginEmFrases(lida.logins.suporte).join('|') === '"modo-manual" (Modo Manual da NF-e: o modal pede login e senha)' && N.confirmacoesDoLoginEmFrases(cfg.logins.suporte).length === 0 && N.confirmacoesDoLoginEmFrases(null).length === 0)
+    const so = { passos: [{ acao: 'clicar', alvo: 'Sim' }] }
+    ok('confirmação: nome ruim e nome repetido (só a caixa muda) dizem login e confirmação', /login "suporte", confirmação "a b": o nome só aceita/.test(erroDaFicha({ 'a b': so }) ?? '') && /confirmação "Modo": o nome está repetido/.test(erroDaFicha({ modo: so, Modo: so }) ?? ''), erroDaFicha({ 'a b': so }))
+    ok('confirmação: ação fora das quatro (abrir, ler, foto, conferir, resposta, janela, medir, escolher e confirmar) é recusada dizendo as que valem', ['abrir', 'ler', 'foto', 'conferir', 'resposta', 'janela', 'medir', 'escolher', 'confirmar'].every((a) => /confirmação "x": passo 1 \(.*\): a confirmação só aceita as ações digitar, clicar, teclar, esperar/.test(erroDaFicha({ x: { passos: [{ acao: a }] } }) ?? '')), erroDaFicha({ x: { passos: [{ acao: 'abrir', url: 'https://a.b/' }] } }))
+    ok('confirmação: {{url}} não vale, e placeholder só vale no texto do digitar (nem no alvo, nem no clicar)', /\{\{url\}\} não vale/.test(erroDaFicha({ x: { passos: [{ acao: 'digitar', alvo: '#a', texto: '{{url}}' }] } }) ?? '') && /só o "texto" de um passo digitar/.test(erroDaFicha({ x: { passos: [{ acao: 'clicar', alvo: '{{senha}}' }] } }) ?? '') && /só o "texto" de um passo digitar/.test(erroDaFicha({ x: { passos: [{ acao: 'digitar', alvo: '{{usuario}}', texto: 'a' }] } }) ?? ''), erroDaFicha({ x: { passos: [{ acao: 'digitar', alvo: '#a', texto: '{{url}}' }] } }))
+    ok('confirmação: passos demais (9), lista vazia e sem passos são recusados', /9 passos; o máximo por confirmação é 8/.test(erroDaFicha({ x: { passos: Array(9).fill({ acao: 'esperar', ms: 100 }) } }) ?? '') && /vazia/.test(erroDaFicha({ x: { passos: [] } }) ?? '') && /"passos" precisa ser uma lista/.test(erroDaFicha({ x: {} }) ?? ''))
+    ok('confirmação: segredos com VALOR em vez de nome de chave, campo estranho e segredos que não é objeto são recusados', /segredos\.senha precisa ser o NOME de uma chave do segredos\.env.*nunca o valor/.test(erroDaFicha({ x: { ...so, segredos: { senha: 'minhaSenha123' } } }) ?? '') && /segredos\.url não existe aqui/.test(erroDaFicha({ x: { ...so, segredos: { url: 'NAVEGADOR_X_URL' } } }) ?? '') && /"segredos" precisa ser um objeto/.test(erroDaFicha({ x: { ...so, segredos: 'NAVEGADOR_X_SENHA' } }) ?? ''))
+    ok('confirmação: descrição acima de 200 caracteres e confirmação que não é objeto são recusadas', /"descricao" precisa ser um texto de até 200/.test(erroDaFicha({ x: { ...so, descricao: 'a'.repeat(201) } }) ?? '') && /precisa ser um objeto/.test(erroDaFicha({ x: 'texto' }) ?? '') && /"confirmacoes" precisa ser um objeto/.test(erroDaFicha([so]) ?? ''))
+    const nove = Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`c${i}`, so]))
+    const oito = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`c${i}`, so]))
+    ok('confirmação: no máximo 8 por login (9 é recusado, 8 passa)', /"confirmacoes" tem 9; o máximo é 8 por login/.test(erroDaFicha(nove) ?? '') && erroDaFicha(oito) === null)
+    const digitaSenha = { acao: 'digitar', alvo: '#s', texto: '{{senha}}' }
+    ok(
+      'confirmação: depois de digitar {{senha}} tem de vir um clicar ou teclar (senha parada no campo é recusada; esperar não conta)',
+      /depois do passo que digita \{\{senha\}\} tem de vir um clicar ou teclar/.test(erroDaFicha({ x: { passos: [digitaSenha] } }) ?? '') &&
+        /depois do passo que digita \{\{senha\}\}/.test(erroDaFicha({ x: { passos: [{ acao: 'clicar', alvo: 'Abrir' }, digitaSenha, { acao: 'esperar', ms: 100 }] } }) ?? '') &&
+        erroDaFicha({ x: { passos: [digitaSenha, { acao: 'teclar', tecla: 'Enter' }] } }) === null &&
+        erroDaFicha({ x: { passos: [{ acao: 'digitar', alvo: '#u', texto: '{{usuario}}' }] } }) === null
+    )
+    const comConfirmarNoLogin = (() => {
+      try {
+        const f = comConf({ x: so })
+        f.logins.suporte.passos.push({ acao: 'confirmar', nome: 'x' })
+        N.validarConfigNavegador(f)
+        return ''
+      } catch (e) {
+        return String(e.message)
+      }
+    })()
+    ok('confirmação: `confirmar` não vale nos passos do login', comConfirmarNoLogin.includes('login "suporte": `confirmar` não vale nos passos do login'), comConfirmarNoLogin)
+
+    // o passo `confirmar` na validação dos passos
+    const cf = N.validarPassos([{ acao: 'confirmar', nome: 'modo-manual', alvo: 'x', texto: 'y' }])
+    ok('confirmar: o passo passa com `nome`, entra em ACOES_DE_TELA e os outros campos são limpos', cf.ok && cf.passos[0].nome === 'modo-manual' && cf.passos[0].alvo === undefined && cf.passos[0].texto === undefined && N.ACOES_DE_TELA.includes('confirmar'), JSON.stringify(cf))
+    ok('confirmar: sem nome, nome com símbolo e nome com {{ }} são recusados', recusa([{ acao: 'confirmar' }], 'passo 1 (confirmar): falta `nome`') && recusa([{ acao: 'confirmar', nome: 'a b' }], 'falta `nome`') && recusa([{ acao: 'confirmar', nome: '{{senha}}' }], '{{'))
+    ok('confirmar: o agente continua sem {{...}} nos passos, e a recusa agora cita `confirmar` como o caminho', recusa([{ acao: 'digitar', alvo: '#s', texto: '{{senha}}' }], '`confirmar`') && !N.validarPassos([{ acao: 'digitar', alvo: '#s', texto: '{{senha}}' }]).ok)
+
+    // a chamada: login, nome declarado e no máximo 3
+    const fichaC = N.validarConfigNavegador(comConf({ 'modo-manual': confManual, 'sem-descricao': so }))
+    const chamada = (passos, entrarComo, opcoes) => N.validarChamadaDeTela({ passos, entrarComo, config: fichaC, urlInicial: 'https://cdn.rein.net.br/ctrle7/' }, opcoes)
+    const ver = chamada([{ acao: 'confirmar', nome: 'modo-manual' }], 'suporte')
+    ok('chamada: confirmar declarada, com login, passa', ver.ok === true && ver.login?.confirmacoes?.['modo-manual'] !== undefined, JSON.stringify(ver))
+    const semLogin = chamada([{ acao: 'confirmar', nome: 'modo-manual' }], undefined)
+    ok('chamada: confirmar sem login é recusada com a frase do que há, sem sugerir digitar a senha', semLogin.ok === false && semLogin.motivo.includes('só vale numa chamada com login') && semLogin.motivo.includes('vai para o dono') && !/digite/i.test(semLogin.motivo), semLogin.motivo)
+    const naoDeclarada = chamada([{ acao: 'confirmar', nome: 'outra' }], 'suporte')
+    ok('chamada: nome não declarado lista as declaradas (nome e descrição)', naoDeclarada.ok === false && naoDeclarada.motivo.includes('não declara a confirmação "outra"') && naoDeclarada.motivo.includes('"modo-manual" (Modo Manual da NF-e: o modal pede login e senha)') && naoDeclarada.motivo.includes('"sem-descricao"'), naoDeclarada.motivo)
+    const nenhuma = N.validarChamadaDeTela({ passos: [{ acao: 'confirmar', nome: 'modo-manual' }], entrarComo: 'suporte', config: N.validarConfigNavegador(ficha), urlInicial: 'https://cdn.rein.net.br/ctrle7/' })
+    ok('chamada: login sem nenhuma declarada diz quem declara (o dono, em navegador.json → logins.<login>.confirmacoes) e que a prova vai para ele', nenhuma.ok === false && nenhuma.motivo.includes('não declara nenhuma confirmação') && nenhuma.motivo.includes('o dono') && nenhuma.motivo.includes('logins.suporte.confirmacoes') && !/digite/i.test(nenhuma.motivo), nenhuma.motivo)
+    const quatro = chamada(Array(4).fill({ acao: 'confirmar', nome: 'modo-manual' }), 'suporte')
+    ok('chamada: no máximo 3 confirmar (4 é recusado, 3 passa)', quatro.ok === false && quatro.motivo.includes('4 passos `confirmar`; o máximo por chamada é 3') && chamada(Array(3).fill({ acao: 'confirmar', nome: 'modo-manual' }), 'suporte').ok === true, quatro.motivo)
+    const naInstancia = N.validarChamadaDeTela({ passos: [{ acao: 'confirmar', nome: 'x' }], entrarComo: 'suporte', config: null, urlInicial: 'https://cdn.rein.net.br/ctrle7/' }, { semFicha: true })
+    ok('chamada na instância (sem ficha): confere só que há login; o nome quem decide é a VPS', naInstancia.ok === true && N.validarChamadaDeTela({ passos: [{ acao: 'confirmar', nome: 'x' }], config: null, urlInicial: 'https://cdn.rein.net.br/ctrle7/' }, { semFicha: true }).ok === false)
+    // o caminho da VPS: o roteador revalida com a ficha DELA e monta a entrada do filho, com a confirmação dentro do login
+    const prep = N.prepararTelaPedidaPelaVps({ entrar_como: 'suporte', passos: [{ acao: 'confirmar', nome: 'modo-manual' }], url_inicial: 'https://cdn.rein.net.br/ctrle7/' }, fichaC, { apelido: 'x', pasta: '/tmp/p', slug: 'a' })
+    ok('VPS: o pedido com `confirmar` passa, e a entrada do filho leva a confirmação declarada (só nomes de chave, sem valor)', prep.ok === true && prep.entrada.login.confirmacoes['modo-manual'].segredos.senha === 'NAVEGADOR_MANUAL_SENHA' && prep.entrada.passos.some((x) => x.acao === 'confirmar'), JSON.stringify(prep).slice(0, 400))
+    const prepRuim = N.prepararTelaPedidaPelaVps({ entrar_como: 'suporte', passos: [{ acao: 'confirmar', nome: 'outra' }], url_inicial: 'https://cdn.rein.net.br/ctrle7/' }, fichaC, { apelido: 'x', pasta: '/tmp/p', slug: 'a' })
+    ok('VPS: nome que a ficha da VPS não declara é recusado antes de abrir o navegador', prepRuim.ok === false && prepRuim.motivo.includes('não declara a confirmação "outra"'), JSON.stringify(prepRuim))
+  }
   ok('segredos.env: lê aspas simples do shell, aspas duplas e sem aspas; ignora lixo', JSON.stringify(N.lerSegredosEnv("A_B='x y'\nC=\"d\"\nE=f\n# nada\nminuscula=1\nG='it'\\''s'")) === JSON.stringify({ A_B: 'x y', C: 'd', E: 'f', G: "it's" }))
   ok('placeholders: troca os três e deixa o desconhecido', N.substituirPlaceholders('{{usuario}}/{{ senha }}/{{url}}/{{x}}', { usuario: 'u', senha: 's', url: 'h' }) === 'u/s/h/{{x}}')
   const hostsDaChamada = N.hostsDaChamada(cfg, cfg.logins.suporte, ['127.0.0.1:1/preview/a/', 'C5.rein.net.br'])
@@ -689,7 +776,9 @@ busca.addEventListener('keyup',()=>{const q=busca.value.toLowerCase();sug.innerH
 document.getElementById('salvar').onclick=async()=>{const r=await fetch('/api/os',{method:'POST',headers:{'Authorization':'Bearer abc.def.ghi-segredo-no-header','Content-Type':'application/json'},body:JSON.stringify({senha:'x'})});const j=await r.json();st.textContent='Salvo '+j.id;fetch('/api/falha?token=zzz-token-na-url&ok=1');console.error('erro de teste com token=abc123secret no texto')}
 </script></body></html>`
 
-const envios = { recaptcha: 0, fotosNoHandoff: [], toqueFora: 0 }
+const USUARIO_MANUAL = 'usr-manual-9'
+const SENHA_MANUAL = 'Mn4-senha-manual'
+const envios = { recaptcha: 0, fotosNoHandoff: [], toqueFora: 0, beacons: {} }
 
 function servidor() {
   let porta = 0
@@ -797,6 +886,34 @@ function servidor() {
         envios.fotosNoHandoff = []
       }
       return html('<p>Efetue o login novamente</p>')
+    }
+    // 24/12/2026: o modal "Confirme sua senha" / "Modo Manual" que pede login e senha de novo no meio do uso. A página DEVOLVE o que recebeu
+    // (usuário e senha) e os põe no console: a máscara precisa tirar os dois de tudo o que sai.
+    if (url.pathname === '/confirmar') {
+      return html(`<h1>Emissão de NF-e</h1><div id="modal"><label for="usuarioManual">Login manual</label><input id="usuarioManual"><label for="senhaManual">Senha manual</label><input id="senhaManual" type="password"><button id="ok">Confirmar</button></div><div id="resultado"></div>
+<script>{let teve=false;const s=document.getElementById('senhaManual');s.addEventListener('input',()=>{if(s.value)teve=true;else if(teve){teve=false;fetch('/beacon?c=senhaLimpa')}})}</script>
+<script>document.getElementById('ok').onclick=async()=>{const u=document.getElementById('usuarioManual').value,s=document.getElementById('senhaManual').value;console.log('confirmando '+u+' com '+s);const r=await fetch('/api/confirmar',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({u,s})});document.getElementById('resultado').textContent=await r.text()}</script>`)
+    }
+    // A mesma tela com a "senha" num campo de TEXTO: o beacon conta qualquer tecla ou entrada em cada campo.
+    if (url.pathname === '/confirmar-texto') {
+      return html(`<h1>Confirme</h1><label for="usuarioTexto">Usuário</label><input id="usuarioTexto"><label for="senhaTexto">Senha</label><input id="senhaTexto" type="text"><button>Confirmar</button>
+<script>for(const id of ['usuarioTexto','senhaTexto'])for(const ev of ['input','keydown'])document.getElementById(id).addEventListener(ev,()=>fetch('/beacon?c='+id))</script>`)
+    }
+    if (url.pathname === '/beacon') {
+      const c = url.searchParams.get('c') ?? ''
+      envios.beacons[c] = (envios.beacons[c] ?? 0) + 1
+      return (res.writeHead(204), res.end())
+    }
+    if (url.pathname === '/api/confirmar' && req.method === 'POST') {
+      let corpo = ''
+      req.on('data', (d) => (corpo += d))
+      return req.on('end', () => {
+        const p = new URLSearchParams(corpo)
+        const u = p.get('u')
+        const sn = p.get('s')
+        const certo = (u === USUARIO_MANUAL && sn === SENHA_MANUAL) || (u === USUARIO && sn === SENHA)
+        return (res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }), res.end(certo ? `Confirmação aceita para ${u} (${sn})` : 'Confirmação recusada'))
+      })
     }
     if (url.pathname === '/login' && req.method === 'POST') {
       let corpo = ''
@@ -1003,6 +1120,106 @@ try {
     ok('R15: outra atividade não usa a sessão desta', !existsSync(join(acessos, 'proj-teste', 'sessoes-tela', 'outra--suporte.json')))
     ok('R15: apagarSessoesDeTela (o concluir e o cancelar) apaga a sessão da atividade e devolve quantas', N.apagarSessoesDeTela('proj-teste', 'atividade') === 1 && !existsSync(arquivoDaSessao))
     ok('R15: (tempo) a prova com a sessão guardada levou menos que o teto', Date.now() - t0 < 60_000)
+  }
+  // RC — 24/12/2026: a confirmação de senha declarada no login (o passo `confirmar`). A senha só é digitada em campo de senha, os valores
+  // (do login e das chaves PRÓPRIAS da confirmação) não saem em lugar nenhum, e chave que falta é o bloqueio `segredos` com os nomes.
+  {
+    const passosDoModal = (alvoDoBotao) => [
+      { acao: 'digitar', alvo: '#usuarioManual', texto: '{{usuario}}' },
+      { acao: 'digitar', alvo: '#senhaManual', texto: '{{senha}}' },
+      { acao: 'clicar', alvo: alvoDoBotao }
+    ]
+    const configC = N.validarConfigNavegador({
+      hosts: ['127.0.0.1'],
+      logins: {
+        suporte: {
+          url: `${BASE}/login`,
+          segredos: { usuario: 'NAVEGADOR_TESTE_USUARIO', senha: 'NAVEGADOR_TESTE_SENHA' },
+          passos: [
+            { acao: 'digitar', alvo: 'rotulo=Usuário', texto: '{{usuario}}' },
+            { acao: 'digitar', alvo: 'rotulo=Senha', texto: '{{senha}}' },
+            { acao: 'clicar', alvo: 'papel=button:Entrar' }
+          ],
+          entrouQuando: { texto: 'Bem-vindo ao painel', urlContem: '/painel' },
+          confirmacoes: {
+            'modo-manual': { descricao: 'Modo Manual: o modal pede login e senha', passos: passosDoModal('Confirmar'), segredos: { usuario: 'NAVEGADOR_MANUAL_USUARIO', senha: 'NAVEGADOR_MANUAL_SENHA' } },
+            'do-login': { passos: passosDoModal('Confirmar') },
+            'senha-em-texto': {
+              passos: [
+                { acao: 'digitar', alvo: '#usuarioTexto', texto: '{{usuario}}' },
+                { acao: 'digitar', alvo: '#senhaTexto', texto: '{{senha}}' },
+                { acao: 'clicar', alvo: 'Confirmar' }
+              ]
+            },
+            'botao-sumido': { passos: passosDoModal('Botão que não existe') }
+          }
+        }
+      }
+    })
+    const ativC = join(tmp, 'atividade-confirmar')
+    mkdirSync(ativC)
+    const comConfirmacao = (extra) => chamar({ config: configC, entrarComo: 'suporte', ...extra }, ativC)
+    const escreverEnv = (linhas) => writeFileSync(join(acessos, 'proj-teste', 'segredos.env'), linhas.map(([k, v]) => `${k}='${v}'\n`).join(''))
+    const CHAVES_DO_LOGIN = [['NAVEGADOR_TESTE_USUARIO', USUARIO], ['NAVEGADOR_TESTE_SENHA', SENHA]]
+    const CHAVES_DA_CONFIRMACAO = [['NAVEGADOR_MANUAL_USUARIO', USUARIO_MANUAL], ['NAVEGADOR_MANUAL_SENHA', SENHA_MANUAL]]
+    escreverEnv([...CHAVES_DO_LOGIN, ...CHAVES_DA_CONFIRMACAO])
+    const semSegredoNenhum = (r) => {
+      const tudo = textosDe(r.pasta) + r.texto
+      const grep = (v) => spawnSync('grep', ['-rl', v, r.pasta], { encoding: 'utf8' }).stdout.trim()
+      return ![USUARIO, SENHA, USUARIO_MANUAL, SENHA_MANUAL].some((v) => tudo.includes(v) || grep(v) !== '')
+    }
+
+    // (a) chaves PRÓPRIAS da confirmação: digita usuário e senha, clica, a página aceita; tudo mascarado.
+    {
+      const r = await comConfirmacao({ passos: [{ acao: 'abrir', url: `${BASE}/confirmar` }, { acao: 'confirmar', nome: 'modo-manual' }, { acao: 'conferir', texto: 'Confirmação aceita' }, { acao: 'ler', alvo: 'css=#resultado' }, { acao: 'foto', nome: 'confirmado' }] })
+      const passo = r.resultado?.passos.find((x) => x.acao === 'confirmar')
+      ok('RC1: a confirmação digita usuário e senha das chaves próprias e clica: a página aceitou, e é UM passo no resumo', r.ok === true && passo?.estado === 'ok' && r.resultado.passos.filter((x) => x.acao === 'confirmar').length === 1 && r.texto.includes('Confirmação aceita'), r.texto)
+      ok('RC1: o resumo diz `confirmação "modo-manual" feita (3 passos)`', passo?.detalhe === 'confirmação "modo-manual" feita (3 passos)', JSON.stringify(passo))
+      ok('RC1: o console da página TEM o log com os valores (a prova só vale se o vazamento existiu)', readFileSync(join(r.pasta, 'console.txt'), 'utf8').includes('confirmando'))
+      ok('RC1: nem o usuário nem a senha (do login e da confirmação) aparecem em arquivo, resposta, console, rede ou foto (grep -r)', semSegredoNenhum(r), (textosDe(r.pasta) + r.texto).match(/.{20}(usr-manual|Mn4-senha|usr-teste|Zq9).{10}/)?.[0])
+    }
+    // (b) sem chaves próprias valem as do login.
+    {
+      const r = await comConfirmacao({ passos: [{ acao: 'abrir', url: `${BASE}/confirmar` }, { acao: 'confirmar', nome: 'do-login' }, { acao: 'conferir', texto: 'Confirmação aceita' }] })
+      ok('RC2: confirmação sem `segredos` usa as chaves do login, e nada vaza', r.ok === true && r.resultado.passos.find((x) => x.acao === 'confirmar')?.detalhe === 'confirmação "do-login" feita (3 passos)' && semSegredoNenhum(r), r.texto)
+    }
+    // (c) a trava: a senha NÃO é digitada em campo que não é de senha.
+    {
+      envios.beacons = {}
+      const r = await comConfirmacao({ passos: [{ acao: 'abrir', url: `${BASE}/confirmar-texto` }, { acao: 'confirmar', nome: 'senha-em-texto' }] })
+      const passo = r.resultado?.passos.find((x) => x.acao === 'confirmar')
+      ok('RC3: senha em campo que não é de senha: o passo falha dizendo a regra e o alvo', r.ok === false && passo?.estado === 'falhou' && passo.detalhe.includes('a confirmação não digita a senha em campo que não é de senha') && passo.detalhe.includes('#senhaTexto'), JSON.stringify(passo))
+      ok('RC3: ...diz qual subpasso, em palavras e com {{senha}} ainda como placeholder', passo?.detalhe.includes('passo 2 de 3') && passo.detalhe.includes('"{{senha}}"') && passo.detalhe.includes('a confirmação "senha-em-texto" falhou'), passo?.detalhe)
+      await new Promise((ok2) => setTimeout(ok2, 300))
+      ok('RC3: NADA foi digitado no campo da senha (nenhuma tecla nem entrada nele), e o beacon prova que o do usuário funciona', (envios.beacons.senhaTexto ?? 0) === 0 && (envios.beacons.usuarioTexto ?? 0) > 0, JSON.stringify(envios.beacons))
+      ok('RC3: o valor da senha não aparece em lugar nenhum (o usuário digitado antes também sai mascarado)', semSegredoNenhum(r), r.texto)
+      ok('RC3: a falha tira a foto de sempre', readdirSync(r.pasta).some((f) => f.startsWith('falha-prova-') && f.endsWith('.png')), readdirSync(r.pasta).join(','))
+    }
+    // (d) falha de um subpasso que não é a senha: diz qual, sem valor.
+    {
+      envios.beacons = {}
+      const r = await comConfirmacao({ passos: [{ acao: 'abrir', url: `${BASE}/confirmar` }, { acao: 'confirmar', nome: 'botao-sumido' }] })
+      const passo = r.resultado?.passos.find((x) => x.acao === 'confirmar')
+      ok('RC4: botão que não existe: falha no passo 3 de 3 com o passo em palavras, e os valores digitados antes não vazam', r.ok === false && passo?.estado === 'falhou' && passo.detalhe.includes('a confirmação "botao-sumido" falhou no passo 3 de 3 (clicar em "Botão que não existe")') && semSegredoNenhum(r), JSON.stringify(passo))
+    }
+    // (d2) a senha não fica parada no campo: caiu no meio (d) ou terminou bem com o modal ainda na tela, o campo é esvaziado.
+    {
+      await new Promise((ok2) => setTimeout(ok2, 300))
+      ok('RC6: a confirmação que falhou depois de digitar a senha apaga a senha do campo', (envios.beacons.senhaLimpa ?? 0) === 1, JSON.stringify(envios.beacons))
+      envios.beacons = {}
+      const r = await comConfirmacao({ passos: [{ acao: 'abrir', url: `${BASE}/confirmar` }, { acao: 'confirmar', nome: 'do-login' }, { acao: 'conferir', texto: 'Confirmação aceita' }, { acao: 'esperar', ms: 300 }] })
+      ok('RC6: a que deu certo também apaga, se o campo continuou na tela, e a página já tinha recebido a senha', r.ok === true && (envios.beacons.senhaLimpa ?? 0) === 1, `${r.texto}\n${JSON.stringify(envios.beacons)}`)
+    }
+    // (e) chave que falta: o mesmo bloqueio `segredos`, só os nomes, sem abrir navegador — e a confirmação que não precisa dela segue valendo.
+    {
+      escreverEnv([...CHAVES_DO_LOGIN, ['NAVEGADOR_MANUAL_USUARIO', USUARIO_MANUAL]])
+      const t0 = Date.now()
+      const r = await comConfirmacao({ passos: [{ acao: 'abrir', url: `${BASE}/confirmar` }, { acao: 'confirmar', nome: 'modo-manual' }] })
+      ok('RC5: falta a chave própria da senha → bloqueio "segredos" com o NOME dela, sem valor, antes de qualquer passo', r.ok === false && r.resultado.bloqueio === 'segredos' && r.texto.includes('NAVEGADOR_MANUAL_SENHA') && !r.texto.includes('NAVEGADOR_MANUAL_USUARIO') && semSegredoNenhum(r) && Date.now() - t0 < 10_000, r.texto)
+      const r2 = await comConfirmacao({ passos: [{ acao: 'abrir', url: `${BASE}/confirmar` }, { acao: 'confirmar', nome: 'do-login' }, { acao: 'conferir', texto: 'Confirmação aceita' }] })
+      ok('RC5: só as chaves das confirmações USADAS são exigidas (a do login segue valendo sem a chave própria)', r2.ok === true, r2.texto)
+    }
+    escreverEnv(CHAVES_DO_LOGIN)
   }
   // R4 — senha errada: bloqueio de login com o que a tela disse.
   {

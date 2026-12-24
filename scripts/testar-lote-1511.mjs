@@ -1213,7 +1213,8 @@ console.log('\n(15) L1-L3 (avaliação de 14/11, focos 3.1 e 5.1): as descriçõ
     // 15/12: +985 para o ARQUIVO BAIXADO (a QA lê o PDF, o XML, o zip e o CSV que a tela baixa; sem a regra, critério de impresso virava
     // "não testável aqui") e 23/12: +232 para a JANELA INTERNA (iframe do mesmo site, onde a QA não lia nem clicava). Teto ajustado em 23/12,
     // com os dois trechos já encurtados (de 3427 para 3321).
-    ACRESCIMO_TESTAR_NA_TELA: 3321,
+    // 24/12/2026: +271 para o passo `confirmar` (a confirmação de senha que o dono declara no login): sem a frase a QA não sabe que o modal de senha tem caminho nem que, sem declaração, a prova vai para o dono.
+    ACRESCIMO_TESTAR_NA_TELA: 3592,
     // 15/11 (ambiente por atividade, etapa 3a): +148 para a frase do repositório coberto (a entrega exige o ambiente de pé, sem publicação antes, e a fumaça roda nele) — o techlead precisa saber o que a recusa vai pedir.
     // 15/11 (massa de teste): +249 para a frase da massa (depois de reprovação por massa, a entrega leva `massa` ou `massa_impossivel`) — regra nova que o techlead precisa conhecer.
     // 15/11 (rodada 4 da REIN): +171 para a massa valer também com só nao-provado, e massa_impossivel não valer para o dado que o critério cria pela tela — duas recusas novas que o techlead precisa conhecer.
