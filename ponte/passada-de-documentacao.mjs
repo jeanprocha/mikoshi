@@ -3117,7 +3117,8 @@ async function corpoDaPassada(ctx, itens, resumo, temporarios) {
     } catch (e) {
       resumo.avisos.push(`não consegui ler o registro de decisões (${msg(e)})`)
     }
-  } else
+  } else if (!dec)
+    // Só quando o registro FALTA. A poda e o pedido não o leem de propósito (não documentam decisão), e avisar ali era alarme falso no resumo e na saúde.
     resumo.avisos.push(
       'o registro de decisões não está nesta ponte: a passada seguiu só com o diff e as notas'
     )

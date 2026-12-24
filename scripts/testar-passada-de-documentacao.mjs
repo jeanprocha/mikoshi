@@ -7490,6 +7490,8 @@ await verificar('(PED-3) `retirar` atendido: o trecho sai, o conferente dá `ate
     assert(/Item 1 — retirar/.test(doConferente[0]) && /O escritor FEZ/.test(doConferente[0]) && doConferente[0].includes(`-${LINHA_BANCO_PED}`), doConferente[0].slice(0, 1200))
     assert(r.ok && r.passadas === 1 && /^pedido-/.test(r.enfileirado), JSON.stringify(r))
     assert(n.escritor === 1 && n.conferente === 1, JSON.stringify(n))
+    // O pedido não lê o registro de decisões de propósito: com o registro presente, o aviso de que ele "não está nesta ponte" seria alarme falso.
+    assert(!resumoDoPedidoPed(c).avisos.some((a) => /registro de decisões não está/.test(a)), JSON.stringify(resumoDoPedidoPed(c).avisos))
     assert(prompts[0].includes(LINHA_BANCO_PED) && /Item 1 — retirar/.test(prompts[0]), prompts[0].slice(0, 900))
     assert(c.api() === PAGINA, 'a linha devia ter saído')
     assert(P.lerFila(c.home, APELIDO).length === 0 && !existsSync(join(c.doc, '.trava')), 'fila ou trava ficou')
