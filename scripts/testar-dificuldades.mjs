@@ -90,6 +90,28 @@ console.log('\n# normalização')
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+console.log('\n# a chave é o começo da mensagem, sem enfeite (medido nas atividades reais em 23/12)')
+{
+  // A mensagem inteira como chave dava um grupo por caso: o fim dela muda com o passo, a consulta, o critério.
+  const tela = (resto) => D.chaveDaMensagem(`Prova de tela: FALHOU no passo 7 (clicar) — 6 passo(s) ok antes, 41 s. Gravada em: /home/x/backlog/rein-a/provas/tela-3 ${resto}`)
+  ok(tela('login 1 · abrir {{url}} → ok') === tela('abrir a janela do item e esperar o botão Salvar, que nunca aparece'), 'a mesma falha de tela com fins diferentes dá a mesma chave', j([tela('a'), tela('b')]))
+  ok(tela('x') !== D.chaveDaMensagem('Prova de tela: FALHOU no passo 2 (ler) — 1 passo(s) ok antes, 9 s.'), 'clicar e ler continuam grupos diferentes')
+  const sql = (consulta, erro) => D.chaveDaMensagem(`a consulta falhou: -------------- ${consulta} -------------- ${erro}`)
+  ok(sql('SELECT a, b FROM t LIMIT 5', "ERROR 1054 (42S22) at line 1: Unknown column 'a' in 'field list'") === sql('SELECT zz FROM outra WHERE id=9 LIMIT 100', "ERROR 1054 (42S22) at line 1: Unknown column 'zz' in 'field list'"), 'consultas diferentes com o mesmo erro do banco: a mesma chave')
+  ok(sql('SELECT a FROM t', "ERROR 1054 (42S22) at line 1: Unknown column 'a' in 'field list'") !== sql('SELECT a FROM t', "ERROR 1146 (42S02) at line 1: Table 'x.t' doesn't exist"), 'erros diferentes do banco: chaves diferentes')
+  ok(/^a consulta falhou: <consulta> ERROR N/.test(sql('SELECT 1', 'ERROR 1064 (42000) at line 1: You have an error')), 'a consulta vira <consulta>', sql('SELECT 1', 'ERROR 1064 (42000) at line 1: You have an error'))
+  ok(D.chaveDaMensagem('a consulta falhou: -------------- SELECT 1 FROM t') === 'a consulta falhou: <consulta>', 'consulta cortada antes de fechar também vira <consulta>')
+  const plano = (resto) => D.chaveDaMensagem(`plano recusado, nada foi gravado: - fase ${resto}`)
+  ok(plano('2 ("Tela") atende C3 (tela) sem comoProvar: diga a chamada') === plano('5 ("API do Core") atende C1 (tela), C2 (tela) e C9 (tela) sem comoProvar: diga a chamada'), 'o começo genérico sai e a lista de critérios vira um só', j([plano('2 ("Tela") atende C3 (tela) sem comoProvar: diga a chamada'), plano('5 ("API do Core") atende C1 (tela), C2 (tela) e C9 (tela) sem comoProvar: diga a chamada')]))
+  ok(D.chaveDaMensagem('Recusado no modo cru: comando 3 da lista ("php x"): "php" não está na lista do cru') !== D.chaveDaMensagem('Recusado no modo cru: comando 1 da lista ("cat /x"): o caminho "/x" sai dos repositórios'), 'duas recusas do modo cru por motivos diferentes não se misturam')
+  ok(D.chaveDaMensagem('x'.repeat(300)).length === 60 && D.chaveDaMensagem(undefined) === '', 'a chave tem até 60 caracteres e valor vazio não lança')
+  ok(D.categoriaDoResultado('Prova de tela: FALHOU no passo 3 (clicar)') === 'falha' && D.categoriaDoResultado('a consulta falhou: -- SELECT 1 -- ERROR 1054') === 'falha' && D.categoriaDoResultado('não consegui ler os ambientes: não encontrei /x/ambientes.json') === 'falha', 'o que falhou ao executar é falha')
+  ok(D.categoriaDoResultado('qa.exigida: true, mas nenhum critério da SPEC se prova por tela ou API') === 'trava' && D.categoriaDoResultado('não há reprovação da QA esperando classificação') === 'trava', 'a regra da ferramenta dizendo não é trava')
+  ok(D.categoriaDoResultado('PreToolUse:mcp__arquiteta__observar_projeto hook error: teto de 5 observações nesta perna') === 'trava', 'o "hook error" do começo não faz a recusa virar falha')
+  ok(D.categoriaDoResultado('O Jean NÃO aprovou a conclusão. O que ele respondeu: falta o teste') === 'fluxo', 'a devolução do Jean é fluxo')
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 console.log('\n# sinais da máquina (puro)')
 {
   const s = D.sinaisDaAtividade(EVENTOS)

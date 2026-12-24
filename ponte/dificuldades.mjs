@@ -174,6 +174,49 @@ export function normalizarMensagem(texto) {
   return cortar(umaLinha(t), TETO_DA_CHAVE)
 }
 
+/**
+ * Começos genéricos que não dizem QUAL é o problema: saem antes de se tirar a chave, senão toda recusa de plano (ou toda recusa "no modo
+ * cru") cairia num grupo só, ou, com a chave longa, cada uma no seu. Medido nas 212 atividades da Reforma em 23/12/2026.
+ */
+const ENTRADAS_GENERICAS = [
+  /^\(LIMIT N acrescentado no fim[^)]*\)\s*/,
+  /^N problemas? nesta decisão[^:]*:\s*(?:N\.\s*)?/,
+  /^plano recusado, nada foi gravado:\s*(?:-\s*)?(?:fase N \("…"\)\s*)?/,
+  /^Recusado no modo cru:\s*(?:comando N da lista \("…"\):\s*)?/,
+  /^Recusado, nada foi (?:aberto|gravado|feito):\s*/,
+  /^PreToolUse:\S+ hook error:\s*/
+]
+const TETO_DA_CABECA = 60
+
+/**
+ * A mensagem pronta para virar chave e título: a consulta SQL que vem dentro do erro vira `<consulta>` (cada consulta é única, e o que
+ * agrupa é o erro do banco que vem depois), a lista de critérios vira um só (`CN, CN e CN` → `CN`), e os começos genéricos saem. Pura.
+ */
+export function mensagemSemEnfeite(cru) {
+  let t = comoTexto(cru).replace(/-{6,}[\s\S]*?(?:-{6,}|$)/g, ' <consulta> ')
+  t = normalizarMensagem(t).replace(/(\bC?N(?: \([^)]{1,12}\))?)(?:(?:, | e | ou )\1)+/g, '$1')
+  for (let i = 0; i < 3; i++) for (const re of ENTRADAS_GENERICAS) t = t.replace(re, '')
+  return t.trim()
+}
+
+/**
+ * A CHAVE de uma mensagem: só o COMEÇO dela (60 caracteres), já sem enfeite. A mensagem inteira como chave separava o mesmo problema em
+ * dezenas de grupos (o fim dela muda com o caso: a consulta, o passo, o critério); na Reforma eram 819 grupos, 634 de uma atividade só, e
+ * com o começo ficaram 355, com os maiores legíveis. Erra para o lado de juntar demais, e para isso há `juntar` e os exemplos do grupo. Pura.
+ */
+export const chaveDaMensagem = (cru) => mensagemSemEnfeite(cru).slice(0, TETO_DA_CABECA).trim()
+
+/**
+ * A categoria de um resultado de ferramenta que não deu certo, pelo texto (já sem enfeite): `fluxo` quando é o Jean que devolveu;
+ * `falha` quando algo FALHOU ao executar (prova de tela, consulta, leitura do ambiente); `trava` no resto, que é uma regra da própria
+ * ferramenta dizendo não (a grande maioria: 259 de 355 grupos na medição). Pura.
+ */
+export function categoriaDoResultado(cru) {
+  const t = mensagemSemEnfeite(cru)
+  if (/^O Jean(?![\p{L}\p{N}])/u.test(t)) return 'fluxo'
+  return /falhou|n[ãa]o consegui|(?<![\p{L}])err?o[r]?(?![\p{L}])|timeout|tempo esgotado|n[ãa]o encontrei|n[ãa]o respondeu|sem resposta|(?<![\p{L}])(?:caiu|travou|morreu|expirou|abortad[oa])(?![\p{L}])/iu.test(t) ? 'falha' : 'trava'
+}
+
 /** O motivo (ou o resumo de um resultado) casa com alguma trava de propósito? Devolve o porquê dela, ou null. */
 export function motivoDeProposito(texto) {
   const t = comoTexto(texto)
@@ -221,21 +264,22 @@ export function sinaisDaAtividade(eventos, { juiz = null } = {}) {
     if (e.event === 'permissao-decidida' && e.acao === 'estacionar') {
       const ferramenta = nomeCurto(e.toolName) || 'ferramenta'
       const motivo = comoTexto(e.motivo)
-      const norma = normalizarMensagem(motivo)
-      if (!norma) continue
-      somar(`recusa|${ferramenta}|${norma}`, { categoria: 'trava', titulo: cortar(`Recusa de ${ferramenta}: ${norma}`, 160), ferramenta, mensagem: cortar(umaLinha(motivo), TETO_DA_MENSAGEM), propositoDe: motivoDeProposito(motivo) }, e)
+      const cabeca = chaveDaMensagem(motivo)
+      if (!cabeca) continue
+      somar(`recusa|${ferramenta}|${cabeca}`, { categoria: 'trava', titulo: cortar(`Recusa de ${ferramenta}: ${mensagemSemEnfeite(motivo)}`, 160), ferramenta, mensagem: cortar(umaLinha(motivo), TETO_DA_MENSAGEM), propositoDe: motivoDeProposito(motivo) }, e)
     } else if (e.event === 'ferramenta-resultado' && e.ok === false) {
       const ferramenta = nomeCurto(e.nome) || 'ferramenta'
       const texto = comoTexto(e.resumo ?? e.erro ?? e.mensagem)
-      const norma = normalizarMensagem(texto)
-      if (!norma) continue
-      const trava = ehRecusaDaPlataforma(texto, juiz)
-      somar(`falha|${ferramenta}|${norma}`, { categoria: trava ? 'trava' : 'falha', titulo: cortar(`${ferramenta}: ${norma}`, 160), ferramenta, mensagem: cortar(umaLinha(texto), TETO_DA_MENSAGEM), propositoDe: trava ? motivoDeProposito(texto) : null }, e)
+      const cabeca = chaveDaMensagem(texto)
+      if (!cabeca) continue
+      // A recusa de regra da plataforma (as mesmas funções com que o juiz a separa) é `trava`; no resto decide o texto.
+      const categoria = ehRecusaDaPlataforma(texto, juiz) ? 'trava' : categoriaDoResultado(texto)
+      somar(`falha|${ferramenta}|${cabeca}`, { categoria, titulo: cortar(`${ferramenta}: ${mensagemSemEnfeite(texto)}`, 160), ferramenta, mensagem: cortar(umaLinha(texto), TETO_DA_MENSAGEM), propositoDe: motivoDeProposito(texto) }, e)
     } else if (e.event === 'impasse') {
       const motivo = comoTexto(e.motivo)
-      const norma = normalizarMensagem(motivo)
-      if (!norma) continue
-      somar(`impasse|${norma}`, { categoria: 'fluxo', titulo: cortar(`Impasse: ${norma}`, 160), mensagem: cortar(umaLinha(motivo), TETO_DA_MENSAGEM), propositoDe: null }, e)
+      const cabeca = chaveDaMensagem(motivo)
+      if (!cabeca) continue
+      somar(`impasse|${cabeca}`, { categoria: 'fluxo', titulo: cortar(`Impasse: ${mensagemSemEnfeite(motivo)}`, 160), mensagem: cortar(umaLinha(motivo), TETO_DA_MENSAGEM), propositoDe: null }, e)
     }
   }
   return [...grupos.values()]
