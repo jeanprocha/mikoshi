@@ -27,6 +27,8 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const url = (p) => pathToFileURL(join(process.cwd(), p)).href
+// 23/12: o pós-fechamento solta a varredura do registro de dificuldades; as suítes não podem lançar processo de verdade (nem chamar modelo).
+process.env.MIKOSHI_SEM_FUNDO = '1'
 const P = await import(url('ponte/passada-de-documentacao.mjs'))
 const G = await import(url('ponte/documentacao-git.mjs'))
 const { criarOuvinteDaPassada, escolherDocumentador, ouvinteDaPassadaSeLigada } = await import(
@@ -7841,6 +7843,61 @@ await verificar('(PED-13) a correção pedida por causa de UM item mexe na pági
   } finally {
     c.limpar()
   }
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 23/12: o registro de dificuldades (ponte/dificuldades.mjs): os dois gatilhos, que só soltam a varredura e nunca derrubam nada.
+// ---------------------------------------------------------------------------------------------------------------------
+
+await verificar('(DIF-1) pós-fechamento: dispara a varredura das dificuldades para qualquer projeto (não depende da chave da passada), uma vez por chamada, e só registra que disparou', async () => {
+  const c = montar()
+  try {
+    const disparos = []
+    const r = await posFechamento({ raiz: c.home, slug: SLUG, dispararDificuldades: (a) => (disparos.push(a), { ok: true, disparou: true }) })
+    assert(r.ok && disparos.length === 1 && r.dificuldades?.disparou === true, JSON.stringify([r, disparos]))
+    assert(disparos[0].apelido === APELIDO && disparos[0].slug === SLUG && disparos[0].home === c.home, JSON.stringify(disparos[0]))
+    // O disparador que lança ou devolve erro NÃO derruba o pós-fechamento nem o torna falho.
+    const lanca = await posFechamento({ raiz: c.home, slug: SLUG, dispararDificuldades: () => { throw new Error('boom') } })
+    assert(lanca.ok === true && lanca.dificuldades?.disparou === false && lanca.erro === undefined, JSON.stringify(lanca))
+    const falha = await posFechamento({ raiz: c.home, slug: SLUG, dispararDificuldades: () => ({ ok: false, erro: 'x' }) })
+    assert(falha.ok === true && falha.dificuldades?.disparou === false, JSON.stringify(falha))
+    // Sem disparador injetado e com MIKOSHI_SEM_FUNDO=1 (as suítes e as simulações): nada é solto.
+    const semFundo = await posFechamento({ raiz: c.home, slug: SLUG })
+    assert(semFundo.ok === true && semFundo.dificuldades === undefined, JSON.stringify(semFundo))
+    // Rodada de teste não entra no registro.
+    const t = montar({ teste: true })
+    try {
+      const x = await posFechamento({ raiz: t.home, slug: SLUG, dispararDificuldades: (a) => (disparos.push(a), { ok: true, disparou: true }) })
+      assert(x.ok && disparos.length === 1 && x.dificuldades === undefined, 'rodada de teste disparou')
+    } finally {
+      t.limpar()
+    }
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(DIF-2) ouvinte das dificuldades: dispara só no concluir_atividade ok, com o slug; vale para projeto sem a chave da passada; não existe na instância, sem fundo, em teste, em consulta nem sem apelido; nunca lança', async () => {
+  const { criarOuvinteDasDificuldades, ouvinteDasDificuldadesSeLigado } = await import(`${url('ponte/ponte-arquiteta.mjs')}?passada=1`)
+  const chamadas = []
+  const ouvinte = criarOuvinteDasDificuldades((d) => chamadas.push(d), '/home/x', 'proj')
+  ouvinte({ event: 'ferramenta-resultado', nome: 'mcp__arquiteta__concluir_atividade', ok: true })
+  assert(chamadas.length === 0, 'sem o slug do evento `atividade` não há o que varrer')
+  ouvinte({ event: 'atividade', resumo: { slug: SLUG } })
+  ouvinte({ event: 'ferramenta-inicio', nome: 'mcp__arquiteta__concluir_atividade' })
+  ouvinte({ event: 'ferramenta-resultado', nome: 'mcp__arquiteta__concluir_atividade', ok: false })
+  ouvinte({ event: 'ferramenta-resultado', nome: 'mcp__arquiteta__marcar_fase', ok: true })
+  assert(chamadas.length === 0, `disparou à toa: ${JSON.stringify(chamadas)}`)
+  ouvinte({ event: 'ferramenta-resultado', nome: 'mcp__arquiteta__concluir_atividade', ok: true })
+  assert(chamadas.length === 1 && chamadas[0].slug === SLUG && chamadas[0].apelido === 'proj' && chamadas[0].home === '/home/x', JSON.stringify(chamadas))
+  criarOuvinteDasDificuldades(() => { throw new Error('x') }, '/h', 'p')({ event: 'atividade', resumo: { slug: SLUG } })
+  const base = { modo: undefined, teste: null, executor: false, semFundo: false, apelido: 'proj', home: '/h', disparar: () => {} }
+  assert(ouvinteDasDificuldadesSeLigado(base) !== null, 'na VPS, num projeto qualquer, devia ter ouvinte')
+  assert(ouvinteDasDificuldadesSeLigado({ ...base, executor: true }) === null, 'dentro da instância não dispara')
+  assert(ouvinteDasDificuldadesSeLigado({ ...base, semFundo: true }) === null, 'sem fundo')
+  assert(ouvinteDasDificuldadesSeLigado({ ...base, teste: { referencia: 'x' } }) === null, 'rodada de teste')
+  assert(ouvinteDasDificuldadesSeLigado({ ...base, modo: 'consulta' }) === null, 'modo consulta')
+  assert(ouvinteDasDificuldadesSeLigado({ ...base, apelido: undefined }) === null, 'sem apelido')
 })
 
 console.log(falhou ? `\n${falhou} falha(s)` : '\nTodos os cenários passaram.')

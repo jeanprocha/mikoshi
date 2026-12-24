@@ -37,6 +37,8 @@ import { join } from 'path'
 import { pathToFileURL } from 'url'
 
 const url = (p) => pathToFileURL(join(process.cwd(), p)).href
+// 23/12: o pós-fechamento solta a varredura do registro de dificuldades; as suítes não podem lançar processo de verdade (nem chamar modelo).
+process.env.MIKOSHI_SEM_FUNDO = '1'
 const { separarNotaDaVerdade, temNota, repositoriosCitadosNoArquivo, TITULO_DA_NOTA_DA_VERDADE, notaPedeMudancaNaBase, lerDoHead, ErroDeLeituraDoGit, tetoPelasNotas, iniciarDocumentador, caminhoPermitido, caminhosDoPorcelain, lerParaDocumentar, fasesPeloAtividadeJson, prefixoDaIA, systemPromptDoDocumentador, promptDoDocumentador, repositoriosCitadosNasNotas, naoDocumenteiDoRelato, refsDaAtividade, conferirCodigoNaBase, MAXIMO_DE_DIVIDAS_POR_CONCLUSAO, mensagemDoCommit, TIMEOUT_POR_REPOSITORIO_MS, licoesDoRelato, recadoDoRelato, apelidoDaAtividade, textoDoRecadoAoProjeto, sinaisDeQueHaAlgoAAprender, notasDoRepositorio, notaDescreveArmadilha, SINAIS_PROCURADOS, criarOrcamentoDeLeitura, hookDoOrcamentoDeLeitura, opcoesDaSessaoDeDocumentacao, resumoDosPassos, LEITURAS_FORA_ANTES_DA_PRIMEIRA_ESCRITA, LEITURAS_FORA_POR_ESCRITA, ESFORCO_DO_DOCUMENTADOR, problemasDaRetomada, religarCardArquivado } = await import(url('ponte/documentador.mjs'))
 
 let falhou = 0

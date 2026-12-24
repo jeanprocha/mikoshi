@@ -548,7 +548,7 @@ function registrarCusto(home, apelido, card, custoUsd, agora) {
 }
 
 /** Uma chamada ao modelo com teto de tempo: passado o prazo, o `AbortController` corta e a tentativa conta como falha. */
-async function chamarComTeto(rodarModelo, args, tetoMs) {
+export async function chamarComTeto(rodarModelo, args, tetoMs) {
   const controle = new AbortController()
   let timer
   const prazo = new Promise((_, rej) => {

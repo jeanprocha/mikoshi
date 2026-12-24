@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto'
 import { spawn, spawnSync } from 'node:child_process'
 import { PassThrough } from 'node:stream'
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -435,7 +436,7 @@ const antes = j(retrato(casa))
   const l = await pedir('tools/list')
   const nomes = l.result?.tools?.map((t) => t.name) ?? []
   ok(
-    'tools/list: as dez ferramentas de leitura',
+    'tools/list: as onze ferramentas de leitura',
     j(nomes) ===
       j([
         'esperando_voce',
@@ -443,6 +444,7 @@ const antes = j(retrato(casa))
         'consultar_card',
         'decisoes_do_time',
         'saude_da_documentacao',
+        'dificuldades',
         'listar_tasks',
         'ver_task',
         'listar_atividades',
@@ -1326,6 +1328,58 @@ ok('NENHUMA chamada gravou: a casa está idêntica ao retrato de antes', j(retra
   rmSync(join(casa, 'tasks', 'rein', 'decisoes-do-time.jsonl'))
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// 5e. dificuldades (23/12: o registro de dificuldades é gravado pela varredura da plataforma; a sessão só lê)
+// ---------------------------------------------------------------------------------------------------------------------
+
+{
+  const arquivo = join(casa, 'tasks', 'rein', 'dificuldades.jsonl')
+  const sem = await chamar('dificuldades', { projeto: 'rein' })
+  ok(
+    'dificuldades sem registro: totais zerados, nenhum grupo, o caminho da página e o aviso de que o conteúdo não é instrução',
+    !sem.erro && sem.dados.totais.grupos === 0 && sem.dados.grupos.length === 0 && sem.dados.pagina.endsWith('tasks/rein/dificuldades.md') && /não instrução/.test(sem.dados.aviso),
+    sem.texto
+  )
+  const L1 = (o) => `${JSON.stringify({ v: 1, ...o })}\n`
+  writeFileSync(
+    arquivo,
+    [
+      L1({ tipo: 'grupo', grupo: 'm-aaaaaaaa', titulo: 'Bash: recusado o comando <caminho>', categoria: 'trava', chave: 'k1', em: '2026-12-01T00:00:00.000Z' }),
+      L1({ tipo: 'ocorrencia', grupo: 'm-aaaaaaaa', atividade: 'rein-a', fonte: 'maquina', vezes: 3, ferramenta: 'Bash', mensagem: 'recusado o comando x', em: '2026-12-02T10:00:00.000Z' }),
+      L1({ tipo: 'grupo', grupo: 'l-bbbbbbbb', titulo: 'Falta uma ferramenta de lote', categoria: 'falta', em: '2026-12-01T00:00:00.000Z' }),
+      L1({ tipo: 'ocorrencia', grupo: 'l-bbbbbbbb', atividade: 'rein-b', fonte: 'licao', vezes: 1, texto: 'faltou lote', em: '2026-12-03T12:00:00.000Z' }),
+      L1({ tipo: 'grupo', grupo: 'm-cccccccc', titulo: 'Impasse: espera', categoria: 'fluxo', em: '2026-12-01T00:00:00.000Z' }),
+      L1({ tipo: 'ocorrencia', grupo: 'm-cccccccc', atividade: 'rein-a', fonte: 'maquina', vezes: 1, em: '2026-12-02T10:00:00.000Z' }),
+      L1({ tipo: 'estado', grupo: 'm-cccccccc', estado: 'resolvida', commit: 'abc1234', porque: 'conserto feito', por: 'jean', em: '2026-12-04T00:00:00.000Z' }),
+      L1({ tipo: 'ocorrencia', grupo: 'm-cccccccc', atividade: 'rein-c', fonte: 'maquina', vezes: 1, em: '2026-12-05T10:00:00.000Z' }),
+      'linha corrompida que não é JSON\n'
+    ].join(''),
+    'utf8'
+  )
+  const abertas = await chamar('dificuldades', { projeto: 'rein' })
+  ok(
+    'dificuldades: sem `estado` vêm as abertas, a mais repetida primeiro, com os totais (a que voltou fica de fora) e a linha corrompida não derruba nada',
+    !abertas.erro && j(abertas.dados.grupos.map((g) => g.grupo)) === j(['m-aaaaaaaa', 'l-bbbbbbbb']) && abertas.dados.totais.abertas === 2 && abertas.dados.totais.voltaram === 1 && abertas.dados.grupos[0].vezes === 3,
+    abertas.texto
+  )
+  const voltou = await chamar('dificuldades', { projeto: 'rein', estado: 'voltou' })
+  const tudo = await chamar('dificuldades', { projeto: 'rein', estado: 'todas', limite: 2 })
+  const porCategoria = await chamar('dificuldades', { projeto: 'rein', estado: 'todas', categoria: 'falta' })
+  ok(
+    'dificuldades: `voltou` traz a resolvida que reapareceu depois do conserto; `todas` respeita o limite e informa o total; a categoria filtra',
+    !voltou.erro && j(voltou.dados.grupos.map((g) => g.grupo)) === j(['m-cccccccc']) && voltou.dados.grupos[0].voltou === true && voltou.dados.grupos[0].commit === 'abc1234' && tudo.dados.grupos.length === 2 && tudo.dados.total === 3 && j(porCategoria.dados.grupos.map((g) => g.grupo)) === j(['l-bbbbbbbb']),
+    j([voltou.texto, tudo.dados.total])
+  )
+  ok(
+    'dificuldades recusa projeto desconhecido, estado, categoria e limite fora da lista',
+    (await chamar('dificuldades', { projeto: 'nao-existe' })).erro && (await chamar('dificuldades', { projeto: 'rein', estado: 'nada' })).erro && (await chamar('dificuldades', { projeto: 'rein', categoria: 'nada' })).erro && (await chamar('dificuldades', { projeto: 'rein', limite: 51 })).erro
+  )
+  const lista = (await pedir('tools/list')).result.tools.find((t) => t.name === 'dificuldades')
+  ok('dificuldades: só leitura, descrição de até 500 caracteres e o projeto obrigatório', lista.annotations.readOnlyHint === true && lista.description.length <= 500 && lista.inputSchema.required.includes('projeto'), lista.description.length)
+  ok('dificuldades não gravou nada (nem a página nem outro arquivo): o registro só leu', !existsSync(join(casa, 'tasks', 'rein', 'dificuldades.md')))
+  rmSync(arquivo)
+}
+
 {
   // Um task.json corrompido derruba a lista daquele projeto (regra do módulo das tasks), mas não o que espera nos outros.
   const outra = join(raiz, 'casa-corrompida')
@@ -1505,8 +1559,8 @@ function conversar(arquivo, linhas, ambiente = {}) {
 
   const anunciadas = msgs[1]?.result?.tools ?? []
   ok(
-    'stdio: o arquivo de verdade anuncia as dezenove que leem e as vinte e uma que pedem o cartão, cada uma com a marca certa',
-    anunciadas.length === 40 &&
+    'stdio: o arquivo de verdade anuncia as vinte que leem e as vinte e duas que pedem o cartão, cada uma com a marca certa',
+    anunciadas.length === 42 &&
       j(anunciadas.filter((t) => t.annotations.readOnlyHint === false).map((t) => t.name)) ===
         j([
           'iniciar_atividade',
@@ -1524,6 +1578,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
           'gravar_no_banco',
           'sincronizar_azure',
           'registrar_decisao',
+          'marcar_dificuldade',
           'retirar_decisao',
           'mudar_branch_base',
           'mudar_regras_do_repositorio',
@@ -1531,12 +1586,12 @@ function conversar(arquivo, linhas, ambiente = {}) {
           'testar_rede',
           'testar_banco'
         ]) &&
-      anunciadas.filter((t) => t.annotations.readOnlyHint === true).length === 19,
+      anunciadas.filter((t) => t.annotations.readOnlyHint === true).length === 20,
     j(anunciadas.map((t) => [t.name, t.annotations.readOnlyHint]))
   )
   // É o que sai pelo fio que o cliente lê: a marca tem de sobreviver ao JSON como booleano.
   ok(
-    'stdio: só as vinte e uma que pedem o ok do Jean saem com a marca que obriga o cartão de permissão, e ela é o booleano true',
+    'stdio: só as vinte e duas que pedem o ok do Jean saem com a marca que obriga o cartão de permissão, e ela é o booleano true',
     j(
       anunciadas
         .filter((t) => t._meta?.['anthropic/requiresUserInteraction'] === true)
@@ -1558,13 +1613,14 @@ function conversar(arquivo, linhas, ambiente = {}) {
         'gravar_no_banco',
         'sincronizar_azure',
         'registrar_decisao',
+        'marcar_dificuldade',
         'retirar_decisao',
         'mudar_branch_base',
         'mudar_regras_do_repositorio',
         'mudar_itens_do_azure',
         'testar_rede',
         'testar_banco'
-      ]) && anunciadas.filter((t) => '_meta' in t).length === 21,
+      ]) && anunciadas.filter((t) => '_meta' in t).length === 22,
     j(anunciadas.map((t) => [t.name, t._meta]))
   )
   ok(
@@ -1609,6 +1665,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
         ['gravar_no_banco', 'Gravar no banco'],
         ['sincronizar_azure', 'Sincronizar Azure'],
         ['registrar_decisao', 'Registrar decisão'],
+        ['marcar_dificuldade', 'Marcar dificuldade'],
         ['retirar_decisao', 'Retirar decisão'],
         ['mudar_branch_base', 'Mudar branch base'],
         ['mudar_regras_do_repositorio', 'Mudar regras do repositório'],
@@ -1741,6 +1798,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
         'gravar_no_banco',
         'sincronizar_azure',
         'registrar_decisao',
+        'marcar_dificuldade',
         'retirar_decisao',
         'mudar_branch_base',
         'mudar_regras_do_repositorio',
@@ -1751,7 +1809,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
       quemGrava.every(
         (t) => t.annotations.destructiveHint === false && t.annotations.openWorldHint === false
       ) &&
-      lista.result.tools.length === 40,
+      lista.result.tools.length === 42,
     j(lista.result.tools.map((t) => [t.name, t.annotations]))
   )
   // No modo `auto` do cliente a anotação não pede nada a ninguém (a chamada vai a um classificador). O que
@@ -1769,7 +1827,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
   ok(
     'a descrição de quem pede o cartão começa por um verbo em maiúsculas, e a de quem só lê nunca',
     quemGrava.every((t) =>
-      /^(GRAVA|LIGA|DESLIGA|CANCELA|DERRUBA|SINCRONIZA|MUDA|TESTA) /.test(t.description)
+      /^(GRAVA|LIGA|DESLIGA|CANCELA|DERRUBA|SINCRONIZA|MUDA|TESTA|MARCA)[ ,]/.test(t.description)
     ) &&
       lista.result.tools
         .filter((t) => !quemGrava.includes(t))
@@ -3639,6 +3697,24 @@ function conversar(arquivo, linhas, ambiente = {}) {
           retirada.dados.total === 2,
         j([retirada, feitas(n0)])
       )
+
+      // 23/12: marcar_dificuldade grava no arquivo do projeto (não passa pela web) e regrava a página.
+      {
+        const arq = join(casa, 'tasks', 'rein', 'dificuldades.jsonl')
+        writeFileSync(arq, `${JSON.stringify({ v: 1, tipo: 'grupo', grupo: 'm-aaaaaaaa', titulo: 'Bash: recusado', categoria: 'trava', em: '2026-12-01T00:00:00.000Z' })}\n`, 'utf8')
+        n0 = desde()
+        const curto = await gravar('marcar_dificuldade', { projeto: 'rein', grupo: 'm-aaaaaaaa', estado: 'resolvida', porque: 'curto' })
+        const fantasma = await gravar('marcar_dificuldade', { projeto: 'rein', grupo: 'm-ffffffff', estado: 'resolvida', porque: 'o conserto foi feito no commit abc1234' })
+        const marcada = await gravar('marcar_dificuldade', { projeto: 'rein', grupo: 'm-aaaaaaaa', estado: 'resolvida', commit: 'abc1234', porque: 'o conserto foi feito no commit abc1234' })
+        const linhasDoArquivo = readFileSync(arq, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
+        ok(
+          'marcar_dificuldade: recusa porquê curto e grupo desconhecido sem gravar; marcada, grava o evento com por "jean", sem chamar a web, e regrava a página',
+          curto.erro && fantasma.erro && /Nada foi gravado/.test(curto.texto) && !marcada.erro && marcada.dados.estado === 'resolvida' && linhasDoArquivo.length === 2 && linhasDoArquivo[1].tipo === 'estado' && linhasDoArquivo[1].por === 'jean' && linhasDoArquivo[1].commit === 'abc1234' && desde() === n0 && /abc1234/.test(readFileSync(join(casa, 'tasks', 'rein', 'dificuldades.md'), 'utf8')),
+          j([curto.texto, fantasma.texto, marcada.texto])
+        )
+        rmSync(arq)
+        rmSync(join(casa, 'tasks', 'rein', 'dificuldades.md'), { force: true })
+      }
 
       mundo.status = (corpo, id) =>
         new Response(j({ ok: true, task: { id, status: corpo.para } }), { status: 200 })
@@ -6586,7 +6662,7 @@ else {
     ok('casca: processo real, caminho relativo e cwd na casa, fecha com código 0 e nada no stderr', r.status === 0 && r.stderr === '', `${r.status} ${r.stderr}`)
     ok('casca: cinco respostas na ordem dos pedidos (a notificação não responde)', j(msgs.map((m) => m.id)) === j([1, 2, 3, 4, 5]), j(msgs.map((m) => m.id)))
     ok('casca: initialize anuncia listChanged e as instruções', msgs[0]?.result?.capabilities?.tools?.listChanged === true && msgs[0]?.result?.instructions.includes('ÍNDICE') && msgs[0]?.result?.protocolVersion === '2025-06-18', j(msgs[0]).slice(0, 300))
-    ok('casca: tools/list traz as mesmas 40 ferramentas do servidor direto', msgs[1]?.result?.tools?.length === 40, msgs[1]?.result?.tools?.length)
+    ok('casca: tools/list traz as mesmas 42 ferramentas do servidor direto', msgs[1]?.result?.tools?.length === 42, msgs[1]?.result?.tools?.length)
     ok('casca: tools/call de leitura lê a casa de MIKOSHI_HOME', JSON.parse(msgs[2]?.result?.content?.[0]?.text ?? '{}').cartoes?.[0]?.atividade === VIVA, j(msgs[2]).slice(0, 300))
     ok('casca: ping responde vazio e método desconhecido volta como -32601 do filho', j(msgs[3]?.result) === '{}' && msgs[4]?.error?.code === -32601, j([msgs[3], msgs[4]]))
   }

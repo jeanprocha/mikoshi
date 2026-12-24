@@ -11,6 +11,8 @@
 //   4. `observacoes/ia-em-conflito.md` (o executor a cria quando não consegue devolver um arquivo de documentação) vira UMA pendência;
 //   5. nos projetos com a chave `documentacaoPorPassada`: a atividade entra na fila da PASSADA DE DOCUMENTAÇÃO e o corredor dela é disparado solto
 //      (`ponte/passada-de-documentacao.mjs`); este passo só enfileira e volta na hora, porque o teto do pós-fechamento é de 180 s.
+//   6) o registro de dificuldades: a varredura do projeto (`ponte/dificuldades.mjs varrer`) é solta num processo à parte, para toda atividade que
+//      não é rodada de teste. Só registra aqui que disparou; o que ela grava (e se falha) nunca muda o resultado deste comando.
 // Idempotente: cada passo tem a sua marca ou confere o que já existe, então rodar duas vezes não duplica nada. Nunca lança: o erro
 // vira `{ ok: false, erro }` e a saída é diferente de zero. Imprime UMA linha JSON.
 //
@@ -55,7 +57,7 @@ export function arquivosEmConflito(texto) {
 /**
  * `raiz` é a casa da plataforma (o `~` da VPS); `subirChat` e `agora` só o teste troca. Devolve o objeto do contrato; nunca lança.
  */
-export async function posFechamento({ raiz, slug, subirChat, agora = () => new Date(), dispararPassada = null }) {
+export async function posFechamento({ raiz, slug, subirChat, agora = () => new Date(), dispararPassada = null, dispararDificuldades = null }) {
   const saida = { ok: false, registradas: [], licoes: 0, recado: false }
   try {
     if (typeof slug !== 'string' || !SLUG_DE_ATIVIDADE.test(slug))
@@ -176,6 +178,18 @@ export async function posFechamento({ raiz, slug, subirChat, agora = () => new D
         }
       } catch (e) {
         erros.push(`a passada de documentação falhou ao enfileirar: ${String(e?.message || e).slice(0, 200)}`)
+      }
+    }
+
+    // 6) o registro de dificuldades. Fora do `erros` de propósito: é rastro para entender a plataforma depois, e uma falha dele não pode fazer
+    // o executor tratar o fechamento da atividade como falho. MIKOSHI_SEM_FUNDO=1 (as simulações e as suítes) desliga, como em todo fundo.
+    if (!ativ.teste && (dispararDificuldades || process.env.MIKOSHI_SEM_FUNDO !== '1')) {
+      try {
+        const dif = await import(new URL('./dificuldades.mjs', import.meta.url).href)
+        const r = (dispararDificuldades ?? dif.dispararVarredura)({ home: raiz, apelido, slug, agora })
+        saida.dificuldades = { disparou: !!r?.disparou }
+      } catch {
+        saida.dificuldades = { disparou: false }
       }
     }
 

@@ -889,6 +889,34 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
       }
     },
     {
+      name: 'marcar_dificuldade',
+      title: 'Marcar dificuldade',
+      grava: true,
+      description:
+        'MARCA, em nome do Jean, o estado de um grupo do registro de dificuldades do projeto: resolvida (com o commit que a resolveu), de-proposito (trava de segurança, não se conserta), do-projeto (vira documentação) ou aberta de novo. Só quando ele pedir, com o `grupo` como a ferramenta dificuldades o devolve e o porquê nas palavras dele. Marcar de novo desfaz.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          projeto: { type: 'string', description: 'O apelido do projeto.' },
+          grupo: { type: 'string', description: 'O id do grupo, como a ferramenta dificuldades o devolve.' },
+          estado: { type: 'string', enum: ['aberta', 'resolvida', 'de-proposito', 'do-projeto'], description: 'O novo estado do grupo.' },
+          commit: { type: 'string', description: 'O commit (ou PR) que resolveu; para o estado resolvida.' },
+          categoria: { type: 'string', enum: ['defeito', 'falta', 'trava', 'falha', 'acesso', 'fluxo', 'projeto', 'outro'], description: 'Corrige a categoria do grupo, se estiver errada.' },
+          porque: { type: 'string', description: 'O porquê, nas palavras do Jean (de 10 a 400 caracteres).' }
+        },
+        required: ['projeto', 'grupo', 'estado', 'porque'],
+        additionalProperties: false
+      },
+      async executar({ projeto, grupo, estado, commit, categoria, porque } = {}) {
+        exigirProjeto(casa, projeto)
+        const { marcar } = await import('./dificuldades.mjs')
+        // O evento leva `por: 'jean'`: quem chama esta ferramenta o faz com o cartão de permissão dele (`grava: true`).
+        const r = marcar({ home: casa, apelido: projeto, grupo, estado, commit: commit ?? null, categoria: categoria ?? null, porque, por: 'jean' })
+        if (!r.ok) throw new Error(`${r.erro}. Nada foi gravado.`)
+        return soOQueTem({ gravado: true, projeto, grupo: r.grupo, estado: r.estado, autor: 'jean', oQueAconteceAgora: 'A página dificuldades.md do projeto já foi regravada com o novo estado.' })
+      }
+    },
+    {
       name: 'retirar_decisao',
       title: 'Retirar decisão',
       grava: true,

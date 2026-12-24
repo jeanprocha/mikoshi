@@ -44,6 +44,8 @@ import { executorDe } from './chave-da-sessao.mjs'
 // merge, no mesmo molde do historiador (fila de um por vez, erro nunca derruba esta ponte, `fechar()` antes do `processo-fim`).
 import { iniciarDocumentador } from './documentador.mjs'
 import { documentacaoPorPassada, enfileirarEDispararPassada } from './passada-de-documentacao.mjs'
+// 23/12 — o registro de dificuldades: a varredura do projeto é solta num processo à parte quando a atividade conclui (nenhum agente muda).
+import { dispararVarredura as dispararVarreduraDeDificuldades } from './dificuldades.mjs'
 import { lerCardPelaWeb } from './mcp-web.mjs'
 import { abreComCardNaAbertura, blocoDoCardNaAbertura, ehArquitetaQueEscreveASpec, passoDoCardNaAbertura } from './card-na-abertura.mjs'
 import { lerCardPelaVps } from './ambiente-por-procuracao.mjs'
@@ -930,6 +932,40 @@ export function criarOuvinteDaPassada(disparar, home, apelido) {
       /* enfileirar é rastro: nunca derruba a conclusão */
     }
   }
+}
+
+/**
+ * 23/12 — o ouvinte que dispara a varredura do REGISTRO DE DIFICULDADES (`ponte/dificuldades.mjs`) quando `concluir_atividade` termina sem erro.
+ * Mesmo gatilho e mesmo molde do da passada, mas vale para QUALQUER projeto com apelido (não depende da chave da passada). A ponte só solta o
+ * processo; a varredura espera a cauda do `sessao.jsonl` chegar à pasta da atividade. Pura: `disparar({ home, apelido, slug })` é injetado e
+ * nunca lança.
+ *
+ * @param {(dados: { home: string, apelido: string, slug: string }) => unknown} disparar
+ */
+export function criarOuvinteDasDificuldades(disparar, home, apelido) {
+  let slugAtividade = null
+  return (msg) => {
+    if (msg.event === 'atividade' && typeof msg.resumo?.slug === 'string') {
+      slugAtividade = msg.resumo.slug
+      return
+    }
+    if (msg.event !== 'ferramenta-resultado') return
+    const nome = String(msg.nome ?? '').replace(/^mcp__.*?__/, '')
+    if (nome !== 'concluir_atividade' || msg.ok !== true || !slugAtividade) return
+    try {
+      disparar({ home, apelido, slug: slugAtividade })
+    } catch {
+      /* o registro é rastro: nunca derruba a conclusão */
+    }
+  }
+}
+
+/**
+ * 23/12 — o ouvinte das dificuldades, ou `null`. Só a pista da VPS dispara (dentro da instância o pós-fechamento faz isso quando a pasta volta
+ * à VPS), e não em modo consulta, em rodada de teste nem sem fundo (as simulações). Sem apelido não há onde gravar.
+ */
+export function ouvinteDasDificuldadesSeLigado({ modo, teste, executor, semFundo, apelido, home, disparar }) {
+  return modo !== 'consulta' && !teste && !executor && !semFundo && apelido ? criarOuvinteDasDificuldades(disparar, home, apelido) : null
 }
 
 /**
@@ -5229,6 +5265,8 @@ export async function main({
   documentador: documentadorInjetado,
   // 21/12: quem enfileira a passada de documentação (injetável para a suíte; em produção, o de `passada-de-documentacao.mjs`).
   disparadorDaPassada: disparadorDaPassadaInjetado,
+  // 23/12: quem solta a varredura do registro de dificuldades (injetável para a suíte; em produção, `dispararVarredura` de `dificuldades.mjs`).
+  disparadorDasDificuldades: disparadorDasDificuldadesInjetado,
   // G30 §3: a marca de teste do pedido (`{ referencia, desde?, ate?, ritmoDoDubleMs?, rodada? }`); `null` = atividade de verdade.
   teste = null,
   sair = (codigo) => process.exit(codigo),
@@ -5501,7 +5539,9 @@ export async function main({
   // de `acrescentarCaudaDaSessao()`, mais abaixo).
   // 21/12: só a pista da VPS dispara a passada; dentro da instância (`MIKOSHI_EXECUTOR`) nada é disparado, o pós-fechamento faz isso na VPS.
   const ouvintePassada = ouvinteDaPassadaSeLigada({ passadaLigada, executor: !!process.env.MIKOSHI_EXECUTOR, semFundo: process.env.MIKOSHI_SEM_FUNDO === '1', apelido: projeto?.apelido, home, disparar: disparadorDaPassadaInjetado ?? enfileirarEDispararPassada })
-  if (historiador || juiz || documentador || ouvintePassada) {
+  // 23/12: o registro de dificuldades vale para todo projeto com apelido. Espera 90 s: a cauda do `sessao.jsonl` e a pasta em `backlog/` chegam depois do fim da ferramenta.
+  const ouvinteDificuldades = ouvinteDasDificuldadesSeLigado({ modo, teste, executor: !!process.env.MIKOSHI_EXECUTOR, semFundo: process.env.MIKOSHI_SEM_FUNDO === '1', apelido: projeto?.apelido, home, disparar: disparadorDasDificuldadesInjetado ?? ((d) => dispararVarreduraDeDificuldades({ ...d, espera: 90 })) })
+  if (historiador || juiz || documentador || ouvintePassada || ouvinteDificuldades) {
     const ouvinteHistoriador = historiador ? criarOuvinteDoHistoriador(historiador, home) : null
     ouvinteJuiz = juiz ? criarOuvinteDoJuiz(home) : null
     // FLUXO-V3 F5: o documentador de fundo entra na mesma composição, no próprio fechamento (um não derruba o outro).
@@ -5511,6 +5551,7 @@ export async function main({
       if (ouvinteJuiz) ouvinteJuiz(msg)
       if (ouvinteDocumentador) ouvinteDocumentador(msg)
       if (ouvintePassada) ouvintePassada(msg)
+      if (ouvinteDificuldades) ouvinteDificuldades(msg)
     }
   }
 
