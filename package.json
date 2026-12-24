@@ -46,6 +46,8 @@
     "test:vpn-na-abertura": "node scripts/testar-vpn-na-abertura.mjs",
     "test:pasta-ia": "node scripts/testar-pasta-ia.mjs",
     "test:conferencia-das-bases": "node scripts/testar-conferencia-das-bases.mjs",
+    "test:conferir-documento": "node scripts/testar-conferir-documento.mjs",
+    "test:instalar-padroes": "node scripts/testar-instalar-padroes.mjs",
     "test:documentacao-da-verdade": "node scripts/testar-documentacao-da-verdade.mjs",
     "test:multi-repo": "node scripts/testar-multi-repo.mjs",
     "test:custo": "node scripts/testar-custo.mjs",

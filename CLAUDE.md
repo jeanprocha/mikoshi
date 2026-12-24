@@ -10,6 +10,7 @@ A plataforma que conduz atividades de desenvolvimento com agentes (a Arquiteta e
 - Simulação do fluxo inteiro (pedido, SPEC, plano, dev, QA, review, fechamento): `npm run test:simulacao`.
 - Antes de commitar: `npm run typecheck` e `npm run teste:mudou`.
 - Implantar a ponte (na VPS, no clone `~/projetos/mikoshi`): `bash scripts/implantar-ponte.sh conferir` e depois `... implantar`, só com o ok do Jean.
+- Skills dos padrões (`docs/PADRAO-*.md` viram skills em `~/.claude/skills/`, fora do implantador): mudou um padrão, reinstale com `npm run instalar:padrao -- --vps`, só com o ok do Jean. `npm run instalar:padrao -- --conferir --vps` diz, sem gravar, se o instalado está igual.
 
 ## Regras de ouro
 - `src/main/*.ts` entra na ponte empacotado por esbuild em `ponte/*.bundle.mjs`. Os bundles são derivados e não vão para o git (`.gitignore`). Os `ponte/*.mjs` soltos só importam vizinhos, Node e o SDK. Mudou `src/main/`? Gere os bundles antes de testar, senão a suíte mede o bundle velho (`npm test` já gera).
@@ -41,6 +42,6 @@ A plataforma que conduz atividades de desenvolvimento com agentes (a Arquiteta e
 ## Onde está o conhecimento
 - Não existem hoje `docs/README.md` nem `docs/.IA`: a `docs/` é, em grande parte, diário e avaliações (`AVALIACAO-*`, `G*-*`, `PLANO-*`, `PENDENCIAS-*`), e nenhuma das duas bases foi montada aqui. Não trate nada dela como verdade sem conferir o código.
 - A passada de documentação em operação (onde fica cada arquivo na VPS, os comandos, como ligar num projeto e como voltar atrás): `docs/infra/documentacao-por-passada.md`.
-- Referências que valem: `docs/infra/acesso-a-vps.md` (como entrar na VPS, dar acesso a uma máquina nova e o que fica onde), `docs/PADRAO-IA.md` (o padrão das duas bases), `docs/PADRAO-SPEC-E-PLAN.md` (SPEC e PLAN de atividade), `docs/CONVERSA-NA-WEB.md` (como a ponte, o chat e a web se ligam e a receita de implantação), `docs/PLANO-IA-ENXUTA.md` (o porquê da base enxuta).
+- Referências que valem: `docs/infra/acesso-a-vps.md` (como entrar na VPS, dar acesso a uma máquina nova e o que fica onde), `docs/PADRAO-IA.md` (o padrão das duas bases), `docs/PADRAO-SPEC-E-PLAN.md` (SPEC e PLAN de atividade), `docs/PADRAO-DOCUMENTOS.md` (os textos da task: avaliação, dúvidas, plano, conclusão, roteiro), `docs/CONVERSA-NA-WEB.md` (como a ponte, o chat e a web se ligam e a receita de implantação), `docs/PLANO-IA-ENXUTA.md` (o porquê da base enxuta).
 - Ponte e web só conversam por arquivo (`sessoes/<chave>.jsonl`, `.pergunta.json`, `.resposta.json`, `.recado.json`); não há WebSocket.
 - Comente o PORQUÊ no código (regra, decisão, armadilha), não o "o quê".
