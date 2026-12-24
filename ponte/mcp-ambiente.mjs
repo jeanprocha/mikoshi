@@ -15,7 +15,7 @@
 //   - A CONSULTA SÓ LÊ: consultar_banco recusa o que não começa por SELECT ou WITH ANTES de chamar a web, porque lá uma escrita sem
 //     `gravar` já roda como prévia.
 //   - A ESCRITA (06/12) anda em dois passos, como na web, e só nos bancos PRINCIPAIS DEV_ e HML_ (um segundo banco, como HML_CORE_, é só leitura; quem decide é a marca `escrita` que a web devolve). previa_no_banco roda a instrução numa transação que a
-//     plataforma desfaz e devolve quantas linhas mudariam: não pede cartão porque nada fica. gravar_no_banco pede o cartão do Jean e
+//     plataforma desfaz e devolve quantas linhas mudariam: não pede cartão porque nada fica. Gravar_no_Banco pede o cartão do Jean e
 //     leva o número de linhas da prévia (`linhasEsperadas`): antes do COMMIT ele roda a prévia DE NOVO e só grava se o número de
 //     agora for o que o cartão dizia. Assim o que o Jean aprova no cartão ("muda 3 linhas") é o que é gravado, e a ferramenta não
 //     depende da memória de prévias da web (10 minutos, perdida se o serviço reinicia).
@@ -208,7 +208,7 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
       const v = await lerVpn(projeto)
       if (v?.ligada !== true)
         throw new Error(
-          `A VPN de ${projeto} está desligada, e ${paraQue} não a liga sozinha. Diga ao Jean e chame ligar_vpn (pede o ok dele no cartão); depois repita.`
+          `A VPN de ${projeto} está desligada, e ${paraQue} não a liga sozinha. Diga ao Jean e chame Ligar_VPN (pede o ok dele no cartão); depois repita.`
         )
     }
     return alvo
@@ -292,7 +292,7 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
       }
     },
     {
-      name: 'ligar_vpn',
+      name: 'Ligar_VPN',
       title: 'Ligar VPN',
       grava: true,
       description:
@@ -324,16 +324,16 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
         return {
           ...retratoDaVpn(projeto, r.corpo),
           oQueAconteceAgora:
-            'A VPN está de pé na VPS. Ela cai sozinha depois de um tempo sem uso; desligar_vpn a derruba antes.'
+            'A VPN está de pé na VPS. Ela cai sozinha depois de um tempo sem uso; Desligar_VPN a derruba antes.'
         }
       }
     },
     {
-      name: 'desligar_vpn',
+      name: 'Desligar_VPN',
       title: 'Desligar VPN',
       grava: true,
       description:
-        'DESLIGA a VPN de um projeto na VPS (seja de quem for), com o ok do Jean no cartão de permissão. Só chame quando ele pedir. A VPN é do perfil: uma atividade em curso neste projeto, ou em outro do mesmo perfil, perde o acesso ao banco e aos hosts no meio do trabalho. A ferramenta confere isso e recusa quando há, a não ser com `mesmoComAtividadeViva: true`, que você só manda se o Jean disse que é para derrubar assim mesmo. Derrubada assim, a plataforma não a religa sozinha até ele religar (ligar_vpn ou o botão) ou a atividade acabar. `porque` diz em 1 a 3 frases por que desligar: é o que ele lê no cartão.',
+        'DESLIGA a VPN de um projeto na VPS (seja de quem for), com o ok do Jean no cartão de permissão. Só chame quando ele pedir. A VPN é do perfil: uma atividade em curso neste projeto, ou em outro do mesmo perfil, perde o acesso ao banco e aos hosts no meio do trabalho. A ferramenta confere isso e recusa quando há, a não ser com `mesmoComAtividadeViva: true`, que você só manda se o Jean disse que é para derrubar assim mesmo. Derrubada assim, a plataforma não a religa sozinha até ele religar (Ligar_VPN ou o botão) ou a atividade acabar. `porque` diz em 1 a 3 frases por que desligar: é o que ele lê no cartão.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -435,7 +435,7 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
             ? undefined
             : 'Este projeto não tem banco configurado: isso se faz na web da Mikoshi (Configuração → Base de dados).',
           comoConsultar: ambientes.length
-            ? 'esquema_do_banco mostra tabelas e colunas; consultar_banco roda um SELECT. Onde `aceitaEscrita` vem, previa_no_banco e gravar_no_banco escrevem. Se o projeto usa VPN, ela tem de estar ligada (estado_da_vpn).'
+            ? 'esquema_do_banco mostra tabelas e colunas; consultar_banco roda um SELECT. Onde `aceitaEscrita` vem, previa_no_banco e Gravar_no_Banco escrevem. Se o projeto usa VPN, ela tem de estar ligada (estado_da_vpn).'
             : undefined
         })
       }
@@ -530,7 +530,7 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
     },
     {
       name: 'consultar_banco',
-      description: `Roda UMA consulta de LEITURA (SELECT ou WITH) num ambiente de banco do projeto e devolve as linhas. Quem guarda é a plataforma: uma instrução só, sem comentário, dentro de uma transação só de leitura, e cada consulta fica registrada. Devolve ${LINHAS_PADRAO} linhas por padrão (\`limite\` até ${LINHAS_MAX}); célula longa e resultado grande chegam cortados, e a resposta diz. Peça só as colunas de que precisa e filtre no WHERE: o dado é do cliente e vai para a conversa. NÃO grava: INSERT, UPDATE e DELETE são recusados aqui (para isso há previa_no_banco e gravar_no_banco). Se o projeto usa VPN e ela está desligada, a ferramenta recusa e diz para ligar: ela não liga sozinha. Confira nomes de tabela e coluna com esquema_do_banco antes. Em ambiente de produção, só consulte o que o Jean pediu.`,
+      description: `Roda UMA consulta de LEITURA (SELECT ou WITH) num ambiente de banco do projeto e devolve as linhas. Quem guarda é a plataforma: uma instrução só, sem comentário, dentro de uma transação só de leitura, e cada consulta fica registrada. Devolve ${LINHAS_PADRAO} linhas por padrão (\`limite\` até ${LINHAS_MAX}); célula longa e resultado grande chegam cortados, e a resposta diz. Peça só as colunas de que precisa e filtre no WHERE: o dado é do cliente e vai para a conversa. NÃO grava: INSERT, UPDATE e DELETE são recusados aqui (para isso há previa_no_banco e Gravar_no_Banco). Se o projeto usa VPN e ela está desligada, a ferramenta recusa e diz para ligar: ela não liga sozinha. Confira nomes de tabela e coluna com esquema_do_banco antes. Em ambiente de produção, só consulte o que o Jean pediu.`,
       inputSchema: {
         type: 'object',
         properties: {
@@ -564,7 +564,7 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
         // Antes de chamar a web: lá, uma escrita em DEV ou HML sem `gravar` já RODA, como prévia.
         if (!/^(?:SELECT|WITH)\b/i.test(consulta))
           throw new Error(
-            'consultar_banco só lê: a instrução tem de começar por SELECT ou WITH. Para INSERT, UPDATE ou DELETE (só nos bancos principais DEV_ e HML_), rode previa_no_banco e depois gravar_no_banco, que pede o ok do Jean. Nada foi executado.'
+            'consultar_banco só lê: a instrução tem de começar por SELECT ou WITH. Para INSERT, UPDATE ou DELETE (só nos bancos principais DEV_ e HML_), rode previa_no_banco e depois Gravar_no_Banco, que pede o ok do Jean. Nada foi executado.'
           )
         const maximo = limite === undefined ? LINHAS_PADRAO : limite
         if (!Number.isInteger(maximo) || maximo < 1 || maximo > LINHAS_MAX)
@@ -626,7 +626,7 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
     {
       name: 'previa_no_banco',
       description:
-        'Roda a PRÉVIA de UMA escrita (INSERT, UPDATE ou DELETE; REPLACE no MariaDB) num banco de desenvolvimento ou de homologação do projeto: a plataforma executa a instrução numa transação e a DESFAZ, e devolve quantas linhas ela mudaria. Nada fica gravado, por isso não pede cartão. É o passo obrigatório antes de gravar_no_banco, que pede o número de linhas que esta prévia devolveu. Só nos ambientes em que ambientes_do_banco diz `aceitaEscrita`; produção é só leitura. Recusa a instrução que cita tabela sem transação (lá a prévia gravaria de verdade). Se o projeto usa VPN e ela está desligada, recusa e diz para ligar. Antes, confira com consultar_banco quais linhas o WHERE alcança: a prévia diz QUANTAS, não QUAIS.',
+        'Roda a PRÉVIA de UMA escrita (INSERT, UPDATE ou DELETE; REPLACE no MariaDB) num banco de desenvolvimento ou de homologação do projeto: a plataforma executa a instrução numa transação e a DESFAZ, e devolve quantas linhas ela mudaria. Nada fica gravado, por isso não pede cartão. É o passo obrigatório antes de Gravar_no_Banco, que pede o número de linhas que esta prévia devolveu. Só nos ambientes em que ambientes_do_banco diz `aceitaEscrita`; produção é só leitura. Recusa a instrução que cita tabela sem transação (lá a prévia gravaria de verdade). Se o projeto usa VPN e ela está desligada, recusa e diz para ligar. Antes, confira com consultar_banco quais linhas o WHERE alcança: a prévia diz QUANTAS, não QUAIS.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -639,7 +639,7 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
           sql: {
             type: 'string',
             description:
-              'A instrução: um INSERT, UPDATE ou DELETE, uma só, sem comentário. A mesma que depois vai a gravar_no_banco.'
+              'A instrução: um INSERT, UPDATE ou DELETE, uma só, sem comentário. A mesma que depois vai a Gravar_no_Banco.'
           }
         },
         required: ['projeto', 'ambiente', 'sql'],
@@ -665,17 +665,17 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
           nadaFoiGravado: 'A instrução rodou numa transação e foi desfeita.',
           comoGravar:
             previa.afetadas === null
-              ? 'A plataforma não soube dizer quantas linhas mudariam: gravar_no_banco não aceita gravar sem esse número. Diga isso ao Jean.'
+              ? 'A plataforma não soube dizer quantas linhas mudariam: Gravar_no_Banco não aceita gravar sem esse número. Diga isso ao Jean.'
               : previa.afetadas === 0
                 ? 'A instrução não muda nenhuma linha: não há o que gravar. Confira o WHERE com consultar_banco.'
-                : `Mostre ao Jean a instrução e que ela muda ${previa.afetadas} linha(s). Só com o pedido dele, chame gravar_no_banco com a MESMA instrução e linhasEsperadas: ${previa.afetadas} (pede o ok dele no cartão).`,
+                : `Mostre ao Jean a instrução e que ela muda ${previa.afetadas} linha(s). Só com o pedido dele, chame Gravar_no_Banco com a MESMA instrução e linhasEsperadas: ${previa.afetadas} (pede o ok dele no cartão).`,
           ms: previa.ms
         })
       }
     },
     {
-      name: 'gravar_no_banco',
-      title: 'Gravar no banco',
+      name: 'Gravar_no_Banco',
+      title: 'Gravar no Banco',
       grava: true,
       description:
         'GRAVA no banco de desenvolvimento ou de homologação do projeto UMA instrução (INSERT, UPDATE ou DELETE; REPLACE no MariaDB), em nome do Jean e com o ok dele no cartão de permissão. Só quando ele pedir, e só depois de previa_no_banco com a MESMA instrução. `linhasEsperadas` é o número que a prévia devolveu: a ferramenta roda a prévia de novo e só grava se a instrução ainda mudar exatamente esse tanto; se o dado mudou no meio, recusa e nada é gravado. UPDATE ou DELETE sem WHERE só com `tabelaInteira: true`. `porque` diz em 1 a 3 frases para que gravar: é o que ele lê no cartão. Escreva a instrução e o número de linhas na fala antes de chamar. Gravado, fica: não há desfazer. Produção é só leitura.',
@@ -712,7 +712,7 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
       },
       async executar({ projeto, ambiente, sql, linhasEsperadas, tabelaInteira, porque } = {}) {
         exigirProjeto(casa, projeto)
-        const instrucao = exigirEscrita(sql, 'gravar_no_banco')
+        const instrucao = exigirEscrita(sql, 'Gravar_no_Banco')
         if (!Number.isInteger(linhasEsperadas) || linhasEsperadas < 1)
           throw new Error(
             'linhasEsperadas: o número de linhas que previa_no_banco devolveu para esta instrução (um inteiro a partir de 1). Rode a prévia antes. Nada foi gravado.'
@@ -782,7 +782,7 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
       }
     },
     {
-      name: 'sincronizar_azure',
+      name: 'Sincronizar_Azure',
       title: 'Sincronizar Azure',
       grava: true,
       description:
@@ -826,7 +826,7 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
     },
     {
       name: 'decisoes_em_vigor',
-      description: `As decisões em vigor de um projeto: as regras que o Jean registrou e que valem além de uma conversa ("por ora todo teste da homologação é logado no usuário Suporte"). A PO e a Arquiteta as leem no começo de toda atividade do projeto, e cada uma vale até ele tirar. Devolve o texto, desde quando vale e o \`id\` (é o que retirar_decisao pede). Só lê. Cabem até ${MAX_DECISOES} por projeto.`,
+      description: `As decisões em vigor de um projeto: as regras que o Jean registrou e que valem além de uma conversa ("por ora todo teste da homologação é logado no usuário Suporte"). A PO e a Arquiteta as leem no começo de toda atividade do projeto, e cada uma vale até ele tirar. Devolve o texto, desde quando vale e o \`id\` (é o que Retirar_Decisao pede). Só lê. Cabem até ${MAX_DECISOES} por projeto.`,
       inputSchema: {
         type: 'object',
         properties: { projeto: { type: 'string', description: 'O apelido do projeto.' } },
@@ -840,8 +840,8 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
       }
     },
     {
-      name: 'registrar_decisao',
-      title: 'Registrar decisão',
+      name: 'Registrar_Decisao',
+      title: 'Registrar Decisão',
       grava: true,
       description: `GRAVA em nome do Jean uma decisão em vigor do projeto: uma regra que ele disse nesta conversa e que vale além dela. A PO e a Arquiteta passam a lê-la no começo de toda atividade do projeto, até ele tirar. Só registre o que o Jean mandou registrar, numa frase com as palavras dele (até ${LIMITE_DA_DECISAO} caracteres); ideia sua não vira decisão dele. Escreva o texto na fala antes de chamar. Veja antes com decisoes_em_vigor se ela já não está lá.`,
       inputSchema: {
@@ -889,8 +889,8 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
       }
     },
     {
-      name: 'marcar_dificuldade',
-      title: 'Marcar dificuldade',
+      name: 'Marcar_Dificuldade',
+      title: 'Marcar Dificuldade',
       grava: true,
       description:
         'MARCA, em nome do Jean, o estado de um grupo do registro de dificuldades do projeto: resolvida (com o commit que a resolveu), de-proposito (trava de segurança, não se conserta), do-projeto (vira documentação) ou aberta de novo. Só quando ele pedir, com o `grupo` como a ferramenta dificuldades o devolve e o porquê nas palavras dele. Marcar de novo desfaz.',
@@ -917,8 +917,8 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
       }
     },
     {
-      name: 'retirar_decisao',
-      title: 'Retirar decisão',
+      name: 'Retirar_Decisao',
+      title: 'Retirar Decisão',
       grava: true,
       description:
         'GRAVA em nome do Jean a RETIRADA de uma decisão em vigor do projeto: ela deixa de valer para as próximas atividades. Só quando ele pedir. `id` é o da decisão, como decisoes_em_vigor o devolve, e `texto` é o texto dela copiado de lá: é o que o Jean lê no cartão de permissão, e a ferramenta recusa se ele não bater com a decisão desse `id`.',

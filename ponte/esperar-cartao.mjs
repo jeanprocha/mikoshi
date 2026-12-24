@@ -85,11 +85,11 @@ export function olhar({ casa, slug, agora = Date.now() }) {
       de: cartao.de,
       desde: cartao.desde
     },
-    // 24/12/2026: o assunto, o efeito e o protocolo que a plataforma escreveu para o cartão de permissão, prontos para a sessão COPIAR (a
-    // ferramenta os confere). Vêm aqui para quem acorda pela espera não depender de ler o cartão antes para saber qual ferramenta chamar.
-    ...(cartao.responderCom ? { responderCom: cartao.responderCom } : {}),
+    // 24/12/2026: este script NÃO imprime o `responderCom` (o commit anterior o imprimia). Quem responde só pode responder o cartão que LEU, e a
+    // leitura que vale é a de `ver_atividade`, que anota o cartão para a sessão (mcp-lidos.mjs); este processo é outro e não anota nada. Com o
+    // assunto e o efeito aqui, a sessão copiaria sem ler e a plataforma recusaria a resposta. O texto manda ler.
     oQueFazer:
-      'Há um cartão esperando o Jean. Leia-o inteiro com ver_atividade (e o que ele cita, com ler_documento). Depois, na mesma fala e ANTES de chamar a ferramenta que responde (a de `responderCom`: aprovar_*, devolver_* ou responder_pergunta, copiando assunto, efeito e protocolo como vieram), escreva ao Jean o que o cartão pede e a sua recomendação com o porquê: sem isso ele só vê o cartão de permissão.'
+      'Há um cartão esperando o Jean. Leia-o inteiro com ver_atividade: é essa leitura que libera a resposta, e o assunto e o efeito para copiar vêm no `responderCom` dele (e leia o que ele cita, com ler_documento). Depois, na mesma fala e ANTES de chamar a ferramenta que responde (Aprovar_*, Devolver_* ou Responder_Pergunta, a de `responderCom`), escreva ao Jean o que o cartão pede e a sua recomendação com o porquê: sem isso ele só vê o cartão de permissão.'
   }
 }
 
@@ -134,7 +134,7 @@ export async function esperarCartao({
         evento: 'nao-assumida',
         atividade: slug,
         oQueFazer:
-          'A atividade registrada não chegou a começar: a sessão dela não está de pé e ela continua registrada. Veja o motivo com ver_atividade e, se for o caso, chame assumir_atividade de novo.'
+          'A atividade registrada não chegou a começar: a sessão dela não está de pé e ela continua registrada. Veja o motivo com ver_atividade e, se for o caso, chame Assumir_Atividade de novo.'
       }
     if (agora() >= fim)
       return {

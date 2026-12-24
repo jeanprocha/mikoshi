@@ -209,8 +209,8 @@ export function ferramentasDaConfiguracao({ casa, fetchFn, chaveDaConversa }) {
       }
     },
     {
-      name: 'mudar_branch_base',
-      title: 'Mudar branch base',
+      name: 'Mudar_Branch_Base',
+      title: 'Mudar Branch Base',
       grava: true,
       description:
         'MUDA a branch base de um repositório do projeto, em nome do Jean e com o ok dele no cartão de permissão: é a branch de onde nascem as branches das próximas atividades e para onde vai o merge. Só quando ele pedir. A plataforma também leva o clone do repositório para a base nova, se ele não tiver mudança local. Por isso a ferramenta recusa enquanto houver atividade em andamento no projeto. A branch tem de existir no remoto: confira antes com branches_do_repositorio. `porque` diz em 1 a 3 frases para que trocar: é o que ele lê no cartão.',
@@ -278,8 +278,8 @@ export function ferramentasDaConfiguracao({ casa, fetchFn, chaveDaConversa }) {
       }
     },
     {
-      name: 'mudar_regras_do_repositorio',
-      title: 'Mudar regras do repositório',
+      name: 'Mudar_Regras_do_Repositorio',
+      title: 'Mudar Regras do Repositório',
       grava: true,
       description:
         'MUDA as regras de um repositório do projeto, em nome do Jean e com o ok dele no cartão de permissão. Só quando ele pedir. Mande só o que muda: `somenteLeitura` (true: nada de commit, push, branch ou PR ali), `mergeDoJean` (true: a plataforma publica a branch e o merge é dele, por PR), `baseAndaSozinha` (true: a base recebe commits de fora da Mikoshi; se ela andar e o git juntar sem conflito, a plataforma faz um merge commit no ok do merge em vez de recusar; não vale com `somenteLeitura` nem com `mergeDoJean` sem `escritaSoEm`), `proteger` e `deixarDeProteger` (arquivos que os agentes não leem, não abrem e não citam; caminho relativo ao repositório), `escritaSoEm` (a lista INTEIRA das únicas pastas em que se escreve; lista vazia libera o repositório todo). O que você não mandar fica como está. Vale já para a atividade em andamento e para as próximas. Veja as regras de hoje com configuracao_do_projeto. `porque` diz em 1 a 3 frases para que mudar: é o que ele lê no cartão.',
@@ -433,10 +433,10 @@ export function ferramentasDaConfiguracao({ casa, fetchFn, chaveDaConversa }) {
       }
     },
     {
-      name: 'mudar_itens_do_azure',
-      title: 'Mudar itens do Azure',
+      name: 'Mudar_Itens_do_Azure',
+      title: 'Mudar Itens do Azure',
       grava: true,
-      description: `MUDA quais itens do Azure DevOps a plataforma acompanha num projeto, em nome do Jean e com o ok dele no cartão de permissão. Só quando ele pedir. Mande só o que muda: \`acompanhar\` (números de work item que entram) e \`deixarDeAcompanhar\` (os que saem); os outros ficam. Cabem até ${MAX_ITENS_DO_AZURE}. Os cards dos itens novos chegam na próxima sincronização (sincronizar_azure traz agora). \`projetoNoAzure\` só vai quando o projeto ainda não tem nenhum item configurado. Conectar o Azure (o token) é na web. Veja os itens de hoje com configuracao_do_projeto. \`porque\` diz em 1 a 3 frases para que mudar: é o que ele lê no cartão.`,
+      description: `MUDA quais itens do Azure DevOps a plataforma acompanha num projeto, em nome do Jean e com o ok dele no cartão de permissão. Só quando ele pedir. Mande só o que muda: \`acompanhar\` (números de work item que entram) e \`deixarDeAcompanhar\` (os que saem); os outros ficam. Cabem até ${MAX_ITENS_DO_AZURE}. Os cards dos itens novos chegam na próxima sincronização (Sincronizar_Azure traz agora). \`projetoNoAzure\` só vai quando o projeto ainda não tem nenhum item configurado. Conectar o Azure (o token) é na web. Veja os itens de hoje com configuracao_do_projeto. \`porque\` diz em 1 a 3 frases para que mudar: é o que ele lê no cartão.`,
       inputSchema: {
         type: 'object',
         properties: {
@@ -535,14 +535,14 @@ export function ferramentasDaConfiguracao({ casa, fetchFn, chaveDaConversa }) {
           itensAgora: Array.isArray(r.corpo.config?.itens) ? r.corpo.config.itens : itens,
           autor: 'jean',
           oQueAconteceAgora: entram.length
-            ? 'Os cards dos itens novos chegam na próxima sincronização: sincronizar_azure os traz agora (pede o ok do Jean).'
+            ? 'Os cards dos itens novos chegam na próxima sincronização: Sincronizar_Azure os traz agora (pede o ok do Jean).'
             : 'Os itens que saíram deixam de ser atualizados; os cards que já vieram continuam na consulta.'
         })
       }
     },
     {
-      name: 'testar_rede',
-      title: 'Testar rede',
+      name: 'Testar_Rede',
+      title: 'Testar Rede',
       grava: true,
       description:
         'TESTA a rede de um projeto, com o ok do Jean no cartão de permissão: confere se a VPN sobe e se cada endereço configurado responde. Não grava nada, mas MEXE NA VPN: se ela estiver desligada, o teste a liga e a derruba no fim, e ligar a VPN na VPS derruba a conexão que o Jean tiver aberta com o mesmo perfil no computador dele (diga isso antes de chamar). Se já estiver ligada, fica como está. Pode levar até uns 2 minutos. O resultado não repete os endereços: cada um vem como "2 de 3" com a porta. `porque` diz em 1 a 3 frases para que testar: é o que ele lê no cartão.',
@@ -604,8 +604,8 @@ export function ferramentasDaConfiguracao({ casa, fetchFn, chaveDaConversa }) {
       }
     },
     {
-      name: 'testar_banco',
-      title: 'Testar banco',
+      name: 'Testar_Banco',
+      title: 'Testar Banco',
       grava: true,
       description:
         'TESTA a conexão com o banco de um ambiente do projeto, com o ok do Jean no cartão de permissão: entra com as credenciais configuradas e diz a versão do banco e quantas tabelas a base tem. Não grava nada no banco, mas MEXE NA VPN: se o projeto usa VPN e ela estiver desligada, o teste a liga e a derruba no fim, e ligar a VPN na VPS derruba a conexão que o Jean tiver aberta com o mesmo perfil (diga isso antes de chamar). Se já estiver ligada, fica como está. Use quando uma consulta falhar por conexão ou depois de o Jean mudar as credenciais na web. O erro vem sem o host e sem o usuário. `porque` diz em 1 a 3 frases para que testar: é o que ele lê no cartão.',

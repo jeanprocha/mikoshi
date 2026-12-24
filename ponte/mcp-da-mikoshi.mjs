@@ -153,6 +153,7 @@ function semOsAposentados(ferramenta, argumentos) {
  */
 export function criarServidor(ferramentas, { instrucoes } = {}) {
   const porNome = new Map(ferramentas.map((f) => [f.name, f]))
+  const porNomeSemCaixa = new Map(ferramentas.map((f) => [f.name.toLowerCase(), f]))
 
   async function atender(mensagem) {
     if (
@@ -191,14 +192,16 @@ export function criarServidor(ferramentas, { instrucoes } = {}) {
           inputSchema: f.inputSchema,
           // Diz ao cliente se a chamada muda alguma coisa (`grava` na definição) e que não sai da máquina. O
           // cliente decide o que faz com isso; a ferramenta que grava nunca se anuncia como leitura.
+          // `annotations.title` repete o `title` (24/12/2026): há clientes que só leem o título de dentro das anotações.
           annotations: f.grava
             ? {
+                ...(f.title ? { title: f.title } : {}),
                 readOnlyHint: false,
                 destructiveHint: false,
                 idempotentHint: false,
                 openWorldHint: false
               }
-            : { readOnlyHint: true, openWorldHint: false },
+            : { ...(f.title ? { title: f.title } : {}), readOnlyHint: true, openWorldHint: false },
           // A anotação acima não segura nada: no modo `auto` do Claude Code (o padrão das sessões do controle
           // remoto) a chamada de ferramenta MCP vai a um classificador, que aprova sem perguntar. Esta marca é
           // a que obriga o cartão de permissão a cada chamada, em qualquer modo, sem "não perguntar de novo" e
@@ -210,7 +213,10 @@ export function criarServidor(ferramentas, { instrucoes } = {}) {
       })
     }
     if (method === 'tools/call') {
-      const ferramenta = porNome.get(params?.name)
+      // Nome exato primeiro; se não achar, sem diferenciar maiúsculas de minúsculas (24/12/2026). As ferramentas que gravam passaram a ter o nome
+      // com inicial maiúscula (é ele que o cartão de permissão mostra como título), e a sessão aberta antes da mudança guarda a lista antiga
+      // e continua chamando `aprovar_spec`, `ligar_vpn`... em minúsculas. Os nomes só diferem em maiúsculas de si mesmos, então não há ambiguidade.
+      const ferramenta = porNome.get(params?.name) ?? porNomeSemCaixa.get(String(params?.name ?? '').toLowerCase())
       if (!ferramenta) return falha(id, ERRO.parametros, `ferramenta desconhecida: ${params?.name}`)
       // `adaptar` (24/12/2026): a sessão aberta antes de uma mudança de formato guarda a lista antiga e chama com os nomes antigos. O passo
       // da ferramenta traduz o formato antigo para o atual ANTES de qualquer conferência, e diz se a chamada veio no formato antigo
@@ -419,15 +425,19 @@ export function filhoDaCasca(argv1, execPath, execArgv) {
 export async function montarServidorDaCasa() {
   const { ferramentasDeLeitura, INSTRUCOES_DO_SERVIDOR } = await import('./mcp-leitura.mjs')
   const { ferramentasDeEscrita, INSTRUCOES_DA_ESCRITA } = await import('./mcp-escrita.mjs')
+  const { identidadeDaSessao, pastaDeLidosPadrao } = await import('./mcp-lidos.mjs')
   const { ferramentasDoAmbiente } = await import('./mcp-ambiente.mjs')
   const { ferramentasDaConfiguracao } = await import('./mcp-configuracao.mjs')
   // A casa é onde moram `tasks/`, `atividades/`, `backlog/` e `mikoshi-ponte/`; MIKOSHI_HOME existe para a suíte e
   // para provar contra uma cópia. Nada além do protocolo pode sair no stdout; aviso e erro vão para o stderr.
   const casa = process.env.MIKOSHI_HOME || process.env.HOME
+  // A sessão é a casca que subiu este filho (ver mcp-lidos.mjs): é de quem são os cartões lidos que a leitura anota e a escrita confere.
+  const sessao = identidadeDaSessao()
+  const pastaDeLidos = pastaDeLidosPadrao()
   return criarServidor(
     [
-      ...ferramentasDeLeitura({ casa }),
-      ...ferramentasDeEscrita({ casa }),
+      ...ferramentasDeLeitura({ casa, pastaDeLidos, sessao }),
+      ...ferramentasDeEscrita({ casa, pastaDeLidos, sessao }),
       ...ferramentasDoAmbiente({ casa }),
       ...ferramentasDaConfiguracao({ casa })
     ],

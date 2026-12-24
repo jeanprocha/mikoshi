@@ -25,7 +25,7 @@ Ao fim de toda atividade, sozinha: o pós-fechamento e a ponte (quando `concluir
 - `node dificuldades.mjs estado --projeto <apelido>`: os totais e os 10 maiores abertos.
 - `node dificuldades.mjs pagina --projeto <apelido>`: regrava a página.
 
-Cada comando imprime uma linha JSON; saída 0 (certo), 1 (falhou) ou 2 (faltou argumento). No MCP: `dificuldades` (lê) e `marcar_dificuldade` (marca, com o cartão do Jean).
+Cada comando imprime uma linha JSON; saída 0 (certo), 1 (falhou) ou 2 (faltou argumento). No MCP: `dificuldades` (lê) e `Marcar_Dificuldade` (marca, com o cartão do Jean).
 
 ## Marcar e juntar
 

@@ -5,18 +5,18 @@
 // vindo de lá (`via: claude-code`), e cada gravação passa antes pelo cartão de permissão do cliente, que mostra o
 // texto exato. Disso saem as regras deste arquivo:
 // - O cartão de permissão É o ok dele. Estas ferramentas nunca entram em lista de permissão automática
-//   (`mcp__mikoshi__responder_po` liberada sem cartão tira a única conferência que existe), e por isso se anunciam
+//   (`mcp__mikoshi__Responder_PO` liberada sem cartão tira a única conferência que existe), e por isso se anunciam
 //   ao cliente como ferramentas que gravam.
 // - A autoria `jean` não é enfeite: a PO só aceita como resposta do dono, e como o "sim" de uma divisão, um
 //   comentário `por: jean` (po-das-tasks.mjs). Gravado como `chat`, nada destrava e ele teria de responder na web.
 // - O que o assistente escreve por conta própria vai como `chat`, nunca como `jean`: autoria não se forja.
 // - Toda gravação passa pelo módulo das tasks (trava, validação, histórico) e refaz o índice como a CLI dele faz.
 //   Nada aqui escreve arquivo por conta própria.
-// - O ok de SPEC, plano, merge e conclusão e a resposta a uma pergunta de agente têm uma ferramenta por ação (aprovar_*, devolver_*,
-//   responder_pergunta), todas pelo cartão de permissão; o cartão do PROJETO sem atividade segue só na web.
+// - O ok de SPEC, plano, merge e conclusão e a resposta a uma pergunta de agente têm uma ferramenta por ação (Aprovar_*, Devolver_*,
+//   Responder_Pergunta), todas pelo cartão de permissão; o cartão do PROJETO sem atividade segue só na web.
 //
 // Decisão do Jean (02/12/2026, feita em 05/12): a conversa ABRE a atividade. Ele pede ("gere a SPEC"), a sessão escreve o
-// PEDIDO da atividade e chama `iniciar_atividade`; o cartão de permissão do Claude é o botão "Iniciar atividade" dele.
+// PEDIDO da atividade e chama `Iniciar_Atividade`; o cartão de permissão do Claude é o botão "Iniciar atividade" dele.
 // Quem escreve a SPEC é a PO de dentro da atividade: a conversa não escreve SPEC e o `/exec-spec` saiu de uso.
 // - A abertura NÃO é feita aqui: a ferramenta chama a rota da web (`POST /api/projetos/<apelido>/atividades`), a mesma
 //   do botão "Nova atividade", para valer tudo o que ela confere (Arquiteta ocupada, onboarding, tamanho) num lugar só.
@@ -44,7 +44,9 @@ import { join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   assuntoDaAtividade,
+  atividadesComOAssunto,
   cartaoDoProjeto,
+  cartoesAbertos,
   cartoesComOProtocolo,
   dicaDeCard,
   exigirProjeto,
@@ -55,6 +57,7 @@ import {
   situacaoDe
 } from './mcp-leitura.mjs'
 import { criarChamadaAWeb } from './mcp-web.mjs'
+import { cartaoFoiLido, identidadeDaSessao, pastaDeLidosPadrao } from './mcp-lidos.mjs'
 import { executorDe } from './chave-da-sessao.mjs'
 
 /** A marca de por onde a gravação chegou (ver `comentar` em tasks.mjs). */
@@ -72,10 +75,14 @@ const MAX_RESPOSTA_DO_CARTAO = 4000
 const MIN_PORQUE_DO_CARTAO = 30
 const MAX_PORQUE_DO_CARTAO = 600
 // O `porque` das nove ferramentas que respondem cartão (24/12/2026): a recomendação cabe em 3 frases, e o cartão de permissão do celular
-// é pequeno. Os 600 acima seguem para o `responder_cartao` antigo e para `derrubar_preview`.
+// é pequeno. Os 600 acima seguem para o `responder_cartao` antigo e para `Derrubar_Preview`.
 const MAX_PORQUE_DA_RECOMENDACAO = 400
-// O título do pedido (`assunto` de iniciar_atividade) é uma linha: vira o nome da atividade.
+// O título do pedido (`assunto` de Iniciar_Atividade) é uma linha: vira o nome da atividade.
 const MAX_ASSUNTO_DO_PEDIDO = 200
+// O `resumo` de Iniciar_Atividade (24/12/2026): o `texto` do pedido é longo e o Jean precisava rolar o cartão de permissão. Duas ou três frases no topo
+// dizem o que a atividade faz e o que não faz. É só do cartão: não vai para a web, como o `porque`.
+const MIN_RESUMO_DO_PEDIDO = 40
+const MAX_RESUMO_DO_PEDIDO = 400
 // Os status que a tela deixa o Jean escolher (`STATUS_DA_TELA`, mikoshi-web/servidor/tasks.ts); os outros são da plataforma.
 const STATUS_QUE_O_JEAN_MUDA = ['nova', 'pendencia', 'bloqueada', 'cancelada', 'finalizada']
 const MAX_MOTIVO_DO_STATUS = 300
@@ -104,7 +111,7 @@ function ondeDoPedido(comExecutor, onde, nada) {
 }
 
 /**
- * O `card` de `iniciar_atividade` (21/12): número do card do Azure, 3 a 9 dígitos, como número ou texto numérico. Ausente fica ausente; qualquer outra coisa
+ * O `card` de `Iniciar_Atividade` (21/12): número do card do Azure, 3 a 9 dígitos, como número ou texto numérico. Ausente fica ausente; qualquer outra coisa
  * é erro claro (um card errado leva a plataforma a ler outro card no fim da atividade).
  */
 export function cardDoPedido(card, nada) {
@@ -150,21 +157,21 @@ export function comandoDoDespertador(slug, viaSsh = process.env.MIKOSHI_VIA_SSH)
     : `node ${ESPERAR_CARTAO} ${slug}`
 }
 const comoEsperarOCartao = (slug) =>
-  `Para apresentar o próximo cartão sem o Jean precisar perguntar, rode AGORA, em segundo plano (Bash com run_in_background), \`${comandoDoDespertador(slug)}\`: ele termina quando a atividade abrir um cartão para o Jean ou acabar. Quando terminar, leia o cartão com ver_atividade e, na mesma fala, ESCREVA ao Jean o que ele pede e a sua recomendação antes de chamar a ferramenta que responde (aprovar_*, devolver_* ou responder_pergunta, a que o \`responderCom\` do cartão indica).`
+  `Para apresentar o próximo cartão sem o Jean precisar perguntar, rode AGORA, em segundo plano (Bash com run_in_background), \`${comandoDoDespertador(slug)}\`: ele termina quando a atividade abrir um cartão para o Jean ou acabar. Quando terminar, leia o cartão com ver_atividade e, na mesma fala, ESCREVA ao Jean o que ele pede e a sua recomendação antes de chamar a ferramenta que responde (Aprovar_*, Devolver_* ou Responder_Pergunta, a que o \`responderCom\` do cartão indica): é a leitura que libera a resposta.`
 
 /** O que vale para as ferramentas que gravam; vai ao modelo junto com as instruções de leitura. */
 export const INSTRUCOES_DA_ESCRITA = [
   // O cliente corta as instruções de um servidor em 2048 caracteres (`CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH`), somadas às de
   // leitura: linha nova aqui tem de caber, e a suíte confere. Regra de uma ferramenta só vai na descrição dela.
-  'As ferramentas cuja descrição começa por um verbo em MAIÚSCULAS (GRAVA, LIGA, CANCELA, SINCRONIZA e outros) agem em nome do Jean, e o cliente pede o ok dele num cartão de permissão a cada chamada: esse cartão é o ok dele, não peça para liberar sem cartão.',
+  'As ferramentas de nome com inicial maiúscula e descrição que começa por um verbo em MAIÚSCULAS (GRAVA, LIGA, CANCELA e outros) agem em nome do Jean, e o cliente pede o ok dele num cartão de permissão a cada chamada: esse cartão é o ok dele, não peça para liberar sem cartão.',
   // O cartão é do cliente: não se sabe se o do celular mostra a entrada inteira. O texto na conversa é o que
   // o Jean confere de certeza, e não custa uma ida e volta a mais (vai na mesma fala da chamada).
   'Na mesma fala em que chamar uma delas, escreva antes o texto exato que vai gravar, para o Jean conferir mesmo que o cartão não o mostre inteiro.',
   'Só grave como do Jean o que ele disse ou aprovou nesta conversa; nota sua vai com autor "chat". Não complete o que ele não disse: pergunte.',
   'Só registre task quando o Jean pedir para registrar; achado ou ideia sua não vira task por conta própria.',
-  'Quando o Jean pedir uma atividade (ele pode dizer "gere a SPEC"), escreva o PEDIDO, não a SPEC: quem a escreve é a PO da atividade. Mostre o pedido e chame iniciar_atividade na mesma fala. Nunca use /exec-spec.',
+  'Quando o Jean pedir uma atividade (ele pode dizer "gere a SPEC"), escreva o PEDIDO, não a SPEC: quem a escreve é a PO da atividade. Mostre o pedido e chame Iniciar_Atividade na mesma fala. Nunca use /exec-spec.',
   // 05/12 (decisão do Jean): o cartão da atividade aparece na conversa, com a recomendação da sessão; não há chat da web para isso.
-  'Cartão aberto de uma atividade: leia-o (ver_atividade), diga em poucas linhas o que ele pede e a sua recomendação, e responda com a ferramenta de `responderCom` (aprovar_*, devolver_*, responder_pergunta), copiando assunto, efeito e protocolo. Se o cartão traz `perguntarAssim`, abra antes esse cartão de pergunta ao Jean (AskUserQuestion), como veio.'
+  'Cartão aberto de uma atividade: leia-o (ver_atividade), diga em poucas linhas o que ele pede e a sua recomendação, e responda com a de `responderCom` (Aprovar_*, Devolver_*, Responder_Pergunta), copiando assunto e efeito. Se o cartão traz `perguntarAssim`, abra antes esse cartão de pergunta ao Jean (AskUserQuestion), como veio.'
 ].join('\n')
 
 const ehTexto = (v) => typeof v === 'string'
@@ -242,23 +249,26 @@ function projetoDaPasta(casa, pasta) {
 // cabeçalho, o nome da atividade cortado, um número de 13 dígitos e um "Porque" em prosa livre que terminava em "Aprovo". O aplicativo do
 // Claude desenha o cabeçalho com o NOME da ferramenta e o corpo com os campos da chamada em ordem alfabética, então a ação passou a ser o
 // nome (uma ferramenta por ação) e os campos foram escolhidos para a ordem alfabética ser a ordem de leitura: assunto, efeito, escolha(s),
-// nota, porque, protocolo. `assunto` e `efeito` são escritos pela plataforma (mcp-leitura.mjs) e conferidos aqui, depois do clique.
+// nota, porque. `assunto` e `efeito` são escritos pela plataforma (mcp-leitura.mjs) e conferidos aqui, depois do clique.
 
 const OKS_DA_ATIVIDADE = [
-  { tipo: 'gate-spec', sufixo: 'spec', nome: 'SPEC', ok: 'o ok da SPEC', quando: 'Aprovar libera o plano; devolver manda a PO revisar a SPEC.' },
-  { tipo: 'gate-plano', sufixo: 'plano', nome: 'plano', ok: 'o ok do plano', quando: 'Aprovar começa a execução; devolver manda a Arquiteta revisar o plano.' },
-  { tipo: 'gate-merge', sufixo: 'merge', nome: 'merge', ok: 'o ok do merge', quando: 'Aprovar faz o merge e fecha a atividade; devolver não mergeia e a atividade volta para ajuste. Nunca decida sem ter lido o cartão inteiro.' },
-  { tipo: 'gate-conclusao', sufixo: 'conclusao', nome: 'conclusão', ok: 'o ok da conclusão', quando: 'Aprovar fecha a atividade; devolver a mantém aberta para ajuste. Nunca decida sem ter lido o cartão inteiro.' }
+  { tipo: 'gate-spec', sufixo: 'SPEC', nome: 'SPEC', ok: 'o ok da SPEC', quando: 'Aprovar libera o plano; devolver manda a PO revisar a SPEC.' },
+  { tipo: 'gate-plano', sufixo: 'Plano', nome: 'Plano', ok: 'o ok do plano', quando: 'Aprovar começa a execução; devolver manda a Arquiteta revisar o plano.' },
+  { tipo: 'gate-merge', sufixo: 'Merge', nome: 'Merge', ok: 'o ok do merge', quando: 'Aprovar faz o merge e fecha a atividade; devolver não mergeia e a atividade volta para ajuste. Nunca decida sem ter lido o cartão inteiro.' },
+  { tipo: 'gate-conclusao', sufixo: 'Conclusao', nome: 'Conclusão', ok: 'o ok da conclusão', quando: 'Aprovar fecha a atividade; devolver a mantém aberta para ajuste. Nunca decida sem ter lido o cartão inteiro.' }
 ]
 
 const DESCRICAO_DE_ASSUNTO_DO_CARTAO = 'COPIE de `responderCom` do cartão (ver_atividade ou esperando_voce): a plataforma escreve este texto e o confere; mudou, ela recusa.'
+// O `protocolo` das nove ferramentas que respondem um cartão virou recurso de emergência (24/12/2026): o Jean o via no cartão de permissão
+// como um código sem sentido. A trava "a resposta vai ao cartão que foi LIDO" agora é da plataforma (mcp-lidos.mjs), sem código à vista.
+const DESCRICAO_DO_PROTOCOLO_DO_CARTAO = 'Só quando a plataforma pedir: o `id` do cartão que você leu.'
 
 /** O que vale para as nove, na descrição de cada uma: o cliente corta a descrição em 2048 caracteres, então sem repetição à toa. */
 const ANTES_DE_RESPONDER =
   'Antes: leia o cartão (ver_atividade) e o que ele cita (ler_documento). Na MESMA fala da chamada, e antes dela, escreva ao Jean, em poucas linhas, o que o cartão pede e a sua recomendação, também quando foi a espera em segundo plano que acordou você: sem isso ele só vê o cartão de permissão. O ok é dado UMA vez, no cartão de permissão desta chamada: chame já a ferramenta da decisão que você recomenda e, se ele negar, pergunte o que ele quer; nunca pergunte o ok antes, em cartão de pergunta.'
 
 const COMO_COPIAR =
-  '`assunto`, `efeito` e `protocolo`: copie de `responderCom` do cartão, sem mudar nada; a plataforma os confere e, se não baterem, recusa sem gravar e diz o texto certo.'
+  '`assunto` e `efeito`: copie de `responderCom` do cartão, sem mudar nada; a plataforma os confere e, se não baterem, recusa sem gravar e diz o texto certo. A resposta só vale para o cartão que você LEU nesta sessão com ver_atividade.'
 
 const REGRA_DO_PORQUE = (inicio) =>
   `\`porque\` é a sua recomendação, e o que o Jean lê no cartão: começa por "${inicio}" (ou por "Você pediu..." quando a decisão veio dele nesta conversa), até 3 frases (de ${MIN_PORQUE_DO_CARTAO} a ${MAX_PORQUE_DA_RECOMENDACAO} caracteres), em palavras simples e sem apelido interno do cartão ("p-3", "C5", "AC-2"): diga a coisa pelo nome. Nunca escreva "Aprovo": o ok é do Jean. Não é gravado.`
@@ -268,10 +278,10 @@ const DEPOIS_DE_RESPONDER = 'Depois de responder, siga o `proximoPasso`.'
 /** Os inícios que o `porque` pode ter. "Você " é o caso em que a decisão veio do Jean na conversa ("Você pediu para devolver: ..."). */
 const INICIOS_DO_PORQUE = { aprovar: ['Recomendo aprovar', 'Você '], devolver: ['Recomendo devolver', 'Você '], responder: ['Recomendo', 'Você '] }
 
-function ferramentasDeResposta({ casa, chamarAWeb }) {
+function ferramentasDeResposta({ casa, chamarAWeb, pastaDeLidos, sessao }) {
   const campoAssunto = { type: 'string', description: `O assunto do cartão. ${DESCRICAO_DE_ASSUNTO_DO_CARTAO}` }
   const campoEfeito = { type: 'string', description: `O que acontece se o Jean permitir. ${DESCRICAO_DE_ASSUNTO_DO_CARTAO}` }
-  const campoProtocolo = { type: 'string', description: 'O `protocolo` do cartão em `responderCom`: o id dele. Fica por último no cartão de permissão.' }
+  const campoProtocolo = { type: 'string', description: DESCRICAO_DO_PROTOCOLO_DO_CARTAO }
   const campoPorque = (inicio) => ({
     type: 'string',
     description: `A sua recomendação em 1 a 3 frases (de ${MIN_PORQUE_DO_CARTAO} a ${MAX_PORQUE_DA_RECOMENDACAO} caracteres), começando por "${inicio}" (ou "Você pediu..." se a decisão veio do Jean). Sem apelido interno, nunca "Aprovo". Não é gravado.`
@@ -286,7 +296,7 @@ function ferramentasDeResposta({ casa, chamarAWeb }) {
     const aprovar = decisao === 'aprovar'
     const comEscolhas = tipo === 'gate-spec'
     return {
-      name: `${decisao}_${sufixo}`,
+      name: `${aprovar ? 'Aprovar' : 'Devolver'}_${sufixo}`,
       title: `${aprovar ? 'Aprovar' : 'Devolver'} ${nome}`,
       tipoDoCartao: tipo,
       decisao,
@@ -310,7 +320,7 @@ function ferramentasDeResposta({ casa, chamarAWeb }) {
           porque: campoPorque(aprovar ? 'Recomendo aprovar' : 'Recomendo devolver'),
           protocolo: campoProtocolo
         },
-        required: ['assunto', 'efeito', ...(aprovar ? [] : ['nota']), 'porque', 'protocolo'],
+        required: ['assunto', 'efeito', ...(aprovar ? [] : ['nota']), 'porque'],
         additionalProperties: false
       }
     }
@@ -318,8 +328,8 @@ function ferramentasDeResposta({ casa, chamarAWeb }) {
   const definicoes = [
     ...OKS_DA_ATIVIDADE.flatMap((ok) => [deOk(ok, 'aprovar'), deOk(ok, 'devolver')]),
     {
-      name: 'responder_pergunta',
-      title: 'Responder pergunta',
+      name: 'Responder_Pergunta',
+      title: 'Responder Pergunta',
       tipoDoCartao: null,
       decisao: undefined,
       description:
@@ -343,7 +353,7 @@ function ferramentasDeResposta({ casa, chamarAWeb }) {
           porque: campoPorque('Recomendo'),
           protocolo: campoProtocolo
         },
-        required: ['assunto', 'efeito', 'porque', 'protocolo'],
+        required: ['assunto', 'efeito', 'porque'],
         additionalProperties: false
       }
     }
@@ -359,24 +369,58 @@ function ferramentasDeResposta({ casa, chamarAWeb }) {
   }
   const rotulosDe = (opcoes) => (Array.isArray(opcoes) ? opcoes : []).map((o) => (ehTexto(o) ? o : o?.rotulo)).filter(ehTexto)
 
+  /** Qual a ferramenta certa para um cartão aberto (a mesma regra de `ferramentaDoCartao`, para a recusa dizer o nome). */
+  const certaParaOCartao = (c) =>
+    /^gate-/.test(c.tipo ?? '') ? `${ferramentaDoCartao(c.tipo, 'aprovar')} ou ${ferramentaDoCartao(c.tipo, 'devolver')}` : 'Responder_Pergunta'
+  const cartaoPeloProtocolo = (id, nada) => {
+    const achados = cartoesComOProtocolo(casa, id)
+    if (!achados.length)
+      throw new Error(`Não há cartão aberto com o protocolo ${id}: ele pode já ter sido respondido, aqui ou na web. ${nada} Confira com ver_atividade.`)
+    if (achados.length > 1)
+      throw new Error(
+        `O protocolo ${id} é ambíguo: há ${achados.length} cartões abertos com esse id (${achados.map((c) => c.atividade ?? `projeto ${c.projeto}`).join(', ')}). ${nada} Responda pela web da Mikoshi.`
+      )
+    return achados[0]
+  }
   return definicoes.map(({ tipoDoCartao, decisao, ...def }) => ({
     ...def,
     grava: true,
     async executar({ assunto, efeito, escolha, escolhas, nota, porque, protocolo } = {}) {
       const nada = 'Nada foi gravado.'
-      // 1. O cartão: o `protocolo` é o id, e ele se acha entre TODOS os cartões abertos (a regra de quem é a dona é a de `cartaoDoProjeto`).
-      if (!ehTexto(protocolo) || !protocolo.trim()) throw new Error(`protocolo: diga o id do cartão que você leu (ver_atividade). ${nada}`)
-      const id = protocolo.trim()
-      const achados = cartoesComOProtocolo(casa, id)
-      if (!achados.length)
-        throw new Error(
-          `Não há cartão aberto com o protocolo ${id}: ele pode já ter sido respondido, aqui ou na web. ${nada} Confira com ver_atividade.`
-        )
-      if (achados.length > 1)
-        throw new Error(
-          `O protocolo ${id} é ambíguo: há ${achados.length} cartões abertos com esse id (${achados.map((c) => c.atividade ?? `projeto ${c.projeto}`).join(', ')}). ${nada} Responda pela web da Mikoshi.`
-        )
-      const aberto = achados[0]
+      // O cartão aberto do tipo desta ferramenta com este `assunto`, que a sessão leu. As recusas dizem o que fazer, e todas dizem que nada foi gravado.
+      const cartaoPeloAssunto = (assuntoRecebido, nada) => {
+        const procurado = normalizarTextoDoCartao(assuntoRecebido)
+        if (!procurado) throw new Error(`assunto: copie o \`assunto\` de \`responderCom\` do cartão (ver_atividade). ${nada}`)
+        const abertos = cartoesAbertos(casa).filter((c) => c.atividade && c.responderCom)
+        const doAssunto = abertos.filter((c) => normalizarTextoDoCartao((c.responderCom.aprovar ?? c.responderCom).assunto) === procurado)
+        const doTipo = doAssunto.filter((c) => (tipoDoCartao === null ? !/^gate-/.test(c.tipo ?? '') : c.tipo === tipoDoCartao))
+        if (!doTipo.length) {
+          if (doAssunto.length) {
+            const outro = doAssunto[0]
+            throw new Error(`O cartão aberto desta atividade é ${outro.pede ?? outro.tipo}: use ${certaParaOCartao(outro)}. ${nada}`)
+          }
+          throw new Error(
+            `Não há cartão aberto com o assunto ${JSON.stringify(assuntoRecebido)}: ele pode já ter sido respondido, aqui ou na web. ${nada} Confira com ver_atividade.`
+          )
+        }
+        const lidos = doTipo.filter((c) => cartaoFoiLido({ pasta: pastaDeLidos, sessao, id: c.id }))
+        if (!lidos.length)
+          throw new Error(
+            `Este cartão ainda não foi lido nesta sessão, ou outro abriu no lugar do que você leu: leia-o com ver_atividade e apresente-o ao Jean antes de responder. Se você já leu e a recusa repetir, mande também \`protocolo\` com o \`id\` do cartão. ${nada}`
+          )
+        if (lidos.length > 1)
+          throw new Error(
+            `Há ${lidos.length} cartões abertos com este assunto e este tipo, e esta sessão leu todos (${lidos.map((c) => `${c.atividade}: ${c.id}`).join('; ')}). Mande \`protocolo\` com o \`id\` do que o Jean vai decidir. ${nada}`
+          )
+        return lidos[0]
+      }
+      // 1. O cartão (24/12/2026). Sem `protocolo`: o cartão aberto do tipo desta ferramenta cujo `assunto` é o recebido, e a sessão tem de TÊ-LO LIDO
+      // (ver_atividade ou esperando_voce o anotam em mcp-lidos.mjs). Era o `protocolo` que garantia que a resposta vai ao cartão que a sessão leu;
+      // agora a garantia é da plataforma e o código não aparece mais no cartão de permissão. Com `protocolo` (recurso de emergência) vale o de
+      // antes: acha-se pelo id entre todos os cartões abertos, e o id já prova a leitura.
+      if (protocolo !== undefined && protocolo !== null && !ehTexto(protocolo)) throw new Error(`protocolo: tem de ser texto (o id do cartão). ${nada}`)
+      const aberto = ehTexto(protocolo) && protocolo.trim() ? cartaoPeloProtocolo(protocolo.trim(), nada) : cartaoPeloAssunto(assunto, nada)
+      const id = aberto.id
       if (!aberto.atividade)
         throw new Error(`O cartão ${id} é do projeto ${aberto.projeto}, sem atividade: responde-se só na web da Mikoshi. ${nada}`)
       const atividade = exigirAtividade(aberto.atividade)
@@ -385,7 +429,7 @@ function ferramentasDeResposta({ casa, chamarAWeb }) {
       if (aberto.tipo !== tipoDoCartao && !(tipoDoCartao === null && !ehOk)) {
         const certa = ehOk
           ? `${ferramentaDoCartao(aberto.tipo, 'aprovar')} ou ${ferramentaDoCartao(aberto.tipo, 'devolver')}`
-          : 'responder_pergunta'
+          : 'Responder_Pergunta'
         throw new Error(`O cartão aberto é ${aberto.pede ?? aberto.tipo}: use ${certa}. ${nada}`)
       }
       // 3. O assunto e o efeito são os da plataforma para este cartão e esta decisão.
@@ -529,32 +573,70 @@ function adaptarDaAtividade({ textoVira } = {}) {
 
 const DESCRICAO_DO_ASSUNTO_DA_ATIVIDADE =
   'O assunto da atividade, COPIADO de `assunto` em ver_atividade ou listar_atividades: a plataforma o confere e recusa se mudar.'
-const DESCRICAO_DO_PROTOCOLO_DA_ATIVIDADE = 'O nome (slug) da atividade, como ver_atividade o devolve (o campo `atividade`).'
+// O `protocolo` (o slug) das quatro ferramentas da atividade virou opcional (24/12/2026), como o das que respondem cartão: o Jean o via no
+// cartão de permissão como um nome comprido. Sem ele a atividade é achada pelo `assunto`; com ele, o `assunto` ainda é conferido.
+const DESCRICAO_DO_PROTOCOLO_DA_ATIVIDADE = 'Só quando a plataforma pedir (assunto repetido): o nome (slug) da atividade, o campo `atividade` de ver_atividade.'
 
 /**
- * As ferramentas que gravam, sobre a mesma casa da plataforma que as de leitura. As três últimas opções só a suíte troca:
- * `fetchFn` (a rede), `pastaDaSessao` (a pasta em que a sessão do Claude Code roda; o padrão é a do processo, que o cliente
- * abre dentro da pasta do projeto) e `chaveDaConversa` (o padrão lê o cofre).
+ * A atividade, quando a sessão não mandou o `protocolo`: a que tem este `assunto` entre as em que a ferramenta pode agir hoje
+ * (`situacoes`: 'viva' e/ou 'registrada'). Nenhuma recusa dizendo isso; mais de uma recusa listando os slugs e pedindo o `protocolo`.
  */
-export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConversa }) {
+function atividadePeloAssunto(casa, assunto, situacoes, quais, nada) {
+  if (!ehTexto(assunto) || !assunto.trim()) throw new Error(`assunto: copie o \`assunto\` da atividade (ver_atividade ou listar_atividades). ${nada}`)
+  const todas = atividadesComOAssunto(casa, assunto)
+  const servem = todas.filter((x) => situacoes.includes(x.situacao))
+  if (servem.length === 1) return servem[0].slug
+  if (servem.length > 1)
+    throw new Error(
+      `Mais de uma atividade ${quais} tem o assunto ${JSON.stringify(assunto.trim())}: ${servem.map((x) => x.slug).join(', ')}. Mande \`protocolo\` com o nome da que o Jean quer. ${nada}`
+    )
+  if (todas.length)
+    throw new Error(
+      `A atividade de assunto ${JSON.stringify(assunto.trim())} (${todas.map((x) => `${x.slug}, ${x.situacao === 'viva' ? `em andamento, estado ${x.a.estado}` : 'registrada'}`).join('; ')}) não está ${quais}. ${nada}`
+    )
+  throw new Error(
+    `Nenhuma atividade ${quais} tem o assunto ${JSON.stringify(assunto.trim())}. Copie o \`assunto\` de ver_atividade ou de listar_atividades, ou mande \`protocolo\` com o nome da atividade. ${nada}`
+  )
+}
+
+/** O slug a usar: o `protocolo` mandado, ou o achado pelo `assunto`. */
+function atividadeDaChamada(casa, protocolo, assunto, situacoes, quais, nada) {
+  if (protocolo !== undefined && protocolo !== null && !(ehTexto(protocolo) && !protocolo.trim())) return exigirAtividade(protocolo)
+  return atividadePeloAssunto(casa, assunto, situacoes, quais, nada)
+}
+
+/**
+ * As ferramentas que gravam, sobre a mesma casa da plataforma que as de leitura. As opções depois da casa só a suíte troca:
+ * `fetchFn` (a rede), `pastaDaSessao` (a pasta em que a sessão do Claude Code roda; o padrão é a do processo, que o cliente
+ * abre dentro da pasta do projeto), `chaveDaConversa` (o padrão lê o cofre) e `pastaDeLidos` e `sessao` (onde a leitura dos cartões
+ * fica anotada e de quem ela é: o padrão é a pasta do usuário e a casca desta sessão, como nas ferramentas de leitura).
+ */
+export function ferramentasDeEscrita({
+  casa,
+  fetchFn,
+  pastaDaSessao,
+  chaveDaConversa,
+  pastaDeLidos = pastaDeLidosPadrao(),
+  sessao = identidadeDaSessao()
+}) {
   if (!ehTexto(casa) || !casa) throw new Error('ferramentasDeEscrita: falta a casa da plataforma')
   // A chamada à web (a chave, a espera, as recusas) é a mesma das ferramentas do ambiente: mora em mcp-web.mjs.
   const chamarAWeb = criarChamadaAWeb({ casa, fetchFn, chaveDaConversa })
   const projetoDaSessao = () => projetoDaPasta(casa, pastaDaSessao ?? process.cwd())
 
-  const respostasDeCartao = ferramentasDeResposta({ casa, chamarAWeb })
+  const respostasDeCartao = ferramentasDeResposta({ casa, chamarAWeb, pastaDeLidos, sessao })
 
   return [
     {
-      name: 'iniciar_atividade',
+      name: 'Iniciar_Atividade',
       // 22/12: a web passou a ignorar o `prova` (a atividade de prova no teste do cliente roda em instância, que agora tem a VPN e a credencial pela VPS). Sessão de
       // Claude Code aberta antes ainda o manda: o servidor o descarta em silêncio (`argumentosAposentados`, mcp-da-mikoshi.mjs), sem erro e sem repassar à web.
       aposentados: ['prova'],
       // O nome que o cliente pode mostrar no cartão de permissão: é o botão do Jean.
-      title: 'Iniciar atividade',
+      title: 'Iniciar Atividade',
       grava: true,
       description:
-        'GRAVA em nome do Jean e ABRE uma atividade na Mikoshi: ela começa a rodar e a gastar na hora. Use quando o Jean pedir a atividade (ele pode dizer "gere a SPEC": o que você escreve é o PEDIDO; a SPEC é da PO de dentro da atividade, que pergunta o que faltar pelos cartões). Na mesma fala, escreva o pedido inteiro para ele ler e chame a ferramenta: o cartão de permissão é o botão "Iniciar atividade" dele. `assunto`: o título curto, numa linha (vira o nome da atividade). `texto`: o corpo do pedido, sem repetir o título: o que ele quer e por quê, nas palavras dele; o cartão de permissão mostra texto cru, então use lista no lugar de tabela markdown; o que vocês levantaram nesta conversa (onde fica, o que já existe, um exemplo); o card do Azure pelo código e nome, se houver, com o que dele importa (consultar_card); as decisões que ele já tomou e o que fica de fora. Não escreva critérios de aceite, fases nem o como: isso é da PO e da Arquiteta. Nunca comece com /exec-spec. `projeto` é o da pasta desta sessão. Projeto sem executor: uma atividade de cada vez, e com a Arquiteta ocupada nele a plataforma recusa. Projeto com executor: NÃO escolha a pista e NÃO pergunte ao Jean onde rodar; deixe `onde` de fora e a plataforma escolhe (a instância, em paralelo, se o teto do projeto tem vaga; senão a VPS, uma por vez). `onde: "vps"` só quando a atividade precisa de preview (é a única coisa que a instância ainda recusa); `onde: "instancia"` só quando o Jean pedir de propósito. Com as duas pistas ocupadas a recusa diz o que ocupa cada uma: conte ao Jean, sem perguntar onde abrir. Se o executor estiver fora do ar ou a instância no teto, a plataforma abre na VPS e a resposta diz (`pista`, `pistaPor`): informe ao Jean em que pista abriu. Depois de abrir, siga o `proximoPasso` da resposta para esperar o primeiro cartão; os oks (SPEC, plano, merge) o Jean dá aqui, pelas ferramentas aprovar_* e devolver_*, ou na web.',
+        'GRAVA em nome do Jean e ABRE uma atividade na Mikoshi: ela começa a rodar e a gastar na hora. Use quando o Jean pedir a atividade (ele pode dizer "gere a SPEC": o que você escreve é o PEDIDO; a SPEC é da PO de dentro da atividade, que pergunta o que faltar pelos cartões). Na mesma fala, escreva o pedido inteiro para ele ler e chame a ferramenta: o cartão de permissão é o botão "Iniciar atividade" dele. `assunto`: o título curto, numa linha (vira o nome da atividade). `resumo`: 2 a 3 frases em palavras simples, sem apelido interno, do que a atividade vai fazer e do que NÃO vai fazer; é o que o Jean lê primeiro no cartão e não vai para a atividade. `texto`: o corpo do pedido, sem repetir o título: o que ele quer e por quê, nas palavras dele; o cartão de permissão mostra texto cru, então use lista no lugar de tabela markdown; o que vocês levantaram nesta conversa (onde fica, o que já existe, um exemplo); o card do Azure pelo código e nome, se houver, com o que dele importa (consultar_card); as decisões que ele já tomou e o que fica de fora. Não escreva critérios de aceite, fases nem o como: isso é da PO e da Arquiteta. Nunca comece com /exec-spec. `projeto` é o da pasta desta sessão. Projeto sem executor: uma atividade de cada vez, e com a Arquiteta ocupada nele a plataforma recusa. Projeto com executor: NÃO escolha a pista e NÃO pergunte ao Jean onde rodar; deixe `onde` de fora e a plataforma escolhe (a instância, em paralelo, se o teto do projeto tem vaga; senão a VPS, uma por vez; com as duas ocupadas ela recusa e diz o que ocupa cada uma: conte ao Jean). `onde: "vps"` só se a atividade precisa de preview (a instância ainda o recusa); `onde: "instancia"` só quando o Jean pedir de propósito. Se o executor estiver fora do ar ou a instância no teto, ela abre na VPS e a resposta diz (`pista`, `pistaPor`): informe ao Jean. Depois de abrir, siga o `proximoPasso` da resposta para esperar o primeiro cartão; os oks (SPEC, plano, merge) o Jean dá aqui, pelas ferramentas Aprovar_* e Devolver_*, ou na web.',
       // 24/12/2026: o cartão de permissão mostra os campos em ordem alfabética, e o Jean lia `Card`, `Pedido` (o título e o corpo juntos, com a
       // tabela em barras) e o `Projeto` só no fim. Agora o `assunto` abre, o `texto` fecha, e o servidor monta o pedido que a web recebe.
       inputSchema: {
@@ -580,12 +662,16 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
             type: 'string',
             description: 'Apelido do projeto (ex.: rein, dkt): o da pasta desta sessão.'
           },
+          resumo: {
+            type: 'string',
+            description: `De ${MIN_RESUMO_DO_PEDIDO} a ${MAX_RESUMO_DO_PEDIDO} caracteres, 2 a 3 frases em palavras simples (sem apelido interno): o que a atividade vai fazer e o que NÃO vai fazer. Só para o cartão de permissão: não vai para a atividade.`
+          },
           texto: {
             type: 'string',
             description: `O corpo do pedido, sem repetir o título. O assunto e o texto juntos têm de ter de ${MIN_PEDIDO_DA_ATIVIDADE} a ${MAX_PEDIDO_DA_ATIVIDADE} caracteres. Texto cru: lista no lugar de tabela markdown.`
           }
         },
-        required: ['assunto', 'projeto', 'texto'],
+        required: ['assunto', 'projeto', 'resumo', 'texto'],
         additionalProperties: false
       },
       // Sessão aberta antes de 24/12/2026 chama com `pedido` (título na primeira linha) e sem `assunto`/`texto`: a primeira linha não vazia vira o
@@ -593,12 +679,13 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
       adaptar(argumentos) {
         if (!ehObjeto(argumentos) || argumentos.pedido === undefined || argumentos.texto !== undefined) return { argumentos }
         const { pedido, ...resto } = argumentos
-        if (!ehTexto(pedido)) return { argumentos: { ...resto, assunto: resto.assunto ?? '', texto: pedido }, formatoAntigo: true }
-        if (resto.assunto !== undefined) return { argumentos: { ...resto, texto: pedido }, formatoAntigo: true }
+        // `resumo` entra vazio só para passar a conferência de obrigatórios: no formato antigo ele não existe e não é exigido.
+        if (!ehTexto(pedido)) return { argumentos: { ...resto, assunto: resto.assunto ?? '', resumo: resto.resumo ?? '', texto: pedido }, formatoAntigo: true }
+        if (resto.assunto !== undefined) return { argumentos: { ...resto, resumo: resto.resumo ?? '', texto: pedido }, formatoAntigo: true }
         const linhas = pedido.trim().split('\n')
-        return { argumentos: { ...resto, assunto: linhas[0].trim(), texto: linhas.slice(1).join('\n').trim() }, formatoAntigo: true }
+        return { argumentos: { ...resto, assunto: linhas[0].trim(), resumo: resto.resumo ?? '', texto: linhas.slice(1).join('\n').trim() }, formatoAntigo: true }
       },
-      async executar({ projeto, assunto, texto: corpoDoPedido, onde, card, confirmar_outro_projeto: outroProjeto } = {}, { formatoAntigo = false } = {}) {
+      async executar({ projeto, assunto, resumo, texto: corpoDoPedido, onde, card, confirmar_outro_projeto: outroProjeto } = {}, { formatoAntigo = false } = {}) {
         const apelido = exigirProjeto(casa, projeto)
         if (!ehTexto(assunto) || !assunto.trim()) throw new Error('assunto: escreva o título da atividade, numa linha. Nada foi aberto.')
         if (!ehTexto(corpoDoPedido)) throw new Error('texto: escreva o corpo do pedido. Nada foi aberto.')
@@ -607,6 +694,14 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
         // comprida dela passa como passava (a web corta o nome da atividade por conta própria).
         if (/[\r\n]/.test(titulo) || (!formatoAntigo && titulo.length > MAX_ASSUNTO_DO_PEDIDO))
           throw new Error(`assunto: uma linha só, de até ${MAX_ASSUNTO_DO_PEDIDO} caracteres (o resto vai em texto). Nada foi aberto.`)
+        // O resumo é do cartão de permissão e fica só nele (a web recebe o pedido sem ele). Formato antigo (`pedido`) não o tem.
+        if (!formatoAntigo) {
+          const curto = ehTexto(resumo) ? resumo.normalize('NFC').trim() : ''
+          if (curto.length < MIN_RESUMO_DO_PEDIDO || curto.length > MAX_RESUMO_DO_PEDIDO)
+            throw new Error(
+              `resumo: escreva de ${MIN_RESUMO_DO_PEDIDO} a ${MAX_RESUMO_DO_PEDIDO} caracteres (tem ${curto.length}): 2 a 3 frases em palavras simples, sem apelido interno, do que a atividade vai fazer e do que NÃO vai fazer. É o que o Jean lê primeiro no cartão. Nada foi aberto.`
+            )
+        }
         // O pedido que a web recebe: o título e, depois de uma linha em branco, o corpo. Os tetos de sempre valem para ele montado.
         const texto = corpoDoPedido.trim() ? `${titulo}\n\n${corpoDoPedido.trim()}` : titulo
         if (/^\/exec-(spec|plan)\b/i.test(texto))
@@ -668,13 +763,13 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
     {
       // 18/12: começar uma atividade REGISTRADA (anotada para depois pela Arquiteta). Em projeto com executor a web lança uma
       // instância própria para ela e o slug que passa a rodar vem na resposta; por isso o próximo passo usa o slug DEVOLVIDO.
-      name: 'assumir_atividade',
-      aposentados: ['prova'], // ver o comentário de `iniciar_atividade`
-      title: 'Assumir atividade',
+      name: 'Assumir_Atividade',
+      aposentados: ['prova'], // ver o comentário de `Iniciar_Atividade`
+      title: 'Assumir Atividade',
       grava: true,
       description:
-        'GRAVA em nome do Jean e COMEÇA uma atividade que estava só REGISTRADA (anotada para depois, esperando a vez): ela sai de "registrada" e passa a rodar e a gastar na hora, com a PO partindo do rascunho da SPEC. Use quando o Jean pedir para começá-la. Recusa o que não está registrada, o projeto que já tem atividade viva ou chegou ao teto, e o executor fora do ar; a recusa da plataforma vem no erro, e nada começa. `assunto` e `protocolo`: copie de listar_atividades (`assunto` e `atividade`); a plataforma confere o assunto e recusa se mudar. Projeto com executor: NÃO escolha a pista e NÃO pergunte ao Jean onde rodar; deixe `onde` de fora e a plataforma escolhe (a instância, em paralelo, se o teto tem vaga; senão a VPS, uma por vez). `onde: "vps"` só quando a atividade precisa de preview (é a única coisa que a instância ainda recusa); `onde: "instancia"` só quando o Jean pedir de propósito. Com as duas pistas ocupadas a plataforma recusa e a recusa diz o que ocupa cada uma: conte ao Jean, sem perguntar onde começar. Com o executor fora do ar ou a instância no teto a plataforma começa na VPS e a resposta diz (`pista`, `pistaPor`): informe ao Jean em que pista começou.',
-      // Os campos em ordem alfabética: é a ordem em que o cartão de permissão os mostra (assunto primeiro, protocolo, o nome comprido, por último).
+        'GRAVA em nome do Jean e COMEÇA uma atividade que estava só REGISTRADA (anotada para depois, esperando a vez): ela sai de "registrada" e passa a rodar e a gastar na hora, com a PO partindo do rascunho da SPEC. Use quando o Jean pedir para começá-la. Recusa o que não está registrada, o projeto que já tem atividade viva ou chegou ao teto, e o executor fora do ar; a recusa da plataforma vem no erro, e nada começa. `assunto`: copie de listar_atividades; a plataforma o confere, recusa se mudar e acha a atividade por ele (com dois iguais ela pede `protocolo`, o nome da atividade). Projeto com executor: NÃO escolha a pista e NÃO pergunte ao Jean onde rodar; deixe `onde` de fora e a plataforma escolhe (a instância, em paralelo, se o teto tem vaga; senão a VPS, uma por vez). `onde: "vps"` só quando a atividade precisa de preview (é a única coisa que a instância ainda recusa); `onde: "instancia"` só quando o Jean pedir de propósito. Com as duas pistas ocupadas a plataforma recusa e a recusa diz o que ocupa cada uma: conte ao Jean, sem perguntar onde começar. Com o executor fora do ar ou a instância no teto a plataforma começa na VPS e a resposta diz (`pista`, `pistaPor`): informe ao Jean em que pista começou.',
+      // Os campos em ordem alfabética: é a ordem em que o cartão de permissão os mostra (assunto primeiro; o `protocolo`, só quando mandado, por último).
       inputSchema: {
         type: 'object',
         properties: {
@@ -685,14 +780,14 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
             description:
               'Normalmente OMITA: a plataforma escolhe a pista. "vps" só quando a atividade precisa de preview (a instância ainda o recusa); "instancia" só quando o Jean pedir de propósito. Nunca pergunte ao Jean onde rodar. Em projeto sem executor é ignorado.'
           },
-          protocolo: { type: 'string', description: 'O nome (slug) da atividade REGISTRADA, como listar_atividades o devolve (o campo `atividade`).' }
+          protocolo: { type: 'string', description: DESCRICAO_DO_PROTOCOLO_DA_ATIVIDADE }
         },
-        required: ['assunto', 'protocolo'],
+        required: ['assunto'],
         additionalProperties: false
       },
       adaptar: adaptarDaAtividade(),
-      async executar({ assunto, onde, protocolo: atividade } = {}, { formatoAntigo = false } = {}) {
-        exigirAtividade(atividade)
+      async executar({ assunto, onde, protocolo } = {}, { formatoAntigo = false } = {}) {
+        const atividade = atividadeDaChamada(casa, protocolo, assunto, ['registrada'], 'registrada', 'Nada foi começado.')
         const achada = lerAtividade(casa, atividade)
         if (!achada)
           throw new Error(
@@ -745,7 +840,7 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
       // recomendação da sessão). A resposta é gravada pela web (`POST /api/atividades/<slug>/responder`), com as mesmas conferências
       // do cartão da tela; aqui se confere antes o que dá para conferir sem ela, para a recusa sair ANTES do cartão de permissão.
       name: 'responder_cartao',
-      // 24/12/2026: substituída pelas nove ferramentas de `ferramentasDeResposta` (aprovar_*, devolver_*, responder_pergunta). Fica ATENDIDA
+      // 24/12/2026: substituída pelas nove ferramentas de `ferramentasDeResposta` (Aprovar_*, Devolver_*, Responder_Pergunta). Fica ATENDIDA
       // e fora do `tools/list` para a sessão aberta antes da mudança, que guarda a lista antiga e continua chamando por este nome, com
       // atividade em andamento. Sai depois que as sessões antigas acabarem.
       oculta: true,
@@ -950,11 +1045,11 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
       }
     },
     {
-      name: 'mandar_recado',
-      title: 'Mandar recado',
+      name: 'Mandar_Recado',
+      title: 'Mandar Recado',
       grava: true,
       description:
-        'GRAVA em nome do Jean um recado para a Arquiteta de uma atividade EM ANDAMENTO: uma orientação ou correção no meio do caminho, que não é resposta de cartão. Não interrompe nada: ela lê na próxima volta (ao chamar a próxima ferramenta); se estiver parada esperando um cartão, só lê depois que ele for respondido. Cabe um recado por vez: com um ainda não lido, a plataforma recusa. `assunto` e `protocolo`: copie de ver_atividade (`assunto` e `atividade`); a plataforma confere o assunto e recusa se mudar. `mensagem` são as palavras do Jean, como ele disse nesta conversa; escreva-a na fala antes de chamar. Para responder um cartão aberto são aprovar_*, devolver_* e responder_pergunta; para parar a atividade é cancelar_atividade.',
+        'GRAVA em nome do Jean um recado para a Arquiteta de uma atividade EM ANDAMENTO: uma orientação ou correção no meio do caminho, que não é resposta de cartão. Não interrompe nada: ela lê na próxima volta (ao chamar a próxima ferramenta); se estiver parada esperando um cartão, só lê depois que ele for respondido. Cabe um recado por vez: com um ainda não lido, a plataforma recusa. `assunto`: copie de ver_atividade; a plataforma o confere, recusa se mudar e acha a atividade por ele (com dois iguais ela pede `protocolo`, o nome da atividade). `mensagem` são as palavras do Jean, como ele disse nesta conversa; escreva-a na fala antes de chamar. Para responder um cartão aberto são Aprovar_*, Devolver_* e Responder_Pergunta; para parar a atividade é Cancelar_Atividade.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -965,12 +1060,12 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
           },
           protocolo: { type: 'string', description: DESCRICAO_DO_PROTOCOLO_DA_ATIVIDADE }
         },
-        required: ['assunto', 'mensagem', 'protocolo'],
+        required: ['assunto', 'mensagem'],
         additionalProperties: false
       },
       adaptar: adaptarDaAtividade({ textoVira: 'mensagem' }),
-      async executar({ assunto, mensagem: texto, protocolo: atividade } = {}, { formatoAntigo = false } = {}) {
-        exigirAtividade(atividade)
+      async executar({ assunto, mensagem: texto, protocolo } = {}, { formatoAntigo = false } = {}) {
+        const atividade = atividadeDaChamada(casa, protocolo, assunto, ['viva'], 'em andamento', 'Nada foi gravado.')
         if (!ehTexto(texto) || !texto.trim())
           throw new Error('mensagem: escreva o recado, nas palavras do Jean. Nada foi gravado.')
         const recado = texto.trim()
@@ -1005,11 +1100,11 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
       }
     },
     {
-      name: 'cancelar_atividade',
-      title: 'Cancelar atividade',
+      name: 'Cancelar_Atividade',
+      title: 'Cancelar Atividade',
       grava: true,
       description:
-        'CANCELA uma atividade em nome do Jean, só quando ele pedir. Se ela está EM ANDAMENTO, o pedido vai à Arquiteta, que é quem cancela: ela fecha a fase, a branch e o preview na próxima volta (não é na hora; se estiver parada num cartão, só depois que ele for respondido). Se está só REGISTRADA (anotada para depois, nada rodou), sai na hora para o histórico como cancelada. Atividade já fechada é recusada. `assunto` e `protocolo`: copie de ver_atividade (`assunto` e `atividade`); a plataforma confere o assunto e recusa se mudar. `motivo` é o porquê, nas palavras do Jean: vai para a Arquiteta e é o que ele lê no cartão de permissão. Cancelar não desfaz o que já foi mergeado.',
+        'CANCELA uma atividade em nome do Jean, só quando ele pedir. Se ela está EM ANDAMENTO, o pedido vai à Arquiteta, que é quem cancela: ela fecha a fase, a branch e o preview na próxima volta (não é na hora; se estiver parada num cartão, só depois que ele for respondido). Se está só REGISTRADA (anotada para depois, nada rodou), sai na hora para o histórico como cancelada. Atividade já fechada é recusada. `assunto`: copie de ver_atividade; a plataforma o confere, recusa se mudar e acha a atividade por ele (com dois iguais ela pede `protocolo`, o nome da atividade). `motivo` é o porquê, nas palavras do Jean: vai para a Arquiteta e é o que ele lê no cartão de permissão. Cancelar não desfaz o que já foi mergeado.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1020,12 +1115,12 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
           },
           protocolo: { type: 'string', description: DESCRICAO_DO_PROTOCOLO_DA_ATIVIDADE }
         },
-        required: ['assunto', 'motivo', 'protocolo'],
+        required: ['assunto', 'motivo'],
         additionalProperties: false
       },
       adaptar: adaptarDaAtividade(),
-      async executar({ assunto, motivo, protocolo: atividade } = {}, { formatoAntigo = false } = {}) {
-        exigirAtividade(atividade)
+      async executar({ assunto, motivo, protocolo } = {}, { formatoAntigo = false } = {}) {
+        const atividade = atividadeDaChamada(casa, protocolo, assunto, ['viva', 'registrada'], 'registrada ou em andamento', 'Nada foi cancelado.')
         const porque = ehTexto(motivo) ? motivo.trim() : ''
         if (porque.length < MIN_MOTIVO_DO_CANCELAMENTO || porque.length > MAX_TEXTO)
           throw new Error(
@@ -1088,11 +1183,11 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
       }
     },
     {
-      name: 'derrubar_preview',
-      title: 'Derrubar preview',
+      name: 'Derrubar_Preview',
+      title: 'Derrubar Preview',
       grava: true,
       description:
-        'DERRUBA o preview (o sistema de demonstração) que uma atividade subiu, com o ok do Jean no cartão de permissão. Só quando ele pedir: quem estiver olhando a tela do preview perde o acesso, e a QA que ainda for provar por ele precisa subi-lo de novo. Não mexe no código nem na atividade. `assunto` e `protocolo`: copie de ver_atividade (`assunto` e `atividade`); a plataforma confere o assunto e recusa se mudar. `porque` diz em 1 a 3 frases por que derrubar: é o que ele lê no cartão.',
+        'DERRUBA o preview (o sistema de demonstração) que uma atividade subiu, com o ok do Jean no cartão de permissão. Só quando ele pedir: quem estiver olhando a tela do preview perde o acesso, e a QA que ainda for provar por ele precisa subi-lo de novo. Não mexe no código nem na atividade. `assunto`: copie de ver_atividade; a plataforma o confere, recusa se mudar e acha a atividade por ele (com dois iguais ela pede `protocolo`, o nome da atividade). `porque` diz em 1 a 3 frases por que derrubar: é o que ele lê no cartão.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1103,12 +1198,12 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
           },
           protocolo: { type: 'string', description: DESCRICAO_DO_PROTOCOLO_DA_ATIVIDADE }
         },
-        required: ['assunto', 'porque', 'protocolo'],
+        required: ['assunto', 'porque'],
         additionalProperties: false
       },
       adaptar: adaptarDaAtividade(),
-      async executar({ assunto, porque, protocolo: atividade } = {}, { formatoAntigo = false } = {}) {
-        exigirAtividade(atividade)
+      async executar({ assunto, porque, protocolo } = {}, { formatoAntigo = false } = {}) {
+        const atividade = atividadeDaChamada(casa, protocolo, assunto, ['viva'], 'em andamento', 'Nada foi feito.')
         const razao = ehTexto(porque) ? porque.trim() : ''
         if (razao.length < MIN_PORQUE_DO_CARTAO || razao.length > MAX_PORQUE_DO_CARTAO)
           throw new Error(
@@ -1140,7 +1235,8 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
       }
     },
     {
-      name: 'responder_po',
+      name: 'Responder_PO',
+      title: 'Responder PO',
       grava: true,
       description:
         'GRAVA em nome do Jean. Responde às perguntas (ou à proposta de divisão) que a PO deixou numa task parada em "espera você": registra a resposta como comentário do Jean e devolve a task à fila da PO, que roda de novo sozinha e lê a resposta. `resposta` é o que o Jean disse nesta conversa, nas palavras dele, cobrindo cada pergunta (para a divisão: "sim" ou o ajuste). Só chame depois de ele dar a resposta; nunca responda por ele. Leia a task com ver_task antes. Não serve para cartão de atividade (SPEC, plano, merge): esse se responde na web.',
@@ -1175,7 +1271,7 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
         }
         if (task.status !== 'espera-voce' || exibido !== 'espera-voce' || correndo) {
           throw new Error(
-            `A task ${id} não está esperando resposta à PO: o status dela é "${exibido}". responder_po só vale para task em "espera você" com perguntas da PO; para deixar um comentário, use comentar_task.`
+            `A task ${id} não está esperando resposta à PO: o status dela é "${exibido}". Responder_PO só vale para task em "espera você" com perguntas da PO; para deixar um comentário, use Comentar_Task.`
           )
         }
         const comentou = comentar({ ...base, de: 'jean', texto, via: VIA })
@@ -1202,10 +1298,10 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
       }
     },
     {
-      name: 'mudar_status_da_task',
-      title: 'Mudar status da task',
+      name: 'Mudar_Status_da_Task',
+      title: 'Mudar Status da Task',
       grava: true,
-      description: `GRAVA em nome do Jean o status de uma task, só quando ele pedir. \`para\` é um dos que a tela oferece: ${STATUS_QUE_O_JEAN_MUDA.join(', ')}. Os outros ("aberta", "executando", "espera-voce", "erro") são da plataforma e não se mudam por aqui. \`motivo\` (até ${MAX_MOTIVO_DO_STATUS} caracteres) vai só com "bloqueada" ou "cancelada", nas palavras dele. Finalizar ou cancelar a task não mexe na atividade ligada a ela: para parar uma atividade é cancelar_atividade.`,
+      description: `GRAVA em nome do Jean o status de uma task, só quando ele pedir. \`para\` é um dos que a tela oferece: ${STATUS_QUE_O_JEAN_MUDA.join(', ')}. Os outros ("aberta", "executando", "espera-voce", "erro") são da plataforma e não se mudam por aqui. \`motivo\` (até ${MAX_MOTIVO_DO_STATUS} caracteres) vai só com "bloqueada" ou "cancelada", nas palavras dele. Finalizar ou cancelar a task não mexe na atividade ligada a ela: para parar uma atividade é Cancelar_Atividade.`,
       inputSchema: {
         type: 'object',
         properties: {
@@ -1236,7 +1332,7 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
           throw new Error('motivo: tem de ser texto. Nada foi gravado.')
         if (porque && para !== 'bloqueada' && para !== 'cancelada')
           throw new Error(
-            'motivo: vai só com "bloqueada" ou "cancelada". Para os outros status, registre com comentar_task. Nada foi gravado.'
+            'motivo: vai só com "bloqueada" ou "cancelada". Para os outros status, registre com Comentar_Task. Nada foi gravado.'
           )
         if (porque && porque.length > MAX_MOTIVO_DO_STATUS)
           throw new Error(
@@ -1260,10 +1356,11 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
       }
     },
     {
-      name: 'comentar_task',
+      name: 'Comentar_Task',
+      title: 'Comentar Task',
       grava: true,
       description:
-        'GRAVA um comentário numa task. Com `autor: "jean"` (o padrão) é o que o Jean disse nesta conversa, nas palavras dele; com `autor: "chat"` é uma nota SUA (uma análise, um achado, um resumo do que foi combinado), que nunca é atribuída a ele. Não muda o status nem acorda a PO: para responder às perguntas dela use responder_po.',
+        'GRAVA um comentário numa task. Com `autor: "jean"` (o padrão) é o que o Jean disse nesta conversa, nas palavras dele; com `autor: "chat"` é uma nota SUA (uma análise, um achado, um resumo do que foi combinado), que nunca é atribuída a ele. Não muda o status nem acorda a PO: para responder às perguntas dela use Responder_PO.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1310,10 +1407,11 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
     {
       // 02/12 (DKT): projeto sem Azure não ganha task sozinho, e o Jean registra as dele "à mão". Pela conversa, é esta
       // ferramenta. A origem é `jean`, como na tela ("quem usa a tela é o dono"), com a marca de por onde chegou.
-      name: 'registrar_task',
+      name: 'Registrar_Task',
+      title: 'Registrar Task',
       grava: true,
       description:
-        'GRAVA em nome do Jean. Registra uma task nova num projeto: o que o Jean pediu nesta conversa para registrar. `titulo` é uma linha com o que fazer; `pedido` (opcional) é o pedido dele inteiro, nas palavras dele, com o que ele contou do contexto (onde aparece, um exemplo, o número do chamado). A task fica registrada em "nova", para depois; a PO das tasks só a pega se estiver ligada (desde 02/12 está desligada). Não abre atividade: para executar agora, o caminho é iniciar_atividade. Só chame quando ele pedir para registrar; achado ou ideia sua não vira task por conta própria. Antes, confira com listar_tasks se já não existe uma task aberta para o mesmo assunto.',
+        'GRAVA em nome do Jean. Registra uma task nova num projeto: o que o Jean pediu nesta conversa para registrar. `titulo` é uma linha com o que fazer; `pedido` (opcional) é o pedido dele inteiro, nas palavras dele, com o que ele contou do contexto (onde aparece, um exemplo, o número do chamado). A task fica registrada em "nova", para depois; a PO das tasks só a pega se estiver ligada (desde 02/12 está desligada). Não abre atividade: para executar agora, o caminho é Iniciar_Atividade. Só chame quando ele pedir para registrar; achado ou ideia sua não vira task por conta própria. Antes, confira com listar_tasks se já não existe uma task aberta para o mesmo assunto.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1354,7 +1452,7 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
         )
         if (repetida) {
           throw new Error(
-            `Já existe uma task aberta com este título em ${apelido}: ${repetida.id} (status "${statusAtual(repetida, { home: casa })}"). Não gravei outra. Se é o mesmo assunto, use comentar_task nela; se é outro, mude o título.`
+            `Já existe uma task aberta com este título em ${apelido}: ${repetida.id} (status "${statusAtual(repetida, { home: casa })}"). Não gravei outra. Se é o mesmo assunto, use Comentar_Task nela; se é outro, mude o título.`
           )
         }
         const criada = criarTask({
@@ -1378,7 +1476,7 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
           status: criada.task.status,
           oQueAconteceAgora: existsSync(join(casa, 'mikoshi-ponte', 'po-das-tasks.ligada'))
             ? 'A task está em "nova". A PO das tasks está ligada e a pega sozinha (a fila roda de poucos em poucos minutos): a task vai a "aberta" com a SPEC, ou a "espera você" se sobrar pergunta. Confira depois com ver_task.'
-            : 'A task está registrada, em "nova", e fica parada: a PO das tasks está desligada (decisão do Jean, 02/12). Quando ele quiser executá-la, escreva o pedido e use iniciar_atividade.',
+            : 'A task está registrada, em "nova", e fica parada: a PO das tasks está desligada (decisão do Jean, 02/12). Quando ele quiser executá-la, escreva o pedido e use Iniciar_Atividade.',
           ...refazerIndice({ home: casa, apelido })
         }
       }
