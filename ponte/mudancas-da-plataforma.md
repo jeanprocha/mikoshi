@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-24 16:28
+Em instância, `git fetch origin <base>` falhava com "a instância não recebeu as refs: couldn't find remote ref refs/remotes/origin/<base>" quando a base avançava para um commit que a instância já tinha por outra branch. Era defeito do executor, consertado. Se viu esse erro antes desta data, não era a instância nem o acesso ao Azure: chame o fetch (ou o concluir) de novo.
+
 ## 2026-12-24 10:11
 Trabalhos rápidos: o que o Jean pede direto na conversa do Claude Code fica registrado no projeto (ids R1, R2...) e agora chega a você. Quem escreve a SPEC recebe os do card no bloco do card; as outras pernas, um bloco curto na abertura; na VPS, o contexto do projeto lista os dos últimos 14 dias. Valem como evidência: não refaça o que provaram, cite o id. O que ficou gravado pode seguir no ambiente de teste.
 

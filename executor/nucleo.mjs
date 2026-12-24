@@ -534,6 +534,35 @@ export function refsADevolver({ heads, base, devolvido = {} }) {
 }
 
 /**
+ * As refs que um bundle do git carrega, lidas só do cabeçalho (gitformat-bundle, v2 e v3): assinatura `# v2|v3 git bundle`, linhas
+ * `@capacidade[=valor]` (v3), `-<sha> comentário` (pré-requisitos) e `<sha> <ref>`, até a primeira linha vazia; depois vem o pack binário.
+ * Existe porque `git bundle create` deixa de fora, SEM erro (só um aviso no stderr), a ref cuja ponta já é alcançável do que se
+ * excluiu com `^sha`: quem aplica o pacote precisa saber quais refs vieram de fato. Devolve `null` se o cabeçalho não for reconhecido
+ * (quem chama então se comporta como se nada soubesse, em vez de adivinhar).
+ */
+export function refsDoBundle(buf) {
+  if (!Buffer.isBuffer(buf)) return null
+  // Corta no fim do cabeçalho antes de virar texto: o pack é binário e pode ter megabytes.
+  const fim = buf.indexOf('\n\n')
+  if (fim < 0) return null
+  const linhas = buf.subarray(0, fim).toString('utf8').split('\n')
+  if (linhas[0] !== '# v2 git bundle' && linhas[0] !== '# v3 git bundle') return null
+  const refs = new Set()
+  for (const l of linhas.slice(1)) {
+    if (l.startsWith('@')) {
+      if (!/^@[A-Za-z0-9._-]+(=.*)?$/.test(l)) return null
+    } else if (l.startsWith('-')) {
+      if (!/^-([0-9a-f]{40}|[0-9a-f]{64})( .*)?$/.test(l)) return null
+    } else {
+      const m = /^([0-9a-f]{40}|[0-9a-f]{64}) (\S.*)$/.exec(l)
+      if (!m) return null
+      refs.add(m[2])
+    }
+  }
+  return refs
+}
+
+/**
  * A ORDEM do lançamento, como lista de passos. Duas regras que não se invertem:
  *  - `gravar-vivas` (ponte "de-pe") vem ANTES de `apagar-fila`: apagada a fila primeiro, abre-se uma janela em que a web não vê
  *    pedido nem sinal de vida, conclui que a sessão morreu e relança por cima;

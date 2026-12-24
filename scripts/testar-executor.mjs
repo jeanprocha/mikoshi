@@ -79,7 +79,8 @@ import {
   decidirEscrita,
   notarCartaoDeEscrita,
   ESCRITA,
-  esteCaminhoDeIAFicaNaVps
+  esteCaminhoDeIAFicaNaVps,
+  refsDoBundle
 } from '../executor/nucleo.mjs'
 import { comandoDoAuxiliar, executar } from '../executor/transportes.mjs'
 import {
@@ -4636,6 +4637,89 @@ await caso(
       r = await pedir(ctx, 'A', ['fetch', 'origin', 'nao-existe-no-remoto'])
       igual(r.ok, false)
       assert.match(r.saida, /couldn't find remote ref|nao-existe-no-remoto/)
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+/** Um commit novo em cima de `deQuem` (branch ou sha) num clone de `origin`, empurrado como `refs/heads/<paraBranch>`. Devolve o sha. */
+function empurrarCommitSobre(ctx, repo, deQuem, paraBranch, arquivo) {
+  const dir = mkdtempSync(join(ctx.m.raiz, `sobre-${repo}-`))
+  execFileSync('git', ['clone', '-q', ctx.m.repos[repo].bare, dir])
+  gitIn(dir, 'checkout', '-q', '--detach', deQuem.length === 40 ? deQuem : `origin/${deQuem}`)
+  writeFileSync(join(dir, arquivo), `${arquivo}\n`)
+  gitIn(dir, 'add', arquivo)
+  gitIn(dir, 'commit', '-q', '-m', `commit ${arquivo}`)
+  gitIn(dir, 'push', '-q', 'origin', `HEAD:refs/heads/${paraBranch}`)
+  return gitIn(dir, 'rev-parse', 'HEAD')
+}
+
+await caso(
+  'refsDoBundle: lê as refs do cabeçalho do bundle (v2 de verdade, v3 sintético) e devolve null no que não reconhece',
+  () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mk-refsbundle-'))
+    try {
+      gitIn(dir, 'init', '-q', '-b', 'main')
+      gitIn(dir, 'config', 'user.email', 't@t')
+      gitIn(dir, 'config', 'user.name', 't')
+      writeFileSync(join(dir, 'a.txt'), 'a\n')
+      gitIn(dir, 'add', 'a.txt')
+      gitIn(dir, 'commit', '-q', '-m', 'a')
+      gitIn(dir, 'update-ref', 'refs/remotes/origin/feat/x', 'HEAD')
+      const buf = execFileSync(
+        'git',
+        ['-C', dir, 'bundle', 'create', '-', 'refs/remotes/origin/feat/x', 'refs/heads/main'],
+        { maxBuffer: 1 << 24, stdio: ['ignore', 'pipe', 'ignore'] }
+      )
+      igual(refsDoBundle(buf), new Set(['refs/remotes/origin/feat/x', 'refs/heads/main']))
+      const sha = 'a'.repeat(40)
+      const v3 = Buffer.concat([
+        Buffer.from(
+          `# v3 git bundle\n@object-format=sha1\n-${'b'.repeat(40)} um comentário\n${sha} refs/remotes/origin/6.6.1\n${'c'.repeat(64)} refs/heads/y\n\n`
+        ),
+        Buffer.from([0, 255, 10, 10, 1, 2])
+      ])
+      igual(refsDoBundle(v3), new Set(['refs/remotes/origin/6.6.1', 'refs/heads/y']))
+      igual(refsDoBundle(Buffer.from('lixo qualquer\n\n')), null)
+      igual(
+        refsDoBundle(Buffer.from(`# v2 git bundle\n${sha} refs/heads/x\n`)),
+        null,
+        'sem linha vazia'
+      )
+      igual(
+        refsDoBundle(Buffer.from(`# v2 git bundle\nisto não é ref\n\n`)),
+        null,
+        'linha fora da forma'
+      )
+      igual(refsDoBundle(Buffer.alloc(0)), null)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+)
+
+await caso(
+  'git a pedido: fetch da base que avançou para um commit que a instância já tinha por outra ref, com outra branch nova, leva as duas refs',
+  async () => {
+    const ctx = iniciarMulti()
+    try {
+      await lancarMulti(ctx)
+      const iA = repoInst(ctx, 'A')
+      // 1) a instância recebe `feat/outra` = C1 por um fetch
+      const c1 = empurrarCommitSobre(ctx, 'A', '6.6.1', 'feat/outra', 'c1.txt')
+      let r = await pedir(ctx, 'A', ['fetch', 'origin', 'feat/outra'])
+      igual(r.ok, true, r.saida)
+      igual(gitIn(iA, 'rev-parse', 'refs/remotes/origin/feat/outra'), c1)
+      // 2) o origin avança a base por fast-forward para o MESMO C1 e ganha `feat/terceira` = C2
+      gitIn(ctx.m.repos.A.bare, 'update-ref', 'refs/heads/6.6.1', c1)
+      const c2 = empurrarCommitSobre(ctx, 'A', c1, 'feat/terceira', 'c2.txt')
+      gitIn(ctx.m.repos.A.dir, 'fetch', '-q', 'origin')
+      igual(gitIn(ctx.m.repos.A.dir, 'rev-parse', 'refs/remotes/origin/6.6.1'), c1)
+      r = await pedir(ctx, 'A', ['fetch', 'origin', '6.6.1'])
+      igual(r.ok, true, r.saida)
+      igual(gitIn(iA, 'rev-parse', 'refs/remotes/origin/6.6.1'), c1)
+      igual(gitIn(iA, 'rev-parse', 'refs/remotes/origin/feat/terceira'), c2)
     } finally {
       await limpar(ctx)
     }

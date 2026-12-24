@@ -68,6 +68,7 @@ import {
   esteCaminhoDeIAFicaNaVps,
   esteCaminhoDeIAPodeNascerNoOnboarding,
   esteCaminhoDeIAEhMisto,
+  refsDoBundle,
   semCredencial
 } from './nucleo.mjs'
 
@@ -2888,23 +2889,35 @@ export class Executor {
       { repo: rel, apelido: s.apelido, refs },
       { entrada: Buffer.from(conhecidos.join('\n')), aceita: [0, 3], comCodigo: true }
     )
-    if (b.codigo === 3) {
-      // Nada novo a levar (os commits já estão na instância): só as pontas mudam de lugar.
-      const novas = Object.fromEntries(mudou.map((n) => [`refs/remotes/origin/${n}`, v.remotas[n]]))
-      const d = await this.instS(s, 'definir-refs', { repo: rel, refs: novas })
-      return d.ok
-        ? { ok: true }
-        : { ok: false, nota: `a instância não recebeu as refs: ${d.erros.join('; ')}` }
+    // `git bundle` deixa FORA do pacote, sem erro (só um aviso no stderr), a ref cuja ponta a instância já alcança (ex.: a base que
+    // avançou para um commit que ela tinha por outra ref) e sai com 0 pelas demais; pedir essa ref ao `aplicar-bundle` fazia o fetch
+    // morrer com "couldn't find remote ref" e NENHUMA ref chegava. As que ficaram fora só precisam mudar de ponta.
+    const noPacote = b.codigo === 3 ? new Set() : refsDoBundle(b.saida)
+    const dentro = noPacote ? refs.filter((r) => noPacote.has(r)) : refs
+    const fora = noPacote ? refs.filter((r) => !noPacote.has(r)) : []
+    if (b.codigo !== 3 && fora.length)
+      this.log(
+        `${s.chave}: ${rel}: ${fora.length} ref(s) remota(s) já estavam na instância por outra ref: só a ponta mudou`
+      )
+    if (dentro.length) {
+      const ap = await this.instS(
+        s,
+        'aplicar-bundle',
+        { repo: rel, mapa: dentro.map((r) => ({ de: r, para: r })) },
+        { entrada: b.saida }
+      )
+      if (!ap.ok)
+        return { ok: false, nota: `a instância não recebeu as refs: ${motivoCurto(ap.erro)}` }
     }
-    const ap = await this.instS(
-      s,
-      'aplicar-bundle',
-      { repo: rel, mapa: refs.map((r) => ({ de: r, para: r })) },
-      { entrada: b.saida }
+    if (!fora.length) return { ok: true }
+    // Os commits delas já estão na instância (por isso o git as tirou do pacote, ou o pacote veio vazio): só as pontas mudam de lugar.
+    const novas = Object.fromEntries(
+      fora.map((r) => [r, v.remotas[r.slice('refs/remotes/origin/'.length)]])
     )
-    return ap.ok
+    const d = await this.instS(s, 'definir-refs', { repo: rel, refs: novas })
+    return d.ok
       ? { ok: true }
-      : { ok: false, nota: `a instância não recebeu as refs: ${motivoCurto(ap.erro)}` }
+      : { ok: false, nota: `a instância não recebeu as refs: ${d.erros.join('; ')}` }
   }
   /**
    * Põe na instância um commit que só o clone da VPS tem (não está em `refs/remotes/origin`, que é o que `levarRemotasParaInstancia`
