@@ -47,6 +47,18 @@ function ok(nome, cond, detalhe) {
   }
 }
 const j = (v) => JSON.stringify(v)
+// As nove ferramentas que respondem cartão (24/12/2026), na ordem em que o servidor as anuncia, no lugar de `responder_cartao`.
+const NOVE_FERRAMENTAS_DO_CARTAO = [
+  'aprovar_spec',
+  'devolver_spec',
+  'aprovar_plano',
+  'devolver_plano',
+  'aprovar_merge',
+  'devolver_merge',
+  'aprovar_conclusao',
+  'devolver_conclusao',
+  'responder_pergunta'
+]
 const lerJ = (p) => JSON.parse(readFileSync(p, 'utf8'))
 
 const raiz = mkdtempSync(join(tmpdir(), 'mcp-teste-'))
@@ -1559,13 +1571,13 @@ function conversar(arquivo, linhas, ambiente = {}) {
 
   const anunciadas = msgs[1]?.result?.tools ?? []
   ok(
-    'stdio: o arquivo de verdade anuncia as vinte que leem e as vinte e duas que pedem o cartão, cada uma com a marca certa',
-    anunciadas.length === 42 &&
+    'stdio: o arquivo de verdade anuncia as vinte que leem e as trinta que pedem o cartão (as nove de resposta no lugar de responder_cartao, que fica escondida), cada uma com a marca certa',
+    anunciadas.length === 50 &&
       j(anunciadas.filter((t) => t.annotations.readOnlyHint === false).map((t) => t.name)) ===
         j([
           'iniciar_atividade',
           'assumir_atividade',
-          'responder_cartao',
+          ...NOVE_FERRAMENTAS_DO_CARTAO,
           'mandar_recado',
           'cancelar_atividade',
           'derrubar_preview',
@@ -1591,7 +1603,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
   )
   // É o que sai pelo fio que o cliente lê: a marca tem de sobreviver ao JSON como booleano.
   ok(
-    'stdio: só as vinte e duas que pedem o ok do Jean saem com a marca que obriga o cartão de permissão, e ela é o booleano true',
+    'stdio: só as trinta que pedem o ok do Jean saem com a marca que obriga o cartão de permissão, e ela é o booleano true',
     j(
       anunciadas
         .filter((t) => t._meta?.['anthropic/requiresUserInteraction'] === true)
@@ -1600,7 +1612,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
       j([
         'iniciar_atividade',
         'assumir_atividade',
-        'responder_cartao',
+        ...NOVE_FERRAMENTAS_DO_CARTAO,
         'mandar_recado',
         'cancelar_atividade',
         'derrubar_preview',
@@ -1620,7 +1632,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
         'mudar_itens_do_azure',
         'testar_rede',
         'testar_banco'
-      ]) && anunciadas.filter((t) => '_meta' in t).length === 22,
+      ]) && anunciadas.filter((t) => '_meta' in t).length === 30 && !anunciadas.some((t) => t.name === 'responder_cartao'),
     j(anunciadas.map((t) => [t.name, t._meta]))
   )
   ok(
@@ -1632,8 +1644,10 @@ function conversar(arquivo, linhas, ambiente = {}) {
       // 02/12 (decisão do Jean): a conversa escreve o PEDIDO e abre a atividade; a SPEC é da PO, e o /exec-spec saiu de uso.
       msgs[0].result.instructions.includes('escreva o PEDIDO, não a SPEC') &&
       msgs[0].result.instructions.includes('Nunca use /exec-spec') &&
-      // 05/12: o cartão da atividade aparece na conversa e se responde por responder_cartao.
-      msgs[0].result.instructions.includes('responder_cartao') &&
+      // 05/12: o cartão da atividade aparece na conversa; desde 24/12 se responde pelas ferramentas de `responderCom`.
+      msgs[0].result.instructions.includes('responderCom') &&
+      msgs[0].result.instructions.includes('responder_pergunta') &&
+      !msgs[0].result.instructions.includes('responder_cartao') &&
       msgs[0].result.instructions.includes('a sua recomendação') &&
       !msgs[0].result.instructions.includes('Nada aqui abre atividade'),
     msgs[0]?.result?.instructions
@@ -1655,7 +1669,15 @@ function conversar(arquivo, linhas, ambiente = {}) {
       j([
         ['iniciar_atividade', 'Iniciar atividade'],
         ['assumir_atividade', 'Assumir atividade'],
-        ['responder_cartao', 'Responder cartão'],
+        ['aprovar_spec', 'Aprovar SPEC'],
+        ['devolver_spec', 'Devolver SPEC'],
+        ['aprovar_plano', 'Aprovar plano'],
+        ['devolver_plano', 'Devolver plano'],
+        ['aprovar_merge', 'Aprovar merge'],
+        ['devolver_merge', 'Devolver merge'],
+        ['aprovar_conclusao', 'Aprovar conclusão'],
+        ['devolver_conclusao', 'Devolver conclusão'],
+        ['responder_pergunta', 'Responder pergunta'],
         ['mandar_recado', 'Mandar recado'],
         ['cancelar_atividade', 'Cancelar atividade'],
         ['derrubar_preview', 'Derrubar preview'],
@@ -1780,12 +1802,12 @@ function conversar(arquivo, linhas, ambiente = {}) {
   const lista = await completo.atender({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
   const quemGrava = lista.result.tools.filter((t) => t.annotations.readOnlyHint === false)
   ok(
-    'só iniciar_atividade, responder_cartao, responder_po, comentar_task e registrar_task se anunciam como quem grava, sem destruir e sem sair da máquina',
+    'quem grava (iniciar_atividade, as nove de resposta de cartão, responder_po e as outras) se anuncia como quem grava, sem destruir e sem sair da máquina; a responder_cartao antiga não aparece',
     j(quemGrava.map((t) => t.name)) ===
       j([
         'iniciar_atividade',
         'assumir_atividade',
-        'responder_cartao',
+        ...NOVE_FERRAMENTAS_DO_CARTAO,
         'mandar_recado',
         'cancelar_atividade',
         'derrubar_preview',
@@ -1809,7 +1831,8 @@ function conversar(arquivo, linhas, ambiente = {}) {
       quemGrava.every(
         (t) => t.annotations.destructiveHint === false && t.annotations.openWorldHint === false
       ) &&
-      lista.result.tools.length === 42,
+      lista.result.tools.length === 50 &&
+      !lista.result.tools.some((t) => t.name === 'responder_cartao'),
     j(lista.result.tools.map((t) => [t.name, t.annotations]))
   )
   // No modo `auto` do cliente a anotação não pede nada a ninguém (a chamada vai a um classificador). O que
@@ -1835,9 +1858,68 @@ function conversar(arquivo, linhas, ambiente = {}) {
     j(quemGrava.map((t) => t.description.slice(0, 30)))
   )
 
+  // 24/12/2026: as nove ferramentas de resposta aparecem no tools/list, cada uma com a marca que obriga o cartão de permissão; a antiga não aparece.
+  ok(
+    'as nove de resposta de cartão aparecem no tools/list com a marca anthropic/requiresUserInteraction e o nome de exibição; responder_cartao não aparece',
+    NOVE_FERRAMENTAS_DO_CARTAO.every((nome) => {
+      const t = lista.result.tools.find((x) => x.name === nome)
+      return t && t._meta?.['anthropic/requiresUserInteraction'] === true && t.annotations.readOnlyHint === false && /^GRAVA /.test(t.description) && typeof t.title === 'string'
+    }) && !lista.result.tools.some((t) => t.name === 'responder_cartao'),
+    j(lista.result.tools.filter((t) => NOVE_FERRAMENTAS_DO_CARTAO.includes(t.name)).map((t) => [t.name, t._meta]))
+  )
+  // A ORDEM do cartão de permissão: o aplicativo do Claude mostra os campos em ordem alfabética, e os nomes foram escolhidos para essa ordem ser a ordem
+  // de leitura (assunto primeiro, protocolo por último; em iniciar_atividade o texto fecha). As properties vão declaradas já em ordem alfabética.
+  {
+    const DO_LOTE = [...NOVE_FERRAMENTAS_DO_CARTAO, 'iniciar_atividade', 'assumir_atividade', 'mandar_recado', 'cancelar_atividade', 'derrubar_preview']
+    const LEGADAS = ['card', 'confirmar_outro_projeto', 'onde', 'projeto', 'porque', 'motivo']
+    const defs = DO_LOTE.map((nome) => lista.result.tools.find((t) => t.name === nome))
+    const chaves = (t) => Object.keys(t.inputSchema.properties)
+    ok(
+      'ordem do cartão: as 14 ferramentas do lote declaram as properties em ordem alfabética, e a alfabética começa por assunto e termina em protocolo (em iniciar_atividade, em texto)',
+      defs.length === 14 &&
+        defs.every((t) => t && j(chaves(t)) === j([...chaves(t)].sort())) &&
+        defs.every((t) => [...chaves(t)].sort()[0] === 'assunto' && [...chaves(t)].sort().at(-1) === (t.name === 'iniciar_atividade' ? 'texto' : 'protocolo')) &&
+        defs.every((t) => t.inputSchema.required.includes('assunto')),
+      j(defs.map((t) => t && [t.name, chaves(t)]))
+    )
+    ok(
+      'ordem do cartão: toda chave nova tem uma palavra só, minúscula e sem acento (/^[a-z]+$/); só as legadas têm sublinhado',
+      defs.every((t) => chaves(t).filter((k) => !LEGADAS.includes(k)).every((k) => /^[a-z]+$/.test(k))) &&
+        defs.every((t) => chaves(t).every((k) => /^[a-z_]+$/.test(k))),
+      j(defs.map((t) => [t.name, chaves(t).filter((k) => !/^[a-z]+$/.test(k))]))
+    )
+    ok(
+      'os campos de cada ferramenta de resposta de cartão: ok = assunto, efeito, nota, porque, protocolo (SPEC: mais escolhas); devolver exige nota; pergunta = escolha e nota',
+      j(chaves(lista.result.tools.find((t) => t.name === 'aprovar_merge'))) === j(['assunto', 'efeito', 'nota', 'porque', 'protocolo']) &&
+        j(chaves(lista.result.tools.find((t) => t.name === 'aprovar_spec'))) === j(['assunto', 'efeito', 'escolhas', 'nota', 'porque', 'protocolo']) &&
+        j(chaves(lista.result.tools.find((t) => t.name === 'devolver_spec'))) === j(['assunto', 'efeito', 'escolhas', 'nota', 'porque', 'protocolo']) &&
+        j(chaves(lista.result.tools.find((t) => t.name === 'responder_pergunta'))) === j(['assunto', 'efeito', 'escolha', 'nota', 'porque', 'protocolo']) &&
+        j(lista.result.tools.find((t) => t.name === 'devolver_plano').inputSchema.required) === j(['assunto', 'efeito', 'nota', 'porque', 'protocolo']) &&
+        j(lista.result.tools.find((t) => t.name === 'aprovar_plano').inputSchema.required) === j(['assunto', 'efeito', 'porque', 'protocolo']) &&
+        lista.result.tools.filter((t) => /^(aprovar|devolver)_/.test(t.name) && !/_spec$/.test(t.name)).every((t) => !('escolhas' in t.inputSchema.properties)),
+      j(lista.result.tools.filter((t) => NOVE_FERRAMENTAS_DO_CARTAO.includes(t.name)).map((t) => [t.name, chaves(t), t.inputSchema.required]))
+    )
+    // As regras da descrição antiga não se perderam: ler antes, falar antes, um ok só, AskUserQuestion só para as perguntas, nunca aprovar sem ler.
+    const descricoes = NOVE_FERRAMENTAS_DO_CARTAO.map((nome) => [nome, lista.result.tools.find((t) => t.name === nome).description])
+    ok(
+      'as descrições das nove levam as regras: ler o cartão e o que ele cita, escrever ao Jean na MESMA fala, ok UMA vez, "Recomendo", nunca "Aprovo", até 3 frases, sem apelido, `proximoPasso`',
+      descricoes.every(([, d]) => d.includes('ver_atividade') && d.includes('ler_documento') && d.includes('MESMA fala') && d.includes('UMA vez') && d.includes('nunca pergunte o ok antes') && d.includes('"Aprovo"') && d.includes('3 frases') && d.includes('"p-3"') && d.includes('`proximoPasso`') && d.includes('`responderCom`')) &&
+        descricoes.filter(([n]) => /^aprovar_(merge|conclusao)$/.test(n)).every(([, d]) => d.includes('Nunca decida sem ter lido o cartão inteiro')) &&
+        descricoes.filter(([n]) => /_spec$|pergunta$/.test(n)).every(([, d]) => d.includes('AskUserQuestion')) &&
+        descricoes.filter(([n]) => n.startsWith('aprovar_')).every(([, d]) => d.includes('"Recomendo aprovar"')) &&
+        descricoes.filter(([n]) => n.startsWith('devolver_')).every(([, d]) => d.includes('"Recomendo devolver"')),
+      j(descricoes.map(([n, d]) => [n, d.length]))
+    )
+  }
+
   const antesDeGravar = retrato(casa)
   const PEDIDO_DA_ATIVIDADE =
     'Duplicar tarefa pela lista\n\nQuero duplicar uma tarefa direto na lista, sem abrir o detalhe. Card 22460, endereço do cliente na OS.'
+  // O mesmo pedido no formato de 24/12/2026: o título em `assunto` e o corpo em `texto` (o servidor monta o `PEDIDO_DA_ATIVIDADE` da web).
+  const PEDIDO_NOVO_DA_ATIVIDADE = {
+    assunto: 'Duplicar tarefa pela lista',
+    texto: 'Quero duplicar uma tarefa direto na lista, sem abrir o detalhe. Card 22460, endereço do cliente na OS.'
+  }
 
   // --- recusas: nada disto pode gravar ---
   const recusas = [
@@ -2000,12 +2082,43 @@ function conversar(arquivo, linhas, ambiente = {}) {
       { projeto: 'naoexiste', pedido: PEDIDO_DA_ATIVIDADE },
       'projeto desconhecido'
     ],
-    ['iniciar_atividade sem o pedido', 'iniciar_atividade', { projeto: 'rein' }, 'falta: pedido'],
+    ['iniciar_atividade sem o assunto nem o texto', 'iniciar_atividade', { projeto: 'rein' }, 'falta: assunto, texto'],
+    ['iniciar_atividade sem o texto', 'iniciar_atividade', { projeto: 'rein', assunto: 'Duplicar tarefa' }, 'falta: texto'],
     [
-      'iniciar_atividade com o pedido em branco',
+      'iniciar_atividade com o pedido (formato antigo) em branco',
       'iniciar_atividade',
       { projeto: 'rein', pedido: '  \n ' },
-      'pedido: não pode ficar vazio'
+      'assunto: escreva o título'
+    ],
+    [
+      'iniciar_atividade com o assunto em branco',
+      'iniciar_atividade',
+      { projeto: 'rein', assunto: '   ', texto: PEDIDO_NOVO_DA_ATIVIDADE.texto },
+      'assunto: escreva o título'
+    ],
+    [
+      'iniciar_atividade com o assunto em duas linhas',
+      'iniciar_atividade',
+      { projeto: 'rein', assunto: 'Duplicar\ntarefa', texto: PEDIDO_NOVO_DA_ATIVIDADE.texto },
+      'assunto: uma linha só'
+    ],
+    [
+      'iniciar_atividade no formato novo, curto demais entre assunto e texto',
+      'iniciar_atividade',
+      { projeto: 'rein', assunto: 'Arruma o login', texto: 'já' },
+      'curto demais'
+    ],
+    [
+      'iniciar_atividade no formato novo com /exec-spec no assunto',
+      'iniciar_atividade',
+      { projeto: 'rein', assunto: '/exec-spec rein', texto: PEDIDO_NOVO_DA_ATIVIDADE.texto },
+      'quem escreve a SPEC é a PO'
+    ],
+    [
+      'iniciar_atividade no formato novo, com o pedido montado acima de 20000',
+      'iniciar_atividade',
+      { projeto: 'rein', assunto: 'Título', texto: 'x'.repeat(20_000) },
+      'passa do limite de 20000 caracteres'
     ],
     [
       'iniciar_atividade com pedido curto demais para a PO',
@@ -2069,10 +2182,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
   ok('nenhuma recusa gravou: a casa está idêntica', j(retrato(casa)) === j(antesDeGravar))
 
   // --- iniciar_atividade (decisão do Jean, 02/12: a conversa abre a atividade, com o ok dele no cartão do Claude) ---
-  const i1 = await gravar('iniciar_atividade', {
-    projeto: 'rein',
-    pedido: `\n  ${PEDIDO_DA_ATIVIDADE}  \n`
-  })
+  const i1 = await gravar('iniciar_atividade', { projeto: 'rein', ...PEDIDO_NOVO_DA_ATIVIDADE })
   const mandado = web.chamadas[0]
   ok(
     'iniciar_atividade: chama a rota de abrir da web, com a chave no cabeçalho, sem Origin, e o pedido como o Jean leu',
@@ -2101,6 +2211,44 @@ function conversar(arquivo, linhas, ambiente = {}) {
       !i1.texto.includes(CHAVE_DA_CONVERSA),
     i1.texto
   )
+  // 24/12: a sessão aberta antes da mudança ainda chama com `pedido` (o título na primeira linha) e sem assunto/texto: a web recebe o MESMO pedido.
+  {
+    const antes = web.chamadas.length
+    const antigo = await gravar('iniciar_atividade', { projeto: 'rein', pedido: `\n  ${PEDIDO_DA_ATIVIDADE}  \n` })
+    const corpoNovo = JSON.parse(web.chamadas[0].init.body)
+    const corpoAntigo = JSON.parse(web.chamadas.at(-1).init.body)
+    ok(
+      'iniciar_atividade no formato antigo (pedido) e no novo (assunto + texto) mandam o mesmo pedido à web',
+      !antigo.erro && web.chamadas.length === antes + 1 && j(corpoAntigo) === j(corpoNovo) && corpoAntigo.pedido === PEDIDO_DA_ATIVIDADE && antigo.dados?.titulo === 'Duplicar tarefa pela lista',
+      j([corpoAntigo, corpoNovo])
+    )
+    const comOsDois = await gravar('iniciar_atividade', { projeto: 'rein', pedido: PEDIDO_DA_ATIVIDADE, ...PEDIDO_NOVO_DA_ATIVIDADE })
+    ok(
+      'iniciar_atividade com pedido E texto juntos: o formato antigo não é adivinhado, `pedido` é argumento desconhecido',
+      comOsDois.erro && comOsDois.texto.includes('argumento desconhecido: pedido') && web.chamadas.length === antes + 1,
+      comOsDois.texto
+    )
+    const umaLinha = await gravar('iniciar_atividade', { projeto: 'rein', pedido: 'Duplicar a tarefa direto pela lista, sem abrir o detalhe dela' })
+    ok(
+      'iniciar_atividade no formato antigo com pedido de uma linha só: vale (o título é o pedido) e a web recebe a linha',
+      !umaLinha.erro && JSON.parse(web.chamadas.at(-1).init.body).pedido === 'Duplicar a tarefa direto pela lista, sem abrir o detalhe dela',
+      umaLinha.texto
+    )
+    // A sessão antiga não conhece o teto do `assunto`: a primeira linha comprida do `pedido` dela continua valendo, como valia.
+    const linhaComprida = `${'Duplicar a tarefa direto pela lista '.repeat(7).trim()}\n\nO Jean quer duplicar sem abrir o detalhe.`
+    const comprida = await gravar('iniciar_atividade', { projeto: 'rein', pedido: linhaComprida })
+    ok(
+      'iniciar_atividade no formato antigo com a primeira linha acima do teto do assunto: vale, e a web recebe o pedido inteiro',
+      linhaComprida.split('\n')[0].length > 200 && !comprida.erro && JSON.parse(web.chamadas.at(-1).init.body).pedido === linhaComprida,
+      comprida.texto
+    )
+    const novaComprida = await gravar('iniciar_atividade', { projeto: 'rein', assunto: linhaComprida.split('\n')[0], texto: 'O Jean quer duplicar sem abrir o detalhe.' })
+    ok(
+      'iniciar_atividade no formato novo com assunto acima do teto: recusa e nada chega à web',
+      novaComprida.erro && novaComprida.texto.includes('assunto: uma linha só'),
+      novaComprida.texto
+    )
+  }
   // 21/12: o parâmetro `card` de iniciar_atividade (o número do card do Azure da atividade). Opcional; vai no corpo do POST; inválido é erro claro
   // e nada chega à web. A descrição o manda procurar no chat e nunca inventar.
   {
@@ -2112,7 +2260,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
       j(campo)
     )
     for (const [valor, esperado] of [[22460, 22460], ['22460', 22460], [' #22460 ', 22460], [123, 123]]) {
-      const r = await gravar('iniciar_atividade', { projeto: 'rein', pedido: PEDIDO_DA_ATIVIDADE, card: valor })
+      const r = await gravar('iniciar_atividade', { projeto: 'rein', ...PEDIDO_NOVO_DA_ATIVIDADE, card: valor })
       const corpo = JSON.parse(web.chamadas.at(-1).init.body)
       ok(`iniciar_atividade com card ${j(valor)}: o corpo do POST leva card ${esperado} (número) e o pedido de sempre`, !r.erro && corpo.card === esperado && corpo.pedido === PEDIDO_DA_ATIVIDADE && corpo.semConversa === true && r.dados?.card === esperado, `${j(corpo)} ${r.texto}`)
     }
@@ -2241,7 +2389,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
       try {
         return {
           ok: true,
-          r: await deVerdade().executar({ projeto: 'rein', pedido: PEDIDO_DA_ATIVIDADE })
+          r: await deVerdade().executar({ projeto: 'rein', ...PEDIDO_NOVO_DA_ATIVIDADE })
         }
       } catch (e) {
         return { ok: false, texto: e.message }
@@ -2268,116 +2416,131 @@ function conversar(arquivo, linhas, ambiente = {}) {
       comChave.ok
     )
   }
-  // --- responder_cartao (05/12, pedido do Jean em 02/12: os cartões da Mikoshi na conversa do Claude) ---
-  // O cartão de mentira da casa é o ok do PLANO da atividade viva (`cartao-1`). A resposta vai pela rota da web, como a abertura.
+  // --- as nove ferramentas que respondem cartão (24/12/2026, no lugar de `responder_cartao`; antes, 05/12, pedido do Jean em 02/12) ---
+  // O cartão de mentira da casa é o ok do PLANO da atividade viva (`cartao-1`). A resposta vai pela rota da web, como a abertura. `assunto`, `efeito` e
+  // `protocolo` vêm do `responderCom` do cartão, que a PLATAFORMA escreve; a ferramenta os confere depois do clique.
+  const assuntoDaVivaNoTeste = L.assuntoDaAtividade(L.lerAtividade(casa, VIVA).a, VIVA)
   const lido = JSON.parse((await gravar('esperando_voce', { projeto: 'rein' })).texto).cartoes?.[0]
   ok(
-    'o cartão lido traz o id, o que pede e como responder por aqui',
+    'o cartão lido traz o id, o que pede, o assunto e o efeito prontos para copiar e a ferramenta de cada decisão',
     lido?.id === 'cartao-1' &&
       lido.atividade === VIVA &&
-      lido.comoResponder.includes('decisao "aprovar" ou "devolver"') &&
-      lido.ondeResponder.includes('responder_cartao') &&
+      j(lido.responderCom) ===
+        j({
+          aprovar: {
+            ferramenta: 'aprovar_plano',
+            assunto: assuntoDaVivaNoTeste,
+            efeito: 'Aprova o plano e a execução começa.',
+            protocolo: 'cartao-1'
+          },
+          devolver: {
+            ferramenta: 'devolver_plano',
+            assunto: assuntoDaVivaNoTeste,
+            efeito: 'Devolve o plano para refazer, com a sua nota.',
+            protocolo: 'cartao-1'
+          }
+        }) &&
+      lido.comoResponder.includes('aprovar_plano ou devolver_plano') &&
+      lido.comoResponder.includes('Copie assunto, efeito e protocolo de `responderCom`') &&
+      lido.ondeResponder.includes('responderCom') &&
+      !/responder_cartao/.test(lido.comoResponder + lido.ondeResponder) &&
       !('emConferenciaNaWeb' in lido),
     j(lido)
   )
-  // O porquê que a sessão dá no cartão de permissão. Não vai para a web: as conferências do corpo enviado abaixo são exatas.
-  const PORQUE =
-    'O plano cobre os dois critérios do pedido e o teste final os prova; recomendo aprovar.'
-  const recusasDeCartao = [
-    [
-      'atividade que tenta virar caminho',
-      { atividade: '../../x', cartao: 'cartao-1', decisao: 'aprovar' },
-      'atividade inválida'
-    ],
-    [
-      'atividade que não existe',
-      { atividade: 'rein-2026-01-01-nao-existe', cartao: 'cartao-1', decisao: 'aprovar' },
-      'não existe'
-    ],
-    ['sem dizer o cartão', { atividade: VIVA, decisao: 'aprovar' }, 'falta: cartao'],
-    [
-      'atividade sem cartão aberto',
-      { atividade: FECHADA, cartao: 'cartao-1', decisao: 'aprovar' },
-      'não tem cartão aberto agora'
-    ],
-    // É a guarda contra responder o cartão errado: outro abriu no lugar do que a conversa leu.
-    [
-      'cartão que já não é o aberto',
-      { atividade: VIVA, cartao: 'cartao-velho', decisao: 'aprovar' },
-      'não é mais o cartao-velho: agora é o cartao-1'
-    ],
-    ['ok sem a decisão', { atividade: VIVA, cartao: 'cartao-1' }, 'pede "aprovar" ou "devolver"'],
-    [
-      'ok com decisão que não existe',
-      { atividade: VIVA, cartao: 'cartao-1', decisao: 'talvez' },
-      'pede "aprovar" ou "devolver"'
-    ],
-    [
-      'devolver sem dizer o que mudar',
-      { atividade: VIVA, cartao: 'cartao-1', decisao: 'devolver', comentario: '  ' },
-      'para devolver, diga o que está errado'
-    ],
-    [
-      'ok respondido como pergunta',
-      { atividade: VIVA, cartao: 'cartao-1', opcao: 'Aprovar' },
-      'responde-se com decisao'
-    ],
-    [
-      'comentário maior que a web aceita',
-      { atividade: VIVA, cartao: 'cartao-1', decisao: 'aprovar', comentario: 'x'.repeat(4001) },
-      'passa do limite de 4000'
-    ],
-    [
-      'resposta a pergunta da SPEC que o cartão não tem',
-      { atividade: VIVA, cartao: 'cartao-1', decisao: 'aprovar', respostas: { q9: 'Data' } },
-      'q9 não é pergunta deste cartão'
-    ],
-    [
-      'argumento a mais',
-      { atividade: VIVA, cartao: 'cartao-1', decisao: 'aprovar', aprovado: true },
-      'argumento desconhecido: aprovado'
-    ],
-    // 05/12: acordada pela espera, a sessão respondeu sem apresentar o cartão. O porquê é obrigatório e vai no cartão de permissão.
-    [
-      'sem o porquê',
-      { atividade: VIVA, cartao: 'cartao-1', decisao: 'aprovar', porque: undefined },
-      'falta: porque'
-    ],
-    [
-      'porquê que não diz nada',
-      { atividade: VIVA, cartao: 'cartao-1', decisao: 'aprovar', porque: '  ok, aprovar  ' },
-      'porque: diga em 1 a 3 frases'
-    ],
-    [
-      'porquê que não cabe no cartão de permissão',
-      { atividade: VIVA, cartao: 'cartao-1', decisao: 'aprovar', porque: 'x'.repeat(601) },
-      'porque: diga em 1 a 3 frases'
-    ]
-  ]
-  const antesDasRecusasDeCartao = web.chamadas.length
-  for (const [nome, args, trecho] of recusasDeCartao) {
-    const r = await gravar('responder_cartao', { porque: PORQUE, ...args })
+  // O `assunto` das atividades vem da plataforma em ver_atividade e em listar_atividades (é o que as quatro ferramentas da atividade copiam).
+  {
+    const verViva = JSON.parse((await gravar('ver_atividade', { atividade: VIVA })).texto)
+    const todas = JSON.parse((await gravar('listar_atividades', { projeto: 'rein', situacao: 'todas' })).texto)
     ok(
-      `responder_cartao, ${nome}: recusa dizendo o porquê`,
-      r.erro && r.texto.includes(trecho),
-      r.texto
+      'ver_atividade e listar_atividades devolvem o `assunto` de cada atividade: uma linha, até 110 caracteres, o mesmo nos dois',
+      verViva.assunto === assuntoDaVivaNoTeste &&
+        todas.atividades.length > 3 &&
+        todas.atividades.every((x) => typeof x.assunto === 'string' && x.assunto.length > 0 && x.assunto.length <= 110 && !x.assunto.includes('\n')) &&
+        todas.atividades.find((x) => x.atividade === VIVA).assunto === assuntoDaVivaNoTeste,
+      j([verViva.assunto, todas.atividades.map((x) => x.assunto)])
+    )
+    // O número do card do Azure fica em `card` no atividade.json (a web o grava ao abrir, vindo do `card` de iniciar_atividade): entra no assunto.
+    const casaDoCard = join(raiz, 'casa-do-card')
+    for (const d of ['mikoshi-web', join('atividades', 'rein-2026-12-24-nfe-de-devolucao'), 'backlog'])
+      mkdirSync(join(casaDoCard, d), { recursive: true })
+    writeFileSync(join(casaDoCard, 'mikoshi-web', 'projetos.json'), j([{ apelido: 'rein', pasta: '/proj/rein', nome: 'REIN' }]))
+    writeFileSync(
+      join(casaDoCard, 'atividades', 'rein-2026-12-24-nfe-de-devolucao', 'atividade.json'),
+      j({ apelido: 'rein', slug: 'rein-2026-12-24-nfe-de-devolucao', titulo: 'NF-e de devolução com o IBS/CBS e o IS copiados da nota original', card: 22642, estado: 'executando', fases: [] })
+    )
+    const comCard = JSON.parse(JSON.stringify(L.ferramentasDeLeitura({ casa: casaDoCard }).find((f) => f.name === 'ver_atividade').executar({ atividade: 'rein-2026-12-24-nfe-de-devolucao' })))
+    ok(
+      'ver_atividade de uma atividade com o card do Azure: o assunto é "<card> · <título>"',
+      comCard.assunto === '22642 · NF-e de devolução com o IBS/CBS e o IS copiados da nota original',
+      comCard.assunto
     )
   }
-  ok(
-    'nenhuma recusa de responder_cartao chegou à web',
-    web.chamadas.length === antesDasRecusasDeCartao
-  )
+  // O que a sessão copia do cartão aberto da atividade viva: é o `responderCom`, lido do jeito que a sessão lê (ver_atividade).
+  async function copiarDoCartaoAberto(decisao) {
+    const c = JSON.parse((await gravar('ver_atividade', { atividade: VIVA })).texto).cartaoAberto
+    const d = decisao ? c.responderCom[decisao] : c.responderCom
+    return { assunto: d.assunto, efeito: d.efeito, protocolo: d.protocolo }
+  }
+  // A recomendação em forma fixa: começa por "Recomendo aprovar/devolver" (ou "Recomendo", numa pergunta). Não vai para a web.
+  const PORQUE_DE_APROVAR = 'Recomendo aprovar: o plano cobre os dois critérios do pedido e o teste final os prova.'
+  const PORQUE_DE_DEVOLVER = 'Recomendo devolver: a fase 2 não cobre o critério do endereço e falta o teste dele.'
+  const PORQUE_DE_RESPONDER = 'Recomendo o arquivo: é o que a ficha do projeto já usa e não muda a infraestrutura.'
+  const recusasDeCartao = [
+    // 1. o cartão: o protocolo é o id
+    ['protocolo que não existe', 'aprovar_plano', 'aprovar', { protocolo: 'nao-existe' }, ['Não há cartão aberto com o protocolo nao-existe', 'pode já ter sido respondido, aqui ou na web', 'Nada foi gravado', 'ver_atividade']],
+    // É a guarda contra responder o cartão errado: outro abriu no lugar do que a conversa leu.
+    ['protocolo de um cartão que já não é o aberto', 'aprovar_plano', 'aprovar', { protocolo: 'cartao-velho' }, ['Não há cartão aberto com o protocolo cartao-velho', 'Nada foi gravado']],
+    ['sem o protocolo', 'aprovar_plano', 'aprovar', { protocolo: undefined }, ['falta: protocolo']],
+    ['protocolo em branco', 'aprovar_plano', 'aprovar', { protocolo: '   ' }, ['protocolo: diga o id do cartão', 'Nada foi gravado']],
+    // 2. a ferramenta é a do tipo do cartão
+    ['ferramenta do merge num cartão do plano', 'aprovar_merge', 'aprovar', {}, ['O cartão aberto é o ok do plano: use aprovar_plano ou devolver_plano', 'Nada foi gravado']],
+    ['devolver a SPEC num cartão do plano', 'devolver_spec', 'devolver', { nota: 'Falta o teste.', porque: PORQUE_DE_DEVOLVER }, ['O cartão aberto é o ok do plano: use aprovar_plano ou devolver_plano']],
+    ['aprovar a conclusão num cartão do plano', 'aprovar_conclusao', 'aprovar', {}, ['O cartão aberto é o ok do plano: use aprovar_plano ou devolver_plano']],
+    ['responder_pergunta num ok', 'responder_pergunta', 'aprovar', { escolha: 'Aprovar' }, ['O cartão aberto é o ok do plano: use aprovar_plano ou devolver_plano', 'Nada foi gravado']],
+    // 3. o assunto e o efeito são os da plataforma, para este cartão e esta decisão
+    ['assunto que a sessão inventou', 'aprovar_plano', 'aprovar', { assunto: 'Plano da condição de pagamento' }, ['assunto: não é o texto da plataforma', `Use exatamente: ${j(assuntoDaVivaNoTeste)}`, 'Nada foi gravado']],
+    ['assunto em branco', 'aprovar_plano', 'aprovar', { assunto: '  ' }, ['assunto: não é o texto da plataforma']],
+    ['efeito que a sessão inventou', 'aprovar_plano', 'aprovar', { efeito: 'Aprova tudo.' }, ['efeito: não é o texto da plataforma', `Use exatamente: ${j('Aprova o plano e a execução começa.')}`, 'Nada foi gravado']],
+    ['efeito de devolver numa aprovação', 'aprovar_plano', 'aprovar', { efeito: 'Devolve o plano para refazer, com a sua nota.' }, ['efeito: não é o texto da plataforma']],
+    ['efeito de aprovar numa devolução', 'devolver_plano', 'devolver', { nota: 'Falta o teste.', porque: PORQUE_DE_DEVOLVER, efeito: 'Aprova o plano e a execução começa.' }, ['efeito: não é o texto da plataforma', `Use exatamente: ${j('Devolve o plano para refazer, com a sua nota.')}`]],
+    // 4. o porquê, em forma fixa (a sessão recomenda; o ok é do Jean)
+    ['sem o porquê', 'aprovar_plano', 'aprovar', { porque: undefined }, ['falta: porque']],
+    ['porquê que não diz nada', 'aprovar_plano', 'aprovar', { porque: 'Recomendo aprovar' }, ['porque: diga em 1 a 3 frases (de 30 a 400 caracteres)']],
+    ['porquê que não cabe no cartão de permissão', 'aprovar_plano', 'aprovar', { porque: `Recomendo aprovar: ${'x'.repeat(400)}` }, ['porque: diga em 1 a 3 frases (de 30 a 400 caracteres)']],
+    ['porquê que aprova pela sessão', 'aprovar_plano', 'aprovar', { porque: 'Aprovo o plano porque cobre tudo o que o pedido pediu.' }, ['porque: tem de começar por "Recomendo aprovar"', 'nunca escreve "Aprovo"', 'o ok é do Jean']],
+    ['porquê de devolver numa aprovação', 'aprovar_plano', 'aprovar', { porque: PORQUE_DE_DEVOLVER }, ['porque: tem de começar por "Recomendo aprovar"']],
+    ['porquê de aprovar numa devolução', 'devolver_plano', 'devolver', { nota: 'Falta o teste.', porque: PORQUE_DE_APROVAR }, ['porque: tem de começar por "Recomendo devolver"']],
+    ['porquê com a palavra "Você" no meio', 'aprovar_plano', 'aprovar', { porque: 'O plano está bom e Você pediu para aprovar sem mais voltas.' }, ['porque: tem de começar por']],
+    // 5. o resto, como sempre
+    ['devolver sem dizer o que mudar', 'devolver_plano', 'devolver', { nota: '  ', porque: PORQUE_DE_DEVOLVER }, ['nota: para devolver, diga o que está errado', 'Nada foi gravado']],
+    ['devolver sem o campo nota', 'devolver_plano', 'devolver', { nota: undefined, porque: PORQUE_DE_DEVOLVER }, ['falta: nota']],
+    ['nota maior que a web aceita', 'aprovar_plano', 'aprovar', { nota: 'x'.repeat(4001) }, ['nota: passa do limite de 4000']],
+    ['escolhas num ok que não é o da SPEC', 'aprovar_plano', 'aprovar', { escolhas: { q9: 'Data' } }, ['argumento desconhecido: escolhas']],
+    ['argumento a mais', 'aprovar_plano', 'aprovar', { aprovado: true }, ['argumento desconhecido: aprovado']],
+    ['os nomes antigos (decisao e cartao)', 'aprovar_plano', 'aprovar', { decisao: 'aprovar', cartao: 'cartao-1' }, ['argumento desconhecido: decisao, cartao']]
+  ]
+  const antesDasRecusasDeCartao = web.chamadas.length
+  for (const [nome, ferramenta, decisao, extra, trechos] of recusasDeCartao) {
+    const base = ferramenta === 'responder_pergunta' ? { porque: PORQUE_DE_RESPONDER } : { porque: decisao === 'devolver' ? PORQUE_DE_DEVOLVER : PORQUE_DE_APROVAR }
+    const args = { ...(await copiarDoCartaoAberto(decisao)), ...base, ...extra }
+    for (const k of Object.keys(args)) if (args[k] === undefined) delete args[k]
+    const r = await gravar(ferramenta, args)
+    ok(`${ferramenta}, ${nome}: recusa dizendo o porquê`, r.erro && trechos.every((t) => r.texto.includes(t)), r.texto)
+  }
+  ok('nenhuma recusa das ferramentas de cartão chegou à web', web.chamadas.length === antesDasRecusasDeCartao)
 
   const respostaDaWeb = web.responder
   web.responder = () => new Response(j({ ok: true }), { status: 202 })
-  const a1 = await gravar('responder_cartao', {
-    porque: PORQUE,
-    atividade: VIVA,
-    cartao: ' cartao-1 ',
-    decisao: 'aprovar'
+  // Copiado com espaço e quebra de linha a mais e em outra forma Unicode (NFD): a comparação normaliza (NFC, borda, espaço em sequência).
+  const cp1 = await copiarDoCartaoAberto('aprovar')
+  const a1 = await gravar('aprovar_plano', {
+    porque: PORQUE_DE_APROVAR,
+    assunto: `  ${cp1.assunto.replace(' ', '\n  ').normalize('NFD')}  `,
+    efeito: ` ${cp1.efeito}`,
+    protocolo: ' cartao-1 '
   })
   ok(
-    'responder_cartao aprovando: chama a rota de responder da web com a chave, o id do cartão e a decisão',
+    'aprovar_plano: chama a rota de responder da web com a chave, o id do cartão e a decisão',
     !a1.erro &&
       web.chamadas.at(-1).url === `http://127.0.0.1:47840/api/atividades/${VIVA}/responder` &&
       web.chamadas.at(-1).init.headers['x-mikoshi-chave'] === CHAVE_DA_CONVERSA &&
@@ -2386,8 +2549,9 @@ function conversar(arquivo, linhas, ambiente = {}) {
     j(web.chamadas.at(-1))
   )
   ok(
-    'responder_cartao: diz o que gravou, em nome de quem, e manda esperar o próximo cartão; a chave não aparece',
+    'aprovar_plano: diz o que gravou, em nome de quem, com a ferramenta, e manda esperar o próximo cartão; a chave não aparece',
     a1.dados?.respondido === true &&
+      a1.dados.ferramenta === 'aprovar_plano' &&
       a1.dados.cartao === 'cartao-1' &&
       a1.dados.pedia === 'o ok do plano' &&
       a1.dados.decisao === 'aprovar' &&
@@ -2397,15 +2561,24 @@ function conversar(arquivo, linhas, ambiente = {}) {
       !a1.texto.includes(CHAVE_DA_CONVERSA),
     a1.texto
   )
-  const a2 = await gravar('responder_cartao', {
-    porque: PORQUE,
-    atividade: VIVA,
-    cartao: 'cartao-1',
-    decisao: 'devolver',
-    comentario: '  A fase 2 não cobre o critério C3.  '
+  const a1b = await gravar('aprovar_plano', { ...cp1, porque: 'Você pediu para aprovar o plano como está, sem mudar nada.', nota: '  Pode seguir, mas avise antes do merge.  ' })
+  ok(
+    'aprovar_plano com nota e com "Você pediu..." no porquê: a nota vai como comentário (limpa) e o porquê não vai à web',
+    !a1b.erro &&
+      j(JSON.parse(web.chamadas.at(-1).init.body)) ===
+        j({ tipo: 'gate', perguntaId: 'cartao-1', decisao: 'aprovar', comentario: 'Pode seguir, mas avise antes do merge.' }) &&
+      a1b.dados.comentario === 'Pode seguir, mas avise antes do merge.' &&
+      !web.chamadas.at(-1).init.body.includes('Você pediu'),
+    j(web.chamadas.at(-1))
+  )
+  const cp2 = await copiarDoCartaoAberto('devolver')
+  const a2 = await gravar('devolver_plano', {
+    ...cp2,
+    porque: PORQUE_DE_DEVOLVER,
+    nota: '  A fase 2 não cobre o critério C3.  '
   })
   ok(
-    'responder_cartao devolvendo: a web recebe "reprovar" (o nome dela para devolver) com o comentário limpo',
+    'devolver_plano: a web recebe "reprovar" (o nome dela para devolver) com a nota como comentário limpo',
     !a2.erro &&
       j(JSON.parse(web.chamadas.at(-1).init.body)) ===
         j({
@@ -2414,7 +2587,8 @@ function conversar(arquivo, linhas, ambiente = {}) {
           decisao: 'reprovar',
           comentario: 'A fase 2 não cobre o critério C3.'
         }) &&
-      a2.dados.decisao === 'devolver',
+      a2.dados.decisao === 'devolver' &&
+      a2.dados.ferramenta === 'devolver_plano',
     j(web.chamadas.at(-1))
   )
   web.responder = () =>
@@ -2422,14 +2596,9 @@ function conversar(arquivo, linhas, ambiente = {}) {
       j({ erro: 'pergunta-mudou', mensagem: 'Esta pergunta já não é a que está aberta.' }),
       { status: 409 }
     )
-  const a3 = await gravar('responder_cartao', {
-    porque: PORQUE,
-    atividade: VIVA,
-    cartao: 'cartao-1',
-    decisao: 'aprovar'
-  })
+  const a3 = await gravar('aprovar_plano', { ...cp1, porque: PORQUE_DE_APROVAR })
   ok(
-    'responder_cartao com a recusa da web: devolve a mensagem dela e diz que nada foi gravado',
+    'aprovar_plano com a recusa da web: devolve a mensagem dela e diz que nada foi gravado',
     a3.erro &&
       a3.texto.includes('Esta pergunta já não é a que está aberta') &&
       a3.texto.includes('Nada foi gravado'),
@@ -2438,14 +2607,9 @@ function conversar(arquivo, linhas, ambiente = {}) {
   web.responder = () => {
     throw new TypeError('fetch failed')
   }
-  const a4 = await gravar('responder_cartao', {
-    porque: PORQUE,
-    atividade: VIVA,
-    cartao: 'cartao-1',
-    decisao: 'aprovar'
-  })
+  const a4 = await gravar('aprovar_plano', { ...cp1, porque: PORQUE_DE_APROVAR })
   ok(
-    'responder_cartao com a web fora do ar: manda conferir se o cartão ainda está aberto antes de repetir',
+    'aprovar_plano com a web fora do ar: manda conferir se o cartão ainda está aberto antes de repetir',
     a4.erro &&
       a4.texto.includes('NÃO chame de novo sem conferir') &&
       a4.texto.includes('ver_atividade'),
@@ -2454,25 +2618,31 @@ function conversar(arquivo, linhas, ambiente = {}) {
   web.responder = () => new Response(j({ ok: true }), { status: 202 })
 
   // O cartão de PERGUNTA, com opções e a recomendação de quem perguntou.
-  writeFileSync(
-    arquivoDoCartao,
-    j({
-      id: 'cartao-2',
-      tipo: 'pergunta',
-      ator: 'techlead',
-      texto: 'A chave fica no arquivo ou no banco?',
-      opcoes: [{ rotulo: 'No arquivo', porque: 'é o que a ficha já usa' }, 'No banco'],
-      recomendacao: 'No arquivo',
-      em: '2026-11-29T15:00:00.000Z'
-    })
-  )
+  const CARTAO_DE_PERGUNTA_DO_TESTE = {
+    id: 'cartao-2',
+    tipo: 'pergunta',
+    ator: 'techlead',
+    texto: 'A chave fica no arquivo ou no banco?',
+    opcoes: [{ rotulo: 'No arquivo', porque: 'é o que a ficha já usa' }, 'No banco'],
+    recomendacao: 'No arquivo',
+    em: '2026-11-29T15:00:00.000Z'
+  }
+  writeFileSync(arquivoDoCartao, j(CARTAO_DE_PERGUNTA_DO_TESTE))
   const p1 = JSON.parse((await gravar('ver_atividade', { atividade: VIVA })).texto).cartaoAberto
   ok(
-    'o cartão de pergunta chega com as opções, a recomendação e o jeito de responder',
+    'o cartão de pergunta chega com as opções, a recomendação, o assunto e o efeito prontos e o jeito de responder',
     p1?.id === 'cartao-2' &&
       p1.opcoes.length === 2 &&
       p1.recomendacao === 'No arquivo' &&
-      p1.comoResponder.includes('opcao'),
+      j(p1.responderCom) ===
+        j({
+          ferramenta: 'responder_pergunta',
+          assunto: assuntoDaVivaNoTeste,
+          efeito: 'Responde ao techlead: A chave fica no arquivo ou no banco?',
+          protocolo: 'cartao-2'
+        }) &&
+      p1.comoResponder.includes('responder_pergunta com escolha') &&
+      p1.comoResponder.includes('Copie assunto, efeito e protocolo de `responderCom`'),
     j(p1)
   )
   // 05/12 (o Jean viu e aprovou o formato): o cartão vem pronto para o cartão de pergunta do Claude, para toda sessão montar igual.
@@ -2491,55 +2661,58 @@ function conversar(arquivo, linhas, ambiente = {}) {
           ]) &&
         p1.comoResponder.includes('perguntarAssim') &&
         p1.comoResponder.includes('AskUserQuestion') &&
-        p1.perguntarAssim.comoGravar.includes('opcao'),
+        p1.perguntarAssim.comoGravar.includes('responder_pergunta') &&
+        p1.perguntarAssim.comoGravar.includes('escolha') &&
+        p1.perguntarAssim.comoGravar.includes('nota') &&
+        !/opcao|texto =|responder_cartao/.test(p1.perguntarAssim.comoGravar),
       j(p1?.perguntarAssim)
     )
-    const comMarca = await gravar('responder_cartao', {
-      porque: PORQUE,
-      atividade: VIVA,
-      cartao: 'cartao-2',
-      opcao: 'No arquivo (Recomendado)'
+    const cp = await copiarDoCartaoAberto()
+    const comMarca = await gravar('responder_pergunta', {
+      ...cp,
+      porque: PORQUE_DE_RESPONDER,
+      escolha: 'No arquivo (Recomendado)'
     })
     ok(
-      'responder_cartao aceita o rótulo com a marca "(Recomendado)" do cartão do Claude e grava o rótulo da Mikoshi',
+      'responder_pergunta aceita o rótulo com a marca "(Recomendado)" do cartão do Claude e grava o rótulo da Mikoshi',
       !comMarca.erro &&
         j(JSON.parse(web.chamadas.at(-1).init.body)) ===
-          j({ tipo: 'pergunta', perguntaId: 'cartao-2', opcao: 'No arquivo' }),
+          j({ tipo: 'pergunta', perguntaId: 'cartao-2', opcao: 'No arquivo' }) &&
+        comMarca.dados.ferramenta === 'responder_pergunta' &&
+        comMarca.dados.opcao === 'No arquivo' &&
+        comMarca.dados.decisao === undefined,
       j(web.chamadas.at(-1))
     )
   }
   const recusasDePergunta = [
-    [
-      'opção que o cartão não tem',
-      { opcao: 'Na memória' },
-      '"Na memória" não é uma das opções deste cartão'
-    ],
-    ['sem opção nem texto', {}, 'Escolha uma das opções'],
-    ['pergunta respondida como ok', { decisao: 'aprovar' }, 'é uma pergunta, não um pedido de ok']
+    ['opção que o cartão não tem', { escolha: 'Na memória' }, ['"Na memória" não é uma das opções deste cartão', '"No arquivo", "No banco"', 'vai em `nota`']],
+    ['sem escolha nem nota', {}, ['Escolha uma das opções']],
+    ['ok respondido num cartão de pergunta', { ferramenta: 'aprovar_plano' }, ['O cartão aberto é a resposta a uma pergunta: use responder_pergunta']],
+    ['devolver numa pergunta', { ferramenta: 'devolver_merge', nota: 'x' }, ['O cartão aberto é a resposta a uma pergunta: use responder_pergunta']],
+    ['porquê que começa por "Recomendo aprovar"... mas não é recomendação', { escolha: 'No banco', porque: 'Aprovo o banco porque o Jean gosta mais dele.' }, ['porque: tem de começar por "Recomendo"']],
+    ['efeito que a sessão inventou', { escolha: 'No banco', efeito: 'Responde ao Jean.' }, ['efeito: não é o texto da plataforma', `Use exatamente: ${j('Responde ao techlead: A chave fica no arquivo ou no banco?')}`]],
+    ['a opção em cartão com opções não aceita os nomes antigos', { opcao: 'No banco' }, ['argumento desconhecido: opcao']]
   ]
   const antesDasDePergunta = web.chamadas.length
-  for (const [nome, args, trecho] of recusasDePergunta) {
-    const r = await gravar('responder_cartao', {
-      porque: PORQUE,
-      atividade: VIVA,
-      cartao: 'cartao-2',
-      ...args
-    })
+  for (const [nome, extra, trechos] of recusasDePergunta) {
+    const { ferramenta = 'responder_pergunta', ...resto } = extra
+    const args = { ...(await copiarDoCartaoAberto()), porque: PORQUE_DE_RESPONDER, ...resto }
+    const r = await gravar(ferramenta, args)
     ok(
-      `responder_cartao numa pergunta, ${nome}: recusa sem chamar a web`,
-      r.erro && r.texto.includes(trecho) && web.chamadas.length === antesDasDePergunta,
+      `${ferramenta} numa pergunta, ${nome}: recusa sem chamar a web`,
+      r.erro && trechos.every((t) => r.texto.includes(t)) && web.chamadas.length === antesDasDePergunta,
       r.texto
     )
   }
-  const p2 = await gravar('responder_cartao', {
-    porque: PORQUE,
-    atividade: VIVA,
-    cartao: 'cartao-2',
-    opcao: 'No banco',
-    texto: 'Mas só a de homologação.'
+  const cp3 = await copiarDoCartaoAberto()
+  const p2 = await gravar('responder_pergunta', {
+    ...cp3,
+    porque: PORQUE_DE_RESPONDER,
+    escolha: 'No banco',
+    nota: 'Mas só a de homologação.'
   })
   ok(
-    'responder_cartao numa pergunta: manda a opção pelo rótulo exato e o texto do Jean junto',
+    'responder_pergunta numa pergunta: manda a opção pelo rótulo exato e a nota do Jean como texto',
     !p2.erro &&
       j(JSON.parse(web.chamadas.at(-1).init.body)) ===
         j({
@@ -2548,17 +2721,17 @@ function conversar(arquivo, linhas, ambiente = {}) {
           opcao: 'No banco',
           texto: 'Mas só a de homologação.'
         }) &&
-      p2.dados.opcao === 'No banco',
+      p2.dados.opcao === 'No banco' &&
+      p2.dados.texto === 'Mas só a de homologação.',
     j(web.chamadas.at(-1))
   )
-  const p3 = await gravar('responder_cartao', {
-    porque: PORQUE,
-    atividade: VIVA,
-    cartao: 'cartao-2',
-    texto: 'Nenhuma das duas: variável de ambiente.'
+  const p3 = await gravar('responder_pergunta', {
+    ...cp3,
+    porque: 'Você disse na conversa que quer outra saída, e eu a registrei do jeito que você escreveu.',
+    nota: 'Nenhuma das duas: variável de ambiente.'
   })
   ok(
-    'responder_cartao numa pergunta só com o texto do Jean: vale',
+    'responder_pergunta numa pergunta só com a nota do Jean: vale',
     !p3.erro &&
       j(JSON.parse(web.chamadas.at(-1).init.body)) ===
         j({
@@ -2566,6 +2739,232 @@ function conversar(arquivo, linhas, ambiente = {}) {
           perguntaId: 'cartao-2',
           texto: 'Nenhuma das duas: variável de ambiente.'
         }),
+    j(web.chamadas.at(-1))
+  )
+
+  // Pergunta SEM opções: a resposta é texto livre e vem em `escolha` OU em `nota` (um dos dois); e o comando.
+  writeFileSync(
+    arquivoDoCartao,
+    j({
+      id: 'cartao-4',
+      tipo: 'pergunta',
+      ator: 'qa',
+      frase: 'Em qual ambiente  provo\na tela?',
+      texto: 'A QA precisa de um ambiente para provar a tela da OS.',
+      em: '2026-11-29T15:20:00.000Z'
+    })
+  )
+  const semOpcoes = JSON.parse((await gravar('ver_atividade', { atividade: VIVA })).texto).cartaoAberto
+  ok(
+    'pergunta sem opções: o efeito diz a quem responde e a frase do cartão numa linha, e não há cartão de pergunta do Claude',
+    semOpcoes.responderCom.efeito === 'Responde à QA: Em qual ambiente provo a tela?' &&
+      semOpcoes.responderCom.ferramenta === 'responder_pergunta' &&
+      semOpcoes.responderCom.protocolo === 'cartao-4' &&
+      semOpcoes.perguntarAssim === undefined,
+    j(semOpcoes)
+  )
+  {
+    const cp = await copiarDoCartaoAberto()
+    const antes = web.chamadas.length
+    const dois = await gravar('responder_pergunta', { ...cp, porque: PORQUE_DE_RESPONDER, escolha: 'teste04', nota: 'teste04' })
+    const nenhum = await gravar('responder_pergunta', { ...cp, porque: PORQUE_DE_RESPONDER })
+    ok(
+      'responder_pergunta sem opções: a resposta em `escolha` e em `nota` ao mesmo tempo, ou em nenhuma, é recusada sem chamar a web',
+      dois.erro && dois.texto.includes('num dos dois só') && nenhum.erro && nenhum.texto.includes('escreva a resposta do Jean') && web.chamadas.length === antes,
+      j([dois.texto, nenhum.texto])
+    )
+    const emEscolha = await gravar('responder_pergunta', { ...cp, porque: PORQUE_DE_RESPONDER, escolha: '  No teste04.  ' })
+    const corpoEmEscolha = JSON.parse(web.chamadas.at(-1).init.body)
+    const emNota = await gravar('responder_pergunta', { ...cp, porque: PORQUE_DE_RESPONDER, nota: 'No teste04.' })
+    ok(
+      'responder_pergunta sem opções: o texto livre vale em `escolha` ou em `nota` e vai à web só como `texto`',
+      !emEscolha.erro &&
+        !emNota.erro &&
+        j(corpoEmEscolha) === j({ tipo: 'pergunta', perguntaId: 'cartao-4', texto: 'No teste04.' }) &&
+        j(JSON.parse(web.chamadas.at(-1).init.body)) === j({ tipo: 'pergunta', perguntaId: 'cartao-4', texto: 'No teste04.' }),
+      j([emEscolha.texto, emNota.texto])
+    )
+  }
+  // O comando que um agente pede: o efeito diz quem pediu e qual é o comando.
+  writeFileSync(
+    arquivoDoCartao,
+    j({
+      id: 'cartao-5',
+      tipo: 'comando',
+      natureza: 'permissao',
+      ator: 'techlead',
+      frase: 'Posso rodar npm test na fase 2?',
+      texto: 'Preciso rodar:\n```bash\nnpm test\n```',
+      opcoes: [{ rotulo: 'Permitir' }, { rotulo: 'Negar' }],
+      em: '2026-11-29T15:25:00.000Z'
+    })
+  )
+  {
+    const cp = await copiarDoCartaoAberto()
+    const cmd = await gravar('responder_pergunta', { ...cp, porque: PORQUE_DE_RESPONDER, escolha: 'Permitir' })
+    ok(
+      'responder_pergunta num comando: o efeito diz o comando e quem o pediu, e a escolha vai como a opção',
+      cp.efeito === 'Decide o comando pedido pelo techlead: Posso rodar npm test na fase 2?' &&
+        !cmd.erro &&
+        j(JSON.parse(web.chamadas.at(-1).init.body)) === j({ tipo: 'pergunta', perguntaId: 'cartao-5', opcao: 'Permitir' }),
+      j([cp, cmd.texto])
+    )
+  }
+
+  // O ok do MERGE e o da CONCLUSÃO: o efeito sai do que cada ok faz, e o do merge sai dos repositórios do cartão.
+  writeFileSync(
+    arquivoDoCartao,
+    j({
+      id: 'cartao-6',
+      tipo: 'gate-merge',
+      ator: 'arquiteta',
+      texto: 'Merge na base.',
+      repositorios: [
+        { nome: 'Ctrle', branch: 'feat/x', base: '6.6.1', commits: ['a', 'b', 'c'] },
+        { nome: 'Core', branch: 'feat/x', base: '6.6.1', commits: ['d'] }
+      ],
+      em: '2026-11-29T15:30:00.000Z'
+    })
+  )
+  {
+    const cp = await copiarDoCartaoAberto('aprovar')
+    const dv = await copiarDoCartaoAberto('devolver')
+    ok(
+      'ok do merge: o efeito de aprovar lista os repositórios na base e os commits; o de devolver diz que não mergeia',
+      cp.efeito === 'Merge na 6.6.1: Ctrle (3 commits) e Core (1 commit).' &&
+        dv.efeito === 'Não faz o merge: volta para ajuste, com a sua nota.',
+      j([cp, dv])
+    )
+    const errada = await gravar('aprovar_conclusao', { ...cp, porque: PORQUE_DE_APROVAR })
+    const mesmoNaoDevolvendo = await gravar('aprovar_merge', { ...cp, porque: PORQUE_DE_APROVAR, efeito: dv.efeito })
+    ok(
+      'ok do merge: a ferramenta da conclusão recusa dizendo a do merge, e o efeito da devolução numa aprovação também',
+      errada.erro && errada.texto.includes('O cartão aberto é o ok do merge: use aprovar_merge ou devolver_merge') &&
+        mesmoNaoDevolvendo.erro && mesmoNaoDevolvendo.texto.includes('efeito: não é o texto da plataforma'),
+      j([errada.texto, mesmoNaoDevolvendo.texto])
+    )
+    const merge = await gravar('aprovar_merge', { ...cp, porque: PORQUE_DE_APROVAR })
+    const devolveuMerge = await gravar('devolver_merge', { ...dv, porque: PORQUE_DE_DEVOLVER, nota: 'Falta o roteiro de teste.' })
+    ok(
+      'aprovar_merge e devolver_merge: chegam à rota com a decisão certa e dizem o que pedia',
+      !merge.erro && !devolveuMerge.erro && merge.dados.pedia === 'o ok do merge' &&
+        j(JSON.parse(web.chamadas.at(-2).init.body)) === j({ tipo: 'gate', perguntaId: 'cartao-6', decisao: 'aprovar' }) &&
+        j(JSON.parse(web.chamadas.at(-1).init.body)) === j({ tipo: 'gate', perguntaId: 'cartao-6', decisao: 'reprovar', comentario: 'Falta o roteiro de teste.' }),
+      j([merge.texto, devolveuMerge.texto])
+    )
+  }
+  writeFileSync(
+    arquivoDoCartao,
+    j({ id: 'cartao-7', tipo: 'gate-conclusao', ator: 'arquiteta', texto: 'Concluir sem merge.', em: '2026-11-29T15:35:00.000Z' })
+  )
+  {
+    const cp = await copiarDoCartaoAberto('aprovar')
+    const dv = await copiarDoCartaoAberto('devolver')
+    const fechou = await gravar('aprovar_conclusao', { ...cp, porque: PORQUE_DE_APROVAR })
+    ok(
+      'ok da conclusão: o efeito é fechar a atividade (ou não fechar, ao devolver) e a ferramenta própria grava',
+      cp.efeito === 'Fecha a atividade.' && dv.efeito === 'Não fecha: volta para ajuste, com a sua nota.' && !fechou.erro && fechou.dados.pedia === 'o ok da conclusão',
+      j([cp, dv, fechou.texto])
+    )
+  }
+  // O efeito do merge nos outros casos (função pura da plataforma).
+  ok(
+    'efeitoDoCartao do merge: um repositório, vários na mesma base, bases diferentes, três e sem a lista',
+    L.efeitoDoCartao({ tipo: 'gate-merge', repositorios: [{ nome: 'Ctrle', base: '6.6.1', commits: 1 }] }, 'aprovar') === 'Merge na 6.6.1: Ctrle (1 commit).' &&
+      L.efeitoDoCartao({ tipo: 'gate-merge', repositorios: [{ nome: 'Ctrle', base: '6.6.1', commits: 3 }, { nome: 'Core', base: '6.6.1', commits: 1 }] }, 'aprovar') === 'Merge na 6.6.1: Ctrle (3 commits) e Core (1 commit).' &&
+      L.efeitoDoCartao({ tipo: 'gate-merge', repositorios: [{ nome: 'Ctrle', base: 'homolog', commits: 3 }, { nome: 'Core', base: '6.6.1', commits: 1 }] }, 'aprovar') === 'Merge: Ctrle na homolog (3 commits); Core na 6.6.1 (1 commit).' &&
+      L.efeitoDoCartao({ tipo: 'gate-merge', repositorios: [{ nome: 'A', base: 'x', commits: 2 }, { nome: 'B', base: 'x', commits: 0 }, { nome: 'C', base: 'x', commits: 5 }] }, 'aprovar') === 'Merge na x: A (2 commits), B (0 commits) e C (5 commits).' &&
+      L.efeitoDoCartao({ tipo: 'gate-merge' }, 'aprovar') === 'Faz o merge da atividade.' &&
+      L.efeitoDoCartao({ tipo: 'gate-merge', repositorios: [] }, 'aprovar') === 'Faz o merge da atividade.' &&
+      L.efeitoDoCartao({ tipo: 'gate-merge', repositorios: [{ nome: 'Ctrle', base: 'x', commits: 3 }] }, 'devolver') === 'Não faz o merge: volta para ajuste, com a sua nota.' &&
+      L.efeitoDoCartao({ tipo: 'gate-spec' }, 'aprovar') === 'Aprova a SPEC e a atividade segue.' &&
+      L.efeitoDoCartao({ tipo: 'gate-spec' }, 'devolver') === 'Devolve a SPEC para refazer, com a sua nota.' &&
+      L.efeitoDoCartao({ tipo: 'pergunta', de: 'arquiteta', texto: 'Posso seguir?\nSegunda linha.' }) === 'Responde à Arquiteta: Posso seguir? Segunda linha.' &&
+      L.efeitoDoCartao({ tipo: 'pergunta', de: 'po', frase: `${'a'.repeat(200)}` }).length === 'Responde à PO: '.length + 140 &&
+      L.efeitoDoCartao({ tipo: 'pergunta', de: 'po', frase: 'a'.repeat(200) }).endsWith('…')
+  )
+  ok(
+    'assuntoDaAtividade: com o card do Azure vira "<card> · <título>"; com o card já no título, só o título; sem card, só o título; uma linha, no máximo 110',
+    L.assuntoDaAtividade({ titulo: 'NF-e de devolução com o IBS/CBS', card: 22642 }) === '22642 · NF-e de devolução com o IBS/CBS' &&
+      L.assuntoDaAtividade({ titulo: 'Task 22642: NF-e de devolução', card: 22642 }) === 'Task 22642: NF-e de devolução' &&
+      L.assuntoDaAtividade({ titulo: 'NF-e de devolução' }) === 'NF-e de devolução' &&
+      L.assuntoDaAtividade({ titulo: '  Duas\n  linhas   no título ', card: 123456 }) === '123456 · Duas linhas no título' &&
+      L.assuntoDaAtividade({ titulo: 'a'.repeat(300), card: 22642 }).length === 110 &&
+      L.assuntoDaAtividade({ titulo: 'a'.repeat(300), card: 22642 }).endsWith('…') &&
+      !L.assuntoDaAtividade({ titulo: 'x\ny', card: 22642 }).includes('\n') &&
+      // o número do card tem de aparecer INTEIRO no título: 223 não está em "2234"
+      L.assuntoDaAtividade({ titulo: 'Corrige o 2234 da tela', card: 223 }) === '223 · Corrige o 2234 da tela' &&
+      L.assuntoDaAtividade({ titulo: 'Corrige o 12345678 da tela', card: 123456 }) === '123456 · Corrige o 12345678 da tela'
+  )
+
+  // O protocolo é o id e se acha entre TODOS os cartões abertos: dois com o mesmo id são ambíguos, e o do projeto sem atividade é só da web.
+  writeFileSync(arquivoDoCartao, j({ ...CARTAO_DE_PERGUNTA_DO_TESTE, id: 'repetido' }))
+  const arquivoDoOutro = join(casa, 'mikoshi-ponte', 'sessoes', 'arq-outro.pergunta.json')
+  writeFileSync(arquivoDoOutro, j({ ...CARTAO_DE_PERGUNTA_DO_TESTE, id: 'repetido' }))
+  {
+    const cp = await copiarDoCartaoAberto()
+    const antes = web.chamadas.length
+    const ambiguo = await gravar('responder_pergunta', { ...cp, porque: PORQUE_DE_RESPONDER, escolha: 'No banco' })
+    writeFileSync(arquivoDoOutro, j({ ...CARTAO_DE_PERGUNTA_DO_TESTE, id: 'so-do-projeto' }))
+    const semAtividade = await gravar('responder_pergunta', { ...cp, protocolo: 'so-do-projeto', porque: PORQUE_DE_RESPONDER, escolha: 'No banco' })
+    rmSync(arquivoDoOutro)
+    ok(
+      'protocolo em dois cartões abertos: recusa dizendo que é ambíguo; cartão do projeto sem atividade: só na web; nada chega à web',
+      ambiguo.erro && ambiguo.texto.includes('O protocolo repetido é ambíguo: há 2 cartões abertos') && ambiguo.texto.includes('Nada foi gravado') &&
+        semAtividade.erro && semAtividade.texto.includes('sem atividade: responde-se só na web') && semAtividade.texto.includes('Nada foi gravado') &&
+        web.chamadas.length === antes,
+      j([ambiguo.texto, semAtividade.texto])
+    )
+  }
+
+  // --- A responder_cartao ANTIGA fica atendida (e escondida): a sessão aberta antes de 24/12 ainda a chama, com atividade em andamento ---
+  const PORQUE =
+    'O plano cobre os dois critérios do pedido e o teste final os prova; recomendo aprovar.'
+  writeFileSync(arquivoDoCartao, j(CARTAO))
+  ok(
+    'responder_cartao: não está no tools/list (só as nove novas) e segue atendida em tools/call',
+    !(await completo.atender({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).result.tools.some((t) => t.name === 'responder_cartao') &&
+      NOVE_FERRAMENTAS_DO_CARTAO.every((nome) => (completo.ferramentas.some((f) => f.name === nome))) &&
+      completo.ferramentas.find((f) => f.name === 'responder_cartao')?.oculta === true,
+    j(completo.ferramentas.map((f) => f.name))
+  )
+  const recusasAntigas = [
+    ['cartão que já não é o aberto', { atividade: VIVA, cartao: 'cartao-velho', decisao: 'aprovar' }, 'não é mais o cartao-velho: agora é o cartao-1'],
+    ['ok sem a decisão', { atividade: VIVA, cartao: 'cartao-1' }, 'pede "aprovar" ou "devolver"'],
+    ['devolver sem dizer o que mudar', { atividade: VIVA, cartao: 'cartao-1', decisao: 'devolver', comentario: '  ' }, 'para devolver, diga o que está errado'],
+    ['porquê que não diz nada', { atividade: VIVA, cartao: 'cartao-1', decisao: 'aprovar', porque: '  ok, aprovar  ' }, 'porque: diga em 1 a 3 frases']
+  ]
+  const antesDasAntigas = web.chamadas.length
+  for (const [nome, args, trecho] of recusasAntigas) {
+    const r = await gravar('responder_cartao', { porque: PORQUE, ...args })
+    ok(`responder_cartao (antiga), ${nome}: recusa dizendo o porquê`, r.erro && r.texto.includes(trecho), r.texto)
+  }
+  ok('nenhuma recusa de responder_cartao (antiga) chegou à web', web.chamadas.length === antesDasAntigas)
+  const antiga1 = await gravar('responder_cartao', { porque: PORQUE, atividade: VIVA, cartao: ' cartao-1 ', decisao: 'aprovar' })
+  ok(
+    'responder_cartao (antiga) aprovando: chama a rota de responder da web, com o corpo de sempre, sem exigir assunto nem efeito',
+    !antiga1.erro &&
+      web.chamadas.at(-1).url === `http://127.0.0.1:47840/api/atividades/${VIVA}/responder` &&
+      j(JSON.parse(web.chamadas.at(-1).init.body)) === j({ tipo: 'gate', perguntaId: 'cartao-1', decisao: 'aprovar' }) &&
+      antiga1.dados.decisao === 'aprovar' &&
+      antiga1.dados.proximoPasso.includes(`esperar-cartao.mjs ${VIVA}`),
+    j(web.chamadas.at(-1))
+  )
+  const antiga2 = await gravar('responder_cartao', { porque: PORQUE, atividade: VIVA, cartao: 'cartao-1', decisao: 'devolver', comentario: '  A fase 2 não cobre o critério C3.  ' })
+  ok(
+    'responder_cartao (antiga) devolvendo: a web recebe "reprovar" com o comentário limpo',
+    !antiga2.erro &&
+      j(JSON.parse(web.chamadas.at(-1).init.body)) ===
+        j({ tipo: 'gate', perguntaId: 'cartao-1', decisao: 'reprovar', comentario: 'A fase 2 não cobre o critério C3.' }),
+    j(web.chamadas.at(-1))
+  )
+  writeFileSync(arquivoDoCartao, j(CARTAO_DE_PERGUNTA_DO_TESTE))
+  const antiga3 = await gravar('responder_cartao', { porque: PORQUE, atividade: VIVA, cartao: 'cartao-2', opcao: 'No banco', texto: 'Mas só a de homologação.' })
+  ok(
+    'responder_cartao (antiga) numa pergunta: manda a opção pelo rótulo exato e o texto do Jean junto',
+    !antiga3.erro &&
+      j(JSON.parse(web.chamadas.at(-1).init.body)) ===
+        j({ tipo: 'pergunta', perguntaId: 'cartao-2', opcao: 'No banco', texto: 'Mas só a de homologação.' }),
     j(web.chamadas.at(-1))
   )
 
@@ -2598,25 +2997,27 @@ function conversar(arquivo, linhas, ambiente = {}) {
   )
   const s1 = JSON.parse((await gravar('ver_atividade', { atividade: VIVA })).texto).cartaoAberto
   ok(
-    'o ok da SPEC chega com as perguntas da PO, as opções de cada uma e a recomendada',
+    'o ok da SPEC chega com as perguntas da PO, as opções de cada uma e a recomendada, e o jeito de gravar as escolhas',
     s1?.id === 'cartao-3' &&
       j(s1.perguntasDaSpec.map((q) => [q.id, q.opcoes.length, q.recomendacao ?? null])) ===
         j([
           ['q1', 2, 'Data'],
           ['q2', 2, null]
         ]) &&
-      s1.comoResponder.includes('respostas'),
+      s1.comoResponder.includes('em escolhas') &&
+      s1.responderCom.aprovar.ferramenta === 'aprovar_spec' &&
+      s1.responderCom.devolver.ferramenta === 'devolver_spec',
     j(s1)
   )
-  const s2 = await gravar('responder_cartao', {
-    porque: PORQUE,
-    atividade: VIVA,
-    cartao: 'cartao-3',
-    decisao: 'aprovar',
-    respostas: { q1: 'Data', q2: 'Não' }
+  const sp = await copiarDoCartaoAberto('aprovar')
+  const sd = await copiarDoCartaoAberto('devolver')
+  const s2 = await gravar('aprovar_spec', {
+    ...sp,
+    porque: PORQUE_DE_APROVAR,
+    escolhas: { q1: 'Data', q2: 'Não' }
   })
   ok(
-    'responder_cartao no ok da SPEC: as respostas às perguntas da PO vão no mesmo ok',
+    'aprovar_spec: as escolhas das perguntas da PO vão no mesmo ok, como `respostas` da web',
     !s2.erro &&
       j(JSON.parse(web.chamadas.at(-1).init.body)) ===
         j({
@@ -2624,14 +3025,31 @@ function conversar(arquivo, linhas, ambiente = {}) {
           perguntaId: 'cartao-3',
           decisao: 'aprovar',
           respostas: { q1: 'Data', q2: 'Não' }
-        }),
+        }) &&
+      j(s2.dados.respostas) === j({ q1: 'Data', q2: 'Não' }),
     j(web.chamadas.at(-1))
+  )
+  const s3 = await gravar('devolver_spec', { ...sd, porque: PORQUE_DE_DEVOLVER, nota: 'A ordem tem de ser pelo nome.', escolhas: { q1: 'Nome' } })
+  ok(
+    'devolver_spec: leva a nota como comentário e as escolhas que o Jean já deu',
+    !s3.erro &&
+      j(JSON.parse(web.chamadas.at(-1).init.body)) ===
+        j({ tipo: 'gate', perguntaId: 'cartao-3', decisao: 'reprovar', comentario: 'A ordem tem de ser pelo nome.', respostas: { q1: 'Nome' } }),
+    j(web.chamadas.at(-1))
+  )
+  const antesDasEscolhas = web.chamadas.length
+  const estranha = await gravar('aprovar_spec', { ...sp, porque: PORQUE_DE_APROVAR, escolhas: { q9: 'Data' } })
+  const escolhasTortas = await gravar('aprovar_spec', { ...sp, porque: PORQUE_DE_APROVAR, escolhas: ['Data'] })
+  ok(
+    'aprovar_spec: escolha de pergunta que o cartão não tem, ou que não é um objeto, é recusada sem chamar a web',
+    estranha.erro && estranha.texto.includes('q9 não é pergunta deste cartão') && escolhasTortas.erro && escolhasTortas.texto.includes('escolhas: tem de ser um objeto') && web.chamadas.length === antesDasEscolhas,
+    j([estranha.texto, escolhasTortas.texto])
   )
   {
     const pa = s1?.perguntarAssim
     const qs = pa?.chamadas?.[0]?.questions ?? []
     // 06/12 (DKT, primeira de código): o cartão de pergunta trazia a aba "O ok da SPEC: aprova ou devolve?", o Jean aprovou ali,
-    // e o cartão de permissão do responder_cartao pediu o ok de novo. O ok é um só, o do cartão de permissão.
+    // e o cartão de permissão da ferramenta pediu o ok de novo. O ok é um só, o do cartão de permissão.
     ok(
       'ok da SPEC com perguntas da PO: o cartão de pergunta leva só as perguntas, uma aba por pergunta, e NENHUMA aba de ok',
       pa?.chamadas.length === 1 &&
@@ -2652,11 +3070,16 @@ function conversar(arquivo, linhas, ambiente = {}) {
     ok(
       'o ok é um só, o do cartão de permissão: o campo e o cartão mandam não perguntá-lo, e a decisão que vai é a que a sessão recomendou',
       pa.comoGravar.includes('NÃO pergunte o ok no cartão de pergunta') &&
-        pa.comoGravar.includes('a que VOCÊ recomendou na fala') &&
+        pa.comoGravar.includes('decisão que VOCÊ recomendou na fala') &&
         pa.comoGravar.includes('Se ele negar, pergunte o que ele quer') &&
+        pa.comoGravar.includes('aprovar_spec') &&
+        pa.comoGravar.includes('devolver_spec') &&
+        pa.comoGravar.includes('escolhas =') &&
+        pa.comoGravar.includes('Copie assunto, efeito e protocolo de `responderCom`') &&
+        !/responder_cartao|decisao|respostas =/.test(pa.comoGravar) &&
         s1.comoResponder.includes('NÃO pergunte o ok nele') &&
         s1.comoResponder.includes('ele dá um ok só') &&
-        s1.comoResponder.includes('decisao "aprovar" ou "devolver", a que você recomenda') &&
+        s1.comoResponder.includes('aprovar_spec ou devolver_spec, a que você recomenda') &&
         s1.comoResponder.includes('INTEIRAS (label, description e preview)') &&
         !s1.comoResponder.includes('seVoceRecomenda'),
       j([pa?.comoGravar, s1?.comoResponder])
@@ -2669,18 +3092,24 @@ function conversar(arquivo, linhas, ambiente = {}) {
         !lido.comoResponder.includes('resumoDaSpec'),
       j([s1?.resumoDaSpec, s1?.comoResponder, lido?.comoResponder])
     )
-    const comMarca = await gravar('responder_cartao', {
-      porque: PORQUE,
-      atividade: VIVA,
-      cartao: 'cartao-3',
-      decisao: 'aprovar',
-      respostas: { q1: 'Data (Recomendado)', q2: 'Só as do mês (Recomendado)' }
+    const comMarca = await gravar('aprovar_spec', {
+      ...sp,
+      porque: PORQUE_DE_APROVAR,
+      escolhas: { q1: 'Data (Recomendado)', q2: 'Só as do mês (Recomendado)' }
     })
     ok(
-      'respostas da SPEC: a marca sai quando o resto é o rótulo de uma opção; texto livre do Jean segue como ele escreveu',
+      'escolhas da SPEC: a marca sai quando o resto é o rótulo de uma opção; texto livre do Jean segue como ele escreveu',
       !comMarca.erro &&
         j(JSON.parse(web.chamadas.at(-1).init.body).respostas) ===
           j({ q1: 'Data', q2: 'Só as do mês (Recomendado)' }),
+      j(web.chamadas.at(-1))
+    )
+    const antiga4 = await gravar('responder_cartao', { porque: PORQUE, atividade: VIVA, cartao: 'cartao-3', decisao: 'aprovar', respostas: { q1: 'Data', q2: 'Não' } })
+    ok(
+      'responder_cartao (antiga) no ok da SPEC: as respostas às perguntas da PO vão no mesmo ok',
+      !antiga4.erro &&
+        j(JSON.parse(web.chamadas.at(-1).init.body)) ===
+          j({ tipo: 'gate', perguntaId: 'cartao-3', decisao: 'aprovar', respostas: { q1: 'Data', q2: 'Não' } }),
       j(web.chamadas.at(-1))
     )
   }
@@ -3123,45 +3552,90 @@ function conversar(arquivo, linhas, ambiente = {}) {
                 { status: 202 }
               )
       const corpoDaUltima = () => JSON.parse(web.chamadas.at(-1).init.body)
+      // 24/12/2026: as quatro ganharam `assunto` (o texto que a plataforma escreve para a atividade) e `protocolo` (o nome dela); a conferência do
+      // assunto recusa sem chamar a web. O assunto certo é o `assuntoDaAtividade` do registro.
+      const assuntoParaOTeste = (slug) => L.assuntoDaAtividade(L.lerAtividade(casa, slug).a, slug)
       const recusasDaAtividade = [
         [
           'mandar_recado',
-          'sem texto',
-          { atividade: VIVA, texto: '   ' },
-          'texto: escreva o recado'
+          'sem mensagem',
+          { protocolo: VIVA, assunto: assuntoParaOTeste(VIVA), mensagem: '   ' },
+          'mensagem: escreva o recado'
         ],
         [
           'mandar_recado',
           'atividade que tenta virar caminho',
-          { atividade: '../x', texto: 'oi' },
+          { protocolo: '../x', assunto: 'x', mensagem: 'oi' },
           'atividade inválida'
         ],
         [
           'mandar_recado',
-          'texto acima do limite',
-          { atividade: VIVA, texto: 'x'.repeat(4001) },
+          'mensagem acima do limite',
+          { protocolo: VIVA, assunto: assuntoParaOTeste(VIVA), mensagem: 'x'.repeat(4001) },
           'passa do limite de 4000'
         ],
-        ['cancelar_atividade', 'sem motivo', { atividade: VIVA }, 'falta: motivo'],
+        [
+          'mandar_recado',
+          'atividade que não existe',
+          { protocolo: 'rein-2026-01-01-nao-existe', assunto: 'qualquer', mensagem: 'oi' },
+          'não existe'
+        ],
+        [
+          'mandar_recado',
+          'assunto que não é o da plataforma',
+          { protocolo: VIVA, assunto: 'Outra coisa qualquer', mensagem: 'oi' },
+          `Use exatamente: ${j(assuntoParaOTeste(VIVA))}`
+        ],
+        ['mandar_recado', 'sem assunto', { protocolo: VIVA, mensagem: 'oi' }, 'falta: assunto'],
+        [
+          'cancelar_atividade',
+          'sem motivo',
+          { protocolo: VIVA, assunto: assuntoParaOTeste(VIVA) },
+          'falta: motivo'
+        ],
         [
           'cancelar_atividade',
           'motivo que não diz nada',
-          { atividade: VIVA, motivo: 'pq sim' },
+          { protocolo: VIVA, assunto: assuntoParaOTeste(VIVA), motivo: 'pq sim' },
           'motivo: diga por que cancelar'
         ],
         [
           'cancelar_atividade',
           'atividade que não existe',
-          { atividade: 'rein-2026-01-01-nao-existe', motivo: 'O Jean desistiu deste pedido.' },
+          { protocolo: 'rein-2026-01-01-nao-existe', assunto: 'x', motivo: 'O Jean desistiu deste pedido.' },
           'não existe'
         ],
-        ['derrubar_preview', 'sem o porquê', { atividade: VIVA }, 'falta: porque'],
+        [
+          'cancelar_atividade',
+          'assunto que não é o da plataforma',
+          { protocolo: VIVA, assunto: 'Cancelar a outra', motivo: 'O Jean desistiu deste pedido.' },
+          `Use exatamente: ${j(assuntoParaOTeste(VIVA))}`
+        ],
+        ['derrubar_preview', 'sem o porquê', { protocolo: VIVA, assunto: assuntoParaOTeste(VIVA) }, 'falta: porque'],
         [
           'derrubar_preview',
           'porquê curto',
-          { atividade: VIVA, porque: 'derruba' },
+          { protocolo: VIVA, assunto: assuntoParaOTeste(VIVA), porque: 'derruba' },
           'porque: diga em 1 a 3 frases'
-        ]
+        ],
+        [
+          'derrubar_preview',
+          'assunto que não é o da plataforma',
+          { protocolo: VIVA, assunto: 'Preview de outra', porque: 'O Jean terminou de olhar a tela e pediu para liberar a porta.' },
+          `Use exatamente: ${j(assuntoParaOTeste(VIVA))}`
+        ],
+        [
+          'assumir_atividade',
+          'assunto que não é o da plataforma',
+          { protocolo: REGISTRADA, assunto: 'Assumir outra' },
+          `Use exatamente: ${j(assuntoParaOTeste(REGISTRADA))}`
+        ],
+        // O formato antigo segue valendo (sessão aberta antes da mudança): `atividade` e, no recado, `texto`; as recusas são as de sempre.
+        ['mandar_recado', 'no formato antigo, sem texto', { atividade: VIVA, texto: '   ' }, 'mensagem: escreva o recado'],
+        ['mandar_recado', 'no formato antigo, com o caminho', { atividade: '../x', texto: 'oi' }, 'atividade inválida'],
+        ['cancelar_atividade', 'no formato antigo, sem motivo', { atividade: VIVA }, 'falta: motivo'],
+        ['derrubar_preview', 'no formato antigo, sem o porquê', { atividade: VIVA }, 'falta: porque'],
+        ['cancelar_atividade', 'misturando os dois formatos', { atividade: VIVA, protocolo: VIVA, assunto: 'x', motivo: 'O Jean desistiu deste pedido.' }, 'argumento desconhecido: atividade']
       ]
       n0 = desde()
       for (const [nome, caso, args, trecho] of recusasDaAtividade) {
@@ -3173,8 +3647,9 @@ function conversar(arquivo, linhas, ambiente = {}) {
         )
       }
       const recado = await gravar('mandar_recado', {
-        atividade: VIVA,
-        texto: '  Na fase 3, não mexa no índice de os_id.  '
+        protocolo: VIVA,
+        assunto: `  ${assuntoParaOTeste(VIVA)}  `,
+        mensagem: '  Na fase 3, não mexa no índice de os_id.  '
       })
       ok(
         'mandar_recado: manda o texto do Jean à rota do recado e diz quando a Arquiteta vai ler',
@@ -3186,9 +3661,21 @@ function conversar(arquivo, linhas, ambiente = {}) {
           recado.dados.oQueAconteceAgora.includes('ela o lê depois que você responder'),
         j([recado, feitas(n0)])
       )
+      // O mesmo recado no formato antigo (`atividade`, `texto`, sem `assunto`) chega igual à web.
+      n0 = desde()
+      const recadoAntigo = await gravar('mandar_recado', { atividade: VIVA, texto: '  Na fase 3, não mexa no índice de os_id.  ' })
+      ok(
+        'mandar_recado no formato antigo (atividade + texto): a web recebe o mesmo recado, sem exigir o assunto',
+        !recadoAntigo.erro &&
+          j(feitas(n0)) === j([`POST /api/atividades/${VIVA}/recado`]) &&
+          j(corpoDaUltima()) === j({ texto: 'Na fase 3, não mexa no índice de os_id.' }) &&
+          recadoAntigo.dados.entregue === true,
+        j([recadoAntigo, feitas(n0)])
+      )
       n0 = desde()
       const cancelarViva = await gravar('cancelar_atividade', {
-        atividade: VIVA,
+        protocolo: VIVA,
+        assunto: assuntoParaOTeste(VIVA),
         motivo: 'O Jean decidiu fazer isso de outro jeito.'
       })
       ok(
@@ -3204,7 +3691,8 @@ function conversar(arquivo, linhas, ambiente = {}) {
       )
       n0 = desde()
       const cancelarRegistrada = await gravar('cancelar_atividade', {
-        atividade: REGISTRADA,
+        protocolo: REGISTRADA,
+        assunto: assuntoParaOTeste(REGISTRADA),
         motivo: 'O Jean não quer mais esta atividade.'
       })
       ok(
@@ -3219,9 +3707,9 @@ function conversar(arquivo, linhas, ambiente = {}) {
       // que a web devolve (a instância própria, sob executor) é o do próximo passo.
       n0 = desde()
       const assumirViva = await gravar('assumir_atividade', { atividade: VIVA })
-      const assumirFechada = await gravar('assumir_atividade', { atividade: FECHADA })
-      const assumirInexistente = await gravar('assumir_atividade', { atividade: 'rein-2026-01-01-nao-existe' })
-      const assumirCaminho = await gravar('assumir_atividade', { atividade: '../x' })
+      const assumirFechada = await gravar('assumir_atividade', { protocolo: FECHADA, assunto: assuntoParaOTeste(FECHADA) })
+      const assumirInexistente = await gravar('assumir_atividade', { protocolo: 'rein-2026-01-01-nao-existe', assunto: 'x' })
+      const assumirCaminho = await gravar('assumir_atividade', { protocolo: '../x', assunto: 'x' })
       ok(
         'assumir_atividade: só a registrada passa; em andamento, fechada, inexistente ou com cara de caminho recusam sem chamar a web',
         assumirViva.erro && assumirViva.texto.includes('não está registrada') &&
@@ -3235,7 +3723,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
         rota !== 'assumir'
           ? new Response(j({ erro: 'rota-errada', mensagem: `Rota ${rota}.` }), { status: 404 })
           : new Response(j({ ok: true, atividade: `at-${REGISTRADA}`, projeto: 'rein', titulo: 'Documento usado ainda resolve' }), { status: 200 })
-      const assumiu = await gravar('assumir_atividade', { atividade: REGISTRADA })
+      const assumiu = await gravar('assumir_atividade', { protocolo: REGISTRADA, assunto: assuntoParaOTeste(REGISTRADA) })
       ok(
         'assumir_atividade: chama a rota de assumir sem corpo, diz em nome de quem, e o próximo passo espera o cartão da registrada pedida (a casca devolvida pela web vai à parte)',
         !assumiu.erro &&
@@ -3256,7 +3744,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
       for (const [i, codigo] of codigosDaWeb.entries()) {
         mundo.atividade = () =>
           new Response(j({ erro: codigo, mensagem: `Recusa ${codigo}.` }), { status: i % 2 ? 503 : 409 })
-        recusadas.push(await gravar('assumir_atividade', { atividade: REGISTRADA }))
+        recusadas.push(await gravar('assumir_atividade', { protocolo: REGISTRADA, assunto: assuntoParaOTeste(REGISTRADA) }))
       }
       ok(
         'assumir_atividade: a recusa da plataforma (409 ou 503) chega com a mensagem dela e nada é dado como começado',
@@ -3269,11 +3757,13 @@ function conversar(arquivo, linhas, ambiente = {}) {
           { status: 409 }
         )
       const recadoPendente = await gravar('mandar_recado', {
-        atividade: VIVA,
-        texto: 'Outro recado.'
+        protocolo: VIVA,
+        assunto: assuntoParaOTeste(VIVA),
+        mensagem: 'Outro recado.'
       })
       const cancelarComPendente = await gravar('cancelar_atividade', {
-        atividade: VIVA,
+        protocolo: VIVA,
+        assunto: assuntoParaOTeste(VIVA),
         motivo: 'O Jean decidiu fazer isso de outro jeito.'
       })
       ok(
@@ -3287,14 +3777,31 @@ function conversar(arquivo, linhas, ambiente = {}) {
       mundo.atividade = () => new Response(j({ ok: true, derrubado: true }), { status: 200 })
       n0 = desde()
       const derrubou = await gravar('derrubar_preview', {
-        atividade: VIVA,
+        protocolo: VIVA,
+        assunto: assuntoParaOTeste(VIVA),
         porque: 'O Jean terminou de olhar a tela e pediu para liberar a porta.'
       })
       mundo.atividade = () => new Response(j({ ok: true, derrubado: false }), { status: 200 })
       const semPreview = await gravar('derrubar_preview', {
+        protocolo: VIVA,
+        assunto: assuntoParaOTeste(VIVA),
+        porque: 'O Jean terminou de olhar a tela e pediu para liberar a porta.'
+      })
+      // As quatro no formato antigo, de sessão aberta antes da mudança: valem sem o assunto.
+      n0 = desde()
+      const derrubouAntigo = await gravar('derrubar_preview', {
         atividade: VIVA,
         porque: 'O Jean terminou de olhar a tela e pediu para liberar a porta.'
       })
+      mundo.atividade = () => new Response(j({ ok: true, entrega: 'gravado', mensagem: 'Pedido de cancelamento entregue.' }), { status: 202 })
+      const cancelouAntigo = await gravar('cancelar_atividade', { atividade: VIVA, motivo: 'O Jean decidiu fazer isso de outro jeito.' })
+      ok(
+        'derrubar_preview e cancelar_atividade no formato antigo (atividade): chegam às mesmas rotas, sem o assunto',
+        !derrubouAntigo.erro &&
+          !cancelouAntigo.erro &&
+          j(feitas(n0)) === j([`POST /api/atividades/${VIVA}/preview/derrubar`, `POST /api/atividades/${VIVA}/pedir-cancelamento`]),
+        j([derrubouAntigo.texto, cancelouAntigo.texto, feitas(n0)])
+      )
       ok(
         'derrubar_preview: chama a rota e diz se havia preview de pé',
         !derrubou.erro &&
@@ -5478,22 +5985,14 @@ function conversar(arquivo, linhas, ambiente = {}) {
     )
     const antes = process.env.MIKOSHI_VIA_SSH
     process.env.MIKOSHI_VIA_SSH = 'mikoshi'
-    const porSsh = await gravar('responder_cartao', {
-      porque: PORQUE,
-      atividade: VIVA,
-      cartao: 'cartao-1',
-      decisao: 'aprovar'
-    })
+    const doCartao1 = JSON.parse((await gravar('ver_atividade', { atividade: VIVA })).texto).cartaoAberto.responderCom.aprovar
+    const respostaDoPlano = { assunto: doCartao1.assunto, efeito: doCartao1.efeito, protocolo: doCartao1.protocolo, porque: 'Recomendo aprovar: o plano cobre o pedido inteiro e o teste final o prova.' }
+    const porSsh = await gravar('aprovar_plano', respostaDoPlano)
     if (antes === undefined) delete process.env.MIKOSHI_VIA_SSH
     else process.env.MIKOSHI_VIA_SSH = antes
-    const naVps = await gravar('responder_cartao', {
-      porque: PORQUE,
-      atividade: VIVA,
-      cartao: 'cartao-1',
-      decisao: 'aprovar'
-    })
+    const naVps = await gravar('aprovar_plano', respostaDoPlano)
     ok(
-      'responder_cartao: o próximo passo manda esperar o cartão por ssh quando o servidor foi registrado por ssh, e direto na VPS',
+      'aprovar_plano: o próximo passo manda esperar o cartão por ssh quando o servidor foi registrado por ssh, e direto na VPS',
       !porSsh.erro &&
         porSsh.dados.proximoPasso.includes('`ssh mikoshi node --no-warnings ') &&
         !naVps.erro &&
@@ -5662,7 +6161,12 @@ function conversar(arquivo, linhas, ambiente = {}) {
       agora?.evento === 'cartao' &&
         agora.cartao.id === 'cartao-1' &&
         agora.cartao.pede === 'o ok do plano' &&
-        agora.oQueFazer.includes('responder_cartao'),
+        agora.responderCom?.aprovar?.ferramenta === 'aprovar_plano' &&
+        agora.responderCom.aprovar.protocolo === 'cartao-1' &&
+        agora.responderCom.devolver.efeito === 'Devolve o plano para refazer, com a sua nota.' &&
+        agora.oQueFazer.includes('responderCom') &&
+        agora.oQueFazer.includes('aprovar_*, devolver_* ou responder_pergunta') &&
+        !agora.oQueFazer.includes('responder_cartao'),
       j(agora)
     )
     ok(
@@ -6283,6 +6787,31 @@ function conversar(arquivo, linhas, ambiente = {}) {
     j([certo, web2.chamadas.map((c) => c.url)])
   )
 
+  // 24/12/2026: as ferramentas novas acham o cartão pelo PROTOCOLO (o id), entre os de todas as atividades do projeto, e vão à rota da dona dele.
+  const doCa = L.cartoesComOProtocolo(casa2, 'ca')
+  const doCb = L.cartoesComOProtocolo(casa2, 'cb')
+  ok(
+    'marco 2: o protocolo acha o cartão da atividade certa entre os de várias (ca é da SA, cb é da SB), cada um uma vez',
+    doCa.length === 1 && doCa[0].atividade === SA && doCb.length === 1 && doCb[0].atividade === SB,
+    j([doCa.map((c) => c.atividade), doCb.map((c) => c.atividade)])
+  )
+  const gravar2Nova = async (name, args) => {
+    const r = await escrita.atender({ jsonrpc: '2.0', id: ++id2, method: 'tools/call', params: { name, arguments: args } })
+    return { erro: r.result?.isError === true, texto: r.result?.content?.[0]?.text ?? '' }
+  }
+  {
+    const { ferramenta, ...copiar } = doCb[0].responderCom.aprovar
+    const antes = web2.chamadas.length
+    const outroAssunto = await gravar2Nova(ferramenta, { ...copiar, assunto: 'Título de outra atividade', porque: 'Recomendo aprovar: o cartão cobre o pedido inteiro e a prova passou.' })
+    const viaProtocolo = await gravar2Nova(ferramenta, { ...copiar, porque: 'Recomendo aprovar: o cartão cobre o pedido inteiro e a prova passou.' })
+    ok(
+      'marco 2: aprovar_plano pelo protocolo cb confere o assunto da SB, recusa o de outra atividade sem falar com a web e, certo, chega à rota da SB',
+      outroAssunto.erro && outroAssunto.texto.includes('assunto: não é o texto da plataforma') && !viaProtocolo.erro && ferramenta === 'aprovar_plano' &&
+        web2.chamadas.length === antes + 1 && web2.chamadas.at(-1).url.includes(`/api/atividades/${SB}/responder`),
+      j([outroAssunto.texto, viaProtocolo.texto, web2.chamadas.map((c) => c.url)])
+    )
+  }
+
   // esperar-cartao: ignora o cartão que já tem a resposta da mesma chave ao lado
   const W2 = await import(pathToFileURL(resolve('ponte/esperar-cartao.mjs')).href)
   const resposta = (chave, id) => writeFileSync(sess(`${chave}.resposta.json`), j({ id, texto: 'ok', aprovado: true }))
@@ -6391,8 +6920,8 @@ function conversar(arquivo, linhas, ambiente = {}) {
     j(L.cartaoDoProjeto(casa3, 'rein', Date.now(), SV))
   )
   ok(
-    'pistas: sem o slug, o arq-<apelido> também é da atividade vps viva (e respondível por responder_cartao)',
-    L.cartaoDoProjeto(casa3, 'rein')?.id === 'cv' && L.cartaoDoProjeto(casa3, 'rein')?.atividade === SV && /responder_cartao/.test(L.cartaoDoProjeto(casa3, 'rein')?.ondeResponder ?? '')
+    'pistas: sem o slug, o arq-<apelido> também é da atividade vps viva (e respondível pela ferramenta de `responderCom`)',
+    L.cartaoDoProjeto(casa3, 'rein')?.id === 'cv' && L.cartaoDoProjeto(casa3, 'rein')?.atividade === SV && /responderCom/.test(L.cartaoDoProjeto(casa3, 'rein')?.ondeResponder ?? '') && L.cartaoDoProjeto(casa3, 'rein')?.responderCom?.aprovar?.protocolo === 'cv'
   )
   ok(
     'pistas: a atividade de instância segue com o at-<slug>',
@@ -6451,6 +6980,17 @@ function conversar(arquivo, linhas, ambiente = {}) {
     j([r1.texto, web3.chamadas.map((c) => c.url)])
   )
   web3.chamadas.length = 0
+  // E a ferramenta nova, pelo protocolo (o id `cv` é o do arq-<apelido>, e a dona é a atividade vps)
+  {
+    const { ferramenta, ...copiar } = L.cartoesComOProtocolo(casa3, 'cv')[0].responderCom.aprovar
+    const r2 = await chamar(ferramenta, { ...copiar, porque: 'Recomendo aprovar: o cartão pede o ok do plano e o plano cobre o pedido inteiro.' })
+    ok(
+      'pistas: aprovar_plano pelo protocolo da atividade vps chega à rota dela',
+      !r2.erro && ferramenta === 'aprovar_plano' && web3.chamadas.length === 1 && web3.chamadas[0].url.includes(`/api/atividades/${SV}/responder`),
+      j([r2.texto, web3.chamadas.map((c) => c.url)])
+    )
+    web3.chamadas.length = 0
+  }
 
   // --- iniciar_atividade e assumir_atividade: `onde`
   const PEDIDO = 'Duplicar a tarefa\n\nO Jean quer duplicar uma tarefa pela tela, com os mesmos campos, porque hoje refaz tudo à mão.'
@@ -6662,7 +7202,7 @@ else {
     ok('casca: processo real, caminho relativo e cwd na casa, fecha com código 0 e nada no stderr', r.status === 0 && r.stderr === '', `${r.status} ${r.stderr}`)
     ok('casca: cinco respostas na ordem dos pedidos (a notificação não responde)', j(msgs.map((m) => m.id)) === j([1, 2, 3, 4, 5]), j(msgs.map((m) => m.id)))
     ok('casca: initialize anuncia listChanged e as instruções', msgs[0]?.result?.capabilities?.tools?.listChanged === true && msgs[0]?.result?.instructions.includes('ÍNDICE') && msgs[0]?.result?.protocolVersion === '2025-06-18', j(msgs[0]).slice(0, 300))
-    ok('casca: tools/list traz as mesmas 42 ferramentas do servidor direto', msgs[1]?.result?.tools?.length === 42, msgs[1]?.result?.tools?.length)
+    ok('casca: tools/list traz as mesmas 50 ferramentas do servidor direto (a responder_cartao escondida não conta)', msgs[1]?.result?.tools?.length === 50, msgs[1]?.result?.tools?.length)
     ok('casca: tools/call de leitura lê a casa de MIKOSHI_HOME', JSON.parse(msgs[2]?.result?.content?.[0]?.text ?? '{}').cartoes?.[0]?.atividade === VIVA, j(msgs[2]).slice(0, 300))
     ok('casca: ping responde vazio e método desconhecido volta como -32601 do filho', j(msgs[3]?.result) === '{}' && msgs[4]?.error?.code === -32601, j([msgs[3], msgs[4]]))
   }

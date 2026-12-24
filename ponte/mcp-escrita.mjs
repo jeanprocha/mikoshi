@@ -12,7 +12,8 @@
 // - O que o assistente escreve por conta própria vai como `chat`, nunca como `jean`: autoria não se forja.
 // - Toda gravação passa pelo módulo das tasks (trava, validação, histórico) e refaz o índice como a CLI dele faz.
 //   Nada aqui escreve arquivo por conta própria.
-// - Nada aqui responde cartão de atividade (ok de SPEC, plano, merge, conclusão): esses seguem na web.
+// - O ok de SPEC, plano, merge e conclusão e a resposta a uma pergunta de agente têm uma ferramenta por ação (aprovar_*, devolver_*,
+//   responder_pergunta), todas pelo cartão de permissão; o cartão do PROJETO sem atividade segue só na web.
 //
 // Decisão do Jean (02/12/2026, feita em 05/12): a conversa ABRE a atividade. Ele pede ("gere a SPEC"), a sessão escreve o
 // PEDIDO da atividade e chama `iniciar_atividade`; o cartão de permissão do Claude é o botão "Iniciar atividade" dele.
@@ -42,10 +43,14 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  assuntoDaAtividade,
   cartaoDoProjeto,
+  cartoesComOProtocolo,
   dicaDeCard,
   exigirProjeto,
+  ferramentaDoCartao,
   lerAtividade,
+  normalizarTextoDoCartao,
   semMarcaDaRecomendada,
   situacaoDe
 } from './mcp-leitura.mjs'
@@ -66,6 +71,11 @@ const MAX_RESPOSTA_DO_CARTAO = 4000
 // O porquê que vai no cartão de permissão: curto o bastante para caber no cartão do celular, longo o bastante para dizer algo.
 const MIN_PORQUE_DO_CARTAO = 30
 const MAX_PORQUE_DO_CARTAO = 600
+// O `porque` das nove ferramentas que respondem cartão (24/12/2026): a recomendação cabe em 3 frases, e o cartão de permissão do celular
+// é pequeno. Os 600 acima seguem para o `responder_cartao` antigo e para `derrubar_preview`.
+const MAX_PORQUE_DA_RECOMENDACAO = 400
+// O título do pedido (`assunto` de iniciar_atividade) é uma linha: vira o nome da atividade.
+const MAX_ASSUNTO_DO_PEDIDO = 200
 // Os status que a tela deixa o Jean escolher (`STATUS_DA_TELA`, mikoshi-web/servidor/tasks.ts); os outros são da plataforma.
 const STATUS_QUE_O_JEAN_MUDA = ['nova', 'pendencia', 'bloqueada', 'cancelada', 'finalizada']
 const MAX_MOTIVO_DO_STATUS = 300
@@ -140,7 +150,7 @@ export function comandoDoDespertador(slug, viaSsh = process.env.MIKOSHI_VIA_SSH)
     : `node ${ESPERAR_CARTAO} ${slug}`
 }
 const comoEsperarOCartao = (slug) =>
-  `Para apresentar o próximo cartão sem o Jean precisar perguntar, rode AGORA, em segundo plano (Bash com run_in_background), \`${comandoDoDespertador(slug)}\`: ele termina quando a atividade abrir um cartão para o Jean ou acabar. Quando terminar, leia o cartão com ver_atividade e, na mesma fala, ESCREVA ao Jean o que ele pede e a sua recomendação antes de chamar responder_cartao.`
+  `Para apresentar o próximo cartão sem o Jean precisar perguntar, rode AGORA, em segundo plano (Bash com run_in_background), \`${comandoDoDespertador(slug)}\`: ele termina quando a atividade abrir um cartão para o Jean ou acabar. Quando terminar, leia o cartão com ver_atividade e, na mesma fala, ESCREVA ao Jean o que ele pede e a sua recomendação antes de chamar a ferramenta que responde (aprovar_*, devolver_* ou responder_pergunta, a que o \`responderCom\` do cartão indica).`
 
 /** O que vale para as ferramentas que gravam; vai ao modelo junto com as instruções de leitura. */
 export const INSTRUCOES_DA_ESCRITA = [
@@ -154,10 +164,11 @@ export const INSTRUCOES_DA_ESCRITA = [
   'Só registre task quando o Jean pedir para registrar; achado ou ideia sua não vira task por conta própria.',
   'Quando o Jean pedir uma atividade (ele pode dizer "gere a SPEC"), escreva o PEDIDO, não a SPEC: quem a escreve é a PO da atividade. Mostre o pedido e chame iniciar_atividade na mesma fala. Nunca use /exec-spec.',
   // 05/12 (decisão do Jean): o cartão da atividade aparece na conversa, com a recomendação da sessão; não há chat da web para isso.
-  'Cartão aberto de uma atividade: leia-o (ver_atividade), diga em poucas linhas o que ele pede e a sua recomendação, e responda com responder_cartao. Se o cartão traz `perguntarAssim` (opções ou perguntas), abra antes esse cartão de pergunta ao Jean (AskUserQuestion), como veio.'
+  'Cartão aberto de uma atividade: leia-o (ver_atividade), diga em poucas linhas o que ele pede e a sua recomendação, e responda com a ferramenta de `responderCom` (aprovar_*, devolver_*, responder_pergunta), copiando assunto, efeito e protocolo. Se o cartão traz `perguntarAssim`, abra antes esse cartão de pergunta ao Jean (AskUserQuestion), como veio.'
 ].join('\n')
 
 const ehTexto = (v) => typeof v === 'string'
+const ehObjeto = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const soOQueTemNaResposta = (o) =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined))
 
@@ -224,6 +235,302 @@ function projetoDaPasta(casa, pasta) {
   return achados[0]?.apelido ?? null
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// As nove ferramentas que respondem um cartão (24/12/2026)
+// ---------------------------------------------------------------------------------------------------------------------
+// Antes, uma só (`responder_cartao`) respondia os quatro oks e as perguntas, e o cartão de permissão do Jean saía igual para todos: o mesmo
+// cabeçalho, o nome da atividade cortado, um número de 13 dígitos e um "Porque" em prosa livre que terminava em "Aprovo". O aplicativo do
+// Claude desenha o cabeçalho com o NOME da ferramenta e o corpo com os campos da chamada em ordem alfabética, então a ação passou a ser o
+// nome (uma ferramenta por ação) e os campos foram escolhidos para a ordem alfabética ser a ordem de leitura: assunto, efeito, escolha(s),
+// nota, porque, protocolo. `assunto` e `efeito` são escritos pela plataforma (mcp-leitura.mjs) e conferidos aqui, depois do clique.
+
+const OKS_DA_ATIVIDADE = [
+  { tipo: 'gate-spec', sufixo: 'spec', nome: 'SPEC', ok: 'o ok da SPEC', quando: 'Aprovar libera o plano; devolver manda a PO revisar a SPEC.' },
+  { tipo: 'gate-plano', sufixo: 'plano', nome: 'plano', ok: 'o ok do plano', quando: 'Aprovar começa a execução; devolver manda a Arquiteta revisar o plano.' },
+  { tipo: 'gate-merge', sufixo: 'merge', nome: 'merge', ok: 'o ok do merge', quando: 'Aprovar faz o merge e fecha a atividade; devolver não mergeia e a atividade volta para ajuste. Nunca decida sem ter lido o cartão inteiro.' },
+  { tipo: 'gate-conclusao', sufixo: 'conclusao', nome: 'conclusão', ok: 'o ok da conclusão', quando: 'Aprovar fecha a atividade; devolver a mantém aberta para ajuste. Nunca decida sem ter lido o cartão inteiro.' }
+]
+
+const DESCRICAO_DE_ASSUNTO_DO_CARTAO = 'COPIE de `responderCom` do cartão (ver_atividade ou esperando_voce): a plataforma escreve este texto e o confere; mudou, ela recusa.'
+
+/** O que vale para as nove, na descrição de cada uma: o cliente corta a descrição em 2048 caracteres, então sem repetição à toa. */
+const ANTES_DE_RESPONDER =
+  'Antes: leia o cartão (ver_atividade) e o que ele cita (ler_documento). Na MESMA fala da chamada, e antes dela, escreva ao Jean, em poucas linhas, o que o cartão pede e a sua recomendação, também quando foi a espera em segundo plano que acordou você: sem isso ele só vê o cartão de permissão. O ok é dado UMA vez, no cartão de permissão desta chamada: chame já a ferramenta da decisão que você recomenda e, se ele negar, pergunte o que ele quer; nunca pergunte o ok antes, em cartão de pergunta.'
+
+const COMO_COPIAR =
+  '`assunto`, `efeito` e `protocolo`: copie de `responderCom` do cartão, sem mudar nada; a plataforma os confere e, se não baterem, recusa sem gravar e diz o texto certo.'
+
+const REGRA_DO_PORQUE = (inicio) =>
+  `\`porque\` é a sua recomendação, e o que o Jean lê no cartão: começa por "${inicio}" (ou por "Você pediu..." quando a decisão veio dele nesta conversa), até 3 frases (de ${MIN_PORQUE_DO_CARTAO} a ${MAX_PORQUE_DA_RECOMENDACAO} caracteres), em palavras simples e sem apelido interno do cartão ("p-3", "C5", "AC-2"): diga a coisa pelo nome. Nunca escreva "Aprovo": o ok é do Jean. Não é gravado.`
+
+const DEPOIS_DE_RESPONDER = 'Depois de responder, siga o `proximoPasso`.'
+
+/** Os inícios que o `porque` pode ter. "Você " é o caso em que a decisão veio do Jean na conversa ("Você pediu para devolver: ..."). */
+const INICIOS_DO_PORQUE = { aprovar: ['Recomendo aprovar', 'Você '], devolver: ['Recomendo devolver', 'Você '], responder: ['Recomendo', 'Você '] }
+
+function ferramentasDeResposta({ casa, chamarAWeb }) {
+  const campoAssunto = { type: 'string', description: `O assunto do cartão. ${DESCRICAO_DE_ASSUNTO_DO_CARTAO}` }
+  const campoEfeito = { type: 'string', description: `O que acontece se o Jean permitir. ${DESCRICAO_DE_ASSUNTO_DO_CARTAO}` }
+  const campoProtocolo = { type: 'string', description: 'O `protocolo` do cartão em `responderCom`: o id dele. Fica por último no cartão de permissão.' }
+  const campoPorque = (inicio) => ({
+    type: 'string',
+    description: `A sua recomendação em 1 a 3 frases (de ${MIN_PORQUE_DO_CARTAO} a ${MAX_PORQUE_DA_RECOMENDACAO} caracteres), começando por "${inicio}" (ou "Você pediu..." se a decisão veio do Jean). Sem apelido interno, nunca "Aprovo". Não é gravado.`
+  })
+  const campoEscolhas = {
+    type: 'object',
+    description: 'Só no ok da SPEC com perguntas da PO: {"<id da pergunta>": "<rótulo da opção escolhida, ou o texto do Jean>"}.',
+    additionalProperties: { type: 'string' }
+  }
+  // As propriedades de cada esquema vão em ORDEM ALFABÉTICA de propósito: é a ordem em que o cartão de permissão as mostra, e a suíte confere.
+  const deOk = ({ tipo, sufixo, nome, ok, quando }, decisao) => {
+    const aprovar = decisao === 'aprovar'
+    const comEscolhas = tipo === 'gate-spec'
+    return {
+      name: `${decisao}_${sufixo}`,
+      title: `${aprovar ? 'Aprovar' : 'Devolver'} ${nome}`,
+      tipoDoCartao: tipo,
+      decisao,
+      description:
+        `GRAVA em nome do Jean ${aprovar ? 'a APROVAÇÃO' : 'a DEVOLUÇÃO'} d${ok} de uma atividade. ${quando} ${ANTES_DE_RESPONDER} ${COMO_COPIAR} ` +
+        `${aprovar ? '`nota` é opcional: uma observação do Jean ao aprovar, que vai para a atividade.' : '`nota` (obrigatória) diz o que mudar: é o que quem pediu o ok usa para refazer; mostre-a inteira na fala.'} ` +
+        `${comEscolhas ? 'Se o cartão traz `perguntarAssim` (perguntas da PO), abra antes esse cartão de pergunta ao Jean (AskUserQuestion), como veio, só para as perguntas, e grave o que ele escolheu em `escolhas` ({"<id>": "<rótulo>"}). ' : ''}` +
+        `${REGRA_DO_PORQUE(aprovar ? 'Recomendo aprovar' : 'Recomendo devolver')} ${DEPOIS_DE_RESPONDER}`,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          assunto: campoAssunto,
+          efeito: campoEfeito,
+          ...(comEscolhas ? { escolhas: campoEscolhas } : {}),
+          nota: {
+            type: 'string',
+            description: aprovar
+              ? `Opcional: uma observação do Jean ao aprovar. Até ${MAX_RESPOSTA_DO_CARTAO} caracteres.`
+              : `O que mudar (obrigatório ao devolver). Até ${MAX_RESPOSTA_DO_CARTAO} caracteres.`
+          },
+          porque: campoPorque(aprovar ? 'Recomendo aprovar' : 'Recomendo devolver'),
+          protocolo: campoProtocolo
+        },
+        required: ['assunto', 'efeito', ...(aprovar ? [] : ['nota']), 'porque', 'protocolo'],
+        additionalProperties: false
+      }
+    }
+  }
+  const definicoes = [
+    ...OKS_DA_ATIVIDADE.flatMap((ok) => [deOk(ok, 'aprovar'), deOk(ok, 'devolver')]),
+    {
+      name: 'responder_pergunta',
+      title: 'Responder pergunta',
+      tipoDoCartao: null,
+      decisao: undefined,
+      description:
+        `GRAVA em nome do Jean a resposta a uma PERGUNTA ou COMANDO que um agente da atividade fez (todo cartão que não é ok de SPEC, plano, merge ou conclusão). ${ANTES_DE_RESPONDER} ` +
+        'Se o cartão traz `perguntarAssim` (opções), abra antes esse cartão de pergunta ao Jean (AskUserQuestion), como veio, só para as perguntas, e grave o que ele escolheu. ' +
+        `${COMO_COPIAR} Cartão COM opções: \`escolha\` é o rótulo exato de uma delas (a marca "(Recomendado)" pode vir junto) e \`nota\` é o texto do Jean, sozinho ou junto da opção; pelo menos um dos dois. Cartão SEM opções: a resposta em texto livre vai em \`escolha\` ou em \`nota\` (um só). ` +
+        `${REGRA_DO_PORQUE('Recomendo')} ${DEPOIS_DE_RESPONDER}`,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          assunto: campoAssunto,
+          efeito: campoEfeito,
+          escolha: {
+            type: 'string',
+            description: 'O rótulo exato da opção escolhida. Em cartão sem opções, a resposta em texto livre pode vir aqui (ou em `nota`).'
+          },
+          nota: {
+            type: 'string',
+            description: `A resposta do Jean em texto, sozinha ou junto da opção. Até ${MAX_RESPOSTA_DO_CARTAO} caracteres.`
+          },
+          porque: campoPorque('Recomendo'),
+          protocolo: campoProtocolo
+        },
+        required: ['assunto', 'efeito', 'porque', 'protocolo'],
+        additionalProperties: false
+      }
+    }
+  ]
+
+  const limpo = (v, nome) => {
+    if (v === undefined || v === null) return undefined
+    if (!ehTexto(v)) throw new Error(`${nome}: tem de ser texto`)
+    const t = v.trim()
+    if (t.length > MAX_RESPOSTA_DO_CARTAO)
+      throw new Error(`${nome}: passa do limite de ${MAX_RESPOSTA_DO_CARTAO} caracteres (tem ${t.length}). Nada foi gravado.`)
+    return t || undefined
+  }
+  const rotulosDe = (opcoes) => (Array.isArray(opcoes) ? opcoes : []).map((o) => (ehTexto(o) ? o : o?.rotulo)).filter(ehTexto)
+
+  return definicoes.map(({ tipoDoCartao, decisao, ...def }) => ({
+    ...def,
+    grava: true,
+    async executar({ assunto, efeito, escolha, escolhas, nota, porque, protocolo } = {}) {
+      const nada = 'Nada foi gravado.'
+      // 1. O cartão: o `protocolo` é o id, e ele se acha entre TODOS os cartões abertos (a regra de quem é a dona é a de `cartaoDoProjeto`).
+      if (!ehTexto(protocolo) || !protocolo.trim()) throw new Error(`protocolo: diga o id do cartão que você leu (ver_atividade). ${nada}`)
+      const id = protocolo.trim()
+      const achados = cartoesComOProtocolo(casa, id)
+      if (!achados.length)
+        throw new Error(
+          `Não há cartão aberto com o protocolo ${id}: ele pode já ter sido respondido, aqui ou na web. ${nada} Confira com ver_atividade.`
+        )
+      if (achados.length > 1)
+        throw new Error(
+          `O protocolo ${id} é ambíguo: há ${achados.length} cartões abertos com esse id (${achados.map((c) => c.atividade ?? `projeto ${c.projeto}`).join(', ')}). ${nada} Responda pela web da Mikoshi.`
+        )
+      const aberto = achados[0]
+      if (!aberto.atividade)
+        throw new Error(`O cartão ${id} é do projeto ${aberto.projeto}, sem atividade: responde-se só na web da Mikoshi. ${nada}`)
+      const atividade = exigirAtividade(aberto.atividade)
+      // 2. A ferramenta é a do tipo do cartão.
+      const ehOk = /^gate-/.test(aberto.tipo ?? '')
+      if (aberto.tipo !== tipoDoCartao && !(tipoDoCartao === null && !ehOk)) {
+        const certa = ehOk
+          ? `${ferramentaDoCartao(aberto.tipo, 'aprovar')} ou ${ferramentaDoCartao(aberto.tipo, 'devolver')}`
+          : 'responder_pergunta'
+        throw new Error(`O cartão aberto é ${aberto.pede ?? aberto.tipo}: use ${certa}. ${nada}`)
+      }
+      // 3. O assunto e o efeito são os da plataforma para este cartão e esta decisão.
+      const esperado = ehOk ? aberto.responderCom?.[decisao] : aberto.responderCom
+      if (!esperado) throw new Error(`O cartão ${id} não tem o texto da plataforma para ${decisao ?? 'a resposta'}. Releia-o com ver_atividade. ${nada}`)
+      for (const [campo, dado] of [['assunto', assunto], ['efeito', efeito]]) {
+        if (normalizarTextoDoCartao(dado) !== normalizarTextoDoCartao(esperado[campo]))
+          throw new Error(
+            `${campo}: não é o texto da plataforma para este cartão${decisao ? ` e esta decisão (${decisao})` : ''}. Use exatamente: ${JSON.stringify(esperado[campo])}. ${nada}`
+          )
+      }
+      // 4. O porquê: a recomendação em forma fixa (24/12/2026). A sessão nunca "aprova": o ok é do Jean, no cartão de permissão. Fica só nele.
+      const razao = ehTexto(porque) ? porque.normalize('NFC').trim() : ''
+      const inicios = INICIOS_DO_PORQUE[decisao ?? 'responder']
+      if (razao.length < MIN_PORQUE_DO_CARTAO || razao.length > MAX_PORQUE_DA_RECOMENDACAO)
+        throw new Error(
+          `porque: diga em 1 a 3 frases (de ${MIN_PORQUE_DO_CARTAO} a ${MAX_PORQUE_DA_RECOMENDACAO} caracteres) a sua recomendação; é o que o Jean lê no cartão de permissão. ${nada}`
+        )
+      if (!inicios.some((i) => razao.startsWith(i)))
+        throw new Error(
+          `porque: tem de começar por "${inicios[0]}" (ou por "Você " quando a decisão veio do Jean nesta conversa: "Você pediu para devolver: ..."). A sessão recomenda e nunca escreve "Aprovo": o ok é do Jean, no cartão. ${nada}`
+        )
+      // 5. O resto, como sempre.
+      const textoDaNota = limpo(nota, 'nota')
+      let pedido
+      if (ehOk) {
+        if (decisao === 'devolver' && !textoDaNota)
+          throw new Error('nota: para devolver, diga o que está errado ou faltando; é o que quem pediu o ok usa para refazer. Nada foi gravado.')
+        if (escolhas !== undefined && (escolhas === null || typeof escolhas !== 'object' || Array.isArray(escolhas)))
+          throw new Error('escolhas: tem de ser um objeto {"<id da pergunta>": "<resposta>"}. Nada foi gravado.')
+        const doCartao = new Set((aberto.perguntasDaSpec ?? []).map((q) => q.id))
+        const estranhas = Object.keys(escolhas ?? {}).filter((k) => !doCartao.has(k))
+        if (estranhas.length)
+          throw new Error(
+            `escolhas: ${estranhas.join(', ')} não é pergunta deste cartão (${[...doCartao].join(', ') || 'ele não tem perguntas da SPEC'}). Nada foi gravado.`
+          )
+        // O cartão de pergunta do Claude marca a opção recomendada com "(Recomendado)"; a Mikoshi conhece o rótulo sem a marca.
+        const rotulosDaPergunta = (qid) => rotulosDe((aberto.perguntasDaSpec ?? []).find((q) => q.id === qid)?.opcoes)
+        const semMarca = Object.fromEntries(
+          Object.entries(escolhas ?? {}).map(([qid, v]) => [
+            qid,
+            ehTexto(v) && rotulosDaPergunta(qid).includes(semMarcaDaRecomendada(v)) ? semMarcaDaRecomendada(v) : v
+          ])
+        )
+        pedido = {
+          tipo: 'gate',
+          perguntaId: aberto.id,
+          // A web chama de "reprovar" o que o cartão mostra ao Jean como "devolver".
+          decisao: decisao === 'aprovar' ? 'aprovar' : 'reprovar',
+          ...(textoDaNota ? { comentario: textoDaNota } : {}),
+          ...(Object.keys(semMarca).length ? { respostas: semMarca } : {})
+        }
+      } else {
+        const rotulos = rotulosDe(aberto.opcoes)
+        const comoVeio = limpo(escolha, 'escolha')
+        if (rotulos.length) {
+          // A marca "(Recomendado)" do cartão de pergunta do Claude pode vir junto: vale o rótulo sem ela.
+          const escolhida =
+            comoVeio !== undefined && !rotulos.includes(comoVeio) && rotulos.includes(semMarcaDaRecomendada(comoVeio))
+              ? semMarcaDaRecomendada(comoVeio)
+              : comoVeio
+          if (escolhida !== undefined && !rotulos.includes(escolhida))
+            throw new Error(
+              `escolha: "${escolhida}" não é uma das opções deste cartão. As opções são: ${rotulos.map((r) => `"${r}"`).join(', ')}. Se o Jean escreveu outra coisa, ela vai em \`nota\`. Nada foi gravado.`
+            )
+          if (escolhida === undefined && textoDaNota === undefined)
+            throw new Error('Escolha uma das opções (escolha) ou escreva a resposta do Jean (nota). Nada foi gravado.')
+          pedido = {
+            tipo: 'pergunta',
+            perguntaId: aberto.id,
+            ...(escolhida !== undefined ? { opcao: escolhida } : {}),
+            ...(textoDaNota !== undefined ? { texto: textoDaNota } : {})
+          }
+        } else {
+          if (comoVeio !== undefined && textoDaNota !== undefined)
+            throw new Error('Este cartão não tem opções: a resposta em texto livre vai em `escolha` OU em `nota`, num dos dois só. Nada foi gravado.')
+          const resposta = comoVeio ?? textoDaNota
+          if (resposta === undefined) throw new Error('Este cartão não tem opções: escreva a resposta do Jean em `escolha` ou em `nota`. Nada foi gravado.')
+          pedido = { tipo: 'pergunta', perguntaId: aberto.id, texto: resposta }
+        }
+      }
+      const { ok, mensagem } = await chamarAWeb(`/api/atividades/${atividade}/responder`, pedido, {
+        oQue: 'responder cartão',
+        comoConferir: 'veja com ver_atividade se o cartão ainda está aberto'
+      })
+      if (!ok) throw new Error(`A plataforma não gravou a resposta: ${mensagem} Nada foi gravado.`)
+      return soOQueTemNaResposta({
+        respondido: true,
+        ferramenta: def.name,
+        atividade,
+        cartao: aberto.id,
+        pedia: aberto.pede ?? aberto.tipo,
+        decisao: ehOk ? decisao : undefined,
+        comentario: ehOk ? textoDaNota : undefined,
+        respostas: ehOk && pedido.respostas ? pedido.respostas : undefined,
+        opcao: ehOk ? undefined : pedido.opcao,
+        texto: ehOk ? undefined : pedido.texto,
+        autor: 'jean',
+        via: VIA,
+        oQueAconteceAgora: 'A resposta foi entregue a quem perguntou, e a atividade segue.',
+        proximoPasso: comoEsperarOCartao(atividade)
+      })
+    }
+  }))
+}
+
+/**
+ * O `assunto` das ferramentas da atividade (assumir, recado, cancelar, derrubar preview) tem de ser o que a plataforma escreve para ela
+ * (`assuntoDaAtividade`): o Jean lê o assunto no cartão de permissão, e um assunto que a sessão inventou o deixaria aprovando o que não
+ * leu. Não bateu, recusa dizendo o texto certo. A chamada no formato antigo (sem `assunto`) fica dispensada: a sessão aberta antes da
+ * mudança não o tem, e o servidor usa o dele.
+ */
+function conferirAssunto(achada, atividade, assunto, formatoAntigo, nada) {
+  if (formatoAntigo) return
+  const certo = assuntoDaAtividade(achada.a, atividade)
+  if (normalizarTextoDoCartao(assunto) !== normalizarTextoDoCartao(certo))
+    throw new Error(
+      `assunto: não é o da plataforma para esta atividade. Use exatamente: ${JSON.stringify(certo)} (é o \`assunto\` de ver_atividade e de listar_atividades). ${nada}`
+    )
+}
+
+/**
+ * O `adaptar` das quatro ferramentas da atividade: a sessão antiga manda `atividade` (hoje `protocolo`) e, no recado, `texto` (hoje
+ * `mensagem`), sem `assunto`. Traduz e marca o formato antigo; `assunto` entra vazio só para passar a conferência de obrigatórios.
+ */
+function adaptarDaAtividade({ textoVira } = {}) {
+  return (argumentos) => {
+    if (!ehObjeto(argumentos) || argumentos.protocolo !== undefined || argumentos.atividade === undefined) return { argumentos }
+    const { atividade, texto, ...resto } = argumentos
+    return {
+      argumentos: {
+        ...resto,
+        protocolo: atividade,
+        assunto: resto.assunto ?? '',
+        ...(texto !== undefined ? { [textoVira && resto[textoVira] === undefined ? textoVira : 'texto']: texto } : {})
+      },
+      formatoAntigo: true
+    }
+  }
+}
+
+const DESCRICAO_DO_ASSUNTO_DA_ATIVIDADE =
+  'O assunto da atividade, COPIADO de `assunto` em ver_atividade ou listar_atividades: a plataforma o confere e recusa se mudar.'
+const DESCRICAO_DO_PROTOCOLO_DA_ATIVIDADE = 'O nome (slug) da atividade, como ver_atividade o devolve (o campo `atividade`).'
+
 /**
  * As ferramentas que gravam, sobre a mesma casa da plataforma que as de leitura. As três últimas opções só a suíte troca:
  * `fetchFn` (a rede), `pastaDaSessao` (a pasta em que a sessão do Claude Code roda; o padrão é a do processo, que o cliente
@@ -235,6 +542,8 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
   const chamarAWeb = criarChamadaAWeb({ casa, fetchFn, chaveDaConversa })
   const projetoDaSessao = () => projetoDaPasta(casa, pastaDaSessao ?? process.cwd())
 
+  const respostasDeCartao = ferramentasDeResposta({ casa, chamarAWeb })
+
   return [
     {
       name: 'iniciar_atividade',
@@ -245,17 +554,21 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
       title: 'Iniciar atividade',
       grava: true,
       description:
-        'GRAVA em nome do Jean e ABRE uma atividade na Mikoshi: ela começa a rodar e a gastar na hora. Use quando o Jean pedir a atividade (ele pode dizer "gere a SPEC": o que você escreve é o PEDIDO; a SPEC é da PO de dentro da atividade, que pergunta o que faltar pelos cartões). Na mesma fala, escreva o pedido inteiro para ele ler e chame a ferramenta: o cartão de permissão é o botão "Iniciar atividade" dele. `pedido`: a primeira linha é um título curto (vira o nome da atividade); depois, o que ele quer e por quê, nas palavras dele; o que vocês levantaram nesta conversa (onde fica, o que já existe, um exemplo); o card do Azure pelo código e nome, se houver, com o que dele importa (consultar_card); as decisões que ele já tomou e o que fica de fora. Não escreva critérios de aceite, fases nem o como: isso é da PO e da Arquiteta. Nunca comece com /exec-spec. `projeto` é o da pasta desta sessão. Projeto sem executor: uma atividade de cada vez, e com a Arquiteta ocupada nele a plataforma recusa. Projeto com executor: NÃO escolha a pista e NÃO pergunte ao Jean onde rodar; deixe `onde` de fora e a plataforma escolhe (a instância, em paralelo, se o teto do projeto tem vaga; senão a VPS, uma por vez). `onde: "vps"` só quando a atividade precisa de preview (é a única coisa que a instância ainda recusa); `onde: "instancia"` só quando o Jean pedir de propósito. Com as duas pistas ocupadas a recusa diz o que ocupa cada uma: conte ao Jean, sem perguntar onde abrir. Se o executor estiver fora do ar ou a instância no teto, a plataforma abre na VPS e a resposta diz (`pista`, `pistaPor`): informe ao Jean em que pista abriu. Depois de abrir, siga o `proximoPasso` da resposta para esperar o primeiro cartão; os oks (SPEC, plano, merge) o Jean dá aqui, por responder_cartao, ou na web.',
+        'GRAVA em nome do Jean e ABRE uma atividade na Mikoshi: ela começa a rodar e a gastar na hora. Use quando o Jean pedir a atividade (ele pode dizer "gere a SPEC": o que você escreve é o PEDIDO; a SPEC é da PO de dentro da atividade, que pergunta o que faltar pelos cartões). Na mesma fala, escreva o pedido inteiro para ele ler e chame a ferramenta: o cartão de permissão é o botão "Iniciar atividade" dele. `assunto`: o título curto, numa linha (vira o nome da atividade). `texto`: o corpo do pedido, sem repetir o título: o que ele quer e por quê, nas palavras dele; o cartão de permissão mostra texto cru, então use lista no lugar de tabela markdown; o que vocês levantaram nesta conversa (onde fica, o que já existe, um exemplo); o card do Azure pelo código e nome, se houver, com o que dele importa (consultar_card); as decisões que ele já tomou e o que fica de fora. Não escreva critérios de aceite, fases nem o como: isso é da PO e da Arquiteta. Nunca comece com /exec-spec. `projeto` é o da pasta desta sessão. Projeto sem executor: uma atividade de cada vez, e com a Arquiteta ocupada nele a plataforma recusa. Projeto com executor: NÃO escolha a pista e NÃO pergunte ao Jean onde rodar; deixe `onde` de fora e a plataforma escolhe (a instância, em paralelo, se o teto do projeto tem vaga; senão a VPS, uma por vez). `onde: "vps"` só quando a atividade precisa de preview (é a única coisa que a instância ainda recusa); `onde: "instancia"` só quando o Jean pedir de propósito. Com as duas pistas ocupadas a recusa diz o que ocupa cada uma: conte ao Jean, sem perguntar onde abrir. Se o executor estiver fora do ar ou a instância no teto, a plataforma abre na VPS e a resposta diz (`pista`, `pistaPor`): informe ao Jean em que pista abriu. Depois de abrir, siga o `proximoPasso` da resposta para esperar o primeiro cartão; os oks (SPEC, plano, merge) o Jean dá aqui, pelas ferramentas aprovar_* e devolver_*, ou na web.',
+      // 24/12/2026: o cartão de permissão mostra os campos em ordem alfabética, e o Jean lia `Card`, `Pedido` (o título e o corpo juntos, com a
+      // tabela em barras) e o `Projeto` só no fim. Agora o `assunto` abre, o `texto` fecha, e o servidor monta o pedido que a web recebe.
       inputSchema: {
         type: 'object',
         properties: {
-          projeto: {
+          assunto: {
             type: 'string',
-            description: 'Apelido do projeto (ex.: rein, dkt): o da pasta desta sessão.'
+            description: `O título da atividade, numa linha só (até ${MAX_ASSUNTO_DO_PEDIDO} caracteres): vira o nome dela.`
           },
-          pedido: {
-            type: 'string',
-            description: `O pedido da atividade, de ${MIN_PEDIDO_DA_ATIVIDADE} a ${MAX_PEDIDO_DA_ATIVIDADE} caracteres, com o título na primeira linha.`
+          card: { anyOf: [{ type: 'integer' }, { type: 'string' }], description: CARD_DESCRICAO },
+          confirmar_outro_projeto: {
+            type: 'boolean',
+            description:
+              'Só `true` quando o Jean confirmou nesta conversa que a atividade é de OUTRO projeto, que não o da pasta desta sessão.'
           },
           onde: {
             type: 'string',
@@ -263,31 +576,50 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
             description:
               'Normalmente OMITA: a plataforma escolhe a pista. "vps" só quando a atividade precisa de preview (a instância ainda o recusa); "instancia" só quando o Jean pedir de propósito. Nunca pergunte ao Jean onde rodar. Em projeto sem executor é ignorado.'
           },
-          card: { anyOf: [{ type: 'integer' }, { type: 'string' }], description: CARD_DESCRICAO },
-          confirmar_outro_projeto: {
-            type: 'boolean',
-            description:
-              'Só `true` quando o Jean confirmou nesta conversa que a atividade é de OUTRO projeto, que não o da pasta desta sessão.'
+          projeto: {
+            type: 'string',
+            description: 'Apelido do projeto (ex.: rein, dkt): o da pasta desta sessão.'
+          },
+          texto: {
+            type: 'string',
+            description: `O corpo do pedido, sem repetir o título. O assunto e o texto juntos têm de ter de ${MIN_PEDIDO_DA_ATIVIDADE} a ${MAX_PEDIDO_DA_ATIVIDADE} caracteres. Texto cru: lista no lugar de tabela markdown.`
           }
         },
-        required: ['projeto', 'pedido'],
+        required: ['assunto', 'projeto', 'texto'],
         additionalProperties: false
       },
-      async executar({ projeto, pedido, onde, card, confirmar_outro_projeto: outroProjeto } = {}) {
+      // Sessão aberta antes de 24/12/2026 chama com `pedido` (título na primeira linha) e sem `assunto`/`texto`: a primeira linha não vazia vira o
+      // assunto e o resto, o texto. O pedido que a web recebe é o mesmo.
+      adaptar(argumentos) {
+        if (!ehObjeto(argumentos) || argumentos.pedido === undefined || argumentos.texto !== undefined) return { argumentos }
+        const { pedido, ...resto } = argumentos
+        if (!ehTexto(pedido)) return { argumentos: { ...resto, assunto: resto.assunto ?? '', texto: pedido }, formatoAntigo: true }
+        if (resto.assunto !== undefined) return { argumentos: { ...resto, texto: pedido }, formatoAntigo: true }
+        const linhas = pedido.trim().split('\n')
+        return { argumentos: { ...resto, assunto: linhas[0].trim(), texto: linhas.slice(1).join('\n').trim() }, formatoAntigo: true }
+      },
+      async executar({ projeto, assunto, texto: corpoDoPedido, onde, card, confirmar_outro_projeto: outroProjeto } = {}, { formatoAntigo = false } = {}) {
         const apelido = exigirProjeto(casa, projeto)
-        if (!ehTexto(pedido) || !pedido.trim()) throw new Error('pedido: não pode ficar vazio')
-        const texto = pedido.trim()
+        if (!ehTexto(assunto) || !assunto.trim()) throw new Error('assunto: escreva o título da atividade, numa linha. Nada foi aberto.')
+        if (!ehTexto(corpoDoPedido)) throw new Error('texto: escreva o corpo do pedido. Nada foi aberto.')
+        const titulo = assunto.trim()
+        // O teto do assunto é do formato novo: a sessão antiga mandou o `pedido` inteiro e não conhece o campo, então a primeira linha
+        // comprida dela passa como passava (a web corta o nome da atividade por conta própria).
+        if (/[\r\n]/.test(titulo) || (!formatoAntigo && titulo.length > MAX_ASSUNTO_DO_PEDIDO))
+          throw new Error(`assunto: uma linha só, de até ${MAX_ASSUNTO_DO_PEDIDO} caracteres (o resto vai em texto). Nada foi aberto.`)
+        // O pedido que a web recebe: o título e, depois de uma linha em branco, o corpo. Os tetos de sempre valem para ele montado.
+        const texto = corpoDoPedido.trim() ? `${titulo}\n\n${corpoDoPedido.trim()}` : titulo
         if (/^\/exec-(spec|plan)\b/i.test(texto))
           throw new Error(
             'pedido: não comece com /exec-spec nem /exec-plan. A conversa manda o PEDIDO; quem escreve a SPEC é a PO de dentro da atividade (decisão do Jean, 02/12). Tire a linha do comando e mande o pedido em texto. Nada foi aberto.'
           )
         if (texto.length < MIN_PEDIDO_DA_ATIVIDADE)
           throw new Error(
-            `pedido: curto demais (${texto.length} caracteres; o mínimo é ${MIN_PEDIDO_DA_ATIVIDADE}). Diga o que o Jean quer e por quê, com o título na primeira linha. Nada foi aberto.`
+            `pedido: curto demais (${texto.length} caracteres entre assunto e texto; o mínimo é ${MIN_PEDIDO_DA_ATIVIDADE}). Diga o que o Jean quer e por quê. Nada foi aberto.`
           )
         if (texto.length > MAX_PEDIDO_DA_ATIVIDADE)
           throw new Error(
-            `pedido: passa do limite de ${MAX_PEDIDO_DA_ATIVIDADE} caracteres (tem ${texto.length}). O pedido diz o que e por quê; o detalhe a PO e a Arquiteta leem no código. Nada foi aberto.`
+            `pedido: passa do limite de ${MAX_PEDIDO_DA_ATIVIDADE} caracteres (tem ${texto.length}, entre assunto e texto). O pedido diz o que e por quê; o detalhe a PO e a Arquiteta leem no código. Nada foi aberto.`
           )
         // Atividade aberta no projeto errado roda e gasta no repositório errado: a pasta da sessão diz qual é o projeto dela.
         const daSessao = projetoDaSessao()
@@ -321,7 +653,7 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
           iniciada: true,
           projeto: apelido,
           atividade: ehTexto(corpo.slug) ? corpo.slug : undefined,
-          titulo: texto.split('\n')[0].slice(0, 120),
+          titulo: titulo.slice(0, 120),
           pista: corpo.pista === 'vps' || corpo.pista === 'instancia' ? corpo.pista : undefined,
           pistaPor: ehTexto(corpo.pistaPor) ? corpo.pistaPor : undefined,
           card: cardAbrir,
@@ -341,31 +673,32 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
       title: 'Assumir atividade',
       grava: true,
       description:
-        'GRAVA em nome do Jean e COMEÇA uma atividade que estava só REGISTRADA (anotada para depois, esperando a vez): ela sai de "registrada" e passa a rodar e a gastar na hora, com a PO partindo do rascunho da SPEC. Use quando o Jean pedir para começá-la. Recusa o que não está registrada, o projeto que já tem atividade viva ou chegou ao teto, e o executor fora do ar; a recusa da plataforma vem no erro, e nada começa. `atividade` é o nome (slug) dela, como listar_atividades o devolve. Projeto com executor: NÃO escolha a pista e NÃO pergunte ao Jean onde rodar; deixe `onde` de fora e a plataforma escolhe (a instância, em paralelo, se o teto tem vaga; senão a VPS, uma por vez). `onde: "vps"` só quando a atividade precisa de preview (é a única coisa que a instância ainda recusa); `onde: "instancia"` só quando o Jean pedir de propósito. Com as duas pistas ocupadas a plataforma recusa e a recusa diz o que ocupa cada uma: conte ao Jean, sem perguntar onde começar. Com o executor fora do ar ou a instância no teto a plataforma começa na VPS e a resposta diz (`pista`, `pistaPor`): informe ao Jean em que pista começou.',
+        'GRAVA em nome do Jean e COMEÇA uma atividade que estava só REGISTRADA (anotada para depois, esperando a vez): ela sai de "registrada" e passa a rodar e a gastar na hora, com a PO partindo do rascunho da SPEC. Use quando o Jean pedir para começá-la. Recusa o que não está registrada, o projeto que já tem atividade viva ou chegou ao teto, e o executor fora do ar; a recusa da plataforma vem no erro, e nada começa. `assunto` e `protocolo`: copie de listar_atividades (`assunto` e `atividade`); a plataforma confere o assunto e recusa se mudar. Projeto com executor: NÃO escolha a pista e NÃO pergunte ao Jean onde rodar; deixe `onde` de fora e a plataforma escolhe (a instância, em paralelo, se o teto tem vaga; senão a VPS, uma por vez). `onde: "vps"` só quando a atividade precisa de preview (é a única coisa que a instância ainda recusa); `onde: "instancia"` só quando o Jean pedir de propósito. Com as duas pistas ocupadas a plataforma recusa e a recusa diz o que ocupa cada uma: conte ao Jean, sem perguntar onde começar. Com o executor fora do ar ou a instância no teto a plataforma começa na VPS e a resposta diz (`pista`, `pistaPor`): informe ao Jean em que pista começou.',
+      // Os campos em ordem alfabética: é a ordem em que o cartão de permissão os mostra (assunto primeiro, protocolo, o nome comprido, por último).
       inputSchema: {
         type: 'object',
         properties: {
-          atividade: {
-            type: 'string',
-            description: 'O nome (slug) da atividade REGISTRADA, como listar_atividades o devolve.'
-          },
+          assunto: { type: 'string', description: DESCRICAO_DO_ASSUNTO_DA_ATIVIDADE },
           onde: {
             type: 'string',
             enum: ONDE_DA_ATIVIDADE,
             description:
               'Normalmente OMITA: a plataforma escolhe a pista. "vps" só quando a atividade precisa de preview (a instância ainda o recusa); "instancia" só quando o Jean pedir de propósito. Nunca pergunte ao Jean onde rodar. Em projeto sem executor é ignorado.'
-          }
+          },
+          protocolo: { type: 'string', description: 'O nome (slug) da atividade REGISTRADA, como listar_atividades o devolve (o campo `atividade`).' }
         },
-        required: ['atividade'],
+        required: ['assunto', 'protocolo'],
         additionalProperties: false
       },
-      async executar({ atividade, onde } = {}) {
+      adaptar: adaptarDaAtividade(),
+      async executar({ assunto, onde, protocolo: atividade } = {}, { formatoAntigo = false } = {}) {
         exigirAtividade(atividade)
         const achada = lerAtividade(casa, atividade)
         if (!achada)
           throw new Error(
             `A atividade ${atividade} não existe. Veja os nomes com listar_atividades. Nada foi começado.`
           )
+        conferirAssunto(achada, atividade, assunto, formatoAntigo, 'Nada foi começado.')
         const situacao = situacaoDe(achada.a, achada.raiz)
         if (situacao !== 'registrada')
           throw new Error(
@@ -406,11 +739,16 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
         })
       }
     },
+    ...respostasDeCartao,
     {
       // 05/12 (pedido do Jean em 02/12: os cartões da Mikoshi na conversa do Claude, com opções, comentário, aprovar e devolver, e a
       // recomendação da sessão). A resposta é gravada pela web (`POST /api/atividades/<slug>/responder`), com as mesmas conferências
       // do cartão da tela; aqui se confere antes o que dá para conferir sem ela, para a recusa sair ANTES do cartão de permissão.
       name: 'responder_cartao',
+      // 24/12/2026: substituída pelas nove ferramentas de `ferramentasDeResposta` (aprovar_*, devolver_*, responder_pergunta). Fica ATENDIDA
+      // e fora do `tools/list` para a sessão aberta antes da mudança, que guarda a lista antiga e continua chamando por este nome, com
+      // atividade em andamento. Sai depois que as sessões antigas acabarem.
+      oculta: true,
       title: 'Responder cartão',
       grava: true,
       description:
@@ -616,31 +954,36 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
       title: 'Mandar recado',
       grava: true,
       description:
-        'GRAVA em nome do Jean um recado para a Arquiteta de uma atividade EM ANDAMENTO: uma orientação ou correção no meio do caminho, que não é resposta de cartão. Não interrompe nada: ela lê na próxima volta (ao chamar a próxima ferramenta); se estiver parada esperando um cartão, só lê depois que ele for respondido. Cabe um recado por vez: com um ainda não lido, a plataforma recusa. `texto` são as palavras do Jean, como ele disse nesta conversa; escreva-o na fala antes de chamar. Para responder um cartão aberto é responder_cartao; para parar a atividade é cancelar_atividade.',
+        'GRAVA em nome do Jean um recado para a Arquiteta de uma atividade EM ANDAMENTO: uma orientação ou correção no meio do caminho, que não é resposta de cartão. Não interrompe nada: ela lê na próxima volta (ao chamar a próxima ferramenta); se estiver parada esperando um cartão, só lê depois que ele for respondido. Cabe um recado por vez: com um ainda não lido, a plataforma recusa. `assunto` e `protocolo`: copie de ver_atividade (`assunto` e `atividade`); a plataforma confere o assunto e recusa se mudar. `mensagem` são as palavras do Jean, como ele disse nesta conversa; escreva-a na fala antes de chamar. Para responder um cartão aberto são aprovar_*, devolver_* e responder_pergunta; para parar a atividade é cancelar_atividade.',
       inputSchema: {
         type: 'object',
         properties: {
-          atividade: {
-            type: 'string',
-            description: 'O nome (slug) da atividade, como ver_atividade o devolve.'
-          },
-          texto: {
+          assunto: { type: 'string', description: DESCRICAO_DO_ASSUNTO_DA_ATIVIDADE },
+          mensagem: {
             type: 'string',
             description: `O recado, nas palavras do Jean. Até ${MAX_RESPOSTA_DO_CARTAO} caracteres.`
-          }
+          },
+          protocolo: { type: 'string', description: DESCRICAO_DO_PROTOCOLO_DA_ATIVIDADE }
         },
-        required: ['atividade', 'texto'],
+        required: ['assunto', 'mensagem', 'protocolo'],
         additionalProperties: false
       },
-      async executar({ atividade, texto } = {}) {
+      adaptar: adaptarDaAtividade({ textoVira: 'mensagem' }),
+      async executar({ assunto, mensagem: texto, protocolo: atividade } = {}, { formatoAntigo = false } = {}) {
         exigirAtividade(atividade)
         if (!ehTexto(texto) || !texto.trim())
-          throw new Error('texto: escreva o recado, nas palavras do Jean. Nada foi gravado.')
+          throw new Error('mensagem: escreva o recado, nas palavras do Jean. Nada foi gravado.')
         const recado = texto.trim()
         if (recado.length > MAX_RESPOSTA_DO_CARTAO)
           throw new Error(
-            `texto: passa do limite de ${MAX_RESPOSTA_DO_CARTAO} caracteres (tem ${recado.length}). Nada foi gravado.`
+            `mensagem: passa do limite de ${MAX_RESPOSTA_DO_CARTAO} caracteres (tem ${recado.length}). Nada foi gravado.`
           )
+        const achada = lerAtividade(casa, atividade)
+        if (!achada)
+          throw new Error(
+            `A atividade ${atividade} não existe. Veja os nomes com listar_atividades. Nada foi gravado.`
+          )
+        conferirAssunto(achada, atividade, assunto, formatoAntigo, 'Nada foi gravado.')
         const { ok, corpo, mensagem } = await chamarAWeb(
           `/api/atividades/${atividade}/recado`,
           { texto: recado },
@@ -666,23 +1009,22 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
       title: 'Cancelar atividade',
       grava: true,
       description:
-        'CANCELA uma atividade em nome do Jean, só quando ele pedir. Se ela está EM ANDAMENTO, o pedido vai à Arquiteta, que é quem cancela: ela fecha a fase, a branch e o preview na próxima volta (não é na hora; se estiver parada num cartão, só depois que ele for respondido). Se está só REGISTRADA (anotada para depois, nada rodou), sai na hora para o histórico como cancelada. Atividade já fechada é recusada. `motivo` é o porquê, nas palavras do Jean: vai para a Arquiteta e é o que ele lê no cartão de permissão. Cancelar não desfaz o que já foi mergeado.',
+        'CANCELA uma atividade em nome do Jean, só quando ele pedir. Se ela está EM ANDAMENTO, o pedido vai à Arquiteta, que é quem cancela: ela fecha a fase, a branch e o preview na próxima volta (não é na hora; se estiver parada num cartão, só depois que ele for respondido). Se está só REGISTRADA (anotada para depois, nada rodou), sai na hora para o histórico como cancelada. Atividade já fechada é recusada. `assunto` e `protocolo`: copie de ver_atividade (`assunto` e `atividade`); a plataforma confere o assunto e recusa se mudar. `motivo` é o porquê, nas palavras do Jean: vai para a Arquiteta e é o que ele lê no cartão de permissão. Cancelar não desfaz o que já foi mergeado.',
       inputSchema: {
         type: 'object',
         properties: {
-          atividade: {
-            type: 'string',
-            description: 'O nome (slug) da atividade, como ver_atividade o devolve.'
-          },
+          assunto: { type: 'string', description: DESCRICAO_DO_ASSUNTO_DA_ATIVIDADE },
           motivo: {
             type: 'string',
             description: `Por que cancelar, nas palavras do Jean (de ${MIN_MOTIVO_DO_CANCELAMENTO} a ${MAX_TEXTO} caracteres).`
-          }
+          },
+          protocolo: { type: 'string', description: DESCRICAO_DO_PROTOCOLO_DA_ATIVIDADE }
         },
-        required: ['atividade', 'motivo'],
+        required: ['assunto', 'motivo', 'protocolo'],
         additionalProperties: false
       },
-      async executar({ atividade, motivo } = {}) {
+      adaptar: adaptarDaAtividade(),
+      async executar({ assunto, motivo, protocolo: atividade } = {}, { formatoAntigo = false } = {}) {
         exigirAtividade(atividade)
         const porque = ehTexto(motivo) ? motivo.trim() : ''
         if (porque.length < MIN_MOTIVO_DO_CANCELAMENTO || porque.length > MAX_TEXTO)
@@ -694,6 +1036,7 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
           throw new Error(
             `A atividade ${atividade} não existe. Veja os nomes com listar_atividades. Nada foi cancelado.`
           )
+        conferirAssunto(achada, atividade, assunto, formatoAntigo, 'Nada foi cancelado.')
         const situacao = situacaoDe(achada.a, achada.raiz)
         if (situacao === 'fechada')
           throw new Error(
@@ -749,33 +1092,34 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
       title: 'Derrubar preview',
       grava: true,
       description:
-        'DERRUBA o preview (o sistema de demonstração) que uma atividade subiu, com o ok do Jean no cartão de permissão. Só quando ele pedir: quem estiver olhando a tela do preview perde o acesso, e a QA que ainda for provar por ele precisa subi-lo de novo. Não mexe no código nem na atividade. `porque` diz em 1 a 3 frases por que derrubar: é o que ele lê no cartão.',
+        'DERRUBA o preview (o sistema de demonstração) que uma atividade subiu, com o ok do Jean no cartão de permissão. Só quando ele pedir: quem estiver olhando a tela do preview perde o acesso, e a QA que ainda for provar por ele precisa subi-lo de novo. Não mexe no código nem na atividade. `assunto` e `protocolo`: copie de ver_atividade (`assunto` e `atividade`); a plataforma confere o assunto e recusa se mudar. `porque` diz em 1 a 3 frases por que derrubar: é o que ele lê no cartão.',
       inputSchema: {
         type: 'object',
         properties: {
-          atividade: {
-            type: 'string',
-            description: 'O nome (slug) da atividade, como ver_atividade o devolve.'
-          },
+          assunto: { type: 'string', description: DESCRICAO_DO_ASSUNTO_DA_ATIVIDADE },
           porque: {
             type: 'string',
             description: `Por que derrubar o preview agora, em 1 a 3 frases (de ${MIN_PORQUE_DO_CARTAO} a ${MAX_PORQUE_DO_CARTAO} caracteres).`
-          }
+          },
+          protocolo: { type: 'string', description: DESCRICAO_DO_PROTOCOLO_DA_ATIVIDADE }
         },
-        required: ['atividade', 'porque'],
+        required: ['assunto', 'porque', 'protocolo'],
         additionalProperties: false
       },
-      async executar({ atividade, porque } = {}) {
+      adaptar: adaptarDaAtividade(),
+      async executar({ assunto, porque, protocolo: atividade } = {}, { formatoAntigo = false } = {}) {
         exigirAtividade(atividade)
         const razao = ehTexto(porque) ? porque.trim() : ''
         if (razao.length < MIN_PORQUE_DO_CARTAO || razao.length > MAX_PORQUE_DO_CARTAO)
           throw new Error(
             `porque: diga em 1 a 3 frases (de ${MIN_PORQUE_DO_CARTAO} a ${MAX_PORQUE_DO_CARTAO} caracteres) por que derrubar o preview; é o que o Jean lê no cartão de permissão. Nada foi feito.`
           )
-        if (!lerAtividade(casa, atividade))
+        const achada = lerAtividade(casa, atividade)
+        if (!achada)
           throw new Error(
             `A atividade ${atividade} não existe. Veja os nomes com listar_atividades. Nada foi feito.`
           )
+        conferirAssunto(achada, atividade, assunto, formatoAntigo, 'Nada foi feito.')
         const { ok, corpo, mensagem } = await chamarAWeb(
           `/api/atividades/${atividade}/preview/derrubar`,
           {},

@@ -8,7 +8,7 @@
 //
 // As ferramentas de leitura estão em mcp-leitura.mjs e as que gravam, em mcp-escrita.mjs: separadas para a
 // regra "nada aqui grava" de um arquivo não depender de quem lê o outro. O que grava entra uma ferramenta
-// por vez; abrir atividade e responder cartão ainda não existem aqui.
+// por vez.
 //
 // É stdio puro escrito à mão (JSON-RPC por linha), sem o pacote do MCP: os .mjs soltos da ponte só importam
 // vizinhos, o Node e o SDK, e o pacote só existe aqui como dependência indireta do SDK (some num upgrade).
@@ -181,7 +181,9 @@ export function criarServidor(ferramentas, { instrucoes } = {}) {
     if (method === 'ping') return resposta(id, {})
     if (method === 'tools/list') {
       return resposta(id, {
-        tools: ferramentas.map((f) => ({
+        // `oculta` (24/12/2026): a ferramenta segue atendida em `tools/call`, mas não se anuncia. É o que mantém viva, para a sessão
+        // aberta antes da mudança, a `responder_cartao` que as nove ferramentas novas substituíram, sem o modelo novo a enxergar.
+        tools: ferramentas.filter((f) => !f.oculta).map((f) => ({
           name: f.name,
           // O nome de exibição (opcional): o cliente pode mostrá-lo no cartão de permissão no lugar do nome técnico.
           ...(f.title ? { title: f.title } : {}),
@@ -210,11 +212,22 @@ export function criarServidor(ferramentas, { instrucoes } = {}) {
     if (method === 'tools/call') {
       const ferramenta = porNome.get(params?.name)
       if (!ferramenta) return falha(id, ERRO.parametros, `ferramenta desconhecida: ${params?.name}`)
-      const argumentos = ajustarAoEsquema(ferramenta.inputSchema, semOsAposentados(ferramenta, params.arguments ?? {}))
+      // `adaptar` (24/12/2026): a sessão aberta antes de uma mudança de formato guarda a lista antiga e chama com os nomes antigos. O passo
+      // da ferramenta traduz o formato antigo para o atual ANTES de qualquer conferência, e diz se a chamada veio no formato antigo
+      // (`formatoAntigo`), que o `executar` recebe no segundo parâmetro: é o único jeito de ele saber, e o cliente nunca o manda. Não é o
+      // `aposentados`: aquele só descarta o argumento que deixou de existir; aqui o argumento muda de nome ou de forma.
+      let bruto = params.arguments ?? {}
+      let formatoAntigo = false
+      if (typeof ferramenta.adaptar === 'function' && bruto !== null && typeof bruto === 'object' && !Array.isArray(bruto)) {
+        const adaptado = ferramenta.adaptar(bruto)
+        bruto = adaptado.argumentos
+        formatoAntigo = adaptado.formatoAntigo === true
+      }
+      const argumentos = ajustarAoEsquema(ferramenta.inputSchema, semOsAposentados(ferramenta, bruto))
       const recusa = argumentosForaDoEsquema(ferramenta.inputSchema, argumentos)
       if (recusa) return resposta(id, { ...conteudo(recusa), isError: true })
       try {
-        return resposta(id, conteudo(await ferramenta.executar(argumentos)))
+        return resposta(id, conteudo(await ferramenta.executar(argumentos, { formatoAntigo })))
       } catch (e) {
         // Erro da ferramenta volta como resultado com isError (o modelo lê e corrige o pedido); erro de
         // protocolo é só para o que o cliente não tem como consertar.

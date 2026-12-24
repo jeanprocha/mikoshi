@@ -85,8 +85,11 @@ export function olhar({ casa, slug, agora = Date.now() }) {
       de: cartao.de,
       desde: cartao.desde
     },
+    // 24/12/2026: o assunto, o efeito e o protocolo que a plataforma escreveu para o cartão de permissão, prontos para a sessão COPIAR (a
+    // ferramenta os confere). Vêm aqui para quem acorda pela espera não depender de ler o cartão antes para saber qual ferramenta chamar.
+    ...(cartao.responderCom ? { responderCom: cartao.responderCom } : {}),
     oQueFazer:
-      'Há um cartão esperando o Jean. Leia-o inteiro com ver_atividade (e o que ele cita, com ler_documento). Depois, na mesma fala e ANTES de chamar responder_cartao, escreva ao Jean o que o cartão pede e a sua recomendação com o porquê: sem isso ele só vê o cartão de permissão.'
+      'Há um cartão esperando o Jean. Leia-o inteiro com ver_atividade (e o que ele cita, com ler_documento). Depois, na mesma fala e ANTES de chamar a ferramenta que responde (a de `responderCom`: aprovar_*, devolver_* ou responder_pergunta, copiando assunto, efeito e protocolo como vieram), escreva ao Jean o que o cartão pede e a sua recomendação com o porquê: sem isso ele só vê o cartão de permissão.'
   }
 }
 
