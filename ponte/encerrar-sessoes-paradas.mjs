@@ -7,6 +7,11 @@
  * 20/12/2026 o servidor encheu e uma sessão nova não respondeu. A regra é do Jean: sessão com 48 h sem atividade pode ser
  * encerrada. Quem roda é `claude-sessoes-paradas.timer` (de hora em hora, `--aplicar`); sem `--aplicar` é só ensaio.
  *
+ * Segunda regra, a lotação: em 24/12/2026 o Jean abriu 32 sessões em 17 horas, o teto encheu, nenhuma tinha 48 h, o zelador
+ * não encerrou nada e a sessão nova não respondeu. Encerrar uma sessão parada é barato (ela volta com o histórico quando
+ * ele escreve nela), então, em cada servidor, o que passar de `teto - folga` sai, começando pelas paradas há mais tempo e
+ * só as paradas há pelo menos `piso` horas. Elegível é o mesmo de sempre; `busy`, `waiting` e filho de trabalho nunca saem.
+ *
  * Só módulos do Node (o implantador faz `node --check` e um import real de todo `ponte/*.mjs`): importar este arquivo não
  * faz nada, o principal só roda quando ele é executado direto. Tudo o que toca a máquina entra por `deps`, para a suíte
  * (`scripts/testar-sessoes-paradas.mjs`) provar a regra sem processo nem arquivo de verdade.
@@ -25,6 +30,15 @@ import { pathToFileURL } from 'node:url'
 export const HORAS_PADRAO = 48
 export const HORAS_MIN = 1
 export const HORAS_MAX = 720
+/** O teto de sessões de um servidor sem `--capacity` na linha dele. */
+export const TETO_PADRAO = 32
+/** Vagas mantidas livres por servidor (0 desliga a lotação): 24/12 mostrou que encher até o teto deixa a sessão nova muda. */
+export const FOLGA_PADRAO = 8
+export const FOLGA_MAX = 31
+/** Parada há menos que isso não sai por lotação: uma sessão que o Jean acabou de largar não é "vaga" de ninguém. */
+export const PISO_PADRAO = 2
+export const PISO_MIN = 1
+export const PISO_MAX = 720
 /** Quanto esperamos a sessão sair depois do SIGTERM (nas medidas de 20/12 cada uma saiu em menos de 40 s). */
 export const ESPERA_MS = 40_000
 const PASSO_MS = 1_000
@@ -45,23 +59,42 @@ const ehSessao = (args) => /(^|\s)--sdk-url(\s|=|$)/.test(args)
  */
 const ehConector = (args) => args.includes('mcp-da-mikoshi.mjs')
 
-/** `--horas N` / `--horas=N` e `--aplicar`. Valor inválido devolve `erro` e quem chama não encerra nada. */
+/**
+ * `--horas N`, `--folga N` (0 a 31; 0 desliga a lotação), `--piso N` (horas, 1 a 720), cada um também como `--x=N`, e
+ * `--aplicar`. A unidade do systemd só passa `--aplicar`: os padrões valem sem argumento novo. Valor inválido devolve
+ * `erro` e quem chama não encerra nada.
+ */
 export function lerArgumentos(argv) {
-  const r = { horas: HORAS_PADRAO, aplicar: false }
+  const r = { horas: HORAS_PADRAO, folga: FOLGA_PADRAO, piso: PISO_PADRAO, aplicar: false }
+  const faixas = {
+    '--horas': ['horas', HORAS_MIN, HORAS_MAX],
+    '--folga': ['folga', 0, FOLGA_MAX],
+    '--piso': ['piso', PISO_MIN, PISO_MAX]
+  }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
+    const nomeFlag = a.split('=')[0]
     if (a === '--aplicar') r.aplicar = true
-    else if (a === '--horas' || a.startsWith('--horas=')) {
-      const valor = a === '--horas' ? argv[++i] : a.slice('--horas='.length)
+    // `hasOwn`: sem ele um argumento como `constructor` casaria com o que todo objeto herda e estouraria em vez de dar o erro.
+    else if (Object.hasOwn(faixas, nomeFlag)) {
+      const [campo, min, max] = faixas[nomeFlag]
+      const valor = a === nomeFlag ? argv[++i] : a.slice(nomeFlag.length + 1)
       if (typeof valor !== 'string' || !/^\d+$/.test(valor))
-        return { erro: `--horas pede um inteiro de ${HORAS_MIN} a ${HORAS_MAX}` }
+        return { erro: `${nomeFlag} pede um inteiro de ${min} a ${max}` }
       const n = Number(valor)
-      if (n < HORAS_MIN || n > HORAS_MAX)
-        return { erro: `--horas pede um inteiro de ${HORAS_MIN} a ${HORAS_MAX} (veio ${n})` }
-      r.horas = n
+      if (n < min || n > max)
+        return { erro: `${nomeFlag} pede um inteiro de ${min} a ${max} (veio ${n})` }
+      r[campo] = n
     } else return { erro: `argumento desconhecido: ${a.slice(0, 40)}` }
   }
   return r
+}
+
+/** O teto do servidor: o `--capacity N` da linha dele (1 a 1000), senão o padrão. A linha do servidor não leva segredo. */
+export function tetoDoServidor(args) {
+  const m = /(?:^|\s)--capacity(?:=|\s+)(\d+)(?=\s|$)/.exec(String(args ?? ''))
+  const n = m ? Number(m[1]) : NaN
+  return Number.isInteger(n) && n >= 1 && n <= 1000 ? n : TETO_PADRAO
 }
 
 /** O starttime (campo 22) de um `/proc/<pid>/stat`; o nome do comando pode ter espaço e parêntese, então corta no último `)`. */
@@ -154,7 +187,16 @@ export function avaliarSessao(deps, sessao, filhos, horas) {
   ].filter((n) => Number.isFinite(n) && n > 0)
   if (marcas.length === 0) return { pid, nome, encerrar: false, motivo: 'sem-atividade-lida' }
   const parada = (deps.agora() - Math.max(...marcas)) / HORA_MS
-  if (parada < horas) return { pid, nome, encerrar: false, motivo: 'recente' }
+  // `horas` e `procStart` seguem na sessão recente: a lotação pode escolhê-la, e o sinal só vai depois de reconferir o processo.
+  if (parada < horas)
+    return {
+      pid,
+      nome,
+      encerrar: false,
+      motivo: 'recente',
+      horas: parada,
+      procStart: String(info.procStart).trim()
+    }
   return { pid, nome, encerrar: true, horas: parada, procStart: String(info.procStart).trim() }
 }
 
@@ -163,6 +205,7 @@ export function agruparPorServidor(processos) {
   const servidores = processos.filter((p) => ehServidor(p.args))
   return servidores.map((s) => ({
     pid: s.pid,
+    args: s.args,
     sessoes: processos
       .filter((p) => p.ppid === s.pid && ehSessao(p.args))
       .map((p) => ({ pid: p.pid, filhos: processos.filter((f) => f.ppid === p.pid) }))
@@ -199,10 +242,33 @@ export async function zelar(deps, argv) {
   for (const srv of servidores) {
     const mantidas = {}
     const escolhidas = []
+    const recentes = []
     for (const s of srv.sessoes) {
       const r = avaliarSessao(deps, s, s.filhos, opc.horas)
       if (r.encerrar) escolhidas.push(r)
-      else mantidas[r.motivo] = (mantidas[r.motivo] ?? 0) + 1
+      else {
+        mantidas[r.motivo] = (mantidas[r.motivo] ?? 0) + 1
+        if (r.motivo === 'recente') recentes.push(r)
+      }
+    }
+    // Lotação: depois das de 48 h, o que passar de `teto - folga` sai, as paradas há mais tempo primeiro (só as com o piso).
+    const teto = tetoDoServidor(srv.args)
+    const alvo = teto - opc.folga
+    const lotacaoLigada = opc.folga > 0 && opc.folga < teto
+    if (lotacaoLigada) {
+      const excesso = srv.sessoes.length - escolhidas.length - alvo
+      if (excesso > 0) {
+        const porLotacao = recentes
+          .filter((r) => r.horas >= opc.piso)
+          .sort((a, b) => b.horas - a.horas)
+          .slice(0, excesso)
+        for (const r of porLotacao) {
+          r.lotacao = true
+          mantidas.recente -= 1
+          escolhidas.push(r)
+        }
+        if (mantidas.recente === 0) delete mantidas.recente
+      }
     }
     const verbo = opc.aplicar ? 'encerrada' : 'encerraria'
     const saidas = []
@@ -250,14 +316,20 @@ export async function zelar(deps, argv) {
       }
     } else saidas.push(...escolhidas)
     for (const r of saidas)
-      deps.escrever(`${verbo}: pid=${r.pid} nome="${r.nome}" parada=${r.horas.toFixed(1)}h`)
+      deps.escrever(
+        `${verbo}: pid=${r.pid} nome="${r.nome}" parada=${r.horas.toFixed(1)}h${r.lotacao ? ' (lotação)' : ''}`
+      )
     const ficaram = srv.sessoes.length - saidas.length
     const motivos = Object.entries(mantidas)
       .map(([m, n]) => `${m}=${n}`)
       .join(' ')
     deps.escrever(
-      `servidor pid=${srv.pid}: tinha ${srv.sessoes.length}, ${opc.aplicar ? 'saíram' : 'sairiam'} ${saidas.length}, ficaram ${ficaram}${motivos ? ` (${motivos})` : ''}${opc.aplicar ? '' : ' [ensaio, nada foi encerrado]'}`
+      `servidor pid=${srv.pid}: tinha ${srv.sessoes.length} de ${teto}, ${opc.aplicar ? 'saíram' : 'sairiam'} ${saidas.length}, ficaram ${ficaram}${motivos ? ` (${motivos})` : ''}${opc.aplicar ? '' : ' [ensaio, nada foi encerrado]'}`
     )
+    if (lotacaoLigada && ficaram > alvo)
+      deps.escrever(
+        `lotado: pid=${srv.pid} ${opc.aplicar ? 'segue' : 'seguiria'} com ${ficaram} de ${teto}; as demais estão ocupadas ou paradas há menos de ${opc.piso} h`
+      )
   }
   return codigo
 }

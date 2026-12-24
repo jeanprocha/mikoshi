@@ -53,7 +53,9 @@ publicação do Ctrl-e Campo, outro projeto na mesma VPS: não mexa nela.
   ambientes. `claude-remoto-vps` abre na pasta `~/projetos` (um ambiente para todos os projetos: o projeto se diz na
   conversa); `claude-remoto@<projeto>` abre já na pasta do projeto. As unidades de referência estão em
   `ponte/claude-remoto-vps.service` e `ponte/claude-remoto@.service`. Cada servidor aceita no máximo 32 sessões, e
-  sessão aberta não sai sozinha: o zelador (`claude-sessoes-paradas`, de hora em hora) encerra a que está parada há 48 h.
+  sessão aberta não sai sozinha: o zelador (`claude-sessoes-paradas`, de hora em hora) encerra a que está parada há 48 h
+  e, por lotação, mantém 8 vagas livres em cada servidor: passou de 24, encerra as paradas há mais tempo (só as paradas
+  há pelo menos 2 h; sessão trabalhando ou esperando cartão nunca sai).
   A sessão encerrada não se perde: quando chega uma mensagem nela, o servidor a sobe de novo no mesmo transcrito
   (provado em 20/12/2026). Sessão nova que não responde e mostra "Remote Control desconectado" é servidor cheio.
   Para ver o que ele fez: `systemctl --user list-timers` e `journalctl --user -u claude-sessoes-paradas`.

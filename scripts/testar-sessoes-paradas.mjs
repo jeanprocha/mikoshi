@@ -22,7 +22,9 @@ function ok(nome, condicao, detalhe = '') {
 }
 
 const caminho = resolve('ponte/encerrar-sessoes-paradas.mjs')
-const { zelar, lerArgumentos, agruparPorServidor } = await import(pathToFileURL(caminho).href)
+const { zelar, lerArgumentos, agruparPorServidor, tetoDoServidor, TETO_PADRAO } = await import(
+  pathToFileURL(caminho).href
+)
 
 const CASA = '/home/teste'
 const AGORA = 1_800_000_000_000
@@ -34,9 +36,15 @@ const SERVIDOR = 1000
  * Monta uma máquina de mentira. Cada sessão: { pid, status, idadeH, filhos: ['conector'|'bash'], json: false, procStart,
  * procAtual, transcritoH, nome, saiNaHora }.
  */
-function maquina(sessoes, { relogio = null } = {}) {
+function maquina(sessoes, { relogio = null, servidorArgs = null, servidores = null } = {}) {
+  // `servidores` põe outros servidores na máquina; a sessão escolhe o dela por `servidor` (padrão: SERVIDOR).
   const processos = [
-    { pid: SERVIDOR, ppid: 1, args: 'claude remote-control --permission-mode auto --name "VPS"' }
+    {
+      pid: SERVIDOR,
+      ppid: 1,
+      args: servidorArgs ?? 'claude remote-control --permission-mode auto --name "VPS"'
+    },
+    ...(servidores ?? [])
   ]
   const arquivos = new Map()
   const transcritos = new Map()
@@ -46,7 +54,7 @@ function maquina(sessoes, { relogio = null } = {}) {
   for (const s of sessoes) {
     processos.push({
       pid: s.pid,
-      ppid: SERVIDOR,
+      ppid: s.servidor ?? SERVIDOR,
       args: `claude --print --sdk-url ${SEGREDO} --session-id x`
     })
     vivos.add(s.pid)
@@ -130,8 +138,8 @@ function maquina(sessoes, { relogio = null } = {}) {
 }
 
 /** Roda e devolve { codigo, sinais, saida, tocados }. */
-async function rodar(sessoes, argv = ['--aplicar']) {
-  const m = maquina(sessoes)
+async function rodar(sessoes, argv = ['--aplicar'], opcoes = {}) {
+  const m = maquina(sessoes, opcoes)
   const codigo = await zelar(m.deps, argv)
   return { codigo, sinais: m.sinais, saida: m.saida, tocados: m.tocados }
 }
@@ -180,6 +188,231 @@ console.log('regra das 48 h')
 {
   const r = await rodar([{ pid: 21, idadeH: 10 }], ['--aplicar', '--horas', '5'])
   ok('--horas 5 muda o corte', encerrou(r, 21))
+}
+
+console.log('lotação')
+// Sessões paradas há `idades[i]` h (pid a partir de `base`); o teto é o padrão (32) e a folga 8, então o alvo é 24.
+const paradas = (base, idades, extra = {}) =>
+  idades.map((idadeH, i) => ({ pid: base + i, idadeH, ...extra }))
+const escada = (n) => Array.from({ length: n }, (_, i) => 3 + i)
+const saiuPorLotacao = (r) => r.saida.filter((l) => l.endsWith(' (lotação)'))
+const resumoDe = (r, pid = 1000) => r.saida.find((l) => l.startsWith(`servidor pid=${pid}:`))
+{
+  const r = await rodar(paradas(100, Array(24).fill(10)))
+  ok(
+    'no alvo: ninguém sai por lotação',
+    r.sinais.length === 0 && r.codigo === 0,
+    r.saida.join('\n')
+  )
+  const r2 = await rodar(paradas(200, Array(20).fill(10)))
+  ok('abaixo do alvo: ninguém sai', r2.sinais.length === 0)
+  ok(
+    'sem lotação a linha lotado: não aparece',
+    !r.saida.some((l) => l.startsWith('lotado:')) && !r2.saida.some((l) => l.startsWith('lotado:'))
+  )
+}
+{
+  // 30 sessões (3 a 32 h): excesso 6; saem as 6 paradas há mais tempo (32 a 27 h).
+  const r = await rodar(paradas(300, escada(30)))
+  const esperadas = [329, 328, 327, 326, 325, 324]
+  ok(
+    'acima do alvo: saem exatamente as que faltam, as mais paradas primeiro',
+    r.sinais.length === 6 && esperadas.every((p) => encerrou(r, p)),
+    JSON.stringify(r.sinais)
+  )
+  ok('todas levam a marca (lotação)', saiuPorLotacao(r).length === 6, r.saida.join('\n'))
+  ok(
+    'a mais parada é a primeira a receber o sinal',
+    r.sinais.map(([p]) => p).join() === esperadas.join()
+  )
+  ok(
+    'resumo diz o teto e a conta',
+    /tinha 30 de 32, saíram 6, ficaram 24/.test(resumoDe(r)) && resumoDe(r).includes('recente=24'),
+    resumoDe(r)
+  )
+  ok('não está lotado depois', !r.saida.some((l) => l.startsWith('lotado:')))
+  ok(
+    'só SIGTERM',
+    r.sinais.every(([, sg]) => sg === 'SIGTERM')
+  )
+}
+{
+  // 30 sessões, 20 há 5 h e 10 há 1 h (abaixo do piso de 2 h): o excesso de 6 sai só das de 5 h.
+  const r = await rodar([...paradas(400, Array(20).fill(5)), ...paradas(430, Array(10).fill(1))])
+  ok(
+    'o piso é respeitado: só as paradas há 2 h ou mais saem',
+    r.sinais.length === 6 && r.sinais.every(([p]) => p < 420)
+  )
+  const l = await rodar(paradas(500, Array(30).fill(1)))
+  ok('todas abaixo do piso: ninguém sai', l.sinais.length === 0)
+  ok(
+    'e sai a linha lotado:',
+    l.saida.includes(
+      'lotado: pid=1000 segue com 30 de 32; as demais estão ocupadas ou paradas há menos de 2 h'
+    ),
+    l.saida.join('\n')
+  )
+  const p = await rodar(paradas(540, Array(30).fill(1)), ['--aplicar', '--piso', '1'])
+  ok('--piso 1 deixa sair as paradas há 1 h', p.sinais.length === 6)
+}
+{
+  const r = await rodar([
+    ...paradas(600, Array(10).fill(30), { status: 'busy' }),
+    ...paradas(620, Array(10).fill(30), { status: 'waiting' }),
+    ...paradas(640, Array(5).fill(30), { filhos: ['conector', 'bash'] }),
+    ...paradas(660, Array(5).fill(30), { json: false })
+  ])
+  ok(
+    'busy, waiting, com filho e sem json não saem',
+    r.sinais.length === 0,
+    JSON.stringify(r.sinais)
+  )
+  ok(
+    'e o servidor segue lotado',
+    r.saida.some((l) => l.startsWith('lotado: pid=1000 segue com 30 de 32'))
+  )
+  // 28 sessões, 10 ocupadas e 18 paradas: o excesso de 4 sai só das paradas.
+  const m = await rodar([
+    ...paradas(700, Array(10).fill(30), { status: 'busy' }),
+    ...paradas(720, Array(18).fill(10))
+  ])
+  ok(
+    'a mistura tira só as paradas',
+    m.sinais.length === 4 && m.sinais.every(([p]) => p >= 720),
+    JSON.stringify(m.sinais)
+  )
+}
+{
+  // 30 sessões, 4 com 60 h e 26 com 5 h: o excesso de 6 é 4 pela regra das 48 h e só 2 por lotação.
+  const r = await rodar([...paradas(800, Array(4).fill(60)), ...paradas(810, Array(26).fill(5))])
+  ok(
+    'as de 48 h contam para abrir vaga e a lotação só completa',
+    r.sinais.length === 6 && saiuPorLotacao(r).length === 2,
+    r.saida.join('\n')
+  )
+  ok(
+    'as de 48 h não levam a marca de lotação',
+    r.saida
+      .filter((l) => l.startsWith('encerrada') && l.includes('60.0h'))
+      .every((l) => !l.endsWith('(lotação)'))
+  )
+  const c = await rodar([...paradas(850, Array(4).fill(60)), ...paradas(860, Array(24).fill(5))])
+  ok(
+    'se as de 48 h bastam, a lotação não age',
+    c.sinais.length === 4 && saiuPorLotacao(c).length === 0
+  )
+}
+{
+  const z = await rodar(paradas(900, escada(30)), ['--aplicar', '--folga', '0'])
+  ok('--folga 0 desliga a lotação', z.sinais.length === 0 && z.codigo === 0)
+  ok('e não escreve lotado:', !z.saida.some((l) => l.startsWith('lotado:')))
+  const e = await rodar(paradas(950, escada(30)), ['--aplicar', '--folga=10'])
+  ok('--folga=10 muda o alvo para 22', e.sinais.length === 8, JSON.stringify(e.sinais))
+}
+for (const ruim of [
+  ['--folga', '-1'],
+  ['--folga', '32'],
+  ['--folga', 'x'],
+  ['--folga'],
+  ['--piso', '0'],
+  ['--piso', '721'],
+  ['--piso', '1.5'],
+  ['--piso=abc'],
+  ['--piso']
+]) {
+  const r = await rodar(
+    paradas(
+      1100,
+      Array.from({ length: 30 }, (_, i) => 60 + i)
+    ),
+    ['--aplicar', ...ruim]
+  )
+  ok(
+    `${ruim.join(' ')} é erro e nada é encerrado`,
+    r.codigo !== 0 && r.sinais.length === 0 && lerArgumentos(ruim).erro,
+    JSON.stringify(r)
+  )
+}
+ok(
+  'folga 0 e 31, piso 1 e 720 valem',
+  lerArgumentos(['--folga', '0']).folga === 0 &&
+    lerArgumentos(['--folga=31']).folga === 31 &&
+    lerArgumentos(['--piso', '1']).piso === 1 &&
+    lerArgumentos(['--piso=720']).piso === 720
+)
+ok(
+  'os padrões valem só com --aplicar (a unidade do systemd não passa mais nada)',
+  lerArgumentos(['--aplicar']).folga === 8 && lerArgumentos(['--aplicar']).piso === 2
+)
+{
+  // --capacity 10 na linha do servidor: alvo 2; das 12 sessões saem 10.
+  const c = await rodar(paradas(1200, escada(12)), ['--aplicar'], {
+    servidorArgs: 'claude remote-control --capacity 10 --name "VPS"'
+  })
+  ok(
+    '--capacity N na linha do servidor muda o teto',
+    c.sinais.length === 10 && /tinha 12 de 10, saíram 10, ficaram 2/.test(resumoDe(c)),
+    c.saida.join('\n')
+  )
+  const e = await rodar(paradas(1250, escada(12)), ['--aplicar'], {
+    servidorArgs: 'claude remote-control --capacity=20 --name "VPS"'
+  })
+  ok('--capacity=N também vale (alvo 12: ninguém sai)', e.sinais.length === 0)
+  const d = await rodar(paradas(1300, escada(12)), ['--aplicar'])
+  ok('sem --capacity vale 32', d.sinais.length === 0 && /tinha 12 de 32/.test(resumoDe(d)))
+  for (const ruimCap of ['--capacity 0', '--capacity 1001', '--capacity abc', '--capacity']) {
+    ok(
+      `${ruimCap} cai no padrão ${TETO_PADRAO}`,
+      TETO_PADRAO === 32 && tetoDoServidor(`claude remote-control ${ruimCap}`) === 32
+    )
+  }
+  // folga >= teto: a regra não age (sem conta negativa).
+  const f = await rodar(paradas(1400, Array(12).fill(10)), ['--aplicar', '--folga', '10'], {
+    servidorArgs: 'claude remote-control --capacity 8'
+  })
+  ok('folga maior ou igual ao teto: a regra não age', f.sinais.length === 0 && f.codigo === 0)
+}
+{
+  const r = await rodar(paradas(1500, escada(30)), [])
+  ok('no ensaio nenhum sinal é enviado', r.sinais.length === 0 && r.codigo === 0)
+  ok(
+    'o ensaio usa o condicional e a marca (lotação)',
+    saiuPorLotacao(r).length === 6 && saiuPorLotacao(r).every((l) => l.startsWith('encerraria')),
+    r.saida.join('\n')
+  )
+  ok(
+    'resumo do ensaio',
+    /tinha 30 de 32, sairiam 6, ficaram 24/.test(resumoDe(r)) && resumoDe(r).includes('[ensaio'),
+    resumoDe(r)
+  )
+  const l = await rodar(paradas(1550, Array(30).fill(1)), [])
+  ok(
+    'lotado no ensaio fala no condicional',
+    l.saida.some((x) => x.startsWith('lotado: pid=1000 seguiria com 30 de 32'))
+  )
+}
+{
+  // Dois servidores na mesma máquina: um com --capacity 10, o outro com o padrão.
+  const m = await rodar(
+    [...paradas(1600, escada(12)), ...paradas(1700, escada(26), { servidor: 2000 })],
+    ['--aplicar'],
+    {
+      servidorArgs: 'claude remote-control --capacity 10',
+      servidores: [{ pid: 2000, ppid: 1, args: 'claude remote-control --name outro' }]
+    }
+  )
+  ok(
+    'dois servidores: cada um com a sua conta',
+    /tinha 12 de 10, saíram 10, ficaram 2/.test(resumoDe(m, 1000)) &&
+      /tinha 26 de 32, saíram 2, ficaram 24/.test(resumoDe(m, 2000)),
+    m.saida.join('\n')
+  )
+  ok(
+    'e as sessões de um não saem pelo outro',
+    m.sinais.filter(([p]) => p < 1700).length === 10 &&
+      m.sinais.filter(([p]) => p >= 1700).length === 2,
+    JSON.stringify(m.sinais)
+  )
 }
 
 console.log('argumentos')
@@ -239,7 +472,7 @@ console.log('ensaio e aplicação')
   const resumo = r.saida.find((l) => l.startsWith('servidor'))
   ok(
     'resumo por servidor com a contagem por motivo',
-    /tinha 4, saíram 2, ficaram 2/.test(resumo) &&
+    /tinha 4 de 32, saíram 2, ficaram 2/.test(resumo) &&
       resumo.includes('recente=1') &&
       resumo.includes('ocupada=1'),
     resumo
