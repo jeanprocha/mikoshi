@@ -102,9 +102,10 @@ export function criarChamadaAWeb({ casa, fetchFn, chaveDaConversa }) {
  * passo do fecho (`src/main/agentes/cardDoFecho.ts`) espera, sem nunca lançar: `{ ok: true, ...campos do contrato }` ou
  * `{ ok: false, codigo, mensagem }`. A web recusa com `{ erro, mensagem }` (`azure-desconectado`, `sem-itens`, `card-desconhecido`,
  * `azure-recusou`, `azure-fora`, `leitura-incompleta-transitoria`); o que não vier assim (sem chave, web fora do ar) vira `web-fora`/`erro-da-web`
- * e o passo trata como falha, que pergunta ao Jean. A leitura demora (comentários e anexos): espera de 3 minutos.
+ * e o passo trata como falha, que pergunta ao Jean. A leitura demora (comentários e anexos): espera de 3 minutos, o padrão de `esperaMs`.
+ * A conversa (`consultar_card` com `agora`) passa menos: lá há uma pessoa esperando a resposta e um retrato guardado para cair.
  */
-export function lerCardPelaWeb({ casa, fetchFn, chaveDaConversa }) {
+export function lerCardPelaWeb({ casa, fetchFn, chaveDaConversa, esperaMs = 180_000 }) {
   const chamarAWeb = criarChamadaAWeb({ casa, fetchFn, chaveDaConversa })
   return async function lerCard(apelido, card) {
     let r
@@ -112,7 +113,7 @@ export function lerCardPelaWeb({ casa, fetchFn, chaveDaConversa }) {
       r = await chamarAWeb(`/api/projetos/${encodeURIComponent(apelido)}/tasks-azure/cards/${encodeURIComponent(card)}/ler`, {}, {
         oQue: 'ler o card do Azure',
         comoConferir: 'a leitura do card não grava nada: repetir é seguro',
-        esperaMs: 180_000
+        esperaMs
       })
     } catch (e) {
       return { ok: false, codigo: 'web-fora', mensagem: String(e?.message ?? e).slice(0, 400) }

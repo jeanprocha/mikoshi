@@ -786,7 +786,7 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
       title: 'Sincronizar Azure',
       grava: true,
       description:
-        'SINCRONIZA agora os cards do Azure DevOps de um projeto, com o ok do Jean no cartão de permissão: lê no Azure os cards dos itens que ele marcou para acompanhar e atualiza a cópia de consulta da plataforma (a que consultar_card lê). Só LÊ o Azure, nunca escreve lá, e card não vira task. A plataforma já faz isso sozinha de tempos em tempos: chame quando o Jean pedir, ou quando ele citar um card que consultar_card ainda não conhece. `porque` diz em 1 a 3 frases para que sincronizar agora: é o que ele lê no cartão.',
+        'SINCRONIZA agora os cards do Azure DevOps de um projeto, com o ok do Jean no cartão de permissão: lê no Azure os cards dos itens que ele marcou para acompanhar e atualiza a cópia de consulta da plataforma (a que consultar_card lê). Só LÊ o Azure, nunca escreve lá, e card não vira task. A plataforma já faz isso sozinha de tempos em tempos: chame quando o Jean pedir. Para ver UM card como está agora, mesmo um ainda não conhecido, use consultar_card com `agora: true`, sem cartão. `porque` diz em 1 a 3 frases para que sincronizar agora: é o que ele lê no cartão.',
       inputSchema: {
         type: 'object',
         properties: {

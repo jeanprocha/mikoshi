@@ -1155,6 +1155,116 @@ const antes = j(retrato(casa))
   }
 }
 
+// 27/12: `consultar_card` com `agora` pede a leitura à web (de mentira aqui, que grava o retrato como a de verdade) e nunca pede cartão.
+{
+  const casaA = join(raiz, 'casa-agora')
+  const pastaA = join(casaA, 'tasks', 'rein', T.PASTA_DA_REFERENCIA_DO_AZURE)
+  mkdirSync(pastaA, { recursive: true })
+  const velho = '# 22460 — retrato de antes\n'
+  const novo = '# 22460 — retrato lido agora\n'
+  writeFileSync(join(pastaA, '22460.md'), velho)
+  const CHAVE = 'beef'.repeat(16)
+  const web = { chamadas: [], responder: null }
+  const s = M.criarServidor(
+    L.ferramentasDeLeitura({
+      casa: casaA,
+      fetchFn: async (url, init) => {
+        web.chamadas.push({ url, init })
+        return web.responder()
+      },
+      chaveDaConversa: () => CHAVE
+    })
+  )
+  const ler = async (args) => {
+    const r = await s.atender({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'consultar_card', arguments: args } })
+    const texto = r.result.content[0].text
+    let dados = null
+    try {
+      dados = JSON.parse(texto)
+    } catch {
+      // erro de ferramenta vem em texto corrido
+    }
+    return { texto, dados, erro: r.result.isError === true }
+  }
+  const recusa = () => new Response(j({ erro: 'azure-desconectado', mensagem: 'Conecte o Azure DevOps do projeto antes.' }), { status: 409 })
+
+  const semAgora = await ler({ projeto: 'rein', codigo: '22460' })
+  await ler({ projeto: 'rein', codigo: '22460', agora: false })
+  ok(
+    'consultar_card sem `agora` (ou com false): nenhuma chamada à web e a resposta não fala em leitura na hora',
+    web.chamadas.length === 0 && semAgora.dados?.card === velho && !('lidoAgora' in semAgora.dados) && !('naoFoiLidoAgora' in semAgora.dados),
+    semAgora.texto
+  )
+  const semCodigo = await ler({ projeto: 'rein', agora: true })
+  ok(
+    'consultar_card com `agora` sem `codigo`: recusa dizendo o caminho, sem chamar a web',
+    semCodigo.erro && semCodigo.texto.includes('passe o `codigo`') && web.chamadas.length === 0,
+    semCodigo.texto
+  )
+
+  web.responder = () => {
+    writeFileSync(join(pastaA, '22460.md'), novo)
+    return new Response(
+      j({ ok: true, card: 22460, titulo: 'x', lidoEm: '2026-12-27T15:00:00.000Z', arquivo: join(pastaA, '22460.md'), comentarios: 3, comentariosDeOutros: 1, anexos: { lidos: 0, naoLidos: [{ nome: 'a.zip', motivo: 'zip' }] }, leitura: 'incompleta' }),
+      { status: 200 }
+    )
+  }
+  // A espera da conversa é o prazo armado no pedido: anotado aqui para provar os 90 s sem esperar por eles.
+  const prazos = []
+  const armar = globalThis.setTimeout
+  globalThis.setTimeout = (f, ms, ...resto) => {
+    prazos.push(ms)
+    return armar(f, ms, ...resto)
+  }
+  let lido
+  try {
+    lido = await ler({ projeto: 'rein', codigo: ' #22460 ', agora: 'true' })
+  } finally {
+    globalThis.setTimeout = armar
+  }
+  ok(
+    'consultar_card com `agora`: chama a rota de ler o card, com a chave, e espera 90 s',
+    web.chamadas.length === 1 && web.chamadas[0].url === 'http://127.0.0.1:47840/api/projetos/rein/tasks-azure/cards/22460/ler' && web.chamadas[0].init.method === 'POST' && web.chamadas[0].init.headers['x-mikoshi-chave'] === CHAVE && prazos.includes(90_000) && !prazos.includes(180_000),
+    j([web.chamadas, prazos])
+  )
+  ok(
+    'consultar_card com `agora`: devolve o retrato como ficou depois da leitura, com quando foi lido, comentários e anexos não lidos',
+    !lido.erro && lido.dados?.card === novo && lido.dados.lidoAgora?.em === '2026-12-27T15:00:00.000Z' && lido.dados.lidoAgora.comentarios === 3 && lido.dados.lidoAgora.leitura === 'incompleta' && lido.dados.lidoAgora.anexosNaoLidos?.[0]?.nome === 'a.zip' && !('naoFoiLidoAgora' in lido.dados),
+    lido.texto
+  )
+
+  web.responder = recusa
+  const caiu = await ler({ projeto: 'rein', codigo: '22460', agora: true })
+  ok(
+    'consultar_card com `agora` e a web recusando: sem erro, vem o retrato guardado com o motivo e a data dele',
+    !caiu.erro && caiu.dados?.card === novo && !('lidoAgora' in caiu.dados) && /Não foi possível ler/.test(caiu.dados.naoFoiLidoAgora) && caiu.dados.naoFoiLidoAgora.includes('azure-desconectado') && caiu.dados.naoFoiLidoAgora.includes('Conecte o Azure DevOps') && /gravado em \d{4}-\d\d-\d\dT/.test(caiu.dados.naoFoiLidoAgora) && !caiu.texto.includes(CHAVE),
+    caiu.texto
+  )
+  const semRetrato = await ler({ projeto: 'rein', codigo: '31000', agora: true })
+  ok(
+    'consultar_card com `agora`, a web recusando e sem retrato: o erro de hoje mais o motivo',
+    semRetrato.erro && semRetrato.texto.includes('não conheço o card 31000') && semRetrato.texto.includes('azure-desconectado'),
+    semRetrato.texto
+  )
+
+  // Card que tem task própria: a web grava na pasta da task, e uma referência velha não pode esconder a leitura.
+  const daTask = join(casaA, 'tasks', 'rein', '22460')
+  mkdirSync(daTask, { recursive: true })
+  web.responder = () => {
+    writeFileSync(join(daTask, 'azure.md'), '# da pasta da task\n')
+    return new Response(j({ ok: true, card: 22460, arquivo: join(daTask, 'azure.md') }), { status: 200 })
+  }
+  const naTask = await ler({ projeto: 'rein', codigo: '22460', agora: true })
+  ok('consultar_card com `agora` num card com task: devolve o retrato que a web acabou de gravar na pasta dela', naTask.dados?.card === '# da pasta da task\n', naTask.texto)
+
+  const def = (await s.atender({ jsonrpc: '2.0', id: 2, method: 'tools/list' })).result.tools.find((t) => t.name === 'consultar_card')
+  ok(
+    'tools/list: consultar_card com `agora` continua leitura, sem a marca do cartão',
+    def.inputSchema.properties.agora?.type === 'boolean' && !('_meta' in def) && def.annotations.readOnlyHint === true && /`agora: true`/.test(def.description) && /sem cartão/.test(def.description) && def.description.length <= 2048,
+    j([def.annotations, def._meta, def.description.length])
+  )
+}
+
 // Tudo o que veio antes só leu: a casa está byte a byte como estava.
 ok('NENHUMA chamada gravou: a casa está idêntica ao retrato de antes', j(retrato(casa)) === antes)
 
