@@ -14,7 +14,7 @@
 //     VPN pode cair e a web a religaria: é uma janela de milissegundos, aceita para não mudar a rota da web.)
 //   - A CONSULTA SÓ LÊ: consultar_banco recusa o que não começa por SELECT ou WITH ANTES de chamar a web, porque lá uma escrita sem
 //     `gravar` já roda como prévia.
-//   - A ESCRITA (06/12) anda em dois passos, como na web, e só nos bancos PRINCIPAIS DEV_ e HML_ (um segundo banco, como HML_CORE_, é só leitura; quem decide é a marca `escrita` que a web devolve). previa_no_banco roda a instrução numa transação que a
+//   - A ESCRITA (06/12) anda em dois passos, como na web, nos bancos principais DEV_ e HML_ e num segundo banco deles (como HML_CORE_) em que o Jean ligou a escrita na web (quem decide é a marca `escrita` que a web devolve). previa_no_banco roda a instrução numa transação que a
 //     plataforma desfaz e devolve quantas linhas mudariam: não pede cartão porque nada fica. Gravar_no_Banco pede o cartão do Jean e
 //     leva o número de linhas da prévia (`linhasEsperadas`): antes do COMMIT ele roda a prévia DE NOVO e só grava se o número de
 //     agora for o que o cartão dizia. Assim o que o Jean aprova no cartão ("muda 3 linhas") é o que é gravado, e a ferramenta não
@@ -216,12 +216,12 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
 
   const ROTA_DA_CONSULTA = (projeto) => `/api/projetos/${projeto}/console-banco/consulta`
 
-  /** O ambiente pronto para ESCRITA: existe, tem a VPN de pé e é um dos que a plataforma deixa gravar (os principais DEV_ e HML_, não os bancos secundários). */
+  /** O ambiente pronto para ESCRITA: existe, tem a VPN de pé e é um dos que a plataforma deixa gravar (os principais DEV_ e HML_, e o segundo banco deles em que o Jean ligou a escrita). */
   async function ambienteDeEscrita(projeto, ambiente, paraQue) {
     const alvo = await ambientePronto(projeto, ambiente, paraQue)
     if (alvo.escrita !== true)
       throw new Error(
-        `O ambiente "${ambiente}" de ${projeto} é só leitura: gravar vale só nos bancos principais de desenvolvimento e de homologação (DEV_ e HML_; um segundo banco, como HML_CORE_, é só leitura). Nada foi executado.`
+        `O ambiente "${ambiente}" de ${projeto} é só leitura: gravar vale nos bancos principais de desenvolvimento e de homologação (DEV_ e HML_) e, num segundo banco deles (como HML_CORE_), só depois que o Jean liga a escrita na web da Mikoshi (Configuração → Base de dados). Nada foi executado.`
       )
     return alvo
   }
@@ -564,7 +564,7 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
         // Antes de chamar a web: lá, uma escrita em DEV ou HML sem `gravar` já RODA, como prévia.
         if (!/^(?:SELECT|WITH)\b/i.test(consulta))
           throw new Error(
-            'consultar_banco só lê: a instrução tem de começar por SELECT ou WITH. Para INSERT, UPDATE ou DELETE (só nos bancos principais DEV_ e HML_), rode previa_no_banco e depois Gravar_no_Banco, que pede o ok do Jean. Nada foi executado.'
+            'consultar_banco só lê: a instrução tem de começar por SELECT ou WITH. Para INSERT, UPDATE ou DELETE (nos bancos principais DEV_ e HML_, ou num segundo banco deles com a escrita ligada na web da Mikoshi), rode previa_no_banco e depois Gravar_no_Banco, que pede o ok do Jean. Nada foi executado.'
           )
         const maximo = limite === undefined ? LINHAS_PADRAO : limite
         if (!Number.isInteger(maximo) || maximo < 1 || maximo > LINHAS_MAX)
