@@ -7716,6 +7716,64 @@ await verificar('(PED-9) escritor que muda uma página que nenhum item explica: 
   }
 })
 
+await verificar('(PED-15) `acrescentar` que cria página nova em `verdade/` e a põe no índice é atendido; índice mexido sem página nova (ou com página nova fora de `verdade/`, ou por `corrigir`) continua recusado', async () => {
+  const INDICE = 'docs/.IA/verdade/README.md'
+  const NOVA = 'docs/.IA/verdade/busca.md'
+  const PAGINA_NOVA = '# Busca\n\nA rota vive em `src/rota.ts`.\n'
+  const item = { id: '1', tipo: 'acrescentar', fato: 'A busca por peça repete peças se a filial não vier.', prova: 'src/rota.ts' }
+  const rodar = async (itemDoPedido, age, pagina) => {
+    const c = await cenarioPedido()
+    const antesDoIndice = existsSync(join(c.ia, 'verdade', 'README.md')) ? readFileSync(join(c.ia, 'verdade', 'README.md'), 'utf8') : '# Verdade\n\n- api.md\n'
+    writeFileSync(join(c.ia, 'verdade', 'README.md'), antesDoIndice, 'utf8')
+    const prompts = []
+    const { r, n } = await pedirPed(c, { autor: 'jean', itens: [itemDoPedido] }, {
+      escritor: escritorPed(age, () => [{ id: '1', feito: true, pagina, porque: 'src/rota.ts' }], (a) => prompts.push(a.prompt)),
+      conferente: conferentePed()
+    })
+    assert(r.ok, JSON.stringify(r))
+    return { c, n, prompts, antesDoIndice, rep: resumoDoPedidoPed(c).repositorios[0] }
+  }
+  const poeNoIndice = (cwd, linha) => writeFileSync(join(cwd, INDICE), `${readFileSync(join(cwd, INDICE), 'utf8')}${linha}\n`, 'utf8')
+
+  // O caso de produção: página nova mais a linha no índice.
+  const a = await rodar(item, (cwd) => {
+    writeFileSync(join(cwd, NOVA), PAGINA_NOVA, 'utf8')
+    poeNoIndice(cwd, '- busca.md')
+  }, 'verdade/busca.md')
+  try {
+    assert(a.rep.pedido.itens[0].estado === 'atendido' && !a.rep.pedido.desfeito && a.rep.commit && a.n.escritor === 1, JSON.stringify([a.rep, a.prompts[1]?.slice(0, 800)]))
+    assert(existsSync(join(a.c.ia, 'verdade', 'busca.md')) && readFileSync(join(a.c.ia, 'verdade', 'README.md'), 'utf8').includes('- busca.md'), 'a página e o índice deviam ficar')
+    assert(a.rep.paginas.find((x) => x.arquivo === INDICE)?.porQue === 'item(ns) 1', JSON.stringify(a.rep.paginas))
+  } finally {
+    a.c.limpar()
+  }
+
+  const recusados = {
+    'sem página nova': [item, (cwd) => {
+      writeFileSync(join(cwd, 'docs/.IA/ARMADILHAS.md'), `${readFileSync(join(cwd, 'docs/.IA/ARMADILHAS.md'), 'utf8')}\n${NOVO_ITEM_ARM_PED}`, 'utf8')
+      poeNoIndice(cwd, '- api.md de novo')
+    }, 'ARMADILHAS.md'],
+    'página nova fora de verdade/': [item, (cwd) => {
+      mkdirSync(join(cwd, 'docs/.IA/decisoes'), { recursive: true })
+      writeFileSync(join(cwd, 'docs/.IA/decisoes/busca.md'), PAGINA_NOVA, 'utf8')
+      poeNoIndice(cwd, '- api.md de novo')
+    }, 'decisoes/busca.md'],
+    '`corrigir` que mexe no índice': [ITEM_CORRIGIR_PED, (cwd) => {
+      writeFileSync(join(cwd, 'docs/.IA/verdade/api.md'), `${PAGINA.replace('A rota vive em `src/rota.ts`', 'A rota está em `src/rota.ts`')}\n${LINHA_BANCO_PED}\n`, 'utf8')
+      poeNoIndice(cwd, '- api.md de novo')
+    }, 'verdade/api.md']
+  }
+  for (const [nome, [itemDoPedido, age, pagina]] of Object.entries(recusados)) {
+    const x = await rodar(itemDoPedido, (cwd, vez) => vez === 1 && age(cwd), pagina)
+    try {
+      assert(/docs\/\.IA\/verdade\/README\.md mudou e nenhum item dado como feito a explica/.test(x.prompts[1] ?? ''), `${nome}: ${String(x.prompts[1]).slice(0, 1200)}`)
+      assert(x.rep.pedido.desfeito === true && readFileSync(join(x.c.ia, 'verdade', 'README.md'), 'utf8') === x.antesDoIndice, `${nome}: devia desfazer`)
+    } finally {
+      x.c.limpar()
+    }
+  }
+})
+
 await verificar('(PED-10) item inteiro do ARMADILHAS que some SEM `retirouItem` é recusado; com `retirouItem` passa e aparece em `retirados` com `regra: "pedido"` e o id do item', async () => {
   const semItemTres = PAGINA_ARM(['Item um', 'Item dois', 'Item quatro', 'Item cinco', 'Item seis'])
   const c = await cenarioPedido()

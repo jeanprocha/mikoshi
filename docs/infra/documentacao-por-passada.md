@@ -94,6 +94,8 @@ O arquivo é `{ "autor": "jean", "itens": [...] }` (1 a 12 itens; cada texto at�
 - `retirar` e `corrigir`: `pagina` (relativa à `.IA`, ex.: `ARMADILHAS.md`, `verdade/produto/x.md`), `trecho` (literal, como está na página) e `porque` (a regra do padrão ou a prova no código);
 - `acrescentar`: `fato`, `prova` (o arquivo do código que o prova) e, se quiser, `pagina` (sem ela o escritor escolhe pela tabela do §6 do padrão).
 
+Um item `acrescentar` pode criar página nova na base da verdade (`verdade/`), e o índice dela (`verdade/README.md`) entra junto.
+
 Quem pede traz a prova; o escritor confere no código e pode recusar; o conferente julga cada item (`atendido`, `recusa-justa`, `errado`). Pedido torto (não é JSON, sem itens, mais de 12, id repetido) é
 erro e nada roda. Item cuja página não existe, cujo trecho não está nela ou cuja prova não existe é `invalido` e nem chega ao escritor; os outros seguem. Estado de cada item (`pedido.itens` do resumo):
 - `atendido`: feito e confirmado pelo conferente. `recusado`: o escritor recusou e o conferente confirmou (`recusa-justa`); o motivo e a prova ficam no resumo e na saúde, e NÃO é "precisa de pessoa".

@@ -2194,6 +2194,7 @@ export const PAPEL_DO_PEDIDO = (repositorio, prefixoIA) =>
     '## O que você NÃO pode fazer',
     '',
     '- Mexer em qualquer coisa além do que os itens pedem, ou criar arquivo que nenhum item justifique. A plataforma recusa página que mudou sem um item que a explique.',
+    '- A exceção é o índice: a página NOVA que um item `acrescentar` criar em `verdade/` entra também no índice da base da verdade (`verdade/README.md`), e essa mudança no índice é permitida. Declare em `pagina` a página nova, não o índice.',
     '- Tirar um item inteiro do `ARMADILHAS.md` (o `## título` e o corpo) por outro caminho que não um item `retirar`; e, quando tirar, dizer o título em `retirouItem`: nada some calado.',
     '- Estourar os tetos de tamanho do padrão. Se o fato não couber, RECUSE o item dizendo "não coube".',
     '- Pôr dado de banco, de teste ou de ambiente na base, nem nota de pendência, mesmo que o pedido a traga.',
@@ -5887,6 +5888,20 @@ async function documentarRepositorio(ctx, p) {
         .filter((i) => i.tipo === 'retirar' && respostas.get(i.id)?.feito && respostas.get(i.id).retirouItem)
         .map((i) => ({ pagina: i.pagina, titulo: respostas.get(i.id).retirouItem, regra: 'ficou-falso', para: `pedido de ${pedido.autor}, item ${i.id}` }))
 
+    const indiceDaVerdade = `${prefixoIA}/verdade/README.md`
+    /**
+     * Os itens `acrescentar` feitos que CRIARAM página na base da verdade. São eles que explicam a mudança no índice: a regra 10 do escritor e a conferência
+     * mecânica exigem a linha lá, e recusá-la aqui fazia todo pedido com página nova ser desfeito (28/12/2026).
+     */
+    const itensComPaginaNovaNaVerdade = () =>
+      validos.filter((i) => {
+        const resp = respostas.get(i.id)
+        if (i.tipo !== 'acrescentar' || !resp?.feito) return false
+        const alvo = paginaDeclarada(i, resp)
+        // `mudados` são caminhos reais: um caminho declarado com `..` para fingir que está em `verdade/` não casa.
+        return Boolean(alvo) && alvo.startsWith(`${prefixoIA}/verdade/`) && !fotoAntes.has(alvo) && mudados.includes(alvo)
+      })
+
     /** O que a máquina recusa num pedido, além do que `mecanicos` já recusa em qualquer passada. */
     const problemasDoPedido = () => {
       const probs = []
@@ -5911,6 +5926,7 @@ async function documentarRepositorio(ctx, p) {
         }
         if (!mudados.includes(alvo)) probs.push(`item ${i.id}: foi dado como feito, mas ${alvo} não mudou.`)
       }
+      if (itensComPaginaNovaNaVerdade().length) explicadas.add(indiceDaVerdade)
       for (const m of mudados)
         if (!explicadas.has(m))
           probs.push(`${m} mudou e nenhum item dado como feito a explica: o pedido só autoriza mudar as páginas dos itens que você fez. Desfaça a mudança, ou dê como feito o item a que ela pertence.`)
@@ -5982,7 +5998,8 @@ async function documentarRepositorio(ctx, p) {
       item.paginas = mudados.map((m) => ({
         arquivo: m,
         oQueMudou: `alterada a pedido de ${pedido.autor}`,
-        porQue: `item(ns) ${registro.filter((x) => x.estado === 'atendido' && paginaDeclarada(validoPorId.get(x.id), respostas.get(x.id)) === m).map((x) => x.id).join(', ') || '?'}`,
+        // O índice não é a página declarada de item nenhum: quem o explica são os itens das páginas novas.
+        porQue: `item(ns) ${registro.filter((x) => x.estado === 'atendido' && (paginaDeclarada(validoPorId.get(x.id), respostas.get(x.id)) === m || (m === indiceDaVerdade && itensComPaginaNovaNaVerdade().some((i) => i.id === x.id)))).map((x) => x.id).join(', ') || '?'}`,
         origem: 'pedido'
       }))
       item.conferidas = []
