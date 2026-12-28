@@ -39,9 +39,11 @@ const j = (...l) => l.join('\n') + '\n'
 // ---- Documentos mínimos e válidos, um por tipo ------------------------------------------------------------
 const AVALIACAO = j(
   '# Avaliação da 12345 — título', '', 'Avaliação feita em hoje.', '',
-  '## 1. Resposta curta', '- **Tamanho:** pequeno.', '- **Complexidade:** simples.', '- **Risco:** nenhum.', '',
+  '## 1. Resposta curta', '- **Tamanho:** uma tela.', '- **Complexidade:** simples.', '- **Risco:** nenhum.', '',
+  'Porte: pequeno — um repositório, sem regra de negócio.', '', 'Próximo passo: segue direto', '',
   '## 2. O que o código faz hoje', '- fato', '', '## 3. Onde mexer', '- lugar', '',
-  '## 4. O que pode se perder e como evitar', '- risco', '', '## 5. Proposta de entrega', '- entrega', '', '## 6. Perguntas', '1. **Para o Jean — x:** y'
+  '## 4. O que pode se perder e como evitar', '- risco', '', '## 5. Proposta de entrega', '- entrega', '', '## 6. Perguntas', '1. **Para o Jean — x:** y', '',
+  '## 7. Dificuldades e pendências previstas', 'Nenhuma.'
 )
 const DUVIDAS = (extra = '') => j(
   '@Ana', '', '# Task 12345: dúvidas antes do Plano', '', 'Hoje. O que achamos:', '', extra, '---', '',
@@ -52,17 +54,17 @@ const PLANO = j(
   '@Ana', '', '# Task 12345: entrega', '', 'Card: 12345.', '',
   '## O QUE FOI DECIDIDO', '1. **x.** y', '', '## O QUE MUDA (confira)', 'a) **Repo.**', '',
   '## SEQUÊNCIA DE DESENVOLVIMENTO (FASES)', '', '### Fase 1 - Repo: assunto', '- **Entrega:** a', '', '### Fase 2 - Fechamento', '- **Entrega:** b', '',
-  '## FORA DO ESCOPO', '- nada', '', '## COMO PROVAR', '- sintaxe', '', '## PONTOS PARA O PLANO LEVAR AOS REVISORES', '1. **R:** p', '',
+  '## FORA DO ESCOPO', '- nada', '', '## DIFICULDADES E PENDÊNCIAS PREVISTAS', 'Nenhuma.', '', '## COMO PROVAR', '- sintaxe', '', '## PONTOS PARA O PLANO LEVAR AOS REVISORES', '1. **R:** p', '',
   '## FLUXO', '- publicado', '', '## MATERIAL DE APOIO (leitura)', '- card'
 )
 const CONCLUSAO = (antes = '') => j(
   '@Ana', '', 'Task 12345 - conclusão', '', antes + '**ENTREGA**', '- Repo: commit.', '', '**O QUE FOI FEITO**', '- x', '',
-  '**O QUE FOI TESTADO**', '- Sintaxe: ok', '', '**O QUE FALTA TESTAR NO AMBIENTE DE TESTE**', '1. x', '', '**PONTOS PARA DECIDIR**', 'Nenhum.'
+  '**O QUE FOI TESTADO**', '- Sintaxe: ok', '', '**O QUE FALTA TESTAR NO AMBIENTE DE TESTE**', '1. x', '', '**PONTOS DE ATENÇÃO**', 'Nenhum.', '', '**PENDÊNCIAS REGISTRADAS**', 'Nenhuma.', '', '**PONTOS PARA DECIDIR**', 'Nenhum.'
 )
 const AJUSTE = j(
   '@Ana', '', 'Task 12345 - conclusão do ajuste da tela', '', 'Responde ao comentário de hoje (Bia: "x").', '',
   '**CAUSA**', 'porque', '', '**ENTREGA**', '- Repo: commit.', '', '**O QUE FOI FEITO**', '- x', '', '**O QUE FOI TESTADO**', '- ok', '',
-  '**O QUE FALTA TESTAR NO AMBIENTE**', 'Nada.', '', '**PONTOS PARA DECIDIR**', 'Nenhum.'
+  '**O QUE FALTA TESTAR NO AMBIENTE**', 'Nada.', '', '**PONTOS DE ATENÇÃO**', 'Nenhum.', '', '**PENDÊNCIAS REGISTRADAS**', 'Nenhuma.', '', '**PONTOS PARA DECIDIR**', 'Nenhum.'
 )
 const ROTEIRO = (nivel = '##') => j(
   nivel === '##' ? '@Ana' : '', nivel === '##' ? '' : '', nivel === '##' ? '# Task 12345: roteiro de teste da tela no ambiente' : '', '', 'Hoje.', '',
@@ -280,6 +282,72 @@ verificar('CRLF não atrapalha', () => {
   ok(conferir('conclusao-1.md', CONCLUSAO().replace(/\n/g, '\r\n')), 'CRLF')
 })
 
+// ---- 2b. Porte, próximo passo, dificuldades, decisões e pendências ------------------------------------------
+verificar('avaliação: Porte com valor válido e critério', () => {
+  const com = (linha) => conferir('avaliacao-1.md', trocar(AVALIACAO, 'Porte: pequeno — um repositório, sem regra de negócio.', linha))
+  for (const v of ['pequeno', 'médio', 'grande']) ok(com(`Porte: ${v} — critério.`), v)
+  acusa(com(''), 'não tem a linha "Porte:"')
+  acusa(com('Porte: enorme — critério.'), 'não vale')
+  acusa(com('Porte: médio'), 'não vale')
+})
+verificar('avaliação: Próximo passo com um dos três valores', () => {
+  const com = (linha) => conferir('avaliacao-1.md', trocar(AVALIACAO, 'Próximo passo: segue direto', linha))
+  for (const v of ['segue direto', 'plano para o time aprovar', 'dúvidas para o time responder.']) ok(com(`Próximo passo: ${v}`), v)
+  acusa(com(''), 'não tem a linha "Próximo passo:"')
+  acusa(com('Próximo passo: codar'), 'não vale')
+})
+verificar('avaliação e plano: a seção de dificuldades é obrigatória', () => {
+  ok(conferir('avaliacao-1.md', AVALIACAO), 'avaliação com "Nenhuma."')
+  acusa(conferir('avaliacao-1.md', trocar(AVALIACAO, '## 7. Dificuldades e pendências previstas\nNenhuma.\n', '')), '## 7. Dificuldades e pendências previstas')
+  ok(conferir('plano-1.md', PLANO), 'plano com "Nenhuma."')
+  acusa(conferir('plano-1.md', trocar(PLANO, '## DIFICULDADES E PENDÊNCIAS PREVISTAS\nNenhuma.\n\n', '')), '## DIFICULDADES E PENDÊNCIAS PREVISTAS')
+})
+
+const TEXTOS_COM_REGISTROS = [
+  ['conclusao-1.md', CONCLUSAO()],
+  ['conclusao-1-ajuste-x.md', AJUSTE],
+  ['textos-do-card-1.md', JUNTOS()]
+]
+const SEM_PENDENCIA = '**PENDÊNCIAS REGISTRADAS**\nNenhuma.\n\n'
+verificar('pendências: rótulo obrigatório; "P<n> — …" ou "Nenhuma."', () => {
+  for (const [nome, texto] of TEXTOS_COM_REGISTROS) {
+    const com = (corpo) => conferir(nome, trocar(texto, SEM_PENDENCIA, `**PENDÊNCIAS REGISTRADAS**\n${corpo}\n\n`))
+    ok(com('- P12 — título — importa [importante]\nP13 — outro — depois\n  continua na linha de baixo'), nome)
+    acusa(conferir(nome, trocar(texto, SEM_PENDENCIA, '')), 'PENDÊNCIAS REGISTRADAS')
+    acusa(com('- arrumar a tela depois'), 'fora do formato')
+    acusa(com('- P12: título'), 'fora do formato')
+    acusa(com(''), 'está vazia')
+  }
+})
+verificar('pontos de atenção: obrigatórios nos três moldes, antes das decisões e das pendências', () => {
+  const ATENCAO = '**PONTOS DE ATENÇÃO**\nNenhum.\n\n'
+  for (const [nome, texto] of TEXTOS_COM_REGISTROS) {
+    ok(conferir(nome, trocar(texto, ATENCAO, '**PONTOS DE ATENÇÃO**\n- só vale para a empresa X\n\n')), nome)
+    acusa(conferir(nome, trocar(texto, ATENCAO, '')), 'PONTOS DE ATENÇÃO')
+    acusa(conferir(nome, trocar(texto, ATENCAO, '**PONTOS DE ATENÇÃO**\n\n')), 'está vazia')
+    const depois = trocar(trocar(texto, ATENCAO, ''), SEM_PENDENCIA, SEM_PENDENCIA + ATENCAO)
+    acusa(conferir(nome, depois), 'fora de ordem')
+    const decisao = '**DECISÕES**\n- x (decisão de Ana, 28/12/2026)\n\n'
+    acusa(conferir(nome, trocar(texto, ATENCAO, decisao + ATENCAO)), 'fora de ordem')
+  }
+})
+verificar('decisões: opcional; quando existe, cada linha termina pela origem', () => {
+  for (const [nome, texto] of TEXTOS_COM_REGISTROS) {
+    const com = (corpo) => conferir(nome, trocar(texto, SEM_PENDENCIA, `**DECISÕES**\n${corpo}\n\n${SEM_PENDENCIA}`))
+    ok(conferir(nome, texto), `${nome} sem DECISÕES`)
+    ok(com('- usa o campo novo (decisão de Ana, 28/12/2026)\n- frase longa\n  que quebra (decisão de Bia, 28/12/2026).'), nome)
+    acusa(com('- usa o campo novo'), 'Decisão sem a origem')
+    acusa(com('- usa o campo novo (decisão de Ana, 28/12)'), 'Decisão sem a origem')
+    acusa(com(''), 'tire o rótulo')
+  }
+})
+verificar('decisões e pendências vêm antes de PONTOS PARA DECIDIR, decisões primeiro', () => {
+  const depois = trocar(CONCLUSAO(), SEM_PENDENCIA, '') + '\n**PENDÊNCIAS REGISTRADAS**\nNenhuma.\n'
+  acusa(conferir('conclusao-1.md', depois), 'fora de ordem')
+  const trocadas = trocar(CONCLUSAO(), SEM_PENDENCIA, `${SEM_PENDENCIA}**DECISÕES**\n- x (decisão de Ana, 28/12/2026)\n\n`)
+  acusa(conferir('conclusao-1.md', trocadas), 'fora de ordem')
+})
+
 // ---- 3. Bloco cercado não conta como seção ----------------------------------------------------------------
 verificar('título e rótulo dentro de ``` não contam', () => {
   const cercado = (t) => '```md\n' + t + '```\n'
@@ -388,7 +456,7 @@ verificar('os tetos do §6 do documento são os da tabela TIPOS', () => {
 })
 verificar('TIPOS expõe as seções de cada tipo', () => {
   assert(Object.keys(TIPOS).length === 9, 'nove tipos')
-  assert(TIPOS.conclusao.secoes.length === 6 && TIPOS.roteiro.secoes.length === 5 && TIPOS.plano.secoes.length === 8, 'contagens')
+  assert(TIPOS.avaliacao.secoes.length === 7 && TIPOS.conclusao.secoes.length === 9 && TIPOS.roteiro.secoes.length === 5 && TIPOS.plano.secoes.length === 9, 'contagens')
 })
 
 console.log(falhou ? `\n${falhou} falha(s).` : '\nTudo certo.')

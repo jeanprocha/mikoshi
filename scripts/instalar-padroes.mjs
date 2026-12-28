@@ -11,7 +11,8 @@
  *   - `padrao-ia`: a .IA enxuta e o CLAUDE.md de repositório e projeto
  *     (docs/PADRAO-IA.md, 2026-10-19 — docs/PLANO-IA-ENXUTA.md);
  *   - `padrao-documentos`: os textos de uma task (docs/PADRAO-DOCUMENTOS.md, 2026-12-23), com o conferidor
- *     como ANEXO (scripts/conferir-documento.mjs -> conferir.mjs na pasta da skill).
+ *     como ANEXO (scripts/conferir-documento.mjs -> conferir.mjs na pasta da skill);
+ *   - `padrao-dev`: o padrão técnico de uma entrega de código (docs/PADRAO-DEV.md, 2026-12-28).
  *
  * A fonte da verdade é o doc no repo; este script só o embrulha em frontmatter
  * de skill e copia. Rode de novo depois de editar um doc.
@@ -69,9 +70,17 @@ export const PADROES = [
     bloco:
       '## Textos da task — avaliação, dúvidas, plano, conclusão, roteiro\n' +
       'Ao gerar um texto de task (avaliação, dúvidas, plano para o card, conclusão, roteiro de teste, ajuste resolvido, pedido de atividade ou comentário para o time), siga a skill `padrao-documentos` (`~/.claude/skills/padrao-documentos/SKILL.md`): invoque `/padrao-documentos`. Grave o arquivo na pasta de textos do projeto, com o nome do padrão, e rode o conferidor (`node ~/.claude/skills/padrao-documentos/conferir.mjs <arquivo>`) antes de entregar. O bloco "Textos da task" do `CLAUDE.md` do projeto diz as menções, o ambiente de teste e a pasta.'
+  },
+  {
+    nome: 'padrao-dev',
+    doc: join(RAIZ, 'docs', 'PADRAO-DEV.md'),
+    descricao:
+      'O padrão técnico de uma entrega de código: o que ler antes, o escopo, as regras de código e de comentário, como provar, como revisar, o commit e o que registrar (pendência, decisão, fato para a documentação). Use ao escrever, revisar ou entregar código num projeto, com ou sem atividade da plataforma.',
+    bloco:
+      '## Entrega de código — o padrão técnico\n' +
+      'Ao escrever, revisar ou entregar código num projeto (numa atividade ou por conta), siga a skill `padrao-dev` (`~/.claude/skills/padrao-dev/SKILL.md`): invoque `/padrao-dev`. Ela diz o que ler antes, o escopo, as regras de código, a prova, o review, o commit e o que registrar.'
   }
 ]
-
 
 /** Os argumentos da linha de comando. `--vps` sem nome de host usa "mikoshi". */
 export function lerArgumentos(argv) {

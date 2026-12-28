@@ -6,7 +6,7 @@
  * Rode com `node scripts/testar-instalar-padroes.mjs`.
  */
 import { execFileSync, spawnSync } from 'child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
@@ -37,12 +37,16 @@ const homeTemporario = () => {
   return h
 }
 const padrao = (nome) => PADROES.find((p) => p.nome === nome)
-const todos = () => montarItens(PADROES)
+// O padrão técnico é escrito à parte; a suíte lê um FALSO, na pasta temporária, no lugar de docs/PADRAO-DEV.md:
+// não depende de o documento já existir nem do que ele diz.
+const DEV_FALSO = join(homeTemporario(), 'PADRAO-DEV.md')
+writeFileSync(DEV_FALSO, '# Padrão técnico (falso)\r\n\r\nTexto de prova.\r\n')
+const todos = () => montarItens(PADROES, (caminho, ...resto) => readFileSync(caminho === padrao('padrao-dev').doc ? DEV_FALSO : caminho, ...resto))
 const lerNoHome = (home, ...partes) => readFileSync(join(home, '.claude', ...partes))
 const diferencas = (home, nome) => compararComEstado(todos(), lerEstadoLocal(todos(), home)).find((r) => r.padrao === nome).diferencas
 
-verificar('a lista tem os três padrões, o novo com doc, descrição, bloco e anexo', () => {
-  assert(PADROES.map((p) => p.nome).join() === 'padrao-spec-plan,padrao-ia,padrao-documentos', PADROES.map((p) => p.nome).join())
+verificar('a lista tem os quatro padrões; o dos textos com doc, descrição, bloco e anexo', () => {
+  assert(PADROES.map((p) => p.nome).join() === 'padrao-spec-plan,padrao-ia,padrao-documentos,padrao-dev', PADROES.map((p) => p.nome).join())
   const p = padrao('padrao-documentos')
   assert(p.doc.endsWith(join('docs', 'PADRAO-DOCUMENTOS.md')), p.doc)
   assert(p.descricao.startsWith('O padrão dos textos de uma task — avaliação, dúvidas, plano para o card,'), 'descrição')
@@ -174,6 +178,39 @@ verificar('os argumentos: --vps com e sem host, --so, --conferir', () => {
   assert(lerArgumentos(['--vps', 'linux']).host === 'linux', '--vps host')
   assert(lerArgumentos(['--vps', '--conferir']).host === 'mikoshi' && lerArgumentos(['--vps', '--conferir']).conferir, '--vps antes de --conferir')
   assert(lerArgumentos(['--so', 'padrao-ia']).so === 'padrao-ia', '--so')
+})
+
+verificar('padrao-dev: entrada sem anexo, com a descrição e o bloco', () => {
+  const p = padrao('padrao-dev')
+  assert(p.doc === join(RAIZ, 'docs', 'PADRAO-DEV.md'), p.doc)
+  assert(!p.anexos, 'sem anexo')
+  assert(p.descricao.startsWith('O padrão técnico de uma entrega de código:') && p.descricao.endsWith('com ou sem atividade da plataforma.'), 'descrição')
+  assert(p.bloco.startsWith('## Entrega de código — o padrão técnico\n') && p.bloco.includes('invoque `/padrao-dev`'), 'bloco')
+})
+
+verificar('--so padrao-dev na linha de comando: instala, confere igual e acusa a diferença', () => {
+  // Cópia do instalador numa árvore temporária: é onde o documento falso pode ficar em docs/.
+  const repo = homeTemporario()
+  const home = homeTemporario()
+  mkdirSync(join(repo, 'scripts'))
+  mkdirSync(join(repo, 'docs'))
+  const script = join(repo, 'scripts', 'instalar-padroes.mjs')
+  copyFileSync(join(RAIZ, 'scripts', 'instalar-padroes.mjs'), script)
+  const rodar = (...args) => spawnSync(process.execPath, [script, ...args, '--so', 'padrao-dev'], { encoding: 'utf8', env: { ...process.env, HOME: home, USERPROFILE: home } })
+  let r = rodar()
+  assert(r.status === 1 && r.stderr.includes('PADRAO-DEV.md'), `sem o documento: ${r.status} ${r.stderr}`)
+  copyFileSync(DEV_FALSO, join(repo, 'docs', 'PADRAO-DEV.md'))
+  r = rodar()
+  assert(r.status === 0, `instalar: ${r.status} ${r.stdout} ${r.stderr}`)
+  const skill = lerNoHome(home, 'skills', 'padrao-dev', 'SKILL.md').toString('utf8')
+  assert(skill === `---\nname: padrao-dev\ndescription: ${padrao('padrao-dev').descricao}\n---\n\n# Padrão técnico (falso)\n\nTexto de prova.\n`, skill)
+  const claude = lerNoHome(home, 'CLAUDE.md').toString('utf8')
+  assert(claude.includes('<!-- mikoshi:padrao-dev -->') && !claude.includes('mikoshi:padrao-ia'), 'só o bloco do padrao-dev')
+  r = rodar('--conferir')
+  assert(r.status === 0 && r.stdout.includes('padrao-dev: igual'), `igual: ${r.status} ${r.stdout}`)
+  writeFileSync(join(repo, 'docs', 'PADRAO-DEV.md'), '# Padrão técnico (mudou)\n')
+  r = rodar('--conferir')
+  assert(r.status === 1 && r.stdout.includes('padrao-dev: difere (SKILL.md difere)'), `difere: ${r.status} ${r.stdout}`)
 })
 
 // Os dois padrões antigos: o SKILL.md tem de ser o formato de sempre, calculado aqui sem passar por `montarSkill`

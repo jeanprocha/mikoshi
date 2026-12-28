@@ -28,19 +28,34 @@ Não é deste padrão: o `SPEC.md` e o `PLAN.md` de uma atividade (skill `padrao
 |---|---|---|
 | Chegou uma task | Avaliação (§4.1) | O Jean |
 | Ficou dúvida que o time decide | Dúvidas (§4.2) | O time |
-| Task complexa, dúvidas fechadas | Plano (§4.3), publicado no card antes de qualquer código | O time |
+| Porte médio ou grande, dúvidas fechadas | Plano (§4.3), publicado no card antes de qualquer código | O time |
 | Vai abrir atividade na Mikoshi | Pedido de atividade (§4.8) | A PO da atividade |
 | Entregou, depois do merge | Conclusão (§4.4) e Roteiro de teste (§4.5): dois arquivos, dois comentários | O time |
 | Ajuste simples, que foi sem Plano | Conclusão e roteiro juntos (§4.6): um arquivo, dois comentários | O time |
 | O time devolveu e o ajuste foi feito | Ajuste resolvido (§4.7) | O time |
 | Resposta pontual a alguém do time | Comentário (§4.9) | O time |
 
-- Task simples vai da avaliação ao pedido. A complexa passa pelas dúvidas e pelo plano aprovado no card. Sem certeza do tamanho, pergunte.
-- Enquanto houver dúvida aberta, só o texto de dúvidas é entregue: o plano espera.
+- Card novo segue esta ordem: **avaliação**, sempre; com pergunta em aberto, **dúvidas**, e nada se executa até a resposta; porte
+  médio ou grande, **plano**, aprovado no card antes de codar; no fim, **conclusão** e **roteiro de teste**.
+- Card que volta com ajuste dentro do que já foi aprovado segue direto e fecha com o "ajuste resolvido" (§4.7).
+- O time espera **quatro textos** de todo card, e faltar um deles é regressão: as **dúvidas** (as perguntas de entendimento),
+  sempre que houver pergunta; o **plano**, pelo porte; a **conclusão**, sempre; e o **roteiro de teste**, sempre que o time
+  consegue repetir o teste no ambiente de teste. Sem roteiro (nada visível para testar), a conclusão diz por quê em O QUE FALTA TESTAR.
+- Enquanto houver dúvida aberta, só o texto de dúvidas é entregue: o plano espera e nenhum código é escrito.
 - Plano depois do fato não se publica: task concluída sem plano leva só Conclusão e Roteiro.
 - O roteiro não vai dentro da Conclusão. As duas exceções são o arquivo "juntos" (§4.6) e o ajuste já provado (§4.7).
 - Teste que não provou tudo: saem Conclusão e Roteiro do mesmo jeito. O que não foi provado vai em "Provados só por leitura" e em
   O QUE FALTA TESTAR, e o roteiro traz os testes pendentes.
+
+### A régua de porte
+
+| Porte | Critério | Caminho |
+|---|---|---|
+| **pequeno** | Um repositório, até uns 5 arquivos e 150 linhas, sem mudar regra de negócio nem valor que vai para nota, relatório ou banco, e sem decisão de desenho | Segue direto, sem plano |
+| **médio** | Muda regra de negócio ou valor; ou passa de 5 arquivos ou de 150 linhas; ou há mais de um jeito razoável de fazer | Plano no card, aprovado antes de codar |
+| **grande** | Mais de um repositório, contrato entre sistemas, estrutura de banco, ou atravessa telas e fluxos | Plano no card, com fases por repositório |
+
+Na dúvida entre dois portes, vale o maior.
 
 ## 3. O que vem do projeto
 
@@ -69,9 +84,13 @@ Para o Jean decidir o caminho da task. Abre pela resposta, não pelo histórico.
 Avaliação feita em <data>, sobre a branch `<branch>` de <repositórios>. <O que não deu para olhar, e por quê.>
 
 ## 1. Resposta curta
-- **Tamanho:** <pequeno | médio | grande>. <Onde mexe e onde não mexe.>
-- **Complexidade:** <simples: vai direto ao pedido | complexa: pede dúvidas e plano no card>.
+- **Tamanho:** <onde mexe e onde não mexe>.
+- **Complexidade:** <o que torna a task simples ou difícil, em uma linha>.
 - **Risco:** <o que pode se perder ou quebrar, em uma linha; "nenhum", se for o caso>.
+
+Porte: <pequeno | médio | grande> — <o critério da régua que decidiu, em uma frase>
+
+Próximo passo: <segue direto | plano para o time aprovar | dúvidas para o time responder>
 
 ## 2. O que o código faz hoje
 ### 2.1 <o fato, em poucas palavras>
@@ -90,6 +109,9 @@ Avaliação feita em <data>, sobre a branch `<branch>` de <repositórios>. <O qu
 ## 6. Perguntas
 1. **Para o Jean — <assunto>:** <a pergunta, com a sugestão>
 2. **Para o time — <assunto>:** <uma linha; o texto completo vai nas Dúvidas>
+
+## 7. Dificuldades e pendências previstas
+- <o que pode dar trabalho; o que vai ficar de fora e virar pendência; "Nenhuma." se não houver>
 ```
 
 ### 4.2 Dúvidas — `duvidas-<card>[-rodada-<N>].md`
@@ -127,6 +149,8 @@ Exemplo usado nas dúvidas: <produto e valores>. <"Valores fictícios", se forem
 - 1: <card, comentário de quem e de quando; norma; `arquivo::método` lido>
 ```
 
+Régua: cada pergunta traz o contexto, as opções e a recomendação (na **Sugestão**), para o time responder com uma palavra.
+
 O terceiro rótulo é **Sugestão**, não "Recomendação". Com mais de oito perguntas, uma tabela `# | Assunto | Para | O que preciso` vem antes do primeiro bloco.
 
 ### 4.3 Plano — `plano-<card>[-entrega-<N>].md`
@@ -163,6 +187,9 @@ Uma fase por vez, na ordem. Cada fase termina com a sua prova; a seguinte só co
 ## FORA DO ESCOPO
 - <o que fica de fora e onde está registrado>
 
+## DIFICULDADES E PENDÊNCIAS PREVISTAS      (obrigatória; "Nenhuma." se não houver)
+- <o que é>: <por que pode travar ou ficar para depois>
+
 ## COMO PROVAR
 - <sintaxe; scripts; e, no <AMBIENTE>, depois do merge, os passos com o resultado esperado>
 
@@ -176,6 +203,9 @@ Uma fase por vez, na ordem. Cada fase termina com a sua prova; a seguinte só co
 ## MATERIAL DE APOIO (leitura; confira no código antes de usar)
 - <comentários do card, commits, provas anteriores, documentação>
 ```
+
+Régua: completo e descritivo. Quem lê entende, sem abrir o código, o que muda em cada arquivo e método, em que ordem, como será
+provado e o que fica de fora.
 
 Com duas entregas, cada uma é um `### Entrega <N>` dentro da SEQUÊNCIA, e as fases descem para `####`.
 
@@ -214,6 +244,16 @@ Provados só por leitura do código, porque o <AMBIENTE> não permite mostrar:
 Pelo roteiro de teste:
 1. <item>
 
+**PONTOS DE ATENÇÃO**         (obrigatória; "Nenhum." se não houver)
+- <o que o time precisa saber e não está óbvio na entrega>
+
+**DECISÕES**                  (opcional: só quando alguma decisão foi tomada durante o trabalho)
+- <o que se decidiu> (decisão de <quem>, DD/MM/AAAA)
+
+**PENDÊNCIAS REGISTRADAS**    (obrigatória; "Nenhuma." se não houver)
+- P<n> — <título> — <por que importa> [importante]
+- P<n> — <título> — <por que importa>
+
 **PONTOS PARA DECIDIR**
 1. **<Assunto>:** <o que está em aberto e a proposta>
 
@@ -221,6 +261,15 @@ Pelo roteiro de teste:
 ```
 
 Sem ponto em aberto, PONTOS PARA DECIDIR diz "Nenhum." e a Recomendação sai.
+
+Régua: quem lê sabe o que foi entregue, o que foi provado e como, e o que merece atenção.
+
+PONTOS DE ATENÇÃO, um por linha: comportamento que mudou além do que o card pedia; o limite do que foi provado (o que só vale para
+certa empresa, configuração ou data); o que depende de dado ou de configuração para funcionar; o risco para o que já está em
+produção. É aviso: não pede resposta, como PONTOS PARA DECIDIR, nem trabalho futuro, como PENDÊNCIA.
+
+PONTOS PARA DECIDIR é o que o time precisa responder agora; PENDÊNCIA é o que ficou registrado para resolver depois. O `P<n>` é o
+id que a plataforma deu ao registrar a pendência; as importantes vêm primeiro, marcadas `[importante]`.
 
 ### 4.5 Roteiro de teste — `roteiro-<card>[-<sufixo>].md`
 
@@ -258,6 +307,9 @@ Para quem testa repetir no ambiente de teste, sem precisar perguntar nada.
 - <prints, números dos documentos, resultados>
 ```
 
+Régua: passo a passo, com a massa, o caminho de menu, o valor a digitar e o resultado esperado de cada teste, e ao menos um
+teste de "quem não deve mudar".
+
 "(já rodado)" só entra no título do teste que a própria atividade já rodou no ambiente. Limpeza da massa, quando há, é a seção `## No fim`.
 
 ### 4.6 Conclusão e roteiro juntos — `textos-do-card-<card>.md`
@@ -279,6 +331,12 @@ Task <card> - conclusão <do quê>
 **O QUE FOI FEITO**
 **O QUE FOI TESTADO**
 **O QUE FALTA TESTAR NO <AMBIENTE>**
+**PONTOS DE ATENÇÃO**               ("Nenhum." se não houver)
+- <o que o time precisa saber e não está óbvio na entrega>
+**DECISÕES**                        (opcional: só quando alguma decisão foi tomada durante o trabalho)
+- <o que se decidiu> (decisão de <quem>, DD/MM/AAAA)
+**PENDÊNCIAS REGISTRADAS**          ("Nenhuma." se não houver)
+- P<n> — <título> — <por que importa> [importante]
 **PONTOS PARA DECIDIR**
 
 ## Comentário 2 — Roteiro de teste no <AMBIENTE>
@@ -308,6 +366,12 @@ Responde ao comentário de <data> (<quem>: "<o que foi apontado, em poucas palav
 **O QUE FOI FEITO**
 **O QUE FOI TESTADO**                 (a tabela Teste | Resultado, com o que foi provado no <AMBIENTE>)
 **O QUE FALTA TESTAR NO <AMBIENTE>**  (como reconferir; "Nada." se tudo foi provado)
+**PONTOS DE ATENÇÃO**               ("Nenhum." se não houver)
+- <o que o time precisa saber e não está óbvio na entrega>
+**DECISÕES**                        (opcional: só quando alguma decisão foi tomada durante o trabalho)
+- <o que se decidiu> (decisão de <quem>, DD/MM/AAAA)
+**PENDÊNCIAS REGISTRADAS**          ("Nenhuma." se não houver)
+- P<n> — <título> — <por que importa> [importante]
 **PONTOS PARA DECIDIR**               ("Nenhum." se não houver)
 ```
 
@@ -379,6 +443,10 @@ O conferidor reconhece o tipo pelo nome do arquivo e sai com 0 (certo, com ou se
 |---|---|
 | O nome do arquivo (`<tipo>-<card>...`, o tipo primeiro) | Problema |
 | As seções obrigatórias do molde, e a ordem delas (no pedido, só a primeira linha) | Problema |
+| Na avaliação, `Porte:` (com o critério) e `Próximo passo:`, com os valores do molde, na Resposta curta | Problema |
+| Na conclusão, no ajuste e nos textos juntos, PONTOS DE ATENÇÃO com ao menos uma linha ("Nenhum." vale) | Problema |
+| Na conclusão, no ajuste e nos textos juntos, cada linha de PENDÊNCIAS REGISTRADAS começa por `P<n> —`, ou é "Nenhuma." | Problema |
+| Nos mesmos textos, cada linha de DECISÕES, quando existe, termina por `(decisão de <quem>, DD/MM/AAAA)` | Problema |
 | No ajuste resolvido, a frase que diz a que comentário ou teste ele responde | Aviso |
 | Número de linha de código (`arquivo.php:123`) nos textos que vão para o card | Problema |
 | A expressão "linha 123" nos textos que vão para o card (pode ser linha de uma tabela da tela) | Aviso |
@@ -388,6 +456,9 @@ O conferidor reconhece o tipo pelo nome do arquivo e sai com 0 (certo, com ou se
 | O tamanho (§6) | Aviso |
 
 Problema se corrige antes de entregar. Aviso se lê e se decide: se ficar, diga ao Jean por quê.
+
+O que o conferidor não vê, confira à mão: o porte bate com a régua do §2; toda pendência registrada no trabalho está na conclusão,
+com as importantes primeiro; e nada que o time precise responder agora ficou escondido entre as pendências.
 
 ## 6. Tamanho
 

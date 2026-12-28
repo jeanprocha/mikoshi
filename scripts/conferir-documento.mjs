@@ -32,9 +32,13 @@ const ROTULOS_CONCLUSAO = [
   exato('O QUE FOI FEITO', '**', { rotulo: true }),
   exato('O QUE FOI TESTADO', '**', { rotulo: true }),
   comecaPor('O QUE FALTA TESTAR', '**', { rotulo: true }),
+  exato('PONTOS DE ATENÇÃO', '**', { rotulo: true }),
+  exato('DECISÕES', '**', { opc: true, rotulo: true }),
+  exato('PENDÊNCIAS REGISTRADAS', '**', { rotulo: true }),
   exato('PONTOS PARA DECIDIR', '**', { rotulo: true })
 ].map((r) => ({ ...r, exibir: r.exibir.replace(/^\*\* (.*)$/, '**$1**') }))
-const ROTULOS_AJUSTE = ROTULOS_CONCLUSAO.map((r) => (r.opc ? { ...r, opc: false } : r))
+// No ajuste só a CAUSA deixa de ser opcional: DECISÕES continua valendo só quando houve decisão.
+const ROTULOS_AJUSTE = ROTULOS_CONCLUSAO.map((r) => (r.casa('CAUSA') ? { ...r, opc: false } : r))
 
 const TESTE_DO_ROTEIRO = regra('## Teste <N>: …', /^Teste (\d+|<[^>]*>):/)
 const secoesDoRoteiro = (marca) => [
@@ -52,7 +56,8 @@ const SECOES = {
     exato('3. Onde mexer'),
     comecaPor('4. O que pode se perder'),
     exato('5. Proposta de entrega'),
-    exato('6. Perguntas')
+    exato('6. Perguntas'),
+    exato('7. Dificuldades e pendências previstas')
   ],
   duvidas: [regra('## <N>) <pergunta>', /^\d+[).] /), exato('De onde vem cada ponto', '##', { opc: true })],
   plano: [
@@ -60,6 +65,7 @@ const SECOES = {
     comecaPor('O QUE MUDA'),
     exato('SEQUÊNCIA DE DESENVOLVIMENTO (FASES)'),
     exato('FORA DO ESCOPO'),
+    exato('DIFICULDADES E PENDÊNCIAS PREVISTAS'),
     exato('COMO PROVAR'),
     exato('PONTOS PARA O PLANO LEVAR AOS REVISORES'),
     exato('FLUXO'),
@@ -218,6 +224,44 @@ function reconhecerNome(nome) {
 // ---------------------------------------------------------------------------------------------------------
 // Conferência de cada tipo. Cada uma recebe as linhas (já sem o miolo dos blocos cercados) e devolve problemas.
 // ---------------------------------------------------------------------------------------------------------
+/**
+ * Os itens do bloco de um rótulo, um por linha do texto. Linha recuada é a continuação do item de cima (quem
+ * escreve quebra a frase longa), e o traço de separação não é item. `null` se o rótulo não existe: quem acusa
+ * a falta é a conferência de ordem.
+ */
+function itensDoRotulo(linhas, nome) {
+  const rotulos = rotulosEmCaixaAlta(linhas)
+  const r = rotulos.find((x) => x.texto === nome)
+  if (!r) return null
+  const fim = Math.min(linhas.length, ...[...rotulos, ...cabecalhos(linhas)].filter((x) => x.i > r.i).map((x) => x.i))
+  const itens = []
+  for (const l of linhas.slice(r.i + 1, fim)) {
+    if (l.trim() === '' || /^-{3,}\s*$/.test(l)) continue
+    if (/^\s/.test(l) && itens.length) itens[itens.length - 1] += ` ${l.trim()}`
+    else itens.push(l.trim())
+  }
+  return itens
+}
+
+const PENDENCIA = /^(?:[-*] )?(?:Nenhuma\.$|P(?:\d+|<n>) — \S)/
+const ORIGEM_DA_DECISAO = /\(decisão de [^,()]+, (?:\d{2}\/\d{2}\/\d{4}|DD\/MM\/AAAA)\)\.?$/
+
+function conferirRegistros(linhas) {
+  const problemas = []
+  if (itensDoRotulo(linhas, 'PONTOS DE ATENÇÃO')?.length === 0) problemas.push('**PONTOS DE ATENÇÃO** está vazia: diga o que o time precisa saber, ou escreva "Nenhum.".')
+  const pendencias = itensDoRotulo(linhas, 'PENDÊNCIAS REGISTRADAS')
+  if (pendencias?.length === 0) problemas.push('**PENDÊNCIAS REGISTRADAS** está vazia: liste as pendências ("P<n> — <título> — <por que importa>") ou escreva "Nenhuma.".')
+  for (const item of pendencias ?? []) {
+    if (!PENDENCIA.test(item)) problemas.push(`Pendência fora do formato "P<n> — <título> — <por que importa>" (ou "Nenhuma."): "${item}".`)
+  }
+  const decisoes = itensDoRotulo(linhas, 'DECISÕES')
+  if (decisoes?.length === 0) problemas.push('**DECISÕES** está vazia: sem decisão tomada no trabalho, tire o rótulo.')
+  for (const item of decisoes ?? []) {
+    if (!ORIGEM_DA_DECISAO.test(item)) problemas.push(`Decisão sem a origem no fim, "(decisão de <quem>, DD/MM/AAAA)": "${item}".`)
+  }
+  return problemas
+}
+
 function conferirConclusao(linhas, { ajuste, exigirTitulo }, avisos = []) {
   const problemas = []
   const cabs = cabecalhos(linhas)
@@ -227,6 +271,7 @@ function conferirConclusao(linhas, { ajuste, exigirTitulo }, avisos = []) {
   // Aviso, não problema: o ajuste pode responder a um teste do time e não a um comentário (§5 do padrão).
   if (ajuste && !linhas.some((l) => l.trim().startsWith('Responde ao comentário de '))) avisos.push('Diga a que comentário ou teste o ajuste responde ("Responde ao comentário de <data> (<quem>: …)").')
   conferirOrdem(ajuste ? ROTULOS_AJUSTE : ROTULOS_CONCLUSAO, rotulosEmCaixaAlta(linhas), problemas, 'o rótulo')
+  problemas.push(...conferirRegistros(linhas))
   return problemas
 }
 
@@ -301,6 +346,12 @@ function conferirPlano(linhas) {
   return problemas
 }
 
+/** As duas linhas que dizem o caminho do card. O molde traz o valor entre <>, que passa como nos outros tipos. */
+const LINHAS_DE_CAMINHO = [
+  { rotulo: 'Porte:', valido: /^(?:(?:pequeno|médio|grande) [—–-] \S.*|<[^>]*> [—–-] <[^>]*>)$/, forma: 'Porte: <pequeno | médio | grande> — <o critério da régua que decidiu>' },
+  { rotulo: 'Próximo passo:', valido: /^(?:(?:segue direto|plano para o time aprovar|dúvidas para o time responder)\.?|<[^>]*>)$/, forma: 'Próximo passo: <segue direto | plano para o time aprovar | dúvidas para o time responder>' }
+]
+
 function conferirAvaliacao(linhas) {
   const problemas = []
   const cabs = cabecalhos(linhas)
@@ -308,8 +359,14 @@ function conferirAvaliacao(linhas) {
   conferirOrdem(SECOES.avaliacao, cabs.filter((c) => c.nivel === 2), problemas)
   const k = cabs.findIndex((c) => c.nivel === 2 && c.texto === '1. Resposta curta')
   if (k >= 0) {
-    const corpo = corpoDe(cabs, k, linhas).join('\n')
+    const linhasDaResposta = corpoDe(cabs, k, linhas)
+    const corpo = linhasDaResposta.join('\n')
     for (const r of ['**Tamanho:**', '**Complexidade:**', '**Risco:**']) if (!corpo.includes(r)) problemas.push(`A "1. Resposta curta" não tem ${r}.`)
+    for (const { rotulo, valido, forma } of LINHAS_DE_CAMINHO) {
+      const linha = linhasDaResposta.map((l) => l.trim()).find((l) => l.startsWith(rotulo))
+      if (!linha) problemas.push(`A "1. Resposta curta" não tem a linha "${rotulo}".`)
+      else if (!valido.test(linha.slice(rotulo.length).trim())) problemas.push(`"${linha}" não vale: escreva "${forma}".`)
+    }
   }
   return problemas
 }
