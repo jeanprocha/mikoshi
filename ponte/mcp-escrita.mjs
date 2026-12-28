@@ -685,7 +685,9 @@ export function ferramentasDeEscrita({
   chaveDaConversa,
   pastaDeLidos = pastaDeLidosPadrao(),
   sessao = identidadeDaSessao(),
-  documentacao = documentacaoPadrao
+  documentacao = documentacaoPadrao,
+  // Só o `Registrar_Trabalho` a usa: a linha de comando `registrar-trabalho.mjs` (sessão por conta) marca os registros dela para se distinguirem dos do chat.
+  viaDoTrabalho = VIA
 }) {
   if (!ehTexto(casa) || !casa) throw new Error('ferramentasDeEscrita: falta a casa da plataforma')
   // A chamada à web (a chave, a espera, as recusas) é a mesma das ferramentas do ambiente: mora em mcp-web.mjs.
@@ -1645,7 +1647,7 @@ export function ferramentasDeEscrita({
           }
         }
         const v = validarTrabalho(campos, { repositorios })
-        const registro = await registrarTrabalho({ home: casa, apelido, via: VIA, repositorios, ...campos })
+        const registro = await registrarTrabalho({ home: casa, apelido, via: viaDoTrabalho, repositorios, ...campos })
 
         // A documentação: o registro JÁ está gravado e nada daqui o desfaz. O que falhar vira texto na resposta, com o motivo.
         let documentacaoPedida = { pedida: false }

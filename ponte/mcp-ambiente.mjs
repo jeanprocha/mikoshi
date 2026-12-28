@@ -90,6 +90,55 @@ const soNomesDeVariavel = (s) => {
   return Object.keys(nomes).length ? nomes : undefined
 }
 
+// Os passos de um roteiro saem inteiros para a sessão colar na prova de tela em vez de remontar o caminho por tentativa. A ficha
+// pode ter sido escrita à mão: só passa inteiro o passo das ações de roteiro e sem chave fora das que essas ações usam (é o que
+// barra um `senha` ou `token` enfiado no passo). Os passos de LOGIN não passam por aqui: deles sai só o nome da ação.
+const ACOES_DE_ROTEIRO = ['clicar', 'digitar', 'escolher', 'esperar', 'ler']
+const CHAVES_DE_PASSO = ['acao', 'alvo', 'texto', 'repetir', 'opcao', 'ms', 'pagina', 'arquivo', 'oculto']
+// O que se digita num campo de senha é segredo mesmo com chaves normais. Mais estreito que PARECE_SEGREDO_RE de propósito:
+// "chave" também é a chave de acesso de uma nota, que um roteiro busca.
+const CAMPO_DE_SENHA_RE = /senha|password|secret|segredo|token/i
+const valorSimples = (v) => v === null || typeof v !== 'object'
+const passoDeRoteiro = (p) => {
+  const inteiro =
+    ACOES_DE_ROTEIRO.includes(p?.acao) &&
+    Object.entries(p).every(
+      ([chave, v]) =>
+        CHAVES_DE_PASSO.includes(chave) &&
+        (chave === 'repetir'
+          ? Object.entries(v ?? {}).every(
+              ([c, x]) => ['texto', 'vezes'].includes(c) && valorSimples(x)
+            )
+          : valorSimples(v))
+    ) &&
+    !(p.acao === 'digitar' && CAMPO_DE_SENHA_RE.test(String(p.alvo ?? '')))
+  if (inteiro) return p
+  // Sem `alvo` nem `texto`, o passo resumido é recusado se for colado como está: não anda errado calado.
+  return {
+    acao: ehTexto(p?.acao) ? p.acao : '?',
+    resumido: 'passo resumido: tem ação, chave ou campo que não sai pela conversa; monte-o à mão'
+  }
+}
+
+/** O roteiro pedido pelo nome, com os passos. Lança se não houver: nome errado não pode parecer "ficha sem passos". */
+function roteiroDaFicha(projeto, ficha, nome) {
+  const roteiros = Array.isArray(ficha.roteiros) ? ficha.roteiros : []
+  if (!roteiros.length)
+    throw new Error(`roteiro: a ficha de QA de ${projeto} não tem nenhum roteiro de tela.`)
+  const normal = (t) => (ehTexto(t) ? t.trim().toLowerCase() : '')
+  const t = roteiros.find((r) => normal(r.nome) && normal(r.nome) === normal(nome))
+  if (!t)
+    throw new Error(
+      `roteiro: "${nome}" não está na ficha de QA de ${projeto}. Os roteiros que existem: ${roteiros.map((r) => `"${r.nome}"`).join(', ')}.`
+    )
+  return soOQueTem({
+    nome: t.nome,
+    para: t.para,
+    nota: t.nota,
+    passos: (Array.isArray(t.passos) ? t.passos : []).map(passoDeRoteiro)
+  })
+}
+
 /** A instrução de escrita como a web a normaliza: a prévia e o gravar têm de mandar a MESMA. Lança se não for uma escrita. */
 function exigirEscrita(sql, ferramenta) {
   if (!ehTexto(sql) || !sql.trim()) throw new Error('sql: escreva a instrução. Nada foi executado.')
@@ -149,13 +198,13 @@ function retratoDaVpn(projeto, v) {
   })
 }
 
-/**
- * As ferramentas da VPN e do banco do projeto. `fetchFn` (a rede) e `chaveDaConversa` só a suíte troca, como nas que gravam.
- */
-export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
-  if (!ehTexto(casa) || !casa) throw new Error('ferramentasDoAmbiente: falta a casa da plataforma')
-  const chamarAWeb = criarChamadaAWeb({ casa, fetchFn, chaveDaConversa })
+const ROTA_DA_CONSULTA = (projeto) => `/api/projetos/${projeto}/console-banco/consulta`
 
+/**
+ * O que se confere antes de tocar no banco: VPN, ambiente e transação. Fora das ferramentas porque a linha de comando dos dados de
+ * teste (`dados-de-teste.mjs`) grava sem cartão e tem de passar pelas MESMAS travas, não por uma cópia delas.
+ */
+export function conferenciasDoBanco(chamarAWeb) {
   async function lerVpn(projeto) {
     const r = await chamarAWeb(`/api/projetos/${projeto}/vpn`, null, {
       metodo: 'GET',
@@ -165,22 +214,6 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
     if (!r.respondeu)
       throw new Error(`A plataforma não informou a VPN de ${projeto}: ${r.mensagem}`)
     return r.corpo
-  }
-
-  const decisoesDe = (corpo) =>
-    (Array.isArray(corpo?.decisoes) ? corpo.decisoes : [])
-      .filter((d) => d && ehTexto(d.id) && ehTexto(d.texto))
-      .map((d) => soOQueTem({ id: d.id, texto: d.texto, desde: d.desde }))
-  /** As decisões em vigor do projeto, pela web: o arquivo mora no cofre de acessos, que este servidor não abre. */
-  async function lerDecisoes(projeto) {
-    const r = await chamarAWeb(`/api/projetos/${projeto}/decisoes`, null, {
-      metodo: 'GET',
-      oQue: 'ler as decisões em vigor',
-      comoConferir: 'tente de novo em instantes'
-    })
-    if (!r.respondeu)
-      throw new Error(`A plataforma não informou as decisões de ${projeto}: ${r.mensagem}`)
-    return decisoesDe(r.corpo)
   }
 
   /** O ambiente pedido, conferido contra os que o projeto tem, e a VPN de pé se ele usa uma. Lança com o que fazer. */
@@ -214,18 +247,6 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
     return alvo
   }
 
-  const ROTA_DA_CONSULTA = (projeto) => `/api/projetos/${projeto}/console-banco/consulta`
-
-  /** O ambiente pronto para ESCRITA: existe, tem a VPN de pé e é um dos que a plataforma deixa gravar (os principais DEV_ e HML_, e o segundo banco deles em que o Jean ligou a escrita). */
-  async function ambienteDeEscrita(projeto, ambiente, paraQue) {
-    const alvo = await ambientePronto(projeto, ambiente, paraQue)
-    if (alvo.escrita !== true)
-      throw new Error(
-        `O ambiente "${ambiente}" de ${projeto} é só leitura: gravar vale nos bancos principais de desenvolvimento e de homologação (DEV_ e HML_) e, num segundo banco deles (como HML_CORE_), só depois que o Jean liga a escrita na web da Mikoshi (Configuração → Base de dados). Nada foi executado.`
-      )
-    return alvo
-  }
-
   /**
    * Recusa a prévia que NÃO seria desfeita. A plataforma roda a prévia numa transação e dá ROLLBACK; em tabela sem transação
    * (MyISAM e afins, no MariaDB) o ROLLBACK não desfaz nada e a "prévia" gravaria de verdade, sem o cartão do Jean. No SQL Server
@@ -249,6 +270,44 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
       throw new Error(
         `A instrução cita ${citadas.map(([nome, motor]) => `"${nome}" (motor ${motor ?? 'desconhecido'})`).join(', ')}, que não tem transação: a prévia não seria desfeita, gravaria de verdade. Por aqui não dá para escrever nessa tabela. Nada foi executado.`
       )
+  }
+
+  return { lerVpn, ambientePronto, exigirTransacao }
+}
+
+/**
+ * As ferramentas da VPN e do banco do projeto. `fetchFn` (a rede) e `chaveDaConversa` só a suíte troca, como nas que gravam.
+ */
+export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
+  if (!ehTexto(casa) || !casa) throw new Error('ferramentasDoAmbiente: falta a casa da plataforma')
+  const chamarAWeb = criarChamadaAWeb({ casa, fetchFn, chaveDaConversa })
+
+  const { lerVpn, ambientePronto, exigirTransacao } = conferenciasDoBanco(chamarAWeb)
+
+  const decisoesDe = (corpo) =>
+    (Array.isArray(corpo?.decisoes) ? corpo.decisoes : [])
+      .filter((d) => d && ehTexto(d.id) && ehTexto(d.texto))
+      .map((d) => soOQueTem({ id: d.id, texto: d.texto, desde: d.desde }))
+  /** As decisões em vigor do projeto, pela web: o arquivo mora no cofre de acessos, que este servidor não abre. */
+  async function lerDecisoes(projeto) {
+    const r = await chamarAWeb(`/api/projetos/${projeto}/decisoes`, null, {
+      metodo: 'GET',
+      oQue: 'ler as decisões em vigor',
+      comoConferir: 'tente de novo em instantes'
+    })
+    if (!r.respondeu)
+      throw new Error(`A plataforma não informou as decisões de ${projeto}: ${r.mensagem}`)
+    return decisoesDe(r.corpo)
+  }
+
+  /** O ambiente pronto para ESCRITA: existe, tem a VPN de pé e é um dos que a plataforma deixa gravar (os principais DEV_ e HML_, e o segundo banco deles em que o Jean ligou a escrita). */
+  async function ambienteDeEscrita(projeto, ambiente, paraQue) {
+    const alvo = await ambientePronto(projeto, ambiente, paraQue)
+    if (alvo.escrita !== true)
+      throw new Error(
+        `O ambiente "${ambiente}" de ${projeto} é só leitura: gravar vale nos bancos principais de desenvolvimento e de homologação (DEV_ e HML_) e, num segundo banco deles (como HML_CORE_), só depois que o Jean liga a escrita na web da Mikoshi (Configuração → Base de dados). Nada foi executado.`
+      )
+    return alvo
   }
 
   /** Roda a instrução como PRÉVIA (a plataforma a desfaz) e devolve o que ela mudaria. Lança se a plataforma não a tratou como prévia. */
@@ -1187,14 +1246,21 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
     {
       name: 'ficha_de_qa',
       description:
-        'A ficha de QA de um projeto, só para ler: os hosts em que a prova de tela e de API pode rodar, os logins declarados (pelo NOME das variáveis, nunca o valor), o ambiente de teste, se a QA pode criar dados e como, os roteiros de tela e as observações. É o que a QA e a Arquiteta leem para provar um critério. Use para saber se um pedido tem como ser provado na tela ("a QA consegue logar aí?", "em que ambiente ela testa?") antes de escrevê-lo. Os passos de um login vêm só pelo nome da ação, sem o que é digitado. Mudar a ficha ainda é na web da Mikoshi.',
+        'A ficha de QA de um projeto, só para ler: os hosts em que a prova de tela e de API pode rodar, os logins declarados (pelo NOME das variáveis, nunca o valor), o ambiente de teste, se a QA pode criar dados e como, os roteiros de tela e as observações. É o que a QA e a Arquiteta leem para provar um critério. Use para saber se um pedido tem como ser provado na tela ("a QA consegue logar aí?", "em que ambiente ela testa?") antes de escrevê-lo. Antes de montar os passos para chegar a uma tela, peça o roteiro que chega nela (parâmetro `roteiro`): vêm os passos já provados, prontos para o arquivo de passos da prova. Os passos de um login vêm só pelo nome da ação, sem o que é digitado. Mudar a ficha ainda é na web da Mikoshi.',
       inputSchema: {
         type: 'object',
-        properties: { projeto: { type: 'string', description: 'O apelido do projeto.' } },
+        properties: {
+          projeto: { type: 'string', description: 'O apelido do projeto.' },
+          roteiro: {
+            type: 'string',
+            description:
+              'O nome de um roteiro de tela da ficha: a resposta traz também os passos dele, inteiros. Peça antes de montar passos para uma tela a que ele chega. Os nomes vêm na resposta sem este parâmetro.'
+          }
+        },
         required: ['projeto'],
         additionalProperties: false
       },
-      async executar({ projeto } = {}) {
+      async executar({ projeto, roteiro } = {}) {
         exigirProjeto(casa, projeto)
         const r = await chamarAWeb(`/api/projetos/${projeto}/qa`, null, {
           metodo: 'GET',
@@ -1209,6 +1275,12 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
         const ambientesDisponiveis =
           Array.isArray(q.ambientes) && q.ambientes.length ? q.ambientes : undefined
         const f = q.ficha
+        if (roteiro !== undefined && (!f || typeof f !== 'object'))
+          throw new Error(
+            q.existe
+              ? `roteiro: a ficha de QA de ${projeto} não abre${q.erro ? ` (${q.erro})` : ''}.`
+              : `roteiro: o projeto ${projeto} não tem ficha de QA, logo não há roteiro de tela.`
+          )
         if (!f || typeof f !== 'object')
           return soOQueTem({
             projeto,
@@ -1265,6 +1337,7 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
                   })
                 )
               : undefined,
+          roteiro: roteiro === undefined ? undefined : roteiroDaFicha(projeto, f, roteiro),
           ambientesDisponiveis
         })
       }

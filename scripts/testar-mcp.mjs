@@ -5289,6 +5289,80 @@ function conversar(arquivo, linhas, ambiente = {}) {
           !qa.texto.includes('valor-em-claro'),
         j(q.logins)
       )
+      const PASSOS = [
+        { acao: 'clicar', alvo: 'Nova venda' },
+        { acao: 'digitar', alvo: 'Produto', texto: 'parafuso' },
+        { acao: 'escolher', alvo: 'Loja', opcao: 'Matriz' },
+        { acao: 'esperar', ms: 500 },
+        { acao: 'ler', alvo: '#total' }
+      ]
+      const comRoteiros = (roteiros) => () => de({ ...QA, ficha: { ...QA.ficha, roteiros } })
+      leituras = {
+        ...leituras,
+        qa: comRoteiros([{ nome: 'Venda nova com produto', para: 'Vender', passos: PASSOS }])
+      }
+      const semPedir = await gravar('ficha_de_qa', { projeto: 'rein' })
+      const pedido = await gravar('ficha_de_qa', {
+        projeto: 'rein',
+        roteiro: '  VENDA nova com PRODUTO '
+      })
+      const { roteiro: veio, ...resto } = pedido.dados ?? {}
+      ok(
+        'ficha_de_qa: com `roteiro` vêm os passos inteiros (o nome acha em outra caixa) e o resto igual; sem ele, nada de passos',
+        !pedido.erro &&
+          !('roteiro' in semPedir.dados) &&
+          semPedir.dados.roteiros[0].passos === 5 &&
+          j(resto) === j(semPedir.dados) &&
+          j(veio) === j({ nome: 'Venda nova com produto', para: 'Vender', passos: PASSOS }),
+        j(pedido)
+      )
+      const errado = await gravar('ficha_de_qa', { projeto: 'rein', roteiro: 'Venda' })
+      ok(
+        'ficha_de_qa: roteiro que não existe é erro com os nomes que existem',
+        errado.erro &&
+          errado.texto.includes('não está na ficha') &&
+          errado.texto.includes('"Venda nova com produto"'),
+        errado.texto
+      )
+      leituras = {
+        ...leituras,
+        qa: comRoteiros([
+          {
+            nome: 'torto',
+            para: 'x',
+            nota: 'à mão',
+            passos: [
+              { acao: 'clicar', alvo: 'ALVO-DA-CHAVE-ESTRANHA', senha: 'SEGREDO-NO-PASSO' },
+              { acao: 'digitar', alvo: '#senha', texto: 'SENHA-NO-ROTEIRO' },
+              { acao: 'abrir', url: 'https://u:SENHA-NA-URL@x.local' },
+              { acao: 'clicar', alvo: { token: 'TOKEN-ANINHADO' } },
+              { acao: 'clicar', alvo: 'Salvar' }
+            ]
+          }
+        ])
+      }
+      const torto = await gravar('ficha_de_qa', { projeto: 'rein', roteiro: 'torto' })
+      const passos = torto.dados?.roteiro?.passos ?? []
+      ok(
+        'ficha_de_qa: passo com chave estranha, campo de senha, ação fora do roteiro ou valor aninhado sai só com a ação e marcado como resumido',
+        !torto.erro &&
+          torto.dados.roteiro.nota === 'à mão' &&
+          j(passos.map((p) => p.acao)) === j(['clicar', 'digitar', 'abrir', 'clicar', 'clicar']) &&
+          passos
+            .slice(0, 4)
+            .every((p) => j(Object.keys(p)) === j(['acao', 'resumido'])) &&
+          j(passos[4]) === j({ acao: 'clicar', alvo: 'Salvar' }) &&
+          !/SEGREDO-NO-PASSO|SENHA-NO-ROTEIRO|SENHA-NA-URL|TOKEN-ANINHADO/.test(torto.texto),
+        j(torto)
+      )
+      leituras = { ...leituras, qa: comRoteiros([]) }
+      const semRoteiros = await gravar('ficha_de_qa', { projeto: 'rein', roteiro: 'torto' })
+      ok(
+        'ficha_de_qa: pedir roteiro a uma ficha sem roteiros é erro claro',
+        semRoteiros.erro && semRoteiros.texto.includes('não tem nenhum roteiro'),
+        semRoteiros.texto
+      )
+
       leituras = {
         ...leituras,
         qa: () =>
@@ -5303,6 +5377,12 @@ function conversar(arquivo, linhas, ambiente = {}) {
           })
       }
       const semQa = await gravar('ficha_de_qa', { projeto: 'rein' })
+      const roteiroSemQa = await gravar('ficha_de_qa', { projeto: 'rein', roteiro: 'torto' })
+      ok(
+        'ficha_de_qa: pedir roteiro a um projeto sem ficha é erro claro',
+        roteiroSemQa.erro && roteiroSemQa.texto.includes('não tem ficha de QA'),
+        roteiroSemQa.texto
+      )
       leituras = {
         ...leituras,
         qa: () =>
