@@ -5336,6 +5336,10 @@ function conversar(arquivo, linhas, ambiente = {}) {
               { acao: 'digitar', alvo: '#senha', texto: 'SENHA-NO-ROTEIRO' },
               { acao: 'abrir', url: 'https://u:SENHA-NA-URL@x.local' },
               { acao: 'clicar', alvo: { token: 'TOKEN-ANINHADO' } },
+              { acao: 'abrir', url: 'https://x.local/os?id=1&Token=TOKEN-NA-CONSULTA' },
+              { acao: 'abrir', url: 'https://x.local/#/entrar?access_token=TOKEN-NO-HASH' },
+              { acao: 'rodar', alvo: 'ACAO-DESCONHECIDA' },
+              { acao: 'medir', alvo: '#a', propriedades: [{ token: 'TOKEN-NA-LISTA' }] },
               { acao: 'clicar', alvo: 'Salvar' }
             ]
           }
@@ -5344,17 +5348,60 @@ function conversar(arquivo, linhas, ambiente = {}) {
       const torto = await gravar('ficha_de_qa', { projeto: 'rein', roteiro: 'torto' })
       const passos = torto.dados?.roteiro?.passos ?? []
       ok(
-        'ficha_de_qa: passo com chave estranha, campo de senha, ação fora do roteiro ou valor aninhado sai só com a ação e marcado como resumido',
+        'ficha_de_qa: passo com chave estranha, campo de senha, segredo no endereço, ação desconhecida ou valor aninhado sai só com a ação e marcado como resumido',
         !torto.erro &&
           torto.dados.roteiro.nota === 'à mão' &&
-          j(passos.map((p) => p.acao)) === j(['clicar', 'digitar', 'abrir', 'clicar', 'clicar']) &&
+          j(passos.map((p) => p.acao)) ===
+            j([
+              'clicar',
+              'digitar',
+              'abrir',
+              'clicar',
+              'abrir',
+              'abrir',
+              'rodar',
+              'medir',
+              'clicar'
+            ]) &&
           passos
-            .slice(0, 4)
+            .slice(0, 8)
             .every((p) => j(Object.keys(p)) === j(['acao', 'resumido'])) &&
-          j(passos[4]) === j({ acao: 'clicar', alvo: 'Salvar' }) &&
-          !/SEGREDO-NO-PASSO|SENHA-NO-ROTEIRO|SENHA-NA-URL|TOKEN-ANINHADO/.test(torto.texto),
+          j(passos[8]) === j({ acao: 'clicar', alvo: 'Salvar' }) &&
+          !/SEGREDO-NO-PASSO|SENHA-NO-ROTEIRO|SENHA-NA-URL|TOKEN-(ANINHADO|NA-CONSULTA|NO-HASH|NA-LISTA)/.test(
+            torto.texto
+          ),
         j(torto)
       )
+      // Toda ação de tela sai inteira: a ficha real tem `abrir` e `teclar`, que antes saíam resumidos sem motivo.
+      const DE_TELA = [
+        { acao: 'abrir', url: 'https://x.local/os?id=25#topo' },
+        { acao: 'teclar', tecla: 'Enter' },
+        { acao: 'conferir', texto: 'Salvo', alvo: '#aviso', exato: true, ausente: false, ms: 500 },
+        { acao: 'foto', nome: 'fim' },
+        { acao: 'janela', largura: 390, altura: 800 },
+        { acao: 'medir', alvo: '#botao', propriedades: ['font-size', 'color'] },
+        { acao: 'mapa', alvo: '#tela', limite: 50 }
+      ]
+      leituras = { ...leituras, qa: comRoteiros([{ nome: 'tela', para: 'x', passos: DE_TELA }]) }
+      const deTela = await gravar('ficha_de_qa', { projeto: 'rein', roteiro: 'tela' })
+      ok(
+        'ficha_de_qa: abrir, teclar, conferir, foto, janela, medir e mapa saem inteiros',
+        !deTela.erro && j(deTela.dados?.roteiro?.passos) === j(DE_TELA),
+        j(deTela)
+      )
+      const { ACOES_DO_PASSO_INTEIRO } = await import(
+        pathToFileURL(resolve('ponte/mcp-ambiente.mjs')).href
+      )
+      const listaDaTela = /export const ACOES_DE_TELA = \[([^\]]*)\]/.exec(
+        readFileSync(resolve('src/main/navegador.ts'), 'utf8')
+      )
+      const acoesDaTela = [...(listaDaTela?.[1] ?? '').matchAll(/'([^']+)'/g)].map((m) => m[1])
+      ok(
+        'ficha_de_qa: as ações que saem inteiras são as mesmas de ACOES_DE_TELA em src/main/navegador.ts',
+        acoesDaTela.length > 0 && j(ACOES_DO_PASSO_INTEIRO) === j(acoesDaTela),
+        j({ modulo: ACOES_DO_PASSO_INTEIRO, navegador: acoesDaTela })
+      )
+
       leituras = { ...leituras, qa: comRoteiros([]) }
       const semRoteiros = await gravar('ficha_de_qa', { projeto: 'rein', roteiro: 'torto' })
       ok(

@@ -91,25 +91,77 @@ const soNomesDeVariavel = (s) => {
 }
 
 // Os passos de um roteiro saem inteiros para a sessão colar na prova de tela em vez de remontar o caminho por tentativa. A ficha
-// pode ter sido escrita à mão: só passa inteiro o passo das ações de roteiro e sem chave fora das que essas ações usam (é o que
-// barra um `senha` ou `token` enfiado no passo). Os passos de LOGIN não passam por aqui: deles sai só o nome da ação.
-const ACOES_DE_ROTEIRO = ['clicar', 'digitar', 'escolher', 'esperar', 'ler']
-const CHAVES_DE_PASSO = ['acao', 'alvo', 'texto', 'repetir', 'opcao', 'ms', 'pagina', 'arquivo', 'oculto']
+// pode ter sido escrita à mão: só passa inteiro o passo de ação de tela e sem chave fora das que um passo tem (é o que barra um
+// `senha` ou `token` enfiado no passo). Os passos de LOGIN não passam por aqui: deles sai só o nome da ação.
+// Cópia à mão de `src/main/navegador.ts` (este módulo é solto, não importa o bundle): as ações são `ACOES_DE_TELA` e as chaves são as
+// do tipo `PassoDeTela`, mais `repetir`, que `validarPassos` aceita em `digitar`. São o que um roteiro da ficha pode ter; a lista de
+// ações cuja falha conta como erro de roteiro é outra coisa. `test:mcp` confere a paridade das ações.
+export const ACOES_DO_PASSO_INTEIRO = [
+  'abrir',
+  'clicar',
+  'digitar',
+  'escolher',
+  'teclar',
+  'esperar',
+  'ler',
+  'foto',
+  'conferir',
+  'resposta',
+  'janela',
+  'medir',
+  'confirmar',
+  'mapa'
+]
+const CHAVES_DO_PASSO_INTEIRO = [
+  'acao',
+  'largura',
+  'altura',
+  'propriedades',
+  'limite',
+  'oculto',
+  'pagina',
+  'arquivo',
+  'semRolagem',
+  'url',
+  'alvo',
+  'texto',
+  'opcao',
+  'tecla',
+  'ms',
+  'nome',
+  'exato',
+  'ausente',
+  'repetir'
+]
 // O que se digita num campo de senha é segredo mesmo com chaves normais. Mais estreito que PARECE_SEGREDO_RE de propósito:
 // "chave" também é a chave de acesso de uma nota, que um roteiro busca.
 const CAMPO_DE_SENHA_RE = /senha|password|secret|segredo|token/i
 const valorSimples = (v) => v === null || typeof v !== 'object'
+// Endereço de roteiro pode ter sido copiado do navegador com a credencial junto: antes do `@` do host, ou num parâmetro depois do
+// `?` ou do `#` (rota de hash inclusive). Basta o NOME do parâmetro parecer segredo: resumir à toa só custa montar o passo à mão.
+const PARAMETRO_DE_SEGREDO_RE =
+  /token|senha|password|secret|segredo|key|chave|assinatura|signature|auth/i
+const enderecoComSegredo = (v) => {
+  const url = String(v ?? '')
+  if (/\/\/[^/?#]*@/.test(url)) return true
+  return url
+    .split(/[?#&;]/)
+    .slice(1)
+    .some((par) => par.includes('=') && PARAMETRO_DE_SEGREDO_RE.test(par.split('=')[0]))
+}
+const valorDoPasso = (chave, v) => {
+  if (chave === 'repetir')
+    return Object.entries(v ?? {}).every(
+      ([c, x]) => ['texto', 'vezes'].includes(c) && valorSimples(x)
+    )
+  if (chave === 'propriedades') return Array.isArray(v) && v.every((x) => typeof x === 'string')
+  return valorSimples(v) && !(chave === 'url' && enderecoComSegredo(v))
+}
 const passoDeRoteiro = (p) => {
   const inteiro =
-    ACOES_DE_ROTEIRO.includes(p?.acao) &&
+    ACOES_DO_PASSO_INTEIRO.includes(p?.acao) &&
     Object.entries(p).every(
-      ([chave, v]) =>
-        CHAVES_DE_PASSO.includes(chave) &&
-        (chave === 'repetir'
-          ? Object.entries(v ?? {}).every(
-              ([c, x]) => ['texto', 'vezes'].includes(c) && valorSimples(x)
-            )
-          : valorSimples(v))
+      ([chave, v]) => CHAVES_DO_PASSO_INTEIRO.includes(chave) && valorDoPasso(chave, v)
     ) &&
     !(p.acao === 'digitar' && CAMPO_DE_SENHA_RE.test(String(p.alvo ?? '')))
   if (inteiro) return p
