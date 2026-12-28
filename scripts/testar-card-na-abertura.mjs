@@ -6,7 +6,7 @@
  *      decisões e propostas (e mais de 12), falha e tempo esgotado que viram frase sem impedir a sessão, sem card sem bloco;
  *  (2) o mesmo na instância (o canal do ambiente, `lerCardPelaVps`, com dublê): `documentacao` e `decisoes.json` vindos da CLI;
  *  (3) a regra de leitura da PO aceita o `.md` do card (e continua recusando o `.json`);
- *  (4) a trava: a documentação em dia não espera; atrasada resolve em 2 consultas; estoura os 15 minutos (relógio de mentira); sessão retomada,
+ *  (4) a trava: a documentação em dia não espera; atrasada segue na hora com o aviso (28/12, o relógio de mentira não anda); sessão retomada,
  *      projeto sem a passada e instância sem card não esperam;
  *  (5) `decisoesDoTime` em `escrever_spec`: esquema, SPEC.md, spec-proposta.json, spec.json, cartão do ok e validação;
  *  (6) a guarda do `aprovar_spec` (cita, "nenhuma", sem arquivo, só propostas) e o pedido do revisor final;
@@ -64,7 +64,7 @@ function cenario() {
   const eventos = []
   return { casa, pasta, retratoDaWeb, leituraOk, eventos, emitir: (e) => eventos.push(e) }
 }
-/** Relógio de mentira: `esperar` só avança a hora. */
+/** Relógio de mentira: `esperar` só avança a hora. O passo não espera mais (28/12): os casos provam que o relógio não anda. */
 function relogio() {
   const r = { t: 0, esperas: [] }
   r.agora = () => r.t
@@ -175,7 +175,7 @@ console.log('\n(1) o passo da abertura na VPS')
     ok(`${rotulo}: não impede a sessão, vira uma frase com o motivo, não deixa arquivo e emite o evento`, r.lido === false && bloco.includes(`O card ${CARD} não pôde ser lido agora: `) && bloco.includes(esperado) && !existsSync(join(c.pasta, 'card')) && c.eventos.some((e) => e.event === 'card-na-abertura' && e.ok === false && String(e.motivo).includes(esperado.slice(0, 10))) && Date.now() - t0 < 3000, bloco)
   }
   const teto = N.TETO_DA_LEITURA_NA_ABERTURA_MS
-  ok('os tetos são constantes exportadas: leitura 180 s, classificação 120 s, espera 15 min, consulta 30 s na VPS e 2 min na instância', teto === 180_000 && N.TETO_DA_CLASSIFICACAO_MS === 120_000 && N.ESPERA_MAXIMA_DA_DOCUMENTACAO_MS === 900_000 && N.CONSULTA_DA_DOCUMENTACAO_NA_VPS_MS === 30_000 && N.CONSULTA_DA_DOCUMENTACAO_NA_INSTANCIA_MS === 120_000)
+  ok('os tetos são constantes exportadas: leitura 180 s e classificação 120 s (não há teto de espera da documentação)', teto === 180_000 && N.TETO_DA_CLASSIFICACAO_MS === 120_000 && !('ESPERA_MAXIMA_DA_DOCUMENTACAO_MS' in N))
   // retrato que não existe: a cópia falha
   const c = cenario()
   const r = await N.passoDoCardNaAbertura({ home: c.casa, apelido: 'lab', pasta: c.pasta, card: CARD, lerCard: async () => ({ ...c.leituraOk, arquivo: join(c.casa, 'nao-existe.md') }), estadoDaDocumentacao: async () => EM_DIA, classificar: classificadorQueDevolve([]), emitir: c.emitir })
@@ -267,20 +267,15 @@ console.log('\n(4) a trava: a documentação em dia antes de a PO ler a base')
     return { r, c, rel, consultas }
   }
   const e1 = await rodar({ estados: [EM_DIA] })
-  ok('em dia: não espera, não emite evento de espera, o bloco não fala de documentação', e1.rel.esperas.length === 0 && !e1.c.eventos.some((e) => e.event === 'documentacao-esperada') && !N.blocoDoCardNaAbertura(e1.r, e1.c.pasta).includes('Documentação do projeto'))
+  ok('em dia: não espera, não emite evento de espera, o bloco não fala de documentação', e1.rel.esperas.length === 0 && e1.consultas.length === 1 && e1.r.atrasada === false && !e1.c.eventos.some((e) => e.event === 'documentacao-esperada') && !N.blocoDoCardNaAbertura(e1.r, e1.c.pasta).includes('Documentação do projeto'))
 
-  const e2 = await rodar({ estados: [ATRASADA(2), ATRASADA(1), EM_DIA] })
-  const ev2 = e2.c.eventos.filter((e) => e.event === 'documentacao-esperada')
-  ok('atrasada e resolve na 3ª consulta (2 esperas de 30 s): espera 60 s, emite início e fim, e segue sem aviso no bloco', e2.rel.esperas.join() === '30000,30000' && e2.r.esperouMs === 60_000 && e2.r.estourou === false && ev2.length === 2 && ev2[0].momento === 'inicio' && ev2[1].momento === 'fim' && ev2[1].esperouMs === 60_000 && ev2[1].emDia === true && !N.blocoDoCardNaAbertura(e2.r, e2.c.pasta).includes('ainda está sendo atualizada'), JSON.stringify(ev2))
-
-  const e3 = await rodar({ estados: [ATRASADA(8)] })
+  const e3 = await rodar({ estados: [ATRASADA(8), EM_DIA] })
   const b3 = N.blocoDoCardNaAbertura(e3.r, e3.c.pasta)
-  ok('nunca fica em dia: para nos 15 minutos de mentira (30 consultas de 30 s) e segue', e3.r.estourou === true && e3.r.esperouMs === 900_000 && e3.rel.esperas.length === 30 && e3.rel.esperas.every((m) => m === 30_000), `${e3.r.esperouMs} ${e3.rel.esperas.length}`)
+  ok('fora do dia: olha UMA vez e segue (o relógio de mentira não anda)', e3.r.atrasada === true && e3.consultas.length === 1 && e3.rel.esperas.length === 0 && e3.rel.t === 0, `${e3.consultas.length} ${e3.rel.esperas}`)
   ok('...e o bloco ganha o aviso com até 6 itens pendentes (o resto contado) e a ressalva sobre a base', b3.includes('A documentação do projeto ainda está sendo atualizada. Pendente: Item 1; Item 2; Item 3; Item 4; Item 5; Item 6 (e mais 2).') && b3.includes('O que você ler na base sobre esses assuntos pode estar atrás do código.') && !b3.includes('Item 7'), b3)
-  ok('...e o evento do fim diz que estourou', e3.c.eventos.filter((e) => e.event === 'documentacao-esperada').at(-1)?.estourou === true)
 
   const e4 = await rodar({ estados: [{ ligada: false, emDia: false, rodando: false, pendentes: [] }] })
-  ok('passada desligada no projeto (ligada: false): não espera, mesmo "atrasada"', e4.rel.esperas.length === 0 && e4.r.estourou === false)
+  ok('passada desligada no projeto (ligada: false): sem aviso, mesmo "atrasada"', e4.r.atrasada === false && !N.blocoDoCardNaAbertura(e4.r, e4.c.pasta).includes('Documentação do projeto'))
   // projeto sem a passada: o módulo não existe, ou ainda tem a forma antiga
   for (const [rotulo, carregar] of [['módulo ausente', async () => { throw new Error('Cannot find module') }], ['sem a função', async () => ({})], ['forma antiga (sem `ligada`)', async () => ({ estadoDaDocumentacao: () => ({ ok: true, chaveLigada: true, fila: [{ slug: 'x' }] }) })], ['função que lança', async () => ({ estadoDaDocumentacao: () => { throw new Error('boom') } })]]) {
     const est = await N.lerEstadoDaDocumentacao('/x', 'lab', carregar)
@@ -298,53 +293,39 @@ console.log('\n(4) a trava: a documentação em dia antes de a PO ler a base')
   const cr = cenario()
   const relR = relogio()
   const rr = await N.passoDoCardNaAbertura({ home: homeReal, apelido: 'lab', pasta: cr.pasta, card: CARD, lerCard: async () => cr.leituraOk, classificar: classificadorQueDevolve([]), emitir: cr.emitir, agora: relR.agora, esperar: relR.esperar })
-  ok('o passo com o módulo real (sem dublê do estado): projeto sem a passada ligada não espera', relR.esperas.length === 0 && rr.estourou === false, JSON.stringify(rr.documentacao))
+  ok('o passo com o módulo real (sem dublê do estado): projeto sem a passada ligada não avisa', relR.esperas.length === 0 && rr.atrasada === false, JSON.stringify(rr.documentacao))
 
-  // sem card na VPS: só a espera da documentação vale
+  // sem card na VPS: só o aviso da documentação vale
   const e5 = await rodar({ estados: [ATRASADA(1), EM_DIA], card: null })
-  ok('na VPS, atividade sem card não lê o card mas ainda espera a documentação', e5.rel.esperas.join() === '30000' && e5.r.card === null && e5.r.estourou === false)
+  ok('na VPS, atividade sem card não lê o card mas ainda leva o aviso da documentação, sem esperar', e5.rel.esperas.length === 0 && e5.r.card === null && e5.r.atrasada === true && N.blocoDoCardNaAbertura(e5.r, e5.c.pasta).includes('ainda está sendo atualizada'))
 
   // sessão retomada nunca espera: o predicado da abertura
   const po = { papel: 'po' }
   ok('só a PO NOVA do lançamento abre com o card (e espera): retomada, fork, outra perna, modo de consulta e "não é lançamento" ficam de fora', N.abreComCardNaAbertura({ perna: po, d: { sessao: 'nova', mesmaPerna: false }, modo: undefined, lancamento: true }) === true && N.abreComCardNaAbertura({ perna: po, d: { sessao: 'retomada', mesmaPerna: true }, modo: undefined, lancamento: true }) === false && N.abreComCardNaAbertura({ perna: po, d: { sessao: 'resume', mesmaPerna: false }, modo: undefined, lancamento: true }) === false && N.abreComCardNaAbertura({ perna: po, d: { sessao: 'fork' }, modo: undefined, lancamento: true }) === false && N.abreComCardNaAbertura({ perna: { papel: 'qa' }, d: { sessao: 'nova' }, modo: undefined, lancamento: true }) === false && N.abreComCardNaAbertura({ perna: po, d: { sessao: 'nova' }, modo: 'consulta', lancamento: true }) === false && N.abreComCardNaAbertura({ perna: po, d: { sessao: 'nova' }, modo: undefined, lancamento: false }) === false && N.abreComCardNaAbertura({ perna: { papel: 'po', legado: true }, d: { sessao: 'nova' }, modo: undefined, lancamento: true }) === false)
 
-  // instância: a reconsulta é uma nova leitura do card, a cada 2 minutos
+  // instância: o estado vem junto da única leitura do card
   const c = cenario()
   const pastaI = join(c.casa, 'atividades', 'arquivar-tarefas')
   const rel = relogio()
-  const sequencia = [ATRASADA(1), ATRASADA(1), EM_DIA]
   let leituras = 0
   const lerCardI = PROCURACAO.lerCardPelaVps({
     slug: 'arquivar-tarefas', casa: c.casa,
     pedir: async (pedido) => {
+      leituras++
       mkdirSync(pedido.destino, { recursive: true })
       writeFileSync(join(pedido.destino, `${CARD}.md`), '# Card\n')
       writeFileSync(join(pedido.destino, `${CARD}.decisoes.json`), JSON.stringify({ card: CARD, decisoes: [decisao(1)] }))
-      return { ok: true, saida: JSON.stringify({ ok: true, leitura: { card: CARD, titulo: 'T', lidoEm: 'x', comentarios: 0, comentariosDeOutros: 0, anexos: { lidos: 0, naoLidos: [] }, leitura: 'completa' }, documentacao: sequencia[Math.min(leituras++, sequencia.length - 1)] }) }
+      return { ok: true, saida: JSON.stringify({ ok: true, leitura: { card: CARD, titulo: 'T', lidoEm: 'x', comentarios: 0, comentariosDeOutros: 0, anexos: { lidos: 0, naoLidos: [] }, leitura: 'completa' }, documentacao: ATRASADA(1) }) }
     }
   })
   const ri = await N.passoDoCardNaAbertura({ home: c.casa, apelido: 'lab', pasta: pastaI, card: CARD, lerCard: lerCardI, naInstancia: true, emitir: c.emitir, agora: rel.agora, esperar: rel.esperar })
-  ok('na instância a reconsulta é uma nova leitura do card pelo canal, a cada 2 min: 3 leituras, 2 esperas de 120 s, termina em dia', leituras === 3 && rel.esperas.join() === '120000,120000' && ri.esperouMs === 240_000 && ri.estourou === false && ri.documentacao.emDia === true, `${leituras} ${rel.esperas}`)
-  // instância que nunca fica em dia: 15 min / 2 min = 8 esperas (a 8ª fecha os 16 min... conta até passar os 15)
-  const c2 = cenario()
-  const rel2 = relogio()
-  const ri2 = await N.passoDoCardNaAbertura({ home: c2.casa, apelido: 'lab', pasta: c2.pasta, card: CARD, lerCard: async () => ({ ...c2.leituraOk, arquivo: join(c2.pasta, 'card', `${CARD}.md`), documentacao: N.normalizarEstadoDaDocumentacao(ATRASADA(1)) }), naInstancia: true, emitir: c2.emitir, agora: rel2.agora, esperar: rel2.esperar })
-  ok('instância que não fica em dia estoura os 15 min (esperas de 120 s) e segue', ri2.estourou === true && rel2.esperas.every((m) => m === 120_000) && ri2.esperouMs >= 900_000 && ri2.esperouMs <= 1_020_000, `${ri2.esperouMs} ${rel2.esperas.length}`)
+  ok('na instância fora do dia: uma leitura, nenhuma espera e o aviso no bloco', leituras === 1 && rel.esperas.length === 0 && ri.atrasada === true && N.blocoDoCardNaAbertura(ri, pastaI).includes('ainda está sendo atualizada'), `${leituras} ${rel.esperas}`)
   // instância sem card: não espera
   const c3 = cenario()
   const rel3 = relogio()
   let leu = 0
   const ri3 = await N.passoDoCardNaAbertura({ home: c3.casa, apelido: 'lab', pasta: c3.pasta, card: null, lerCard: async () => { leu++; return c3.leituraOk }, naInstancia: true, emitir: c3.emitir, agora: rel3.agora, esperar: rel3.esperar })
   ok('atividade de instância sem card não lê nem espera (o estado da documentação só chega pela leitura do card)', leu === 0 && rel3.esperas.length === 0 && ri3.documentacao.ligada === false)
-  // instância com o canal mudo na reconsulta: não fica esperando 15 min por nada
-  const c4 = cenario()
-  const rel4 = relogio()
-  let n4 = 0
-  const ri4 = await N.passoDoCardNaAbertura({
-    home: c4.casa, apelido: 'lab', pasta: c4.pasta, card: CARD, naInstancia: true, emitir: c4.emitir, agora: rel4.agora, esperar: rel4.esperar,
-    lerCard: async () => (n4++ === 0 ? { ...c4.leituraOk, arquivo: join(c4.pasta, 'card', `${CARD}.md`), documentacao: N.normalizarEstadoDaDocumentacao(ATRASADA(1)) } : { ok: false, codigo: 'sem-acesso-pela-vps', mensagem: 'executor fora' })
-  })
-  ok('instância: duas reconsultas seguidas sem resposta encerram a espera (sem o estado, esperar 15 min não adianta)', rel4.esperas.length === 2 && ri4.esperouMs === 240_000, JSON.stringify(rel4.esperas))
 }
 
 // =================================================================================================================================

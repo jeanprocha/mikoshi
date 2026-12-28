@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-28 16:00
+A abertura não espera mais a documentação: se ela está sendo atualizada, a PO começa na hora, com o aviso do que está pendente. Sobre o que mudou há pouco, confira no código o que a base disser.
+
 ## 2026-12-28 13:36
 Passo novo na prova de tela: `mapa` {alvo?} lista os campos, botões e links visíveis com o `alvo` pronto; rode-o antes de montar passos numa tela que não conhece. E a VPS agora roda duas provas de tela ao mesmo tempo (nunca duas da mesma atividade): a espera na fila cai.
 

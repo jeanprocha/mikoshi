@@ -4,7 +4,8 @@
 // abria sem saber o que o time decidiu ali. Este passo, SEM modelo da atividade, roda ANTES do primeiro turno da PO de uma atividade nova:
 //   1. lê o card pelo MESMO `lerCard` do fecho (na VPS, a web local; na instância, o canal do ambiente) e deixa em `<pasta da atividade>/card/`
 //      o retrato `<N>.md` (que a PO pode ler: `.md`) e `<N>.decisoes.json` (as decisões do time, que a guarda de `aprovar_spec` confere);
-//   2. quando a documentação do projeto está atrasada, espera ela ficar em dia (até 15 min) antes de a PO ler a base;
+//   2. olha UMA vez se a documentação do projeto está em dia; atrasada, a PO segue na hora e o bloco avisa (28/12, decisão do Jean: a passada
+//      não trava abertura, e um pedido parado na fila segurava 15 minutos);
 //   3. devolve o que a abertura da PO diz (`blocoDoCardNaAbertura`).
 // O passo NUNCA impede a sessão: falha, recusa ou tempo esgotado viram uma frase no bloco, e um evento diz o que aconteceu.
 //
@@ -21,11 +22,6 @@ import { lerTrabalhos, trabalhosDoCard } from './trabalhos-rapidos.mjs'
 export const TETO_DA_LEITURA_NA_ABERTURA_MS = 180_000
 /** O teto da classificação dos comentários do card (um modelo, em lote). Falhar não impede a sessão. */
 export const TETO_DA_CLASSIFICACAO_MS = 120_000
-/** Quanto a PO espera a documentação ficar em dia, no máximo. Passou disso, segue e o bloco avisa. */
-export const ESPERA_MAXIMA_DA_DOCUMENTACAO_MS = 15 * 60_000
-/** De quanto em quanto se reconsulta o estado da documentação: direto na VPS; pela leitura do card, na instância (é por onde o estado chega lá). */
-export const CONSULTA_DA_DOCUMENTACAO_NA_VPS_MS = 30_000
-export const CONSULTA_DA_DOCUMENTACAO_NA_INSTANCIA_MS = 120_000
 /** Quantas decisões o bloco lista, e quantos itens pendentes da documentação ele cita. */
 export const DECISOES_NO_BLOCO = 12
 export const PENDENTES_NO_BLOCO = 6
@@ -322,9 +318,9 @@ const rotuloDoPendente = (p) => p.titulo || p.slug || (p.card ? `card ${p.card}`
  *  - `card`: o número, ou `null` (atividade sem card);
  *  - `lido`: o retrato está em `arquivo` (na pasta da atividade); `motivo` quando não;
  *  - `titulo`, `decisoes` (`null` quando não deu para saber quais são), `classificacao`;
- *  - `documentacao`: o estado visto por último, `esperouMs` e `estourou` (passou dos 15 min sem ficar em dia).
+ *  - `documentacao`: o estado visto na abertura; `atrasada`: a passada está ligada e ele não estava em dia.
  * Opções: `naInstancia` (a leitura vem pelo canal: o retrato e o `decisoes.json` já chegam na pasta, e o estado da documentação vem no resultado);
- * `estadoDaDocumentacao(home, apelido)` (na VPS); `agora`/`esperar`/`tetos` e `classificar` só a suíte troca.
+ * `estadoDaDocumentacao(home, apelido)` (na VPS); `tetos` e `classificar` só a suíte troca.
  */
 export async function passoDoCardNaAbertura({
   home,
@@ -336,20 +332,15 @@ export async function passoDoCardNaAbertura({
   estadoDaDocumentacao = (h, a) => lerEstadoDaDocumentacao(h, a),
   classificar = classificarEListarDecisoes,
   emitir = () => {},
-  agora = () => Date.now(),
-  esperar = (ms) => new Promise((r) => setTimeout(r, ms)),
   tetos = {}
 }) {
   const T = {
     leitura: tetos.leitura ?? TETO_DA_LEITURA_NA_ABERTURA_MS,
-    classificacao: tetos.classificacao ?? TETO_DA_CLASSIFICACAO_MS,
-    espera: tetos.espera ?? ESPERA_MAXIMA_DA_DOCUMENTACAO_MS,
-    consultaVps: tetos.consultaVps ?? CONSULTA_DA_DOCUMENTACAO_NA_VPS_MS,
-    consultaInstancia: tetos.consultaInstancia ?? CONSULTA_DA_DOCUMENTACAO_NA_INSTANCIA_MS
+    classificacao: tetos.classificacao ?? TETO_DA_CLASSIFICACAO_MS
   }
-  const resultado = { card, lido: false, titulo: null, arquivo: null, decisoes: null, classificacao: null, motivo: null, documentacao: { ...DOCUMENTACAO_AUSENTE, pendentes: [] }, esperouMs: 0, estourou: false, trabalhos: [] }
+  const resultado = { card, lido: false, titulo: null, arquivo: null, decisoes: null, classificacao: null, motivo: null, documentacao: { ...DOCUMENTACAO_AUSENTE, pendentes: [] }, atrasada: false, trabalhos: [] }
   const pastaDoCard = join(pasta, 'card')
-  let ultimaLeitura = null
+  let leitura = null
   try {
     // --- 1. o card ------------------------------------------------------------------------------------------------------------
     const ler = async () => {
@@ -398,12 +389,9 @@ export async function passoDoCardNaAbertura({
         }
       }
     }
-    // O estado da documentação: direto na VPS; na instância ele chega junto da leitura do card (`documentacao`).
-    const estadoAgora = async () => (naInstancia ? normalizarEstadoDaDocumentacao(ultimaLeitura?.documentacao) : normalizarEstadoDaDocumentacao(await estadoDaDocumentacao(home, apelido)))
-
     if (card !== null) {
       const r = await ler()
-      ultimaLeitura = r
+      leitura = r
       if (r?.ok === true) {
         try {
           await aproveitar(r)
@@ -414,33 +402,12 @@ export async function passoDoCardNaAbertura({
       } else resultado.motivo = curto(r?.mensagem || r?.codigo || 'a leitura não devolveu resultado', 300)
     }
 
-    // --- 2. a trava: a documentação em dia antes de a PO ler a base --------------------------------------------------------------
-    // Na instância o estado só chega pela leitura do card: atividade de instância sem card (ou com a leitura falha) não tem como esperar.
-    resultado.documentacao = card === null && naInstancia ? { ...DOCUMENTACAO_AUSENTE, pendentes: [] } : await estadoAgora()
-    if (resultado.documentacao.ligada && !resultado.documentacao.emDia) {
-      const inicio = agora()
-      emitir({ event: 'documentacao-esperada', momento: 'inicio', pendentes: resultado.documentacao.pendentes.length, teto: T.espera })
-      let consultasSemResposta = 0
-      while (!resultado.documentacao.emDia && agora() - inicio < T.espera) {
-        await esperar(naInstancia ? T.consultaInstancia : T.consultaVps)
-        if (naInstancia) {
-          const r = await ler()
-          if (r?.ok === true) {
-            ultimaLeitura = r
-            consultasSemResposta = 0
-            try {
-              await aproveitar(r)
-            } catch {
-              // o retrato já guardado vale: aqui só o estado da documentação interessa
-            }
-          } else if (++consultasSemResposta >= 2) break // o canal não responde: sem como ver o estado, a PO segue com o último que viu
-        }
-        resultado.documentacao = await estadoAgora()
-      }
-      resultado.esperouMs = Math.max(0, agora() - inicio)
-      resultado.estourou = !resultado.documentacao.emDia
-      emitir({ event: 'documentacao-esperada', momento: 'fim', esperouMs: resultado.esperouMs, emDia: resultado.documentacao.emDia, estourou: resultado.estourou, pendentes: resultado.documentacao.pendentes.length })
-    }
+    // --- 2. a documentação: só o estado, para o aviso do bloco ---------------------------------------------------------------------
+    // Direto na VPS; na instância ele chega junto da leitura do card (`documentacao`): sem card, ou com a leitura falha, não há o que dizer.
+    resultado.documentacao = naInstancia
+      ? normalizarEstadoDaDocumentacao(leitura?.documentacao)
+      : normalizarEstadoDaDocumentacao(await estadoDaDocumentacao(home, apelido))
+    resultado.atrasada = resultado.documentacao.ligada && !resultado.documentacao.emDia
   } catch (e) {
     // Rede de proteção: nada do que aconteceu aqui pode impedir a sessão da PO.
     if (!resultado.lido && card !== null) resultado.motivo = resultado.motivo || curto(`erro inesperado: ${e instanceof Error ? e.message : e}`, 300)
@@ -500,7 +467,7 @@ export function blocoDoCardNaAbertura(r, pasta, { papel = 'po' } = {}) {
   // Só com o card lido: os trabalhos moram ao lado do retrato. Sem trabalhos, nada muda no bloco.
   const trabalhos = r.lido ? blocoDosTrabalhosDoCardNaPo(r.trabalhos) : ''
   if (trabalhos) partes.push(trabalhos)
-  if (r.estourou && r.documentacao?.pendentes) {
+  if (r.atrasada && r.documentacao?.pendentes) {
     const itens = r.documentacao.pendentes.slice(0, PENDENTES_NO_BLOCO).map(rotuloDoPendente)
     const mais = r.documentacao.pendentes.length - itens.length
     partes.push(`## Documentação do projeto\nA documentação do projeto ainda está sendo atualizada. Pendente: ${itens.length ? itens.join('; ') : 'itens ainda não listados'}${mais > 0 ? ` (e mais ${mais})` : ''}. O que você ler na base sobre esses assuntos pode estar atrás do código.`)

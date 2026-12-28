@@ -6004,8 +6004,8 @@ export async function main({
   let cardNaAbertura = null
   /**
    * O passo da abertura da PO: lê o card da atividade que a web criou (a casca `recebida`, com o `card`) pelo MESMO leitor do fecho, deixa o retrato e as
-   * decisões do time em `<pasta da atividade>/card/` e espera a documentação ficar em dia. Atividade sem casca (a PO ainda vai abri-la) ou sem card
-   * não lê nada: só a espera da documentação vale (na instância, que só vê o estado pela leitura do card, nem ela). Nunca lança.
+   * decisões do time em `<pasta da atividade>/card/` e vê se a documentação está em dia (atrasada, só avisa: 28/12). Atividade sem casca (a PO ainda vai abri-la) ou sem card
+   * não lê nada: só o aviso da documentação vale (na instância, que só vê o estado pela leitura do card, nem ele). Nunca lança.
    */
   const abrirComOCard = async () => {
     try {
@@ -6295,7 +6295,7 @@ ${lancado}` : abertura
     const d = escolherSessao(pernaPendente, { lancamento: true })
     if (d.mesmaPerna) motivoDaPerna = 'retomada'
     else {
-      // 21/12: o card e as decisões do time chegam à PO ANTES do primeiro turno (e a abertura espera a documentação ficar em dia). Nunca impede a sessão.
+      // 21/12: o card e as decisões do time chegam à PO ANTES do primeiro turno (documentação atrasada vira aviso, sem espera). Nunca impede a sessão.
       if (abreComCardNaAbertura({ perna: pernaPendente, d, modo, lancamento: true })) cardNaAbertura = await abrirComOCard()
       promptCorrente = promptDaSessao(pernaPendente, d, { lancamento: true })
     }
