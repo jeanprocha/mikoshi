@@ -67,6 +67,7 @@ import {
   itensDaPagina,
   encurtadosDaPagina,
   itensQueSairam,
+  nomesQueFaltam,
   lerArquivosRastreados,
   lerPaginasDaBase,
   pastasDeQuemCita,
@@ -130,6 +131,9 @@ export const PAGINAS_POR_REVISAO = 12
 export const INTERVALO_DA_REVISAO_MS = 50 * 60_000
 /** Revisões seguidas sem avançar nada na mesma ponta: o condutor para de enfileirar (senão gastaria de hora em hora, sem fim). */
 export const TENTATIVAS_DA_REVISAO = 3
+/** O passo das armadilhas da revisão: itens por sessão do escritor (61 numa só não cabem nos 12 min) e teto PRÓPRIO por repositório (US$). */
+export const ARMADILHAS_POR_LOTE = 20
+export const TETO_DAS_ARMADILHAS_USD = 6
 const COMMITS_NOSSOS_NA_REVISAO = 80
 const COMMITS_DE_FORA_NA_REVISAO = 40
 const APELIDO = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,60}$/
@@ -1286,6 +1290,153 @@ export const MISSAO_DO_CONFERENTE_DA_REVISAO = [
   '',
   'Além das regras acima, o pedido pode trazer a seção "Cobertura respondida pelo escritor". Para CADA id, leia a página indicada (no clone) e o código de hoje, e devolva em `cobertura` `{ "id", "ok": true | false, "porque" }`. `ok: true` só se a frase citada está na página, diz aquele comportamento e o código a sustenta (em `sem-regra`: se a mensagem do commit de fato não declara mudança de comportamento ou regra). Id sem resposta sua não vale como conferido. Sem diff da documentação, devolva "afirmacoes" vazia.'
 ].join('\n')
+
+// ---- O passo das ARMADILHAS da revisão (28/12/2026): item por item, verdade no código, cabimento pelo padrão e veredito aplicado.
+
+const VEREDITOS_DA_ARMADILHA = ['manter', 'encurtar', 'corrigir', 'juntar', 'ponteiro', 'retirar']
+/** Os que tiram ou mudam conteúdo: só valem com o "ok" do conferente. */
+const VEREDITOS_QUE_MUDAM = ['encurtar', 'corrigir', 'juntar', 'ponteiro', 'retirar']
+const VERDADES_DA_ARMADILHA = ['certa', 'parcial', 'falsa', 'nao-conferi']
+const REGRAS_DA_ARMADILHA = [
+  'passa',
+  'codigo-ja-diz',
+  'esta-na-verdade',
+  'repete',
+  'ambiente-ou-teste',
+  'pendencia-ou-diario',
+  'regra-de-negocio'
+]
+/** Citação menor que isto casaria com qualquer arquivo e não prova nada. */
+const CITACAO_MINIMA = 12
+
+export const MISSAO_DAS_ARMADILHAS = (prefixoIA) =>
+  [
+    '## Missão: ARMADILHAS',
+    '',
+    `Você revisa, ITEM por ITEM, o lote de \`${prefixoIA}/ARMADILHAS.md\` que o pedido traz. Para CADA item (\`## título\` e corpo), três perguntas:`,
+    '1. É verdade no código de HOJE? Abra o que o item cita, na worktree, e confira a causa e o "como evitar": `certa`, `parcial` (diga a parte errada), `falsa` ou `nao-conferi`. Com a prova: o arquivo e o que o código faz ali.',
+    '2. Cabe na página, pelo padrão (§4 e §6 e as regras de entrada e saída da base)? Entrada: é sobre o código deste repositório; o código, um comentário ou um teste ainda não diz isso; sem isso quem monta SPEC ou plano erraria. NÃO é armadilha: máquina, rede, estado ou massa do ambiente de teste, roteiro de teste, lição de processo ou ferramenta, defeito conhecido ou pendência, diário, regra de negócio (mora na base da verdade; a armadilha só aponta). Saída: o porquê já está em comentário no ponto citado; o fato já está em `verdade/`; repete outro item.',
+    '3. Veredito, um só, e APLIQUE-O na página: `manter` (não toque no item, nem em um espaço); `encurtar` (certo, mas cabe em uma ou duas frases); `corrigir` (há frase errada); `juntar` (tire este e faça o item de `juntoCom` dizer os dois); `ponteiro` (uma linha que aponta a página e a seção de `verdade/` onde o fato está); `retirar`.',
+    '',
+    '## Regras duras',
+    '- Nunca retire nem encurte por não ter conseguido conferir: `verdade: "nao-conferi"` é sempre `manter`.',
+    '- Ao `encurtar` ou tornar `ponteiro`, nenhum nome de código que o item citava (arquivo, função, método, variável, coluna, classe) pode se perder: cada um continua no texto novo do item ou está na página de `verdade/` apontada; se faltar algum, ele entra numa frase curta no fim do item.',
+    '- Em `encurtar`, `corrigir` e `ponteiro` o TÍTULO do item fica exatamente como está, letra por letra (só `retirar` e `juntar` tiram um título).',
+    '- `codigo-ja-diz` exige `onde` (o arquivo do código, sem número de linha) e `citacao`: um trecho LITERAL do comentário (uma linha basta), copiado do arquivo.',
+    '- `esta-na-verdade` e `ponteiro` exigem `onde` (a página de `verdade/`) e `citacao`: a frase LITERAL dela.',
+    `- Ao retirar um item ou torná-lo ponteiro, acerte a frase das páginas de \`${prefixoIA}/verdade/\` que mandam "ver ARMADILHAS" para ele (procure com Grep). Mude só esse parágrafo. O corpo de decisão (ADR) não se edita.`,
+    '- Mexa SOMENTE nos itens do lote (e no de `juntoCom`). Não crie item, não mexa no começo da página.',
+    '',
+    '## Como terminar',
+    'A ÚLTIMA mensagem termina com UM bloco ```json e nada depois dele, com UMA entrada por item do lote:',
+    '```json',
+    '{ "armadilhas": [{ "titulo": "<literal, como estava>", "verdade": "certa" | "parcial" | "falsa" | "nao-conferi", "prova": "<arquivo — o que o código faz>", "regra": "passa" | "codigo-ja-diz" | "esta-na-verdade" | "repete" | "ambiente-ou-teste" | "pendencia-ou-diario" | "regra-de-negocio", "veredito": "manter" | "encurtar" | "corrigir" | "juntar" | "ponteiro" | "retirar", "onde": "...", "citacao": "...", "juntoCom": "<título>", "porque": "..." }] }',
+    '```'
+  ].join('\n')
+
+export const MISSAO_DO_CONFERENTE_DAS_ARMADILHAS = [
+  '## Missão desta conferência: ARMADILHAS',
+  '',
+  'O escritor tirou ou mudou itens do ARMADILHAS.md. Para CADA título do pedido, leia o item de antes, o que ficou, o código (na pasta de trabalho) e as páginas citadas, e diga se o veredito está certo: `ok: true` só se nada verdadeiro e necessário a quem monta SPEC ou plano se perdeu (ou ficou dito no lugar apontado) e nada falso entrou. Na dúvida, `ok: false` com o porquê. Você não escreve nada.',
+  '',
+  'A ÚLTIMA mensagem termina com UM bloco ```json: `{ "armadilhas": [{ "titulo", "ok": true | false, "porque" }] }`.'
+].join('\n')
+
+/** A página em pedaços, sem perder byte: um por item `## ` e os de fora (`titulo: null`); `join` devolve o texto de antes. */
+function partesDasArmadilhas(texto) {
+  const partes = [{ titulo: null, linhas: [] }]
+  for (const l of String(texto ?? '').split('\n')) {
+    const m = /^##(?!#)[ \t]+(.+?)\s*$/.exec(l)
+    if (m) partes.push({ titulo: m[1].trim(), linhas: [l] })
+    else if (/^#[ \t]+/.test(l) && partes.length > 1) partes.push({ titulo: null, linhas: [l] })
+    else partes.at(-1).linhas.push(l)
+  }
+  return partes
+}
+const juntarPartes = (partes) =>
+  partes
+    .filter((x) => x.linhas.length)
+    .map((x) => x.linhas.join('\n'))
+    .join('\n')
+const textoDaParte = (x) => x.linhas.join('\n').replace(/\r/g, '').trim()
+
+/** `Map<chave do título, { chave, titulo, texto, hash }>`. O hash é do título com o corpo: item editado é item novo para a revisão. Pura. */
+export function itensDasArmadilhas(texto) {
+  const itens = new Map()
+  for (const x of partesDasArmadilhas(texto)) {
+    if (!x.titulo) continue
+    const chave = chaveDeTituloDito(x.titulo)
+    if (itens.has(chave)) continue
+    const t = textoDaParte(x)
+    itens.set(chave, {
+      chave,
+      titulo: x.titulo,
+      texto: t,
+      hash: createHash('sha256').update(t).digest('hex').slice(0, 16)
+    })
+  }
+  return itens
+}
+
+/**
+ * Os itens que precisam de revisão: sem marca (novo, editado ou primeira vez) ou citando arquivo que o diff do período mudou (caminho ou nome, a
+ * mesma regra de `paginasAfetadas`). O que já falhou `TENTATIVAS_DA_REVISAO` vezes com o mesmo texto fica de fora até ser editado. Pura.
+ */
+export function armadilhasARevisar(texto, guardadas, { arquivosDiff = [], ponta = null } = {}) {
+  const marcas = guardadas?.itens ?? {}
+  return [...itensDasArmadilhas(texto).values()].filter((i) => {
+    if ((guardadas?.falhas?.[i.hash] ?? 0) >= TENTATIVAS_DA_REVISAO) return false
+    const marca = marcas[i.hash]
+    if (!marca) return true
+    if (!arquivosDiff.length || marca.codigo === ponta) return false
+    return paginasAfetadas({ paginas: { item: i.texto }, arquivosDoDiff: arquivosDiff }).length > 0
+  })
+}
+
+/** Devolve a `atual` o item `chave` como estava em `antes`, no lugar dele, sem tocar no resto. Pura. */
+function restaurarArmadilha(atual, antes, chave, chaveAtual = chave) {
+  const deAntes = partesDasArmadilhas(antes)
+  const i = deAntes.findIndex((x) => x.titulo && chaveDeTituloDito(x.titulo) === chave)
+  if (i < 0) return atual
+  const partes = partesDasArmadilhas(atual)
+  const linhas = [...deAntes[i].linhas]
+  while (linhas.length && !linhas.at(-1).trim()) linhas.pop()
+  const bloco = { titulo: deAntes[i].titulo, linhas: [...linhas, ''] }
+  const onde = partes.findIndex((x) => x.titulo && chaveDeTituloDito(x.titulo) === chaveAtual)
+  if (onde >= 0) partes[onde] = bloco
+  else {
+    const depois = new Set(
+      deAntes
+        .slice(i + 1)
+        .filter((x) => x.titulo)
+        .map((x) => chaveDeTituloDito(x.titulo))
+    )
+    const j = partes.findIndex((x) => x.titulo && depois.has(chaveDeTituloDito(x.titulo)))
+    if (j < 0) {
+      const ultima = partes.at(-1).linhas
+      if (ultima.at(-1)?.trim()) ultima.push('')
+      partes.push(bloco)
+    } else partes.splice(j, 0, bloco)
+  }
+  return juntarPartes(partes)
+}
+
+/** O título novo que está no lugar do item `chave` (o mesmo vizinho de cima): é o item renomeado, ou `null`. Pura. */
+function armadilhaRenomeada(antes, depois, chave) {
+  const eram = [...itensDasArmadilhas(antes).keys()]
+  const ficaram = [...itensDasArmadilhas(depois).keys()]
+  let i = eram.indexOf(chave) - 1
+  while (i >= 0 && !ficaram.includes(eram[i])) i--
+  const nova = ficaram[i < 0 ? 0 : ficaram.indexOf(eram[i]) + 1]
+  return nova && !eram.includes(nova) ? nova : null
+}
+
+const paragrafos = (t) =>
+  String(t ?? '')
+    .replace(/\r/g, '')
+    .split(/\n[ \t]*\n/)
+    .map((x) => x.trim())
+    .filter(Boolean)
 
 /** A seção do período e a lista de cobertura, no pedido do escritor. As mensagens de commit são DADO. */
 export function secaoDoPeriodo({ stat = '', nossos = [], deFora = [], cobertura = [] }) {
@@ -3127,6 +3278,7 @@ async function corpoDaPassada(ctx, itens, resumo, temporarios) {
         : revisao
           ? TETO_DA_REVISAO_USD
           : TETO_DA_VARREDURA_USD)
+  const tetoExplicito = Number(ctx.tetoUsd ?? itemDaRevisao?.tetoUsd) || null
   if (pedidoLido && !pedido) {
     resumo.falhas.push(`pedir: ${pedidoLido.erro}`)
     return
@@ -3567,10 +3719,11 @@ async function corpoDaPassada(ctx, itens, resumo, temporarios) {
       })
       for (const a of p.periodo.avisos) resumo.avisos.push(`${r.nome}: ${a}`)
     } else if (revisao) {
-      // Primeira revisão do repositório: só a marca (não se cria um passivo de uma vez).
-      preparados.pop()
-      item.estado = 'sem-trabalho'
-      item.motivo = 'primeira revisão: só a marca'
+      // Primeira revisão do repositório: das páginas, só a marca (não se cria um passivo de uma vez). As armadilhas entram TODAS, de propósito.
+      const p = preparados.at(-1)
+      p.primeiraRevisao = true
+      p.entradaDaRevisao = { armadilhas: entrada?.armadilhas }
+      p.periodo = { stat: '', nossos: [], deFora: [] }
       try {
         item._revisao = {
           codigo: item.ponta,
@@ -3586,11 +3739,12 @@ async function corpoDaPassada(ctx, itens, resumo, temporarios) {
           pendentes: []
         }
       } catch (e) {
+        preparados.pop()
         item.estado = 'falhou'
         item.motivo = msg(e)
         resumo.falhas.push(`${r.nome}: ${msg(e)}`)
+        continue
       }
-      continue
     }
     item.primeiraPassada = primeira
     item.arquivosNoDiff = arquivosDiff.length
@@ -3683,6 +3837,22 @@ async function corpoDaPassada(ctx, itens, resumo, temporarios) {
       )
       if (revisao) {
         const entrada = p.entradaDaRevisao
+        const relArm = `${prefixoIA}/${PAGINA_DA_PODA}`
+        const guardadas = { itens: {}, ...(entrada.armadilhas ?? {}) }
+        const armPendentes =
+          textosDasPaginas[relArm] === undefined
+            ? []
+            : armadilhasARevisar(textosDasPaginas[relArm], guardadas, {
+                arquivosDiff: p.arquivosDiff,
+                ponta: item.ponta
+              })
+        if (p.primeiraRevisao && !armPendentes.length) {
+          item.estado = 'sem-trabalho'
+          item.motivo = 'primeira revisão: só a marca'
+          continue
+        }
+        // O ARMADILHAS.md não entra como página: quem o revisa, item por item, é o passo próprio.
+        delete textosDasPaginas[relArm]
         const argsDaDoc = { home, apelido, repositorio: r.nome, pastaIA: join(clone, prefixoIA) }
         // A vistas: o que já passou nesta MESMA ponta numa revisão que parou antes do fim; sem isto o teto fazia rever as mesmas para sempre.
         const vistas =
@@ -3698,14 +3868,16 @@ async function corpoDaPassada(ctx, itens, resumo, temporarios) {
               { textos: textosDasPaginas, prefixoIA, diff: p.diff, arquivosDoDiff: p.arquivosDiff }
             )
           : []
-        const escolha = paginasDaRevisao({
-          pendentes: (entrada.pendentes ?? []).filter((x) => textosDasPaginas[x] !== undefined),
-          daDocumentacao: paginasMudadasNaDocumentacao(argsDaDoc, entrada.documentacao)
-            .map((x) => `${prefixoIA}/${x}`)
-            .filter((x) => textosDasPaginas[x] !== undefined),
-          doCodigo,
-          jaVistas: vistas.paginas
-        })
+        const escolha = p.primeiraRevisao
+          ? { paginas: [], sobra: [] }
+          : paginasDaRevisao({
+              pendentes: (entrada.pendentes ?? []).filter((x) => textosDasPaginas[x] !== undefined),
+              daDocumentacao: paginasMudadasNaDocumentacao(argsDaDoc, entrada.documentacao)
+                .map((x) => `${prefixoIA}/${x}`)
+                .filter((x) => textosDasPaginas[x] !== undefined),
+              doCodigo,
+              jaVistas: vistas.paginas
+            })
         const cobertura = vistas.cobertura ? [] : p.periodo.nossos
         item.paginasAfetadas = escolha.paginas.map((x) => x.arquivo)
         item._revisao = {
@@ -3714,7 +3886,7 @@ async function corpoDaPassada(ctx, itens, resumo, temporarios) {
           pendentes: [...escolha.paginas.map((x) => x.arquivo), ...escolha.sobra],
           vistas
         }
-        if (!escolha.paginas.length && !cobertura.length) {
+        if (!escolha.paginas.length && !cobertura.length && !armPendentes.length) {
           item.estado = 'sem-trabalho'
           item.motivo = 'nada a revisar no período'
           item._revisao = {
@@ -3729,7 +3901,11 @@ async function corpoDaPassada(ctx, itens, resumo, temporarios) {
           ...x,
           linhas: textosDasPaginas[x.arquivo].split('\n').length
         }))
-        const lotesDela = comLinhas.length ? lotesDaVistoria(comLinhas, { emOrdem: true }) : [[]]
+        const lotesDela = comLinhas.length
+          ? lotesDaVistoria(comLinhas, { emOrdem: true })
+          : cobertura.length
+            ? [[]]
+            : []
         const r2 = await documentarRepositorio(
           {
             ...ctx,
@@ -3755,6 +3931,7 @@ async function corpoDaPassada(ctx, itens, resumo, temporarios) {
             enviosNossos: [],
             vistoria: true,
             lotes: lotesDela,
+            armadilhas: { guardadas, tetoTotal: tetoExplicito },
             revisao: {
               stat: p.periodo.stat,
               nossos: p.periodo.nossos,
@@ -3789,7 +3966,8 @@ async function corpoDaPassada(ctx, itens, resumo, temporarios) {
           paginasRevisadas: revistas,
           paginasMudadas: r2.item.arquivosMudados ?? [],
           cobertura: r2.item.cobertura?.contagem ?? contarCobertura([]),
-          pendentes: r2.item._revisao.pendentes
+          pendentes: r2.item._revisao.pendentes,
+          ...(r2.item.armadilhas ? { armadilhas: r2.item.armadilhas } : {})
         }
         Object.assign(item, r2.item)
         continue
@@ -4928,7 +5106,7 @@ async function documentarRepositorio(ctx, p) {
         !jaConferidas.has(d.chave) &&
         p.decisoes.some((x) => x.chave === d.chave)
     )
-  const mecanicos = () => {
+  const mecanicos = ({ semRetirados = false } = {}) => {
     const conferidos = conferirMudancas({
       raiz: cwd,
       prefixoIA,
@@ -4940,7 +5118,8 @@ async function documentarRepositorio(ctx, p) {
       autoresDoCard,
       lerPaginasDaBase: () => lerPaginasDaBase(cwd, prefixoIA),
       // LOTE 2: o que saiu do ARMADILHAS.md tem de estar declarado, e a declaração não pode ser desmentida (página de destino que não existe, título que não está lá).
-      retirados: relatorio.retirados,
+      // As armadilhas da revisão têm a própria conferência do que saiu (título, motivo e citação): sem isto a da poda recusaria toda retirada.
+      retirados: semRetirados ? undefined : relatorio.retirados,
       existePagina,
       lerPagina,
       quem: 'passada'
@@ -6607,6 +6786,502 @@ async function documentarRepositorio(ctx, p) {
     }
     return fim()
   }
+  /**
+   * As ARMADILHAS da revisão, em lotes: escritor, conferência sem modelo (volta uma vez; persistindo, o lote é desfeito), conferente nos vereditos que
+   * tiram ou mudam (volta uma vez; persistindo, só o item volta a ser o que era). Desfazer aqui é SÓ pela foto do lote: o git da documentação
+   * devolveria a página ao último commit e levaria junto os lotes anteriores, que mexem no mesmo arquivo.
+   */
+  const rodarArmadilhas = async () => {
+    const rel = `${prefixoIA}/${PAGINA_DA_PODA}`
+    const inicial = lerDepois(rel)
+    if (inicial == null) return
+    const guardadas = p.armadilhas.guardadas
+    const marcas = { ...(guardadas.itens ?? {}) }
+    const falhas = { ...(guardadas.falhas ?? {}) }
+    const fila = armadilhasARevisar(inicial, guardadas, {
+      arquivosDiff: p.arquivosDiff,
+      ponta: p.item.ponta
+    })
+    // Sai da marca quem vai ser revisto: se o teto ou uma falha o deixar de fora, ele volta na hora seguinte.
+    for (const i of fila) delete marcas[i.hash]
+    const n = {
+      itensDaPagina: itensDasArmadilhas(inicial).size,
+      revisados: 0,
+      mantidos: 0,
+      encurtados: 0,
+      corrigidos: 0,
+      juntados: 0,
+      ponteiros: 0,
+      retirados: 0,
+      semVeredito: 0,
+      linhasAntes: contarLinhas(inicial),
+      linhasDepois: 0,
+      custoUsd: 0
+    }
+    const conferidas = new Map() // chave -> veredito
+    const falhar = (lote, motivo) => {
+      for (const i of lote) falhas[i.hash] = (falhas[i.hash] ?? 0) + 1
+      relatorio.precisaDePessoa.push(
+        `armadilhas (${lote.length} item(ns): ${curto(lote.map((i) => i.titulo).join('; '), 300)}): ${motivo}`
+      )
+      item.estado = 'precisa-de-pessoa'
+    }
+    const base = `${padrao.texto}${padrao.texto ? '\n\n---\n\n' : ''}`
+    const sessao = (papel, prompt) =>
+      comTeto(
+        papel,
+        papel === 'escritor'
+          ? {
+              cwd,
+              systemPrompt: `${base}Você é o ESCRITOR da revisão da documentação da Mikoshi, no repositório **${r.nome}**. O código se lê só na worktree que o pedido indica.\n\n${MISSAO_DAS_ARMADILHAS(prefixoIA)}`,
+              prompt,
+              podeEscrever,
+              guarda: guardaEscritor,
+              maxTurnos: TURNOS_DO_ESCRITOR
+            }
+          : {
+              cwd: worktree,
+              systemPrompt: `${base}Você é o CONFERENTE da revisão da documentação da Mikoshi, no repositório **${r.nome}**, de contexto limpo.\n\n${MISSAO_DO_CONFERENTE_DAS_ARMADILHAS}`,
+              prompt,
+              guarda: guardaConferente,
+              maxTurnos: TURNOS_DO_CONFERENTE
+            },
+        papel === 'escritor'
+          ? (ctx.tetos?.escritorMs ?? TETO_DO_ESCRITOR_MS)
+          : (ctx.tetos?.conferenteMs ?? TETO_DO_CONFERENTE_MS)
+      )
+    const onde = [
+      `A página: \`${join(cwd, rel)}\`. As páginas da base da verdade: \`${join(cwd, prefixoIA, 'verdade')}\`.`,
+      `O código: a WORKTREE \`${worktree}\` (NUNCA a pasta do clone).`,
+      ...(p.outras ?? []).map((o) => `Código de ${o.nome} (só leitura): \`${o.caminho}\``)
+    ]
+
+    for (let ini = 0; ini < fila.length; ini += ARMADILHAS_POR_LOTE) {
+      const tetoTotal = p.armadilhas.tetoTotal
+      if (n.custoUsd >= TETO_DAS_ARMADILHAS_USD || (tetoTotal && resumo.custoUsd >= tetoTotal)) {
+        resumo.avisos.push(
+          `${r.nome}: as armadilhas pararam no teto de custo: ${fila.length - ini} item(ns) ficam para a próxima revisão`
+        )
+        break
+      }
+      const custoAntes = resumo.custoUsd
+      const contarCusto = () => {
+        const d = resumo.custoUsd - custoAntes
+        n.custoUsd = Math.round((n.custoUsd + d) * 1e6) / 1e6
+        resumo.custoDasArmadilhasUsd = (resumo.custoDasArmadilhasUsd ?? 0) + d
+      }
+      fotoAntes = fotoDaIA(cwd, prefixoIA)
+      const antes = fotoAntes.get(rel)?.texto ?? ''
+      const itensAntes = itensDasArmadilhas(antes)
+      // O lote anterior pode ter mudado um item deste (junção): vale o texto de agora; o que sumiu não se revisa.
+      const lote = fila
+        .slice(ini, ini + ARMADILHAS_POR_LOTE)
+        .map((i) => itensAntes.get(i.chave))
+        .filter(Boolean)
+      if (!lote.length) continue
+      const respostas = new Map()
+      const ler = (texto) => {
+        const o = ultimoBlocoJson(texto)
+        for (const x of Array.isArray(o?.armadilhas) ? o.armadilhas : [])
+          if (x && x.titulo) respostas.set(chaveDeTituloDito(x.titulo), x)
+      }
+      const voltarTudo = () => {
+        for (const m of mudouEntre(fotoAntes, fotoDaIA(cwd, prefixoIA))) {
+          const texto = fotoAntes.get(m)?.texto
+          if (texto != null) writeFileSync(join(cwd, m), texto, 'utf8')
+          else if (!fotoAntes.has(m)) rmSync(join(cwd, m), { force: true })
+        }
+        mudados = []
+      }
+
+      // Título trocado ou nome de código perdido é recusa DO ITEM: persistindo, só ele volta a ser o que era, e o resto do lote segue.
+      const porItem = new Map() // chave -> o problema
+      const renomeadas = new Map() // chave -> a chave com que o item ficou na página
+      const devolvidos = new Set()
+      const alvoDaJuncao = (x) => (x?.veredito === 'juntar' ? chaveDeTituloDito(x.juntoCom) : null)
+      const existeNoCodigoCom = (arquivo, citacao) => {
+        const caminho = String(arquivo ?? '')
+          .trim()
+          .replace(/^`|`$/g, '')
+          .replace(/:\d+(-\d+)?$/, '')
+        if (!caminho || isAbsolute(caminho) || caminho.split('/').includes('..')) return false
+        return [worktree, ...(p.outras ?? []).map((o) => o.caminho)].some((raiz) => {
+          try {
+            return paginaTemOTrecho(readFileSync(join(raiz, caminho), 'utf8'), citacao)
+          } catch {
+            return false
+          }
+        })
+      }
+      const naVerdadeCom = (pagina, citacao) => {
+        const alvo = relativoAoRepositorio(pagina, { cwd, prefixoIA })
+        return (
+          !!alvo &&
+          alvo.startsWith(`${prefixoIA}/verdade/`) &&
+          paginaTemOTrecho(lerDepois(alvo) ?? '', citacao)
+        )
+      }
+      /** O que a máquina recusa, sem modelo: `[texto]`. */
+      const problemas = () => {
+        const probs = []
+        const depois = lerDepois(rel)
+        if (depois == null) return [`${rel} foi apagada: revise os itens, não apague a página.`]
+        const agoraItens = itensDasArmadilhas(depois)
+        const doLote = new Set(lote.map((i) => i.chave))
+        const alvos = new Set()
+        porItem.clear()
+        renomeadas.clear()
+        for (const i of lote) {
+          if (devolvidos.has(i.chave)) continue
+          const x = respostas.get(i.chave)
+          const em = `item "${i.titulo}"`
+          if (
+            !x ||
+            !VEREDITOS_DA_ARMADILHA.includes(x.veredito) ||
+            !VERDADES_DA_ARMADILHA.includes(x.verdade) ||
+            !REGRAS_DA_ARMADILHA.includes(x.regra)
+          ) {
+            probs.push(
+              `${em}: sem resposta completa no campo "armadilhas" (titulo, verdade, regra e veredito).`
+            )
+            continue
+          }
+          const ficou = agoraItens.get(i.chave)
+          if (x.verdade === 'nao-conferi' && x.veredito !== 'manter')
+            probs.push(
+              `${em}: "nao-conferi" nunca tira nem muda: veredito "manter" e o item como estava.`
+            )
+          const reescreve = ['encurtar', 'corrigir', 'ponteiro'].includes(x.veredito)
+          if (reescreve) {
+            const nova = ficou ? null : armadilhaRenomeada(antes, depois, i.chave)
+            if (nova) renomeadas.set(i.chave, nova)
+            const titulo = (ficou ?? agoraItens.get(nova))?.titulo
+            if (titulo && titulo !== i.titulo) {
+              porItem.set(
+                i.chave,
+                `${em}: o título virou "${titulo}"; em "${x.veredito}" ele fica exatamente como está, letra por letra.`
+              )
+              continue
+            }
+          }
+          if (x.veredito === 'retirar' || x.veredito === 'juntar') {
+            if (ficou) probs.push(`${em}: veredito "${x.veredito}" e o título continua na página.`)
+          } else if (!ficou)
+            probs.push(
+              `${em}: veredito "${x.veredito}" e o título saiu da página: reponha-o, com o título letra por letra.`
+            )
+          else if (x.veredito === 'manter' && ficou.texto !== i.texto)
+            probs.push(`${em}: veredito "manter" e o item mudou: devolva-o exatamente como estava.`)
+          else if (x.veredito !== 'manter' && ficou.texto === i.texto)
+            probs.push(`${em}: veredito "${x.veredito}" e o item está igual: aplique-o.`)
+          // A mesma conferência de nomes da poda sem perda: o que o item citava continua nele ou na página de `verdade/` apontada.
+          if (ficou && (x.veredito === 'encurtar' || x.veredito === 'ponteiro')) {
+            const pagina = relativoAoRepositorio(x.onde, { cwd, prefixoIA })
+            const naPagina = pagina?.startsWith(`${prefixoIA}/verdade/`)
+              ? (lerDepois(pagina) ?? '')
+              : ''
+            const faltam = nomesQueFaltam(i.texto, `${ficou.texto}\n${naPagina}`)
+            if (faltam.length)
+              porItem.set(
+                i.chave,
+                `${em}: estes nomes de código não estão nem no que sobrou do item nem em página de verdade/ apontada: ${faltam.map((f) => `\`${f}\``).join(', ')}. Ponha-os numa frase curta no fim do item.`
+              )
+          }
+          if (x.veredito === 'retirar' && x.regra === 'passa' && x.verdade !== 'falsa')
+            probs.push(`${em}: retirado sem motivo (regra "passa" e não é falso).`)
+          if (x.veredito === 'juntar') {
+            const alvo = alvoDaJuncao(x)
+            if (!alvo || alvo === i.chave || !agoraItens.has(alvo))
+              probs.push(`${em}: "juntoCom" tem de ser o título de outro item que fica na página.`)
+            else alvos.add(alvo)
+          }
+          const citacao = String(x.citacao ?? '').trim()
+          const muda = x.veredito !== 'manter'
+          if (
+            muda &&
+            x.regra === 'codigo-ja-diz' &&
+            (citacao.length < CITACAO_MINIMA || !existeNoCodigoCom(x.onde, citacao))
+          )
+            probs.push(
+              `${em}: "codigo-ja-diz" mas o trecho citado não está em ${curto(x.onde, 120) || '(nenhum arquivo)'}: copie o comentário literal ou mude o veredito.`
+            )
+          if (
+            muda &&
+            (x.regra === 'esta-na-verdade' || x.veredito === 'ponteiro') &&
+            (citacao.length < CITACAO_MINIMA || !naVerdadeCom(x.onde, citacao))
+          )
+            probs.push(
+              `${em}: a página de verdade/ ${curto(x.onde, 120) || '(nenhuma)'} não tem a frase citada: diga a página e a frase certas ou mude o veredito.`
+            )
+        }
+        for (const [chave, i] of itensAntes)
+          if (!doLote.has(chave) && !alvos.has(chave) && agoraItens.get(chave)?.texto !== i.texto)
+            probs.push(`o item "${i.titulo}" não é deste lote e mudou: devolva-o como estava.`)
+        for (const [chave, i] of agoraItens)
+          if (!itensAntes.has(chave) && ![...renomeadas.values()].includes(chave))
+            probs.push(`o item "${i.titulo}" é novo: esta revisão não cria item.`)
+        const fora = (t) =>
+          partesDasArmadilhas(t)
+            .filter((x) => !x.titulo)
+            .map(textoDaParte)
+            .filter(Boolean)
+            .join('\n')
+        if (fora(antes) !== fora(depois))
+          probs.push(`o texto de ${rel} fora dos itens mudou: devolva-o como estava.`)
+        for (const m of mudados.filter((x) => x !== rel)) {
+          const era = fotoAntes.get(m)?.texto
+          const ficou = new Set(paragrafos(lerDepois(m)))
+          if (!m.startsWith(`${prefixoIA}/verdade/`) || era == null || lerDepois(m) == null)
+            probs.push(
+              `${m}: nesta passada só se mexe no ARMADILHAS.md e, para acertar "ver ARMADILHAS", em página que já existe de verdade/.`
+            )
+          else if (paragrafos(era).some((x) => !ficou.has(x) && !/ARMADILHAS/i.test(x)))
+            probs.push(
+              `${m}: mudou parágrafo que não manda "ver ARMADILHAS": devolva-o como estava.`
+            )
+        }
+        const teto = depois != null && contarLinhas(depois) <= contarLinhas(antes)
+        return [
+          ...probs,
+          ...mecanicos({ semRetirados: true }).filter((x) => !(teto && /do teto/.test(x)))
+        ]
+      }
+      /** O item que a correção não consertou volta ao que era; a marca e a contagem saem pelo mesmo caminho do item sem "ok". */
+      const devolver = () => {
+        for (const [chave, problema] of porItem) {
+          writeFileSync(
+            join(cwd, rel),
+            restaurarArmadilha(lerDepois(rel), antes, chave, renomeadas.get(chave)),
+            'utf8'
+          )
+          devolvidos.add(chave)
+          relatorio.precisaDePessoa.push(`armadilha: ${problema} O item ficou como estava.`)
+          item.estado = 'precisa-de-pessoa'
+        }
+        if (porItem.size) mudados = medir().mudados
+        porItem.clear()
+      }
+      const corrigir = async (probs, que) => {
+        const citados = lote.filter((i) => probs.some((x) => x.includes(i.titulo)))
+        const c = await sessao(
+          'escritor',
+          [
+            promptDeCorrecao({ problemas: probs, que, worktree, outras: p.outras ?? [] }),
+            '',
+            ...onde,
+            '',
+            'Os itens acusados, COMO ERAM antes de você:',
+            ...citados.map((i) => `\n\`\`\`\n${i.texto}\n\`\`\``)
+          ].join('\n')
+        )
+        if (c.erro) resumo.avisos.push(`${r.nome}: a correção das armadilhas falhou: ${c.erro}`)
+        else ler(c.resultado)
+        mudados = medirTudo().mudados
+      }
+
+      const w = await sessao(
+        'escritor',
+        [
+          `# Revisão das armadilhas — ${r.nome}: lote de ${lote.length} item(ns)`,
+          '',
+          ...onde,
+          '',
+          'Os outros itens da página (para achar repetidos):',
+          lista(
+            [...itensAntes.values()]
+              .filter((i) => !lote.some((x) => x.chave === i.chave))
+              .map((i) => `- ${i.titulo}`)
+          ),
+          '',
+          '## Os itens do lote',
+          ...lote.map((i) => `\n\`\`\`\n${i.texto}\n\`\`\``)
+        ].join('\n')
+      )
+      if (w.erro) {
+        medir()
+        voltarTudo()
+        contarCusto()
+        falhar(lote, `o escritor falhou (${w.erro}); o lote foi desfeito`)
+        continue
+      }
+      ler(w.resultado)
+      mudados = medirTudo().mudados
+      let probs = problemas()
+      if (probs.length || porItem.size) {
+        await corrigir([...probs, ...porItem.values()], 'conferência mecânica das armadilhas')
+        probs = problemas()
+      }
+      if (probs.length) {
+        voltarTudo()
+        contarCusto()
+        falhar(
+          lote,
+          `a conferência mecânica continuou recusando e o lote foi desfeito: ${probs.map((x) => curto(x, 200)).join(' | ')}`
+        )
+        continue
+      }
+      devolver()
+
+      const vistos = new Map() // chave -> { ok, porque }
+      const conferirItens = async (itens) => {
+        const depois = itensDasArmadilhas(lerDepois(rel))
+        const paginasDaVerdade = mudados.filter((m) => m !== rel)
+        const x = await sessao(
+          'conferente',
+          [
+            `# Conferência das armadilhas — ${r.nome}`,
+            '',
+            `As páginas ficam em \`${cwd}/${prefixoIA}/\`.`,
+            ...itens.map((i) => {
+              const a = respostas.get(i.chave)
+              const alvo = alvoDaJuncao(a)
+              return [
+                '',
+                `### título \`${i.titulo}\` — veredito ${a.veredito} (verdade: ${a.verdade}; regra: ${a.regra})`,
+                `prova: ${curto(a.prova, 300)}; porquê: ${curto(a.porque, 300)}${a.onde ? `; onde: ${curto(a.onde, 160)} — "${curto(a.citacao, 300)}"` : ''}`,
+                `Antes:\n\`\`\`\n${i.texto}\n\`\`\``,
+                alvo
+                  ? `Junto com (como ficou):\n\`\`\`\n${depois.get(alvo)?.texto ?? ''}\n\`\`\``
+                  : `Ficou:\n\`\`\`\n${depois.get(i.chave)?.texto ?? '(saiu da página)'}\n\`\`\``
+              ].join('\n')
+            }),
+            ...paginasDaVerdade.map((m) => {
+              const era = paragrafos(fotoAntes.get(m)?.texto)
+              const ficou = paragrafos(lerDepois(m))
+              return `\n### Página ${m} — saiu: "${curto(era.filter((y) => !ficou.includes(y)).join(' / '), 600)}" — entrou: "${curto(ficou.filter((y) => !era.includes(y)).join(' / '), 600)}"`
+            })
+          ].join('\n')
+        )
+        if (x.erro) return { erro: x.erro }
+        const v = ultimoBlocoJson(x.resultado)
+        if (!v || !Array.isArray(v.armadilhas))
+          return { erro: 'o conferente terminou sem o bloco JSON' }
+        for (const i of itens) {
+          const e = v.armadilhas.find((y) => y && chaveDeTituloDito(y.titulo) === i.chave)
+          vistos.set(i.chave, {
+            ok: typeof e?.ok === 'boolean' ? e.ok : null,
+            porque: curto(e?.porque, 240)
+          })
+        }
+        return {}
+      }
+      const mudam = () =>
+        lote.filter((i) => VEREDITOS_QUE_MUDAM.includes(respostas.get(i.chave)?.veredito))
+      const aConferir = () => mudam().filter((i) => !devolvidos.has(i.chave))
+      let caiu = null
+      if (aConferir().length) {
+        const v1 = await conferirItens(aConferir())
+        caiu = v1.erro ?? null
+        const recusados = caiu ? [] : aConferir().filter((i) => vistos.get(i.chave)?.ok === false)
+        if (recusados.length) {
+          await corrigir(
+            recusados.map(
+              (i) =>
+                `item "${i.titulo}": o conferente recusou o veredito "${respostas.get(i.chave).veredito}": ${vistos.get(i.chave).porque || 'sem motivo'}. Corrija, ou volte o item ao que era e responda "manter".`
+            ),
+            'o conferente recusou veredito das armadilhas'
+          )
+          probs = problemas()
+          if (probs.length) {
+            voltarTudo()
+            contarCusto()
+            falhar(
+              lote,
+              `depois da correção a conferência mecânica recusou e o lote foi desfeito: ${probs.map((x) => curto(x, 200)).join(' | ')}`
+            )
+            continue
+          }
+          devolver()
+          const outraVez = aConferir().filter((i) => recusados.some((x) => x.chave === i.chave))
+          if (outraVez.length) caiu = (await conferirItens(outraVez)).erro ?? null
+        }
+      }
+      if (caiu) {
+        voltarTudo()
+        contarCusto()
+        falhar(lote, `o conferente não entregou (${caiu}); o lote foi desfeito`)
+        continue
+      }
+      // Sem "ok" explícito nada se tira nem se muda: SÓ aquele item volta a ser o que era.
+      const semOk = mudam().filter((i) => vistos.get(i.chave)?.ok !== true)
+      for (const i of semOk) {
+        let texto = restaurarArmadilha(lerDepois(rel), antes, i.chave)
+        const alvo = alvoDaJuncao(respostas.get(i.chave))
+        if (alvo) texto = restaurarArmadilha(texto, antes, alvo)
+        writeFileSync(join(cwd, rel), texto, 'utf8')
+        falhas[i.hash] = (falhas[i.hash] ?? 0) + 1
+        const v = vistos.get(i.chave)
+        if (v?.ok === false) {
+          relatorio.precisaDePessoa.push(
+            `armadilha "${i.titulo}": o conferente recusou "${respostas.get(i.chave).veredito}" (${v.porque || 'sem motivo'}) e o item ficou como estava`
+          )
+          item.estado = 'precisa-de-pessoa'
+        }
+      }
+      if (semOk.length) {
+        const tiraram = (i) => ['retirar', 'ponteiro'].includes(respostas.get(i.chave).veredito)
+        const paginasDaVerdade = mudados.filter((m) => m !== rel)
+        if (paginasDaVerdade.length && !mudam().some((i) => tiraram(i) && !semOk.includes(i)))
+          for (const m of paginasDaVerdade)
+            writeFileSync(join(cwd, m), fotoAntes.get(m).texto, 'utf8')
+        else if (paginasDaVerdade.length && semOk.some(tiraram))
+          resumo.avisos.push(
+            `${r.nome}: confira ${paginasDaVerdade.join(', ')}: um item restaurado pode ter perdido o "ver ARMADILHAS"`
+          )
+        mudados = medir().mudados
+      }
+      for (const i of lote) {
+        const x = respostas.get(i.chave)
+        if (semOk.includes(i)) {
+          n.semVeredito++
+          continue
+        }
+        n.revisados++
+        const campo = {
+          manter: 'mantidos',
+          encurtar: 'encurtados',
+          corrigir: 'corrigidos',
+          juntar: 'juntados',
+          ponteiro: 'ponteiros',
+          retirar: 'retirados'
+        }[x.veredito]
+        n[campo]++
+        conferidas.set(i.chave, x.veredito)
+        const alvo = alvoDaJuncao(x)
+        if (alvo && !conferidas.has(alvo)) conferidas.set(alvo, 'recebeu-juncao')
+        if (x.veredito === 'retirar' || x.veredito === 'juntar')
+          relatorio.retirados.push({
+            pagina: PAGINA_DA_PODA,
+            titulo: i.titulo,
+            regra: x.veredito === 'juntar' ? 'juntado' : x.regra,
+            para: curto(x.veredito === 'juntar' ? x.juntoCom : x.onde || x.prova, 200)
+          })
+      }
+      contarCusto()
+    }
+
+    // A marca é a do texto FINAL; a de item que não está mais na página sai junto.
+    const fim = itensDasArmadilhas(lerDepois(rel))
+    const em = agora().toISOString()
+    for (const [chave, veredito] of conferidas) {
+      const i = fim.get(chave)
+      if (i) marcas[i.hash] = { em, veredito, codigo: p.item.ponta }
+    }
+    const vivos = new Set([...fim.values()].map((i) => i.hash))
+    for (const mapa of [marcas, falhas])
+      for (const h of Object.keys(mapa)) if (!vivos.has(h)) delete mapa[h]
+    n.linhasDepois = contarLinhas(lerDepois(rel))
+    if (mudouEntre(fotoOriginal, fotoDaIA(cwd, prefixoIA)).includes(rel))
+      relatorio.paginas.push({
+        arquivo: rel,
+        oQueMudou: `armadilhas revisadas: ${n.retirados + n.juntados} item(ns) saíram, ${n.encurtados + n.corrigidos + n.ponteiros} mudaram`,
+        porQue: 'revisão item por item contra o código e o padrão',
+        origem: 'revisão'
+      })
+    item.armadilhas = n
+    item._armadilhas = { itens: marcas, ...(Object.keys(falhas).length ? { falhas } : {}) }
+  }
+
   if (p.pedido) return await rodarPedido()
   if (p.poda) return await rodarPoda()
 
@@ -6617,7 +7292,10 @@ async function documentarRepositorio(ctx, p) {
   let lotesFeitos = 0
   const lotesCaidos = []
   for (let i = 0; i < lotes.length; i++) {
-    if (p.vistoria && ctx.tetoUsd > 0 && resumo.custoUsd >= ctx.tetoUsd) {
+    // O teto das páginas da revisão não conta o das armadilhas (que têm o delas), salvo quando o `--teto-usd` diz o teto do item todo.
+    const gasto =
+      resumo.custoUsd - (p.armadilhas?.tetoTotal ? 0 : (resumo.custoDasArmadilhasUsd ?? 0))
+    if (p.vistoria && ctx.tetoUsd > 0 && gasto >= ctx.tetoUsd) {
       const resto = lotes.slice(i).reduce((n, l) => n + l.length, 0)
       item.parouNoTeto = { lote: i + 1, de: lotes.length, paginasSemVer: resto }
       resumo.avisos.push(
@@ -6655,6 +7333,8 @@ async function documentarRepositorio(ctx, p) {
     for (const d of [...documentadas(), ...substituidas()]) jaConferidas.add(d.chave)
     // O que o lote deixou de pé é o que vale daqui em diante (a linha de base do próximo lote é recalculada nele).
   }
+  // Depois das páginas: item que uma delas acabou de escrever já entra. Se todos os lotes de página caíram, nada se publica e isto espera.
+  if (p.armadilhas && !(lotesCaidos.length && !lotesFeitos)) await rodarArmadilhas()
   if (p.vistoria) {
     mudados = mudouEntre(fotoOriginal, fotoDaIA(cwd, prefixoIA))
     item.vistoria = {
@@ -6901,7 +7581,9 @@ function fecharPassada(ctx, itens, resumo) {
   for (const repo of resumo.repositorios) {
     const rv = repo._revisao
     delete repo._revisao
-    if (rv) daRevisao.push({ repo, rv, argsGit: repo._commit?.argsGit ?? null })
+    const armadilhas = repo._armadilhas
+    delete repo._armadilhas
+    if (rv) daRevisao.push({ repo, rv, armadilhas, argsGit: repo._commit?.argsGit ?? null })
     const cm = repo._commit
     delete repo._commit
     const dirigidasPendentes = repo._dirigidasPendentes
@@ -6928,7 +7610,7 @@ function fecharPassada(ctx, itens, resumo) {
               .map((x) => `- "${curto(x.titulo, 120)}": ${x.regra ?? 'sem regra'}${x.para ? ` (${curto(x.para, 120)})` : ''}`)
               .join('\n')}${(repo.encurtados ?? []).map((x) => `\n- encurtado "${curto(x.titulo, 120)}" (${x.linhasAntes} para ${x.linhasDepois} linhas, regra em ${curto(x.para, 120)})`).join('')}`
           : eRevisao
-          ? `revisão: ${dataEmBrasilia(agora())}, ${repo.revisao?.paginasRevisadas?.length ?? 0} página(s) revisada(s)\n\n${corpo}`
+          ? `revisão: ${dataEmBrasilia(agora())}, ${repo.revisao?.paginasRevisadas?.length ?? 0} página(s) revisada(s)${repo.armadilhas ? `; armadilhas: ${repo.armadilhas.retirados + repo.armadilhas.juntados} item(ns) saíram, ${repo.armadilhas.encurtados + repo.armadilhas.corrigidos + repo.armadilhas.ponteiros} mudaram` : ''}\n\n${corpo}`
           : `documentação: ${titulo}\n\n${corpo}`
         const c = docGit.commitar({
           ...cm.argsGit,
@@ -7436,6 +8118,7 @@ export function retratoDaDocumentacao({ home, apelido }) {
       : null,
     marcas: lerJson(join(doc, 'marca.json')) ?? {},
     revisao: lerRevisao(home, apelido),
+    armadilhasSemMarca: armadilhasSemMarca(home, apelido),
     saude: lerJson(join(doc, 'saude.json'))
   }
 }
@@ -8235,6 +8918,34 @@ export function lerRevisao(home, apelido) {
   return { ...(x ?? {}), repositorios: { ...(x?.repositorios ?? {}) } }
 }
 
+/** Por repositório com `ARMADILHAS.md`, quantos itens da página estão sem marca da revisão (para o `estado`). */
+function armadilhasSemMarca(home, apelido) {
+  const saida = {}
+  try {
+    const pastaProjeto = pastaDoProjetoPeloHome(home, apelido)
+    const { lista, conhecidos } = listarRepositoriosDoProjeto({
+      home,
+      apelido,
+      pastaProjeto,
+      daAtividade: null,
+      avisos: []
+    })
+    const marcas = lerRevisao(home, apelido).repositorios
+    for (const r of lista) {
+      const clone = acharClone(r, { conhecidos, pastaProjeto })
+      const pode = podeDocumentar(r, clone)
+      if (!pode.ok) continue
+      const itens = itensDasArmadilhas(lerTexto(join(clone, pode.prefixoIA, PAGINA_DA_PODA)))
+      if (!itens.size) continue
+      const vistas = marcas[r.nome]?.armadilhas?.itens ?? {}
+      saida[r.nome] = [...itens.values()].filter((i) => !vistas[i.hash]).length
+    }
+  } catch {
+    /* o estado não pode falhar por isto */
+  }
+  return saida
+}
+
 /** A ponta do git da documentação; sem commit nenhum, grava a linha de base (senão a primeira revisão veria a base inteira como mudada). */
 function pontaDaDocumentacao({ home, apelido, repositorio, pastaIA }) {
   const args = { home, apelido, repositorio, pastaIA }
@@ -8386,8 +9097,10 @@ function contarCobertura(itens) {
 /** Grava `revisao.json`: revisão completa de um repositório move as duas pontas; incompleta guarda as pendentes e NÃO as move. */
 function fecharRevisao({ home, apelido, agora, em, lista }) {
   const atual = lerRevisao(home, apelido)
-  for (const { repo, rv, argsGit } of lista) {
+  for (const { repo, rv, armadilhas, argsGit } of lista) {
     const antes = atual.repositorios[repo.nome] ?? {}
+    // As marcas das armadilhas andam por conta própria (item sem marca volta sozinho); só não valem se o commit falhou.
+    const guardar = armadilhas && repo.estado !== 'falhou' ? armadilhas : antes.armadilhas
     if (rv.completa && repo.estado !== 'falhou') {
       atual.repositorios[repo.nome] = {
         codigo: rv.codigo,
@@ -8395,13 +9108,15 @@ function fecharRevisao({ home, apelido, agora, em, lista }) {
           ? docGit.cabeca(argsGit)
           : (rv.documentacao ?? antes.documentacao ?? null),
         em,
-        pendentes: rv.pendentes
+        pendentes: rv.pendentes,
+        ...(guardar ? { armadilhas: guardar } : {})
       }
       repo.revisaoMarcada = rv.codigo
     } else {
       const travada = !rv.avancou
       atual.repositorios[repo.nome] = {
         ...antes,
+        ...(guardar ? { armadilhas: guardar } : {}),
         pendentes: rv.pendentes,
         ...(rv.vistas ? { vistas: rv.vistas } : {}),
         tentativas: {
@@ -8454,6 +9169,12 @@ export function enfileirarRevisao({ home, apelido, agora, env = process.env }) {
       const args = { home, apelido, repositorio: r.nome, pastaIA: join(clone, pode.prefixoIA) }
       try {
         const entrada = atual.repositorios[r.nome]
+        // Item de armadilha sem marca é o que revisar, mesmo com o código e a documentação parados (e já na primeira vez).
+        if (
+          armadilhasARevisar(lerTexto(join(args.pastaIA, PAGINA_DA_PODA)), entrada?.armadilhas)
+            .length
+        )
+          mudou = true
         if (!entrada?.codigo) {
           atual.repositorios[r.nome] = {
             codigo: ponta.saida,

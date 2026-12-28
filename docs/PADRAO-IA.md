@@ -325,7 +325,7 @@ documentação: o executor escreve código, testes e comentários, e relata no f
    o pedido entra pela passada (comando `pedir`), em itens `retirar`, `corrigir` ou `acrescentar`: quem pede traz a prova, o escritor confere no código e pode recusar, o conferente julga cada item.
 
 A passada do fim de cada tarefa escreve o que entrou. A revisão de hora em hora confere a página inteira do que se mexeu desde a anterior, e que cada regra ou
-comportamento que os nossos commits dizem ter mudado está em alguma página.
+comportamento que os nossos commits dizem ter mudado está em alguma página. Ela também revisa o `ARMADILHAS.md` item por item (verdade no código e cabimento pelas regras de entrada e saída do §4) e encurta, corrige, junta, aponta ou retira.
 
 **Passos.**
 1. **Atualiza.** Puxa o código e a documentação. Sem conseguir atualizar, o repositório fica para a próxima passada e a marca não anda.

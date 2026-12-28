@@ -194,6 +194,26 @@ inteira** do que se mexeu desde a última revisão e se o que os commits nossos 
 - **Como desligar.** Não há chave só dela. Desligar o temporizador (veja "A base andou") acaba com a revisão e também com a conferência de hora
   em hora; o registro de um trabalho e o fim de atividade continuam disparando a passada comum. Desligar `documentacaoPorPassada` desliga tudo.
 
+### O passo das armadilhas
+
+Dentro da revisão, em todo repositório documentável com `ARMADILHAS.md`, depois das páginas (o `ARMADILHAS.md` deixa de entrar como página).
+
+- **O que confere, item por item.** É verdade no código de hoje (`certa`, `parcial`, `falsa`, `nao-conferi`)? Cabe na página pelo padrão? E aplica
+  o veredito: `manter`, `encurtar`, `corrigir`, `juntar`, `ponteiro` ou `retirar`. `nao-conferi` nunca tira nem muda. Ao retirar ou virar
+  ponteiro, o escritor acerta a frase "ver ARMADILHAS" das páginas de `verdade/` (corpo de ADR não se edita).
+- **Que itens entram.** Os sem marca (primeira vez: todos; item novo ou editado) e os que citam arquivo que o diff do período mudou.
+  Item pendente faz a revisão ser enfileirada mesmo com código e documentação parados.
+- **Lotes e teto.** 20 itens por sessão, em sequência. US$ 6 por repositório por revisão, fora do teto das páginas; `--teto-usd` vale para o
+  item todo. Estourou: o que faltou fica sem marca e volta na hora seguinte.
+- **Conferências.** A plataforma confere sem modelo (todo item respondido; o título saiu ou ficou igual conforme o veredito; o trecho de
+  comentário citado existe no código da base; a frase citada existe na página de `verdade/`; nada fora do lote mudou, salvo o item de
+  `juntoCom`). Falhou: volta uma vez; persistindo, o lote é desfeito e vai a uma pessoa. O conferente confirma cada veredito que tira ou muda;
+  sem o "ok" dele, persistindo, só aquele item volta a ser o que era.
+- **No `revisao.json`,** por repositório: `armadilhas.itens` (`<hash do título e corpo>: { em, veredito, codigo }`) e `armadilhas.falhas`
+  (depois de 3 falhas o mesmo texto deixa de entrar; editar o item, ou apagar a chave, o traz de volta).
+- **Onde ver.** `armadilhas` por repositório no resumo (`itensDaPagina`, `revisados`, `mantidos`, `encurtados`, `corrigidos`, `juntados`,
+  `ponteiros`, `retirados`, `semVeredito`, `linhasAntes`, `linhasDepois`, `custoUsd`), o commit "revisão: ..." e `armadilhasSemMarca` no `estado`.
+
 ## O que o escritor viu e não escreveu (`naoDocumentei`)
 
 O `naoDocumentei` do JSON do escritor é uma lista de itens `{ texto, tipo, arquivo?, repositorio? }` (texto solto continua aceito e vale `fora-da-regua`). O que não coube por causa do teto não é daqui: é o `naoCoube`.

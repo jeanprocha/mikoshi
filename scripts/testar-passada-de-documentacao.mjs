@@ -8911,5 +8911,574 @@ await verificar(
   }
 )
 
+// ---- O passo das ARMADILHAS da revisão: item por item, lotes, conferência sem modelo, conferente e marcas.
+
+const ARM = 'docs/.IA/ARMADILHAS.md'
+const itemArm = (titulo, corpo) => `## ${titulo}\n\n${corpo}\n`
+const paginaArm = (itens) => `# Armadilhas\n\n${itens.join('\n')}`
+const lerArm = (c) => readFileSync(join(c.ia, 'ARMADILHAS.md'), 'utf8')
+const COMENTARIO = '// O código vai sem filial porque a rota é por empresa'
+
+/** Base com comentário no código, página de verdade e um ADR que apontam "ver ARMADILHAS", e a marca da revisão já feita. */
+function cenarioArmadilhas(
+  titulos = ['Um', 'Dois', 'Tres', 'Quatro', 'Cinco', 'Seis'],
+  { marcar = true, corpo } = {}
+) {
+  const c = montar()
+  conhecer(c)
+  empurrar(c.repo, {
+    'src/comentado.ts': `${COMENTARIO}\nexport const a = 1\n`,
+    'src/pedidoEspecial.ts': 'export const b = 1\n'
+  })
+  escreverPagina(
+    c,
+    'verdade/frete.md',
+    '# Frete\n\nO frete soma no total.\n\nPara o caso, ver ARMADILHAS (Um).\n'
+  )
+  escreverPagina(c, 'verdade/decisoes/a.md', 'Status: aceita\n\n# A\n\nVer ARMADILHAS (Um).\n')
+  escreverPagina(
+    c,
+    'ARMADILHAS.md',
+    paginaArm(
+      titulos.map((t) =>
+        itemArm(t, corpo?.(t) ?? `Sintoma do ${t}.\nComo evitar: cuidado com o ${t}.`)
+      )
+    )
+  )
+  gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+  if (marcar) {
+    mkdirSync(c.doc, { recursive: true })
+    G.garantir(docArgs(c))
+    G.commitar({ ...docArgs(c), mensagem: 'base' })
+    gravarRev(c, {
+      repositorios: {
+        Repo: {
+          codigo: g(c.repo.clone, ['rev-parse', 'HEAD']),
+          documentacao: G.cabeca(docArgs(c)),
+          em: AGORA().toISOString(),
+          pendentes: []
+        }
+      }
+    })
+  }
+  return c
+}
+const eDasArmadilhas = (a) => a.systemPrompt.includes('## Missão: ARMADILHAS')
+const titulosDoLote = (prompt) =>
+  [...prompt.split('## Os itens do lote')[1].matchAll(/^## (.+)$/gm)].map((m) => m[1])
+const titulosConferidos = (prompt) => [...prompt.matchAll(/^### título `(.+?)`/gm)].map((m) => m[1])
+const manter = (titulo) => ({
+  titulo,
+  verdade: 'certa',
+  prova: 'src/rota.ts',
+  regra: 'passa',
+  veredito: 'manter'
+})
+const arm = (lista) => bloco({ armadilhas: lista })
+const OK_TUDO = (a) => arm(titulosConferidos(a.prompt).map((titulo) => ({ titulo, ok: true })))
+/** O escritor de mentira: `planos[titulo] = { resposta, corpo }` (corpo `null` tira o item); o resto é "manter". */
+const escritorDe = (planos) => (a) => {
+  if (!a.prompt.includes('## Os itens do lote')) return NADA()
+  const titulos = titulosDoLote(a.prompt)
+  const arquivo = join(a.cwd, ARM)
+  let texto = readFileSync(arquivo, 'utf8')
+  for (const t of titulos) {
+    const plano = planos[t]
+    if (!plano || plano.corpo === undefined) continue
+    const rx = new RegExp(`## ${t}\\n[\\s\\S]*?(?=\\n## |$)`)
+    texto = texto.replace(rx, plano.corpo === null ? '' : itemArm(t, plano.corpo))
+  }
+  writeFileSync(arquivo, texto, 'utf8')
+  return arm(titulos.map((t) => ({ ...manter(t), ...(planos[t]?.resposta ?? {}) })))
+}
+const resumoArm = (resumo) => resumo.repositorios[0].armadilhas
+
+await verificar(
+  '(ARM-1) primeira vez: todos os itens, em lotes de 20; sem mudança nenhum volta e a revisão nem é enfileirada',
+  async () => {
+    const titulos = Array.from({ length: 45 }, (_, i) => `Item ${i + 1}`)
+    const c = cenarioArmadilhas(titulos, { marcar: false })
+    try {
+      assert(pedirRevisao(c).enfileirado, 'a primeira vez não enfileirou')
+      const { resumo, chamadas } = await correrRevisao(c, {
+        enfileirar: false,
+        escritor: escritorDe({})
+      })
+      const lotes = chamadas
+        .filter((x) => x.papel === 'escritor')
+        .map((x) => titulosDoLote(x.prompt).length)
+      assert(lotes.join() === '20,20,5' && chamadas.every(eDasArmadilhas), lotes.join())
+      assert(
+        chamadas.every((x) => x.modelo === 'claude-sonnet-5-6' && x.esforco === 'high'),
+        'modelo'
+      )
+      const n = resumoArm(resumo)
+      assert(
+        n.revisados === 45 &&
+          n.mantidos === 45 &&
+          n.itensDaPagina === 45 &&
+          n.linhasAntes === n.linhasDepois,
+        JSON.stringify(n)
+      )
+      assert(Object.keys(lerRev(c).repositorios.Repo.armadilhas.itens).length === 45, 'marcas')
+      assert(
+        P.retratoDaDocumentacao({ home: c.home, apelido: APELIDO }).armadilhasSemMarca.Repo === 0,
+        'estado'
+      )
+      const de = pedirRevisao(c, DEPOIS(120))
+      assert(!de.enfileirado && /nada mudou/.test(de.motivo), JSON.stringify(de))
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(ARM-2) depois entram só o item editado e o que cita arquivo do diff do período',
+  async () => {
+    const c = cenarioArmadilhas(['Um', 'Dois', 'Tres'], {
+      corpo: (t) =>
+        t === 'Dois' ? 'Ao mexer em `src/pedidoEspecial.ts`, cuidado.' : `Cuidado com o ${t}.`
+    })
+    try {
+      await correrRevisao(c, { escritor: escritorDe({}) })
+      assert(
+        P.retratoDaDocumentacao({ home: c.home, apelido: APELIDO }).armadilhasSemMarca.Repo === 0,
+        'sem marca'
+      )
+      writeFileSync(
+        join(c.ia, 'ARMADILHAS.md'),
+        lerArm(c).replace('Cuidado com o Tres.', 'Cuidado redobrado.'),
+        'utf8'
+      )
+      assert(
+        P.retratoDaDocumentacao({ home: c.home, apelido: APELIDO }).armadilhasSemMarca.Repo === 1,
+        'editado sem marca'
+      )
+      empurrar(c.repo, { 'src/pedidoEspecial.ts': 'export const b = 2\n' })
+      const { chamadas } = await correrRevisao(c, { agora: DEPOIS(60), escritor: escritorDe({}) })
+      const lote = chamadas.filter(eDasArmadilhas).flatMap((x) => titulosDoLote(x.prompt))
+      assert(lote.sort().join() === 'Dois,Tres', lote.join())
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(ARM-3) cada veredito aplicado; a frase de verdade/ é acertada, o ADR não é tocado; resumo e commit trazem os números',
+  async () => {
+    const c = cenarioArmadilhas()
+    try {
+      const planos = {
+        Um: {
+          corpo: null,
+          resposta: {
+            veredito: 'retirar',
+            regra: 'codigo-ja-diz',
+            onde: 'src/comentado.ts:1',
+            citacao: 'código vai sem filial porque a rota'
+          }
+        },
+        Dois: { corpo: null, resposta: { veredito: 'juntar', regra: 'repete', juntoCom: 'Tres' } },
+        Tres: { corpo: 'Cuidado com o Tres e com o Dois.', resposta: { veredito: 'corrigir' } },
+        Quatro: { corpo: 'Curto.', resposta: { veredito: 'encurtar' } },
+        Cinco: {
+          corpo: 'Regra: `verdade/frete.md`.',
+          resposta: {
+            veredito: 'ponteiro',
+            regra: 'esta-na-verdade',
+            onde: 'verdade/frete.md',
+            citacao: 'O frete soma no total.'
+          }
+        }
+      }
+      const adr = readFileSync(join(c.ia, 'verdade/decisoes/a.md'), 'utf8')
+      const { resumo, chamadas } = await correrRevisao(c, {
+        escritor: (a) => {
+          const r = escritorDe(planos)(a)
+          if (a.prompt.includes('## Os itens do lote')) {
+            const v = join(a.cwd, 'docs/.IA/verdade/frete.md')
+            writeFileSync(
+              v,
+              readFileSync(v, 'utf8').replace(
+                'Para o caso, ver ARMADILHAS (Um).',
+                'O caso está comentado no código.'
+              ),
+              'utf8'
+            )
+            writeFileSync(
+              join(a.cwd, 'docs/.IA/verdade/decisoes/a.md'),
+              'Status: aceita\n\n# A\n\nMudei.\n',
+              'utf8'
+            )
+          }
+          return r
+        },
+        conferente: OK_TUDO
+      })
+      const n = resumoArm(resumo)
+      assert(
+        n.retirados === 1 &&
+          n.juntados === 1 &&
+          n.corrigidos === 1 &&
+          n.encurtados === 1 &&
+          n.ponteiros === 1 &&
+          n.mantidos === 1 &&
+          n.revisados === 6 &&
+          n.semVeredito === 0 &&
+          n.linhasDepois < n.linhasAntes &&
+          n.custoUsd === 1,
+        JSON.stringify([n, resumo.precisaDePessoa])
+      )
+      const t = lerArm(c)
+      assert(
+        !t.includes('## Um') &&
+          !t.includes('## Dois') &&
+          t.includes('e com o Dois') &&
+          t.includes('## Seis\n\nSintoma do Seis.'),
+        t
+      )
+      assert(
+        readFileSync(join(c.ia, 'verdade/frete.md'), 'utf8').includes('comentado no código') &&
+          readFileSync(join(c.ia, 'verdade/decisoes/a.md'), 'utf8') === adr,
+        'verdade/ADR'
+      )
+      assert(
+        titulosConferidos(chamadas.find((x) => x.papel === 'conferente').prompt).join() ===
+          'Um,Dois,Tres,Quatro,Cinco',
+        'conferidos'
+      )
+      assert(
+        resumo.revisao.repositorios[0].armadilhas.retirados === 1 && !resumo.precisaDePessoa.length,
+        JSON.stringify(resumo.revisao)
+      )
+      assert(
+        commitsDaDoc(c)[0].assunto.includes('armadilhas: 2 item(ns) saíram, 3 mudaram'),
+        commitsDaDoc(c)[0].assunto
+      )
+      assert(Object.keys(lerRev(c).repositorios.Repo.armadilhas.itens).length === 4, 'marcas')
+      assert(!pedirRevisao(c, DEPOIS(120)).enfileirado, 'a revisão se revisou')
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+for (const [nome, plano, rx, extra] of [
+  [
+    '"código já diz" com citação que não está no arquivo',
+    {
+      corpo: null,
+      resposta: {
+        veredito: 'retirar',
+        regra: 'codigo-ja-diz',
+        onde: 'src/comentado.ts',
+        citacao: 'uma frase que ninguém escreveu'
+      }
+    },
+    /não está em src\/comentado\.ts/
+  ],
+  [
+    'ponteiro para página sem a frase',
+    {
+      corpo: 'Regra: `verdade/frete.md`.',
+      resposta: {
+        veredito: 'ponteiro',
+        regra: 'esta-na-verdade',
+        onde: 'verdade/frete.md',
+        citacao: 'O frete é grátis sempre.'
+      }
+    },
+    /não tem a frase citada/
+  ],
+  ['"manter" com o item mudado', { corpo: 'Outra coisa.' }, /"manter" e o item mudou/],
+  [
+    '"não conferi" que retira',
+    {
+      corpo: null,
+      resposta: { verdade: 'nao-conferi', veredito: 'retirar', regra: 'ambiente-ou-teste' }
+    },
+    /"nao-conferi" nunca tira/
+  ],
+  [
+    'item fora do lote mexido',
+    {},
+    /não é deste lote|é novo/,
+    (t) => `${t}\n## Inventado\n\nNovo.\n`
+  ],
+  ['item sem resposta', { resposta: { titulo: 'Outro nome' } }, /sem resposta completa/]
+])
+  await verificar(
+    `(ARM-4) a máquina recusa ${nome}: volta uma vez; persistindo, desfaz o lote e vai a uma pessoa`,
+    async () => {
+      const c = cenarioArmadilhas(['Um', 'Dois'])
+      try {
+        const antes = lerArm(c)
+        const { resumo, chamadas } = await correrRevisao(c, {
+          escritor: (a) => {
+            const r = escritorDe({ Um: plano })(
+              a.prompt.startsWith('# Correção')
+                ? { ...a, prompt: '## Os itens do lote\n\n## Um\n## Dois\n' }
+                : a
+            )
+            if (extra && !a.prompt.startsWith('# Correção'))
+              writeFileSync(join(a.cwd, ARM), extra(readFileSync(join(a.cwd, ARM), 'utf8')), 'utf8')
+            return r
+          }
+        })
+        const e = chamadas.filter((x) => x.papel === 'escritor')
+        assert(e.length === 2 && rx.test(e[1].prompt), e[1]?.prompt ?? String(e.length))
+        assert(!chamadas.some((x) => x.papel === 'conferente') && lerArm(c) === antes, lerArm(c))
+        assert(
+          resumo.precisaDePessoa.some((x) => x.includes('armadilhas')) &&
+            resumoArm(resumo).revisados === 0,
+          JSON.stringify(resumo.precisaDePessoa)
+        )
+        assert(
+          P.retratoDaDocumentacao({ home: c.home, apelido: APELIDO }).armadilhasSemMarca.Repo === 2,
+          'marcou'
+        )
+      } finally {
+        c.limpar()
+      }
+    }
+  )
+
+await verificar(
+  '(ARM-5) o conferente recusa uma retirada: volta ao escritor e, persistindo, só aquele item é restaurado no lugar dele',
+  async () => {
+    const c = cenarioArmadilhas(['Um', 'Dois', 'Tres'])
+    try {
+      const retira = { corpo: null, resposta: { veredito: 'retirar', regra: 'ambiente-ou-teste' } }
+      const { resumo, chamadas } = await correrRevisao(c, {
+        escritor: (a) =>
+          a.prompt.startsWith('# Correção')
+            ? arm([{ ...manter('Um'), ...retira.resposta }])
+            : escritorDe({
+                Um: retira,
+                Dois: { corpo: 'Curto.', resposta: { veredito: 'encurtar' } }
+              })(a),
+        conferente: (a) =>
+          arm(
+            titulosConferidos(a.prompt).map((titulo) => ({
+              titulo,
+              ok: titulo !== 'Um',
+              porque: 'é verdade e ninguém diz'
+            }))
+          )
+      })
+      const conf = chamadas.filter((x) => x.papel === 'conferente')
+      assert(
+        conf.length === 2 && titulosConferidos(conf[1].prompt).join() === 'Um',
+        String(conf.length)
+      )
+      const t = lerArm(c)
+      assert(
+        t.indexOf('## Um') > 0 &&
+          t.indexOf('## Um') < t.indexOf('## Dois') &&
+          t.includes('Sintoma do Um.') &&
+          t.includes('## Dois\n\nCurto.'),
+        t
+      )
+      const n = resumoArm(resumo)
+      assert(
+        n.retirados === 0 &&
+          n.semVeredito === 1 &&
+          n.encurtados === 1 &&
+          resumo.precisaDePessoa.some((x) => x.includes('"Um"')),
+        JSON.stringify(n)
+      )
+      assert(
+        P.retratoDaDocumentacao({ home: c.home, apelido: APELIDO }).armadilhasSemMarca.Repo === 1,
+        'marcou o recusado'
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(ARM-6) teto no meio: o feito fica marcado e o resto volta na hora seguinte',
+  async () => {
+    const titulos = Array.from({ length: 25 }, (_, i) => `Item ${i + 1}`)
+    const c = cenarioArmadilhas(titulos)
+    try {
+      const caro = (a) => ({ resultado: escritorDe({})(a), custoUsd: 7 })
+      const um = await correrRevisao(c, { escritor: caro })
+      assert(
+        um.chamadas.length === 1 &&
+          resumoArm(um.resumo).revisados === 20 &&
+          um.resumo.avisos.some((x) => /armadilhas pararam no teto/.test(x)),
+        JSON.stringify(um.resumo.avisos)
+      )
+      assert(
+        P.retratoDaDocumentacao({ home: c.home, apelido: APELIDO }).armadilhasSemMarca.Repo === 5,
+        'marcas'
+      )
+      assert(pedirRevisao(c, DEPOIS(120)).enfileirado, 'não voltou')
+      const dois = await correrRevisao(c, {
+        agora: DEPOIS(121),
+        enfileirar: false,
+        escritor: escritorDe({})
+      })
+      assert(titulosDoLote(dois.chamadas[0].prompt).length === 5, dois.chamadas[0].prompt)
+      assert(P.TETO_DAS_ARMADILHAS_USD === 6, 'teto')
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(ARM-7) o mesmo item que falha 3 vezes para de ser enfileirado; editado, volta',
+  async () => {
+    const c = cenarioArmadilhas(['Um'])
+    try {
+      for (let i = 1; i <= 3; i++) {
+        assert(pedirRevisao(c, DEPOIS(60 * i)).enfileirado, `tentativa ${i}`)
+        await correrRevisao(c, {
+          agora: DEPOIS(60 * i),
+          enfileirar: false,
+          escritor: () => {
+            throw new Error('caiu')
+          }
+        })
+      }
+      assert(!pedirRevisao(c, DEPOIS(600)).enfileirado, 'insistiu')
+      writeFileSync(
+        join(c.ia, 'ARMADILHAS.md'),
+        lerArm(c).replace('Sintoma', 'Outro sintoma'),
+        'utf8'
+      )
+      assert(pedirRevisao(c, DEPOIS(660)).enfileirado, 'editado não voltou')
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+const COM_NOMES = (t) =>
+  t === 'Um'
+    ? 'Sintoma: `formatarCFOP` erra em `src/rota.ts`.\nComo evitar: chame antes.'
+    : `Cuidado com o ${t}.`
+const soDoUm = (planos) => (a) =>
+  escritorDe(planos)(
+    a.prompt.startsWith('# Correção') ? { ...a, prompt: '## Os itens do lote\n\n## Um\n' } : a
+  )
+
+await verificar(
+  '(ARM-8) encurtar que perde nome de código é recusado com o nome na mensagem e passa depois que o escritor o repõe',
+  async () => {
+    const c = cenarioArmadilhas(['Um', 'Dois'], { corpo: COM_NOMES })
+    try {
+      const encurtar = (corpo) => soDoUm({ Um: { corpo, resposta: { veredito: 'encurtar' } } })
+      const { resumo, chamadas } = await correrRevisao(c, {
+        escritor: (a, n) =>
+          encurtar(
+            n === 1 ? 'Curto, em `src/rota.ts`.' : 'Curto: `formatarCFOP`, em `src/rota.ts`.'
+          )(a),
+        conferente: OK_TUDO
+      })
+      const e = chamadas.filter((x) => x.papel === 'escritor')
+      assert(
+        e.length === 2 && /nem no que sobrou do item[^\n]*`formatarCFOP`/.test(e[1].prompt),
+        e[1]?.prompt
+      )
+      assert(
+        resumoArm(resumo).encurtados === 1 &&
+          lerArm(c).includes('Curto: `formatarCFOP`') &&
+          !resumo.precisaDePessoa.length,
+        JSON.stringify(resumo.precisaDePessoa)
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar('(ARM-9) ponteiro com todos os nomes na página apontada passa', async () => {
+  const c = cenarioArmadilhas(['Um'], { corpo: COM_NOMES })
+  try {
+    escreverPagina(
+      c,
+      'verdade/cfop.md',
+      '# CFOP\n\nA função `formatarCFOP` de `src/rota.ts` roda antes de gravar.\n'
+    )
+    const { resumo, chamadas } = await correrRevisao(c, {
+      escritor: soDoUm({
+        Um: {
+          corpo: 'Regra: `verdade/cfop.md`.',
+          resposta: {
+            veredito: 'ponteiro',
+            regra: 'esta-na-verdade',
+            onde: 'verdade/cfop.md',
+            citacao: 'roda antes de gravar'
+          }
+        }
+      }),
+      conferente: OK_TUDO
+    })
+    assert(
+      chamadas.filter((x) => x.papel === 'escritor' && eDasArmadilhas(x)).length === 1 &&
+        resumoArm(resumo).ponteiros === 1,
+      JSON.stringify(resumo.precisaDePessoa)
+    )
+  } finally {
+    c.limpar()
+  }
+})
+
+for (const [nome, tituloNovo] of [
+  ['com outras palavras', 'Um renomeado'],
+  ['só na caixa', 'UM']
+])
+  await verificar(
+    `(ARM-10) título trocado ${nome} num encurtar é recusado; persistindo, só aquele item volta`,
+    async () => {
+      const c = cenarioArmadilhas(['Um', 'Dois'])
+      try {
+        const antes = lerArm(c)
+        const { resumo, chamadas } = await correrRevisao(c, {
+          escritor: (a, n) => {
+            if (n > 1) return arm([{ ...manter('Um'), veredito: 'encurtar' }])
+            writeFileSync(
+              join(a.cwd, ARM),
+              antes
+                .replace('## Um\n', `## ${tituloNovo}\n`)
+                .replace('Sintoma do Um.', 'Curto.')
+                .replace('Sintoma do Dois.', 'Curto também.'),
+              'utf8'
+            )
+            return arm(['Um', 'Dois'].map((t) => ({ ...manter(t), veredito: 'encurtar' })))
+          },
+          conferente: OK_TUDO
+        })
+        assert(/fica exatamente como está/.test(chamadas[1].prompt), chamadas[1].prompt)
+        const t = lerArm(c)
+        assert(
+          t.includes('## Um\n\nSintoma do Um.') &&
+            !t.includes(`## ${tituloNovo}\n`) &&
+            t.includes('Curto também.'),
+          t
+        )
+        const n = resumoArm(resumo)
+        assert(
+          n.encurtados === 1 &&
+            n.semVeredito === 1 &&
+            titulosConferidos(chamadas.at(-1).prompt).join() === 'Dois',
+          JSON.stringify([n, resumo.precisaDePessoa])
+        )
+        assert(
+          P.retratoDaDocumentacao({ home: c.home, apelido: APELIDO }).armadilhasSemMarca.Repo === 1,
+          'marcou'
+        )
+      } finally {
+        c.limpar()
+      }
+    }
+  )
+
 console.log(falhou ? `\n${falhou} falha(s)` : '\nTodos os cenários passaram.')
 process.exit(falhou ? 1 : 0)
