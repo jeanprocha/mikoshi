@@ -8292,6 +8292,18 @@ await verificar('(ENV-3) ponta a ponta: item `base-andou` com commit DECLARADO v
   }
 })
 
+await verificar('(ENV-3b) ponta a ponta com card de task: o escritor recebe `card T3`, sem retrato, e a passada fecha bem', async () => {
+  const { c, nosso } = cenarioDoEnvio()
+  try {
+    E.declararEnvio({ home: c.home, apelido: APELIDO, repositorio: 'Repo', commit: nosso, card: 'T3', agora: AGORA })
+    const { resumo, chamadas } = await rodar(c, { itens: P.lerFila(c.home, APELIDO), escritor: NADA_A_FAZER })
+    const prompt = chamadas[0]?.prompt ?? ''
+    assert(resumo.ok && prompt.includes(`commit \`${nosso.slice(0, 8)}\` — card T3`) && !prompt.includes('retrato do card: `'), `${JSON.stringify(resumo.falhas)} ${prompt.slice(0, 1500)}`)
+  } finally {
+    c.limpar()
+  }
+})
+
 await verificar('(ENV-4) o mesmo sem declaração (ou declarado em outro repositório) continua "só commits de fora", sem sessão', async () => {
   const { c, nosso } = cenarioDoEnvio()
   try {
@@ -8301,6 +8313,20 @@ await verificar('(ENV-4) o mesmo sem declaração (ou declarado em outro reposit
     assert(!chamadas.length && r.estado === 'sem-trabalho' && /só commits de fora/.test(r.motivo) && !('enviosNossos' in r), JSON.stringify(r))
   } finally {
     c.limpar()
+  }
+})
+
+await verificar('(ENV-6) card de task (projeto sem Azure): grava, lê e sai no pedido ao escritor, sem retrato e sem erro', () => {
+  const home = mkdtempSync(join(tmpdir(), 'envios-task-'))
+  try {
+    mkdirSync(join(home, 'tasks', APELIDO), { recursive: true })
+    for (const [i, card] of ['T3', 'P12', '22143.1'].entries()) {
+      const d = E.declararEnvio({ home, apelido: APELIDO, repositorio: 'Repo', commit: `abc123${i}`, card, agora: AGORA })
+      assert(d.ok && d.declarado, `${card}: ${JSON.stringify(d)}`)
+    }
+    assert(E.lerEnvios({ home, apelido: APELIDO }).map((e) => e.card).join() === 'T3,P12,22143.1', JSON.stringify(E.lerEnvios({ home, apelido: APELIDO })))
+  } finally {
+    rmSync(home, { recursive: true, force: true })
   }
 })
 
@@ -8314,7 +8340,7 @@ await verificar('(ENV-5) o registro: idempotente, cada validação recusa sem gr
     const bom = { home, apelido: APELIDO, repositorio: 'Core', commit: 'ABC1234', agora: AGORA }
     for (const ruim of [
       { apelido: 'Nao Vale' }, { apelido: '../x' }, { apelido: 'semprojeto' }, { repositorio: 'a/b' }, { repositorio: '' },
-      { commit: 'abc12' }, { commit: 'zzzzzzz' }, { commit: 'a'.repeat(41) }, { commit: undefined }, { card: '12' }, { card: '0123' }, { card: 'T3' }
+      { commit: 'abc12' }, { commit: 'zzzzzzz' }, { commit: 'a'.repeat(41) }, { commit: undefined }, { card: '12' }, { card: '0123' }, { card: 'T0' }, { card: 'X3' }
     ]) {
       const r = E.declararEnvio({ ...bom, ...ruim })
       assert(r.ok === false && typeof r.erro === 'string' && r.erro, `${JSON.stringify(ruim)} -> ${JSON.stringify(r)}`)

@@ -60,6 +60,7 @@ import {
 } from './mcp-leitura.mjs'
 import { dispararPassadaPeloServico } from './disparo-da-passada.mjs'
 import { criarChamadaAWeb } from './mcp-web.mjs'
+import { repositoriosDoProjeto } from './repositorios-do-projeto.mjs'
 import { cartaoFoiLido, identidadeDaSessao, pastaDeLidosPadrao } from './mcp-lidos.mjs'
 import { executorDe } from './chave-da-sessao.mjs'
 import {
@@ -1689,7 +1690,8 @@ export function ferramentasDeEscrita({
             const lista = cfg.corpo?.git?.repositorios
             if (!cfg.respondeu || !Array.isArray(lista)) throw new Error(cfg.mensagem ?? 'resposta sem a lista de repositórios')
             // O nome do repositório é a última parte da pasta dele na ficha (o mesmo que configuracao_do_projeto mostra).
-            repositorios = lista.map((r) => (ehTexto(r?.pasta) ? r.pasta.replace(/\/+$/, '').split('/').pop() : undefined)).filter(Boolean)
+            // Lista vazia não é "sem repositório": no projeto de pasta única ele é a própria pasta.
+            repositorios = repositoriosDoProjeto({ casa, apelido, daWeb: lista }).map((r) => (ehTexto(r?.pasta) ? r.pasta.replace(/\/+$/, '').split('/').pop() : undefined)).filter(Boolean)
           } catch (e) {
             throw new Error(`não consegui ler os repositórios de ${apelido} para conferir a \`fonte\` (${e.message}). Nada foi gravado. Tente de novo, ou registre sem \`documentar\` e sem \`decisoes\`.`)
           }

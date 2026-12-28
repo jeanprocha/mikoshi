@@ -199,6 +199,13 @@ export function exigirProjeto(casa, apelido) {
 const pastaDosCards = (casa, apelido) => join(casa, 'tasks', apelido, PASTA_DA_REFERENCIA_DO_AZURE)
 
 /**
+ * A lista dos cards do Azure guardados, ou null no projeto que não os tem (sem Azure, ou antes da primeira leitura). É a mesma pergunta para
+ * `consultar_card` e para a pendência sem card (registrar-pendencia.mjs): duas verificações divergiriam.
+ */
+export const indiceDosCards = (casa, apelido) =>
+  lerTexto(join(pastaDosCards(casa, apelido), 'indice.md'))
+
+/**
  * 02/12 (primeiro uso real do `consultar_card`): a sessão pediu `ver_task` com o número do card e levou só "a task não existe". Card do
  * Azure não é mais task; quando o id pedido é o número de um card que a plataforma conhece, a recusa diz qual ferramenta o lê.
  */
@@ -1303,7 +1310,7 @@ export function ferramentasDeLeitura({ casa, pastaDeLidos = pastaDeLidosPadrao()
             throw new Error(
               '`agora` lê um card por vez: passe o `codigo`. Para a lista, chame sem `agora`; para atualizar todos os cards, Sincronizar_Azure.'
             )
-          const indice = lerTexto(join(pasta, 'indice.md'))
+          const indice = indiceDosCards(casa, apelido)
           if (indice === null)
             throw new Error(
               `o projeto ${apelido} não tem cards do Azure guardados: ou ele não está ligado ao Azure DevOps (Configuração → Git, na web), ou a primeira leitura ainda não rodou`

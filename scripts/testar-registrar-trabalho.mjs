@@ -569,6 +569,61 @@ ok(
   j(s23)
 )
 
+// Projeto de UM repositório: a web devolve a lista vazia e a pasta do projeto é o repositório.
+const casaUnica = novaCasa()
+const pastaUnica = join(raiz, 'projetos', 'dkt')
+mkdirSync(join(pastaUnica, '.git'), { recursive: true })
+writeFileSync(
+  join(casaUnica, 'mikoshi-web', 'projetos.json'),
+  j([{ apelido: 'dkt', pasta: pastaUnica }])
+)
+mkdirSync(join(casaUnica, 'tasks', 'dkt'), { recursive: true })
+const semLista = {
+  ...deps,
+  fetchFn: async () => new Response(j({ git: { repositorios: [] } }), { status: 200 })
+}
+const doDkt = (fonte) => ({
+  ...base,
+  projeto: 'dkt',
+  card: 'T3',
+  documentar: 'A rota de ordens devolve cliente null quando a ordem não tem cliente.',
+  fonte
+})
+const antesDaUnica = enfileiradas.length
+const u1 = await R.registrarPorConta({
+  home: casaUnica,
+  entrada: doDkt('dkt/app/Services/X.php'),
+  ...semLista
+})
+ok(
+  'pasta única: a fonte com o nome da pasta é aceita e o pedido vai para esse repositório',
+  u1.ok === true && enfileiradas.length === antesDaUnica + 1 && enfileiradas.at(-1).so === 'dkt',
+  j(u1)
+)
+const u2 = await R.registrarPorConta({
+  home: casaUnica,
+  entrada: doDkt('Outro/app/X.php'),
+  ...semLista
+})
+ok(
+  'pasta única: nome errado é recusado listando o que existe',
+  u2.ok === false &&
+    /Os que existem: "dkt"/.test(u2.erro) &&
+    enfileiradas.length === antesDaUnica + 1,
+  j(u2)
+)
+rmSync(join(pastaUnica, '.git'), { recursive: true })
+const u3 = await R.registrarPorConta({
+  home: casaUnica,
+  entrada: doDkt('dkt/app/X.php'),
+  ...semLista
+})
+ok(
+  'pasta sem .git e lista vazia: segue sem repositório nenhum',
+  u3.ok === false && /\(nenhum\)/.test(u3.erro),
+  j(u3)
+)
+
 rmSync(raiz, { recursive: true, force: true })
 console.log(`\n${total - falhas}/${total} verificações passaram`)
 process.exit(falhas ? 1 : 0)

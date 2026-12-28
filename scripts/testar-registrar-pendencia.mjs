@@ -141,6 +141,9 @@ ok(
 )
 
 const c3 = novaCasa()
+// Com cards do Azure guardados, o card segue obrigatório: é o que as recusas abaixo medem.
+mkdirSync(join(c3, 'tasks', 'rein', 'referencia-do-azure'), { recursive: true })
+writeFileSync(join(c3, 'tasks', 'rein', 'referencia-do-azure', 'indice.md'), '- 22688 card\n')
 const sem = (campo) => Object.fromEntries(Object.entries(base).filter(([k]) => k !== campo))
 for (const [nome, entrada, esperado] of [
   ['sem card', sem('card'), /card:/],
@@ -229,6 +232,69 @@ ok(
     'anthropic/requiresUserInteraction'
   ] === true
 )
+
+// Card de task, e sem card: projeto sem Azure (sem a lista de cards guardada) e projeto com.
+const comAzure = (casa) => {
+  mkdirSync(join(casa, 'tasks', 'rein', 'referencia-do-azure'), { recursive: true })
+  writeFileSync(join(casa, 'tasks', 'rein', 'referencia-do-azure', 'indice.md'), '- 22688 card\n')
+  return casa
+}
+const c5 = novaCasa()
+const tarefa = T.criarTask({
+  home: c5,
+  apelido: 'rein',
+  titulo: 'Task do projeto sem Azure',
+  pedido: 'Uma task qualquer do projeto, para a pendência apontar.',
+  origem: { tipo: 'chat' }
+})
+const s5 = registrar(c5, { card: tarefa.task.id })
+const t5 = T.lerTask({ home: c5, apelido: 'rein', id: s5.id })?.task
+ok(
+  'pendência com task que existe: card é o id e a nota e o texto dizem "task"',
+  s5.ok &&
+    s5.card === tarefa.task.id &&
+    j(t5.origem) ===
+      j({
+        tipo: 'chat',
+        ref: tarefa.task.id,
+        nota: `task ${tarefa.task.id}, por conta, 27/12/2026`
+      }) &&
+    t5.pedido.startsWith(`Task ${tarefa.task.id}. Registrada por uma sessão por conta`),
+  j([s5, t5])
+)
+const antesDaFalta = retrato(c5)
+const s6 = registrar(c5, { card: 'T99', titulo: 'outra' })
+ok(
+  'pendência com task que não existe é recusada',
+  !s6.ok &&
+    /task T99 não existe/.test(s6.erro) &&
+    /Nada foi gravado/.test(s6.erro) &&
+    retrato(c5) === antesDaFalta,
+  j(s6)
+)
+const s7 = R.registrarPendencia({
+  home: c5,
+  entrada: { ...sem('card'), titulo: 'sem card nenhum' },
+  agora
+})
+const t7 = T.lerTask({ home: c5, apelido: 'rein', id: s7.id })?.task
+ok(
+  'sem card em projeto sem Azure: grava, card null, nota só com a origem e a data',
+  s7.ok &&
+    s7.card === null &&
+    j(t7.origem) === j({ tipo: 'chat', nota: 'por conta, 27/12/2026' }) &&
+    t7.pedido.startsWith('Registrada por uma sessão por conta em 27/12/2026.'),
+  j([s7, t7])
+)
+const c6 = comAzure(novaCasa())
+const s8 = R.registrarPendencia({ home: c6, entrada: sem('card') })
+ok(
+  'sem card em projeto com Azure: recusa com a mensagem de hoje',
+  !s8.ok &&
+    s8.erro === 'card: informe o número do card do Azure (de 3 a 9 dígitos). Nada foi gravado.',
+  j(s8)
+)
+ok('com Azure, o número do card continua valendo', registrar(c6).ok === true)
 
 rmSync(raiz, { recursive: true, force: true })
 console.log(`\n${total - falhas}/${total} verificações passaram`)

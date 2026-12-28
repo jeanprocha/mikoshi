@@ -29,6 +29,7 @@
 
 import { assuntoDaDificuldade, atividadesVivas, exigirProjeto, normalizarTextoDoCartao } from './mcp-leitura.mjs'
 import { criarChamadaAWeb } from './mcp-web.mjs'
+import { repositoriosDoProjeto } from './repositorios-do-projeto.mjs'
 
 // O porquê que o Jean lê no cartão de permissão (os mesmos tetos do responder_cartao).
 const MIN_PORQUE = 30
@@ -1213,10 +1214,16 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
                 ? 'A ficha deste projeto foi escrita à mão: a web não muda git, repositórios nem integrações dele.'
                 : undefined
           }),
-          repositorios: (Array.isArray(c.git.repositorios) ? c.git.repositorios : []).map((r) =>
+          repositorios: repositoriosDoProjeto({
+            casa,
+            apelido: projeto,
+            daWeb: c.git.repositorios
+          }).map((r) =>
             soOQueTem({
               nome: nomeDaPasta(r.pasta),
               pasta: r.pasta,
+              // Só o repositório deduzido da pasta do projeto a traz (ver repositorios-do-projeto.mjs).
+              deduzido: r.deduzido,
               url: semCredencialNaUrl(r.url),
               branchBase: r.branchBase,
               branchAtual: r.branchAtual,

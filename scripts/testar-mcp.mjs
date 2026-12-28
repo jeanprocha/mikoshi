@@ -5253,6 +5253,59 @@ function conversar(arquivo, linhas, ambiente = {}) {
         j([semConfiguracao.texto, projetoQueNaoExiste.texto])
       )
 
+      // Projeto de UM repositório (28/12): lista vazia na web e a pasta do projeto é o repositório.
+      {
+        const arquivoDosProjetos = join(casa, 'mikoshi-web', 'projetos.json')
+        const projetosDeAntes = readFileSync(arquivoDosProjetos, 'utf8')
+        let nUnicas = 0
+        const ambiente = (base) => ({ host: 'h', pasta: '/x', ...(base ? { branchBase: base } : {}) })
+        const unica = async ({ git = true, ia = {}, daWeb = [] } = {}) => {
+          const pasta = join(raiz, `unica-${++nUnicas}`, 'dkt')
+          mkdirSync(git ? join(pasta, '.git') : pasta, { recursive: true })
+          for (const [onde, ambientes] of Object.entries(ia)) {
+            mkdirSync(join(pasta, onde, 'environment'), { recursive: true })
+            if (ambientes) writeFileSync(join(pasta, onde, 'environment', 'ambientes.json'), j(ambientes))
+          }
+          writeFileSync(arquivoDosProjetos, j([{ apelido: 'rein', pasta }]))
+          leituras = { ...leituras, configuracao: () => de({ ...CONFIG, git: { ...CONFIG.git, repositorios: daWeb } }) }
+          const r = await gravar('configuracao_do_projeto', { projeto: 'rein' })
+          return { pasta, lista: r.dados?.repositorios, r }
+        }
+        const comBase = await unica({ ia: { '.IA': { homologacao: ambiente('develop'), producao: ambiente('main') } } })
+        const [c] = comBase.lista ?? []
+        ok(
+          'configuracao_do_projeto: pasta única deduz o repositório, com a base do único ambiente fora de produção e a frase de onde veio',
+          comBase.lista?.length === 1 && c.nome === 'dkt' && c.pasta === comBase.pasta && c.branchBase === 'develop' && /é o próprio repositório/.test(c.deduzido) && c.deduzido.includes('.IA/environment/ambientes.json') && !c.deduzido.includes('docs/.IA'),
+          j(comBase.r)
+        )
+        const nova = await unica({ ia: { '.IA': { homologacao: ambiente('velha') }, 'docs/.IA': { homologacao: ambiente('nova') } } })
+        const sombra = await unica({ ia: { '.IA': { homologacao: ambiente('velha') }, 'docs/.IA': null } })
+        ok(
+          'configuracao_do_projeto: a docs/.IA vale antes da .IA da raiz, mesmo sem ambientes.json nela',
+          nova.lista?.[0]?.branchBase === 'nova' && nova.lista[0].deduzido.includes('docs/.IA/environment') && sombra.lista?.[0] && !('branchBase' in sombra.lista[0]),
+          j([nova.lista, sombra.lista])
+        )
+        const semBase = [
+          await unica(),
+          await unica({ ia: { '.IA': { homologacao: ambiente('develop'), dev: ambiente('develop') } } }),
+          await unica({ ia: { '.IA': { producao: ambiente('main') } } }),
+          await unica({ ia: { '.IA': { homologacao: ambiente() } } })
+        ]
+        ok(
+          'configuracao_do_projeto: sem arquivo, com dois ambientes, só produção ou sem branchBase, o repositório vem sem base',
+          semBase.every((x) => x.lista?.length === 1 && x.lista[0].nome === 'dkt' && !('branchBase' in x.lista[0]) && /sem branch base/.test(x.lista[0].deduzido)),
+          j(semBase.map((x) => x.lista))
+        )
+        const semGit = await unica({ git: false })
+        const comLista = await unica({ daWeb: [{ pasta: '/p/Api', branchBase: 'homolog' }] })
+        ok(
+          'configuracao_do_projeto: sem .git não deduz; com lista na web nada muda',
+          j(semGit.lista) === j([]) && j(comLista.lista) === j([{ nome: 'Api', pasta: '/p/Api', branchBase: 'homolog' }]),
+          j([semGit.lista, comLista.lista])
+        )
+        writeFileSync(arquivoDosProjetos, projetosDeAntes)
+      }
+
       n0 = desde()
       const qa = await gravar('ficha_de_qa', { projeto: 'rein' })
       const q = qa.dados ?? {}

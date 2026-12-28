@@ -6,12 +6,14 @@
 // equipe, que só corrige o que ficou falso e nunca vira página nova: a regra nova não era documentada (medido: 0 de 8 pontos).
 //
 // O arquivo é `<casa>/tasks/<apelido>/documentacao/envios-nossos.jsonl`, só de acréscimo, uma linha por envio:
-//   { em, repositorio, commit, card: '22685' | null, origem: 'por-conta' }
+//   { em, repositorio, commit, card: '22685' | 'T3' | null, origem: 'por-conta' }
+// `card` é o número do card do Azure ou o id de uma task (projeto sem Azure).
 // Nada aqui lança: a leitura pula linha estragada (a passada não pode cair por causa dela) e a escrita devolve `{ ok: false, erro }`.
 //
-// Arquivo solto da ponte: só importa o Node (quem chama a linha de comando não pode arrastar a passada nem o SDK).
+// Arquivo solto da ponte: só importa o Node e `trabalhos-rapidos.mjs`, que também só importa o Node (quem chama a linha de comando não pode
+// arrastar a passada nem o SDK).
 //
-//   node envios-nossos.mjs declarar --projeto <apelido> --repositorio <Nome> --commit <sha> [--commit <sha>...] [--card <N>] [--home <pasta>]
+//   node envios-nossos.mjs declarar --projeto <apelido> --repositorio <Nome> --commit <sha> [--commit <sha>...] [--card <N|T3>] [--home <pasta>]
 //   node envios-nossos.mjs listar --projeto <apelido> [--home <pasta>]
 // `--commit` se repete porque um envio leva todos os commits que subiram, não só o último; se um for inválido, nada é gravado.
 // Uma linha JSON no stdout; saída 0 se deu certo, 2 se não.
@@ -19,11 +21,14 @@ import { appendFileSync, mkdirSync, readFileSync, realpathSync, statSync } from 
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { ID_RE } from './trabalhos-rapidos.mjs'
 
 export const APELIDO_RE = /^[a-z0-9][a-z0-9-]{0,39}$/
 const REPOSITORIO_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,59}$/
 const COMMIT_RE = /^[0-9a-f]{7,40}$/
 const CARD_RE = /^[1-9]\d{2,8}$/
+// O número do card ou o id de task, o mesmo que o registro do trabalho aceita.
+const ehCard = (v) => CARD_RE.test(v) || ID_RE.test(v)
 
 export const NOME_DOS_ENVIOS = 'envios-nossos.jsonl'
 
@@ -61,7 +66,7 @@ export function lerEnvios({ home, apelido } = {}) {
       if (!ehTexto(e.commit) || !COMMIT_RE.test(e.commit)) continue
       const par = `${e.repositorio} ${e.commit}`
       if (porPar.has(par)) continue
-      porPar.set(par, { ...e, card: ehTexto(e.card) && CARD_RE.test(e.card) ? e.card : null })
+      porPar.set(par, { ...e, card: ehTexto(e.card) && ehCard(e.card) ? e.card : null })
     }
     return [...porPar.values()]
   } catch {
@@ -98,9 +103,9 @@ export function declararEnvios({ home, apelido, repositorio, commits, card, agor
   }
   const semCard = card === undefined || card === null || card === ''
   const numero = semCard ? null : String(card)
-  if (!semCard && !CARD_RE.test(numero))
+  if (!semCard && !ehCard(numero))
     return recusa(
-      `card inválido: ${JSON.stringify(card)} (é o número do card do Azure, de 3 a 9 dígitos, ou fica de fora).`
+      `card inválido: ${JSON.stringify(card)} (é o número do card do Azure, de 3 a 9 dígitos, o id de uma task como T3, ou fica de fora).`
     )
   try {
     // Sem a pasta, o apelido está errado: criar aqui deixaria o envio num projeto que passada nenhuma lê.

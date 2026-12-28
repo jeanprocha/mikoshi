@@ -8,12 +8,12 @@
 // A pendência é criada pelo mesmo `criarTask` das demais. A origem é `chat`, que já é a das conversas do Claude Code (o mesmo `por: 'chat'` do
 // registro de trabalho); o que distingue a sessão por conta é a marca `via: por-conta` no histórico, a nota da origem e o começo do texto.
 //
-//   node registrar-pendencia.mjs [--home <pasta>]   (um objeto JSON no stdin: projeto, card, titulo, texto, nivel?)
+//   node registrar-pendencia.mjs [--home <pasta>]   (um objeto JSON no stdin: projeto, card?, titulo, texto, nivel?)
 // Uma linha JSON no stdout; saída 0 se gravou (ou se já existia), 2 se não.
 import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { pathToFileURL } from 'node:url'
-import { exigirProjeto } from './mcp-leitura.mjs'
+import { exigirProjeto, indiceDosCards } from './mcp-leitura.mjs'
 import {
   MAX_PEDIDO,
   MAX_TITULO,
@@ -49,7 +49,7 @@ const saida = (task, card, repetida) => ({
   ok: true,
   id: task.id,
   titulo: task.titulo,
-  card,
+  card: card ?? null,
   nivel: task.titulo.startsWith(MARCA_DE_IMPORTANTE) ? 'importante' : 'normal',
   repetida
 })
@@ -94,10 +94,21 @@ export function registrarPendencia({ home, entrada, agora = new Date() } = {}) {
         `chave desconhecida: ${estranhas.join(', ')}. As que valem: ${CHAVES.join(', ')}`
       )
     const apelido = exigirProjeto(home, entrada.projeto)
+    // O que liga a pendência a alguém daqui a um mês: o número do card do Azure ou o id de uma task QUE EXISTE (28/12/2026: projeto sem
+    // Azure só tem a task para isso). Sem nenhum dos dois, só no projeto sem cards guardados: onde há card, ele continua obrigatório.
     const card = cardDoTrabalho(entrada.card)
-    // Id de task não serve aqui: o que liga a pendência a alguém daqui a um mês é o número do card.
-    if (card === undefined || !/^\d{3,9}$/.test(card))
+    const ehCard = card !== undefined && /^\d{3,9}$/.test(card)
+    if (card === undefined && indiceDosCards(home, apelido) !== null)
       return recusa('card: informe o número do card do Azure (de 3 a 9 dígitos)')
+    if (card !== undefined && !ehCard) {
+      const lidas = listarTasks({ home, apelido })
+      if (!lidas.ok) return recusa(`não consegui ler as tasks de ${apelido}: ${lidas.erro}`)
+      if (!lidas.tasks.some((t) => t.id === card))
+        return recusa(
+          `card: a task ${card} não existe neste projeto (informe o id de uma task que exista ou o número do card do Azure)`
+        )
+    }
+    const rotulo = card === undefined ? '' : `${ehCard ? 'card' : 'task'} ${card}`
     const nivel = entrada.nivel ?? 'normal'
     if (!NIVEIS.includes(nivel))
       return recusa(`nivel: é "importante" ou "normal" (veio ${JSON.stringify(entrada.nivel)})`)
@@ -123,7 +134,8 @@ export function registrarPendencia({ home, entrada, agora = new Date() } = {}) {
       month: '2-digit',
       year: 'numeric'
     }).format(agora)
-    const pedido = `Card ${card}. Registrada por uma sessão por conta em ${data}.\n\n${texto}`
+    const inicio = rotulo ? `${rotulo[0].toUpperCase()}${rotulo.slice(1)}. ` : ''
+    const pedido = `${inicio}Registrada por uma sessão por conta em ${data}.\n\n${texto}`
     if (pedido.length > MAX_PEDIDO)
       return recusa(
         `texto: passa do limite de ${MAX_PEDIDO - (pedido.length - texto.length)} caracteres (tem ${texto.length})`
@@ -134,8 +146,12 @@ export function registrarPendencia({ home, entrada, agora = new Date() } = {}) {
       apelido,
       titulo,
       pedido,
-      // A nota é o que a tela e o `pendencia.md` mostram no lugar da data: leva o card e a data.
-      origem: { tipo: 'chat', ref: card, nota: `card ${card}, por conta, ${data}` },
+      // A nota é o que a tela e o `pendencia.md` mostram no lugar da data: leva o card ou a task, quando há, e a data.
+      origem: {
+        tipo: 'chat',
+        ...(card === undefined ? {} : { ref: card }),
+        nota: `${rotulo ? `${rotulo}, ` : ''}por conta, ${data}`
+      },
       via: VIA_POR_CONTA,
       agora
     })
