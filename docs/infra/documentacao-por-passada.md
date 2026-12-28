@@ -211,6 +211,8 @@ Dentro da revisão, em todo repositório documentável com `ARMADILHAS.md`, depo
   sem o "ok" dele, persistindo, só aquele item volta a ser o que era.
 - **No `revisao.json`,** por repositório: `armadilhas.itens` (`<hash do título e corpo>: { em, veredito, codigo }`) e `armadilhas.falhas`
   (depois de 3 falhas o mesmo texto deixa de entrar; editar o item, ou apagar a chave, o traz de volta).
+- **Pendência não some.** A regra `pendencia` (defeito, lacuna, a resolver) é separada de `diario`. Item retirado como `pendencia` e confirmado vira
+  pendência do projeto (uma aberta de mesmo título vale), com os ids em `armadilhas.pendenciasCriadas` e no commit; se não der para criar, o item fica.
 - **Onde ver.** `armadilhas` por repositório no resumo (`itensDaPagina`, `revisados`, `mantidos`, `encurtados`, `corrigidos`, `juntados`,
   `ponteiros`, `retirados`, `semVeredito`, `linhasAntes`, `linhasDepois`, `custoUsd`), o commit "revisão: ..." e `armadilhasSemMarca` no `estado`.
 

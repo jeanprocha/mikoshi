@@ -9,7 +9,8 @@
 // pedido de documentação, disparo da passada e texto da recusa). Só muda a `via` do registro. Com a passada ligada no projeto, `documentacao.passada`
 // diz se ela foi disparada (28/12: o merge que a sessão acabou de fazer não espera a hora cheia).
 //
-//   node registrar-trabalho.mjs [--home <pasta>]   (um objeto JSON no stdin: projeto, card, assunto, conclusao, documentar?, fonte?, gravado?)
+//   node registrar-trabalho.mjs [--home <pasta>]   (um objeto JSON no stdin: projeto, card, assunto, conclusao, documentar?, fonte?,
+//                                               decisoes?, pendencias?, gravado?)
 // Uma linha JSON no stdout; saída 0 se gravou, 2 se não.
 import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'

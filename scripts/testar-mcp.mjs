@@ -8873,8 +8873,8 @@ else {
   const defReg = defsTR.find((t) => t.name === 'Registrar_Trabalho')
   const defLer = defsTR.find((t) => t.name === 'trabalhos_rapidos')
   ok(
-    'tools/list: Registrar_Trabalho obriga o cartão, tem o nome de exibição e as chaves em ordem alfabética (assunto, card, conclusao, documentar, fonte, gravado, projeto); obrigatórios assunto, conclusao e projeto',
-    defReg?._meta?.['anthropic/requiresUserInteraction'] === true && defReg.title === 'Registrar Trabalho' && defReg.annotations.readOnlyHint === false && j(Object.keys(defReg.inputSchema.properties)) === j(['assunto', 'card', 'conclusao', 'documentar', 'fonte', 'gravado', 'projeto']) && j(Object.keys(defReg.inputSchema.properties)) === j(Object.keys(defReg.inputSchema.properties).sort()) && j(defReg.inputSchema.required) === j(['assunto', 'conclusao', 'projeto']) && /^GRAVA /.test(defReg.description),
+    'tools/list: Registrar_Trabalho obriga o cartão, tem o nome de exibição e as chaves em ordem alfabética (assunto, card, conclusao, decisoes, documentar, fonte, gravado, pendencias, projeto); obrigatórios assunto, conclusao e projeto',
+    defReg?._meta?.['anthropic/requiresUserInteraction'] === true && defReg.title === 'Registrar Trabalho' && defReg.annotations.readOnlyHint === false && j(Object.keys(defReg.inputSchema.properties)) === j(['assunto', 'card', 'conclusao', 'decisoes', 'documentar', 'fonte', 'gravado', 'pendencias', 'projeto']) && j(Object.keys(defReg.inputSchema.properties)) === j(Object.keys(defReg.inputSchema.properties).sort()) && j(defReg.inputSchema.required) === j(['assunto', 'conclusao', 'projeto']) && /^GRAVA /.test(defReg.description),
     j(defReg)
   )
   ok(

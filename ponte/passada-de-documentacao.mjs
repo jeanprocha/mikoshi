@@ -78,10 +78,11 @@ import {
   chaveDeTituloDito,
   tipoDoArquivo
 } from './conferencia-das-bases.mjs'
-import { registrarSobras, tasksAtivas } from './tasks.mjs'
+import { MAX_PEDIDO, MAX_TITULO, registrarSobras, tasksAtivas } from './tasks.mjs'
 import * as docGit from './documentacao-git.mjs'
 import { chaveDaSessao, chaveDoProjeto } from './chave-da-sessao.mjs'
 import { lerEnvios } from './envios-nossos.mjs'
+import { lerTrabalhos, trabalhosDoCard } from './trabalhos-rapidos.mjs'
 import {
   comentariosDoRetrato,
   lerRegistro as lerRegistroReal,
@@ -1303,7 +1304,8 @@ const REGRAS_DA_ARMADILHA = [
   'esta-na-verdade',
   'repete',
   'ambiente-ou-teste',
-  'pendencia-ou-diario',
+  'pendencia',
+  'diario',
   'regra-de-negocio'
 ]
 /** Citação menor que isto casaria com qualquer arquivo e não prova nada. */
@@ -1319,6 +1321,7 @@ export const MISSAO_DAS_ARMADILHAS = (prefixoIA) =>
     '3. Veredito, um só, e APLIQUE-O na página: `manter` (não toque no item, nem em um espaço); `encurtar` (certo, mas cabe em uma ou duas frases); `corrigir` (há frase errada); `juntar` (tire este e faça o item de `juntoCom` dizer os dois); `ponteiro` (uma linha que aponta a página e a seção de `verdade/` onde o fato está); `retirar`.',
     '',
     '## Regras duras',
+    '- Regra `pendencia`: defeito conhecido, lacuna (inclusive de segurança), algo a resolver ou a melhorar. Regra `diario`: o que foi feito, quando, por quem. O item que é pendência sai com `pendencia`: a plataforma o registra como pendência do projeto.',
     '- Nunca retire nem encurte por não ter conseguido conferir: `verdade: "nao-conferi"` é sempre `manter`.',
     '- Ao `encurtar` ou tornar `ponteiro`, nenhum nome de código que o item citava (arquivo, função, método, variável, coluna, classe) pode se perder: cada um continua no texto novo do item ou está na página de `verdade/` apontada; se faltar algum, ele entra numa frase curta no fim do item.',
     '- Em `encurtar`, `corrigir` e `ponteiro` o TÍTULO do item fica exatamente como está, letra por letra (só `retirar` e `juntar` tiram um título).',
@@ -1330,14 +1333,14 @@ export const MISSAO_DAS_ARMADILHAS = (prefixoIA) =>
     '## Como terminar',
     'A ÚLTIMA mensagem termina com UM bloco ```json e nada depois dele, com UMA entrada por item do lote:',
     '```json',
-    '{ "armadilhas": [{ "titulo": "<literal, como estava>", "verdade": "certa" | "parcial" | "falsa" | "nao-conferi", "prova": "<arquivo — o que o código faz>", "regra": "passa" | "codigo-ja-diz" | "esta-na-verdade" | "repete" | "ambiente-ou-teste" | "pendencia-ou-diario" | "regra-de-negocio", "veredito": "manter" | "encurtar" | "corrigir" | "juntar" | "ponteiro" | "retirar", "onde": "...", "citacao": "...", "juntoCom": "<título>", "porque": "..." }] }',
+    '{ "armadilhas": [{ "titulo": "<literal, como estava>", "verdade": "certa" | "parcial" | "falsa" | "nao-conferi", "prova": "<arquivo — o que o código faz>", "regra": "passa" | "codigo-ja-diz" | "esta-na-verdade" | "repete" | "ambiente-ou-teste" | "pendencia" | "diario" | "regra-de-negocio", "veredito": "manter" | "encurtar" | "corrigir" | "juntar" | "ponteiro" | "retirar", "onde": "...", "citacao": "...", "juntoCom": "<título>", "porque": "..." }] }',
     '```'
   ].join('\n')
 
 export const MISSAO_DO_CONFERENTE_DAS_ARMADILHAS = [
   '## Missão desta conferência: ARMADILHAS',
   '',
-  'O escritor tirou ou mudou itens do ARMADILHAS.md. Para CADA título do pedido, leia o item de antes, o que ficou, o código (na pasta de trabalho) e as páginas citadas, e diga se o veredito está certo: `ok: true` só se nada verdadeiro e necessário a quem monta SPEC ou plano se perdeu (ou ficou dito no lugar apontado) e nada falso entrou. Na dúvida, `ok: false` com o porquê. Você não escreve nada.',
+  'O escritor tirou ou mudou itens do ARMADILHAS.md. A regra `pendencia` (defeito, lacuna, a resolver) vira pendência do projeto e `diario` só some: retirada dada como `diario` que ainda deixa algo a resolver é `ok: false`. Para CADA título do pedido, leia o item de antes, o que ficou, o código (na pasta de trabalho) e as páginas citadas, e diga se o veredito está certo: `ok: true` só se nada verdadeiro e necessário a quem monta SPEC ou plano se perdeu (ou ficou dito no lugar apontado) e nada falso entrou. Na dúvida, `ok: false` com o porquê. Você não escreve nada.',
   '',
   'A ÚLTIMA mensagem termina com UM bloco ```json: `{ "armadilhas": [{ "titulo", "ok": true | false, "porque" }] }`.'
 ].join('\n')
@@ -5078,6 +5081,10 @@ async function documentarRepositorio(ctx, p) {
       const autores = new Set(comentariosDoRetrato(retrato).comentarios.map((c) => c.autor))
       for (const e of (ctx.dec?.lerRegistro ?? lerRegistroReal)(home, apelido).values())
         if (String(e.card) === String(card) && e.autor) autores.add(e.autor)
+      // 28/12: a decisão tomada numa sessão por conta não vira comentário no card; o que a prova é o registro do trabalho daquele card. Sem isto a barreira
+      // recusava a origem que a própria plataforma montou, e o pedido (tudo ou nada) caía inteiro. Só ACRESCENTA nomes: os `null` acima seguem valendo.
+      for (const t of trabalhosDoCard(lerTrabalhos({ home, apelido }), card))
+        for (const d of Array.isArray(t.decisoes) ? t.decisoes : []) if (typeof d?.quem === 'string') autores.add(d.quem)
       return [...autores]
     } catch {
       return null
@@ -6791,6 +6798,32 @@ async function documentarRepositorio(ctx, p) {
    * tiram ou mudam (volta uma vez; persistindo, só o item volta a ser o que era). Desfazer aqui é SÓ pela foto do lote: o git da documentação
    * devolveria a página ao último commit e levaria junto os lotes anteriores, que mexem no mesmo arquivo.
    */
+  /** A pendência do item retirado, pelo mesmo caminho da linha de comando (`registrar-pendencia.mjs`), sem card. Nunca lança. */
+  const registrarPendenciaDaArmadilha = async (i) => {
+    try {
+      const { gravarPendencia } = await import('./registrar-pendencia.mjs')
+      const data = dataEmBrasilia(agora())
+      const corpo = i.texto.split('\n').slice(1).join('\n').trim()
+      return gravarPendencia({
+        home,
+        apelido,
+        titulo: i.titulo
+          .replace(/^\[importante\]\s*/i, '')
+          .slice(0, MAX_TITULO)
+          .trim(),
+        pedido:
+          `Retirada do ARMADILHAS.md de ${r.nome} pela revisão de ${data}: é pendência, não armadilha do código.\n\n${corpo}`.slice(
+            0,
+            MAX_PEDIDO
+          ),
+        origem: { tipo: 'chat', nota: `revisão da documentação, ${data}` },
+        via: 'revisao',
+        agora: agora()
+      })
+    } catch (e) {
+      return { ok: false, erro: msg(e) }
+    }
+  }
   const rodarArmadilhas = async () => {
     const rel = `${prefixoIA}/${PAGINA_DA_PODA}`
     const inicial = lerDepois(rel)
@@ -6816,7 +6849,8 @@ async function documentarRepositorio(ctx, p) {
       semVeredito: 0,
       linhasAntes: contarLinhas(inicial),
       linhasDepois: 0,
-      custoUsd: 0
+      custoUsd: 0,
+      pendenciasCriadas: []
     }
     const conferidas = new Map() // chave -> veredito
     const falhar = (lote, motivo) => {
@@ -6883,7 +6917,12 @@ async function documentarRepositorio(ctx, p) {
       const ler = (texto) => {
         const o = ultimoBlocoJson(texto)
         for (const x of Array.isArray(o?.armadilhas) ? o.armadilhas : [])
-          if (x && x.titulo) respostas.set(chaveDeTituloDito(x.titulo), x)
+          if (x && x.titulo)
+            // A regra antiga juntava pendência e diário: tratada como pendência, o lado que não perde nada.
+            respostas.set(
+              chaveDeTituloDito(x.titulo),
+              x.regra === 'pendencia-ou-diario' ? { ...x, regra: 'pendencia' } : x
+            )
       }
       const voltarTudo = () => {
         for (const m of mudouEntre(fotoAntes, fotoDaIA(cwd, prefixoIA))) {
@@ -7214,6 +7253,27 @@ async function documentarRepositorio(ctx, p) {
         if (v?.ok === false) {
           relatorio.precisaDePessoa.push(
             `armadilha "${i.titulo}": o conferente recusou "${respostas.get(i.chave).veredito}" (${v.porque || 'sem motivo'}) e o item ficou como estava`
+          )
+          item.estado = 'precisa-de-pessoa'
+        }
+      }
+      // Pendência retirada e confirmada vira task ANTES de a retirada valer: se não der para registrar, o item volta (nada se perde).
+      for (const i of mudam()) {
+        const x = respostas.get(i.chave)
+        if (semOk.includes(i) || x.veredito !== 'retirar' || x.regra !== 'pendencia') continue
+        if (ensaio) {
+          resumo.avisos.push(`${r.nome}: ensaio: "${i.titulo}" viraria pendência do projeto`)
+          continue
+        }
+        const g = await registrarPendenciaDaArmadilha(i)
+        if (g.ok) {
+          if (!n.pendenciasCriadas.includes(g.task.id)) n.pendenciasCriadas.push(g.task.id)
+        } else {
+          semOk.push(i)
+          writeFileSync(join(cwd, rel), restaurarArmadilha(lerDepois(rel), antes, i.chave), 'utf8')
+          falhas[i.hash] = (falhas[i.hash] ?? 0) + 1
+          relatorio.precisaDePessoa.push(
+            `armadilha "${i.titulo}": não consegui registrar a pendência (${curto(g.erro, 200)}) e o item ficou na página`
           )
           item.estado = 'precisa-de-pessoa'
         }
@@ -7610,7 +7670,7 @@ function fecharPassada(ctx, itens, resumo) {
               .map((x) => `- "${curto(x.titulo, 120)}": ${x.regra ?? 'sem regra'}${x.para ? ` (${curto(x.para, 120)})` : ''}`)
               .join('\n')}${(repo.encurtados ?? []).map((x) => `\n- encurtado "${curto(x.titulo, 120)}" (${x.linhasAntes} para ${x.linhasDepois} linhas, regra em ${curto(x.para, 120)})`).join('')}`
           : eRevisao
-          ? `revisão: ${dataEmBrasilia(agora())}, ${repo.revisao?.paginasRevisadas?.length ?? 0} página(s) revisada(s)${repo.armadilhas ? `; armadilhas: ${repo.armadilhas.retirados + repo.armadilhas.juntados} item(ns) saíram, ${repo.armadilhas.encurtados + repo.armadilhas.corrigidos + repo.armadilhas.ponteiros} mudaram` : ''}\n\n${corpo}`
+          ? `revisão: ${dataEmBrasilia(agora())}, ${repo.revisao?.paginasRevisadas?.length ?? 0} página(s) revisada(s)${repo.armadilhas ? `; armadilhas: ${repo.armadilhas.retirados + repo.armadilhas.juntados} item(ns) saíram, ${repo.armadilhas.encurtados + repo.armadilhas.corrigidos + repo.armadilhas.ponteiros} mudaram${repo.armadilhas.pendenciasCriadas?.length ? `; pendências ${repo.armadilhas.pendenciasCriadas.join(', ')}` : ''}` : ''}\n\n${corpo}`
           : `documentação: ${titulo}\n\n${corpo}`
         const c = docGit.commitar({
           ...cm.argsGit,

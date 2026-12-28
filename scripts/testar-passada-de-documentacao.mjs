@@ -5850,6 +5850,57 @@ await verificar(
 )
 
 await verificar(
+  '(L3-2b) decisão registrada no trabalho do card vale como origem só naquele card; autor que não está em lugar nenhum segue recusado',
+  async () => {
+    const c = montar({ notas: 'Armadilha nova: a rota mudou.' })
+    try {
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+      mkdirSync(join(c.home, 'tasks', APELIDO, 'referencia-do-azure'), { recursive: true })
+      for (const card of ['22693', '22694'])
+        writeFileSync(
+          join(c.home, 'tasks', APELIDO, 'referencia-do-azure', `${card}.md`),
+          `# ${card} — Ajuste\n\n## Descrição\n\nx\n\n## Comentários\n\n(nenhum)\n\n## Imagens e anexos (0)\n`,
+          'utf8'
+        )
+      const { registrarTrabalho } = await import(url('ponte/trabalhos-rapidos.mjs'))
+      await registrarTrabalho({
+        home: c.home,
+        apelido: APELIDO,
+        via: 'por-conta',
+        card: 22693,
+        assunto: 'Ajuste da listagem de baixas',
+        conclusao: 'Conferi a rota no código e rodei a consulta: a regra vale como o time decidiu.',
+        decisoes: [{ texto: 'A regra vale', quem: 'Jean', fonte: 'Repo/src/rota.ts' }]
+      })
+      const boa = 'A regra vale (decisão de Jean, card 22693, 28/12/2026).'
+      const prompts = []
+      const { resumo } = await rodar(c, {
+        escritor: (a, n) => {
+          prompts.push(a.prompt)
+          const ruins = n === 1 ? '\nOutra vale (decisão de Jean, card 22694, 28/12/2026).\nMais uma (decisão de Carlos Lima, card 22693, 28/12/2026).\n' : ''
+          writeFileSync(join(a.cwd, 'docs/.IA/verdade/api.md'), `${PAGINA}\n${boa}\n${ruins}`, 'utf8')
+          return bloco({ paginas: [], decisoes: [], conferidas: [], precisaDePessoa: [], naoDocumentei: '' })
+        },
+        conferente: () => confere('docs/.IA/verdade/api.md')
+      })
+      const correcao = prompts[1] ?? ''
+      assert(
+        /não há comentário de Jean no card 22694/.test(correcao) &&
+          /não há comentário de Carlos Lima no card 22693/.test(correcao) &&
+          !/não há comentário de Jean no card 22693/.test(correcao),
+        correcao.slice(-1500)
+      )
+      assert(resumo.repositorios[0].estado === 'documentado', JSON.stringify(resumo.repositorios[0]))
+      const pagina = readFileSync(join(c.ia, 'verdade/api.md'), 'utf8')
+      assert(pagina.includes(boa) && !/22694|Carlos Lima/.test(pagina), pagina)
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
   '(L3-3) o caminho gerado que o git do repositório ignora (`bootstrap/cache/config.php`) deixa de ser recusado; o inexistente comum continua',
   async () => {
     const c = montar({ notas: 'Armadilha nova: a rota mudou.' })
@@ -9479,6 +9530,115 @@ for (const [nome, tituloNovo] of [
       }
     }
   )
+
+const T = await import(url('ponte/tasks.mjs'))
+const comProjeto = (c) => {
+  mkdirSync(join(c.home, 'mikoshi-web'), { recursive: true })
+  writeFileSync(
+    join(c.home, 'mikoshi-web', 'projetos.json'),
+    JSON.stringify([{ apelido: APELIDO, pasta: c.repo.clone }]),
+    'utf8'
+  )
+}
+const tarefas = (c) => T.listarTasks({ home: c.home, apelido: APELIDO }).tasks
+const retiraComo = (regra) =>
+  escritorDe({ Um: { corpo: null, resposta: { veredito: 'retirar', regra } } })
+
+for (const [nome, regra] of [
+  ['`pendencia`', 'pendencia'],
+  ['a regra antiga `pendencia-ou-diario`', 'pendencia-ou-diario']
+])
+  await verificar(
+    `(ARM-11) item retirado como ${nome} vira pendência do projeto, com o id no resumo e no commit; repetida não duplica`,
+    async () => {
+      const c = cenarioArmadilhas(['Um', 'Dois'])
+      try {
+        comProjeto(c)
+        const { resumo } = await correrRevisao(c, {
+          escritor: retiraComo(regra),
+          conferente: OK_TUDO
+        })
+        const lista1 = tarefas(c)
+        assert(
+          lista1.length === 1 && lista1[0].titulo === 'Um' && lista1[0].status === 'pendencia',
+          JSON.stringify([lista1, resumo.precisaDePessoa])
+        )
+        const task = T.lerTask({ home: c.home, apelido: APELIDO, id: lista1[0].id }).task
+        assert(
+          /^Retirada do ARMADILHAS\.md de Repo pela revisão de \d\d\/\d\d\/\d{4}: é pendência, não armadilha do código\.\n\nSintoma do Um\.\nComo evitar: cuidado com o Um\.$/.test(
+            task.pedido
+          ),
+          task.pedido
+        )
+        assert(
+          resumoArm(resumo).pendenciasCriadas.join() === task.id &&
+            commitsDaDoc(c)[0].assunto.includes(`pendências ${task.id}`) &&
+            !lerArm(c).includes('## Um'),
+          JSON.stringify(resumoArm(resumo))
+        )
+        // O mesmo item volta à página: retirado de novo, a pendência aberta é a mesma.
+        escreverPagina(
+          c,
+          'ARMADILHAS.md',
+          paginaArm([itemArm('Um', 'De novo.'), itemArm('Dois', 'Fica.')])
+        )
+        const dois = await correrRevisao(c, {
+          agora: DEPOIS(60),
+          escritor: retiraComo(regra),
+          conferente: OK_TUDO
+        })
+        assert(
+          tarefas(c).length === 1 && resumoArm(dois.resumo).pendenciasCriadas.join() === task.id,
+          JSON.stringify(tarefas(c))
+        )
+      } finally {
+        c.limpar()
+      }
+    }
+  )
+
+await verificar(
+  '(ARM-12) `diario` não cria pendência; falha ao criar devolve o item à página, sem marca',
+  async () => {
+    const c = cenarioArmadilhas(['Um', 'Dois'])
+    try {
+      comProjeto(c)
+      await correrRevisao(c, { escritor: retiraComo('diario'), conferente: OK_TUDO })
+      assert(!tarefas(c).length && !lerArm(c).includes('## Um'), 'diário criou pendência')
+    } finally {
+      c.limpar()
+    }
+    const f = cenarioArmadilhas(['Um', 'Dois'])
+    try {
+      comProjeto(f)
+      // Um arquivo no lugar da pasta das tasks: criar falha.
+      mkdirSync(join(f.home, 'tasks', APELIDO), { recursive: true })
+      writeFileSync(join(f.home, 'tasks', APELIDO, 'P1'), 'x', 'utf8')
+      const antes = lerArm(f)
+      const { resumo } = await correrRevisao(f, {
+        escritor: retiraComo('pendencia'),
+        conferente: OK_TUDO
+      })
+      const n = resumoArm(resumo)
+      assert(
+        lerArm(f).includes('## Um\n\nSintoma do Um.') &&
+          n.retirados === 0 &&
+          !n.pendenciasCriadas.length,
+        JSON.stringify([n, resumo.precisaDePessoa, antes])
+      )
+      assert(
+        resumo.precisaDePessoa.some((x) => x.includes('não consegui registrar a pendência')),
+        JSON.stringify(resumo.precisaDePessoa)
+      )
+      assert(
+        P.retratoDaDocumentacao({ home: f.home, apelido: APELIDO }).armadilhasSemMarca.Repo === 1,
+        'marcou'
+      )
+    } finally {
+      f.limpar()
+    }
+  }
+)
 
 console.log(falhou ? `\n${falhou} falha(s)` : '\nTodos os cenários passaram.')
 process.exit(falhou ? 1 : 0)

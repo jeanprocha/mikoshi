@@ -358,6 +358,217 @@ ok(
   ] === true
 )
 
+// 7. vários fatos, decisões e pendências do trabalho
+const TRM = await importar('ponte/trabalhos-rapidos.mjs')
+const P = await importar('ponte/passada-de-documentacao.mjs')
+const T = await importar('ponte/tasks.mjs')
+const L = await importar('ponte/mcp-leitura.mjs')
+ok(
+  'o teto de itens por pedido e o do texto são os mesmos da passada',
+  TRM.MAX_ITENS_POR_PEDIDO === P.MAXIMO_DE_ITENS_DO_PEDIDO &&
+    TRM.MAX_FATO === P.MAXIMO_DO_TEXTO_DO_PEDIDO
+)
+// A fila de mentira destes casos dá um slug por pedido; a web devolve dois repositórios.
+const fila = []
+const deps7 = {
+  ...deps,
+  fetchFn: async () =>
+    new Response(
+      j({
+        git: { repositorios: [{ pasta: '/proj/rein/Ctrle7Api' }, { pasta: '/proj/rein/Core' }] }
+      }),
+      { status: 200 }
+    ),
+  documentacao: {
+    ...deps.documentacao,
+    enfileirar: async (a) => {
+      fila.push(a)
+      return { ok: true, enfileirado: true, slug: `pedido-${fila.length}` }
+    }
+  }
+}
+const registrar = (casa, extra) =>
+  R.registrarPorConta({ home: casa, entrada: { ...base, ...extra }, ...deps7 })
+const decisao = {
+  texto: 'Ordem sem cliente continua aparecendo na listagem.',
+  quem: 'Jean',
+  fonte: 'Ctrle7Api/app/Lista.php'
+}
+const fato = (n, repo = 'Ctrle7Api') => ({
+  fato: `O fato número ${n} sobre a listagem.`,
+  fonte: `${repo}/app/F${n}.php:3`
+})
+
+const c20 = novaCasa()
+const s20 = await registrar(c20, { documentar: [fato(1), fato(2)] })
+ok(
+  'documentar em lista: um pedido com dois itens numerados, fato e prova sem o repositório, aceito pelo validarPedido',
+  s20.ok === true &&
+    fila.length === 1 &&
+    j(fila[0].pedido.itens.map((i) => [i.id, i.prova])) ===
+      j([
+        ['R1-1', 'app/F1.php:3'],
+        ['R1-2', 'app/F2.php:3']
+      ]) &&
+    P.validarPedido(fila[0].pedido).ok === true &&
+    s20.itensNaDocumentacao === 2 &&
+    s20.documentacao.pedido === 'pedido-1',
+  j([s20, fila])
+)
+ok(
+  'documentar em lista: o registro guarda a lista e a leitura junta o slug do pedido em cada fato',
+  j(
+    TRM.lerTrabalhos({ home: c20, apelido: 'rein' })[0].documentar.map((d) => [d.fato, d.pedido])
+  ) ===
+    j([
+      [fato(1).fato, 'pedido-1'],
+      [fato(2).fato, 'pedido-1']
+    ])
+)
+
+fila.length = 0
+const c21 = novaCasa()
+const pend = T.criarTask({
+  home: c21,
+  apelido: 'rein',
+  titulo: 'Uma sobra',
+  origem: { tipo: 'chat' },
+  pendencia: true
+})
+const s21 = await registrar(c21, {
+  decisoes: [decisao, { ...decisao, texto: 'O Core não muda', fonte: 'Core/app/Y.php' }],
+  pendencias: [pend.task.id, pend.task.id]
+})
+const reg21 = TRM.lerTrabalhos({ home: c21, apelido: 'rein' })[0]
+const hoje = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric'
+}).format(new Date(reg21.em))
+ok(
+  'decisões: um pedido por repositório e o fato termina pela origem, com a data de Brasília',
+  s21.ok === true &&
+    fila.length === 2 &&
+    fila[0].so === 'Ctrle7Api' &&
+    fila[1].so === 'Core' &&
+    fila[0].pedido.itens[0].fato ===
+      `Ordem sem cliente continua aparecendo na listagem (decisão de Jean, card 22685, ${hoje})` &&
+    fila[1].pedido.itens[0].fato === `O Core não muda (decisão de Jean, card 22685, ${hoje})` &&
+    fila.every((f) => P.validarPedido(f.pedido).ok),
+  j(fila)
+)
+ok(
+  'a origem usa o dia de Brasília e não o de UTC',
+  TRM.fatoDaDecisao({ texto: 'X.', quem: 'Jean' }, '22685', new Date('2026-12-28T01:00:00Z')) ===
+    'X (decisão de Jean, card 22685, 27/12/2026)'
+)
+ok(
+  'decisões e pendências no registro (ids sem repetir) e na resposta',
+  j(reg21.decisoes.map((d) => [d.texto, d.quem, d.fonte, d.pedido])) ===
+    j([
+      [decisao.texto, 'Jean', decisao.fonte, 'pedido-1'],
+      ['O Core não muda', 'Jean', 'Core/app/Y.php', 'pedido-2']
+    ]) &&
+    j(reg21.pendencias) === j([pend.task.id]) &&
+    j(s21.pendencias) === j([pend.task.id]) &&
+    s21.itensNaDocumentacao === 2 &&
+    j(s21.documentacao.pedidos) === j(['pedido-1', 'pedido-2']),
+  j([reg21, s21])
+)
+const leitor = M.criarServidor(L.ferramentasDeLeitura({ casa: c21 }))
+const lido = JSON.parse(
+  (
+    await leitor.atender({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'trabalhos_rapidos', arguments: { projeto: 'rein' } }
+    })
+  ).result.content[0].text
+)
+ok(
+  'trabalhos_rapidos devolve decisoes e pendencias',
+  lido.trabalhos[0].decisoes.length === 2 &&
+    lido.trabalhos[0].decisoes[0].quem === 'Jean' &&
+    j(lido.trabalhos[0].pendencias) === j([pend.task.id]),
+  j(lido)
+)
+
+// recusas: nada de registro nem de pedido
+fila.length = 0
+const c22 = novaCasa()
+for (const [nome, extra, esperado] of [
+  ['pendência que não existe', { pendencias: ['P999'] }, /P999/],
+  ['pendência em forma errada', { pendencias: ['T1'] }, /pendencias:/],
+  [
+    'decisão sem quem',
+    { decisoes: [{ texto: 'Fica assim.', fonte: decisao.fonte }] },
+    /decisoes, item 1/
+  ],
+  ['decisão com chave a mais', { decisoes: [{ ...decisao, x: '1' }] }, /decisoes, item 1/],
+  [
+    'decisão de repositório alheio',
+    { decisoes: [{ ...decisao, fonte: 'Outro/a.php' }] },
+    /decisoes, item 1.*não é um repositório/
+  ],
+  [
+    'decisão que não cabe com a origem',
+    { decisoes: [{ ...decisao, texto: 'x'.repeat(1180) }] },
+    /1200/
+  ],
+  ['mais de 8 decisões', { decisoes: Array(9).fill(decisao) }, /no máximo 8/],
+  ['mais de 6 fatos', { documentar: Array.from({ length: 7 }, (_, i) => fato(i)) }, /no máximo 6/],
+  ['lista de fatos com fonte de fora', { documentar: [fato(1)], fonte: 'Core/a.php' }, /fonte:/],
+  [
+    '13 itens do mesmo repositório',
+    { documentar: Array.from({ length: 6 }, (_, i) => fato(i)), decisoes: Array(7).fill(decisao) },
+    /13 itens.*12/
+  ]
+]) {
+  const r = await registrar(c22, extra)
+  ok(
+    `${nome}: recusa sem gravar nada`,
+    r.ok === false &&
+      esperado.test(r.erro) &&
+      /Nada foi gravado/.test(r.erro) &&
+      !existsSync(arquivo(c22)) &&
+      fila.length === 0,
+    j(r)
+  )
+}
+const semCard = M.criarServidor(E.ferramentasDeEscrita({ casa: c22, ...deps7 }))
+const rsc = await semCard.atender({
+  jsonrpc: '2.0',
+  id: 1,
+  method: 'tools/call',
+  params: {
+    name: 'Registrar_Trabalho',
+    arguments: {
+      projeto: 'rein',
+      assunto: base.assunto,
+      conclusao: base.conclusao,
+      decisoes: [decisao]
+    }
+  }
+})
+ok(
+  'decisões sem card (pela ferramenta): recusa',
+  rsc.result.isError === true &&
+    /exigem o `card`/.test(rsc.result.content[0].text) &&
+    !existsSync(arquivo(c22)),
+  j(rsc)
+)
+const s23 = await registrar(novaCasa(), {
+  documentar: Array.from({ length: 6 }, (_, i) => fato(i)),
+  decisoes: Array(6).fill(decisao)
+})
+ok(
+  '12 itens do mesmo repositório passam, num pedido só',
+  s23.ok === true && s23.itensNaDocumentacao === 12 && fila.length === 1,
+  j(s23)
+)
+
 rmSync(raiz, { recursive: true, force: true })
 console.log(`\n${total - falhas}/${total} verificações passaram`)
 process.exit(falhas ? 1 : 0)

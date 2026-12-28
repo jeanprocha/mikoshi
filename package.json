@@ -146,6 +146,7 @@
     "test:po-das-tasks": "node scripts/testar-po-das-tasks.mjs",
     "test:mcp": "node scripts/testar-mcp.mjs",
     "test:registrar-trabalho": "node scripts/testar-registrar-trabalho.mjs",
+    "test:registrar-pendencia": "node scripts/testar-registrar-pendencia.mjs",
     "test:dados-de-teste": "node scripts/testar-dados-de-teste.mjs",
     "test:decisoes-do-time": "node scripts/testar-decisoes-do-time.mjs",
     "test:dificuldades": "node scripts/testar-dificuldades.mjs",

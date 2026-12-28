@@ -65,11 +65,15 @@ import { executorDe } from './chave-da-sessao.mjs'
 import {
   MAX_ASSUNTO as MAX_ASSUNTO_DO_TRABALHO,
   MAX_CONCLUSAO as MAX_CONCLUSAO_DO_TRABALHO,
+  MAX_DECISOES as MAX_DECISOES_DO_TRABALHO,
   MAX_FATO as MAX_FATO_DO_TRABALHO,
+  MAX_FATOS as MAX_FATOS_DO_TRABALHO,
   MAX_GRAVADO as MAX_GRAVADO_DO_TRABALHO,
   MIN_ASSUNTO as MIN_ASSUNTO_DO_TRABALHO,
   MIN_CONCLUSAO as MIN_CONCLUSAO_DO_TRABALHO,
   anotarPedidoDoTrabalho,
+  fatoDaDecisao,
+  itensADocumentar,
   registrarTrabalho,
   validarTrabalho
 } from './trabalhos-rapidos.mjs'
@@ -1592,7 +1596,7 @@ export function ferramentasDeEscrita({
       title: 'Registrar Trabalho',
       grava: true,
       description:
-        'GRAVA no projeto o registro de um trabalho rápido que o Jean pediu direto na conversa: tarefa pequena, verificação ou análise curta, com ou sem atividade rodando. Não é atividade nem task: é o RESULTADO, guardado onde toda sessão e a documentação do projeto o leem (trabalhos_rapidos, consultar_card, ver_task), em vez de morrer na memória desta conversa. Registre DEPOIS de fazer e de provar o que vai dizer, nunca antes. Mudança de código que vai para merge continua sendo atividade (Iniciar_Atividade). Na mesma fala, escreva o registro inteiro para o Jean conferir e chame. `assunto`: o que foi o trabalho, numa linha. `card`: o card do Azure ou a task de que trata, só se houver; nunca invente. `conclusao`: o que foi feito, o que ficou provado e como foi provado, em palavras simples. `gravado`: tudo que o trabalho deixou gravado no ambiente de teste e continua lá (tabela, linha, arquivo), com o que basta para limpar depois; na prática é obrigatório sempre que algo ficou. `documentar` (opcional): UM fato sobre o código que vale virar documentação, com `fonte` (`<Repositório>/<arquivo>`, que prova o fato). Se o projeto liga a passada de documentação, o fato entra na fila dela e o registro (com ou sem `documentar`) dispara a passada; o resultado aparece em saude_da_documentacao. Senão a nota fica só no registro. Se há atividade viva do mesmo card, a resposta avisa: se ela precisa saber agora, o caminho é Mandar_Recado (esta ferramenta não manda recado). Antes de refazer uma verificação, leia trabalhos_rapidos: ela pode já estar registrada.',
+        'GRAVA no projeto o registro de um trabalho rápido que o Jean pediu direto na conversa: tarefa pequena, verificação ou análise curta, com ou sem atividade rodando. Não é atividade nem task: é o RESULTADO, guardado onde toda sessão e a documentação do projeto o leem (trabalhos_rapidos, consultar_card, ver_task), em vez de morrer na memória desta conversa. Registre DEPOIS de fazer e de provar o que vai dizer, nunca antes. Mudança de código que vai para merge continua sendo atividade (Iniciar_Atividade). Na mesma fala, escreva o registro inteiro para o Jean conferir e chame. `assunto`: o que foi o trabalho, numa linha. `card`: o card do Azure ou a task de que trata, só se houver; nunca invente. `conclusao`: o que foi feito, o que ficou provado e como foi provado, em palavras simples. `gravado`: tudo que o trabalho deixou gravado no ambiente de teste e continua lá (tabela, linha, arquivo), com o que basta para limpar depois; na prática é obrigatório sempre que algo ficou. `documentar` (opcional): UM fato sobre o código que vale virar documentação, com `fonte` (`<Repositório>/<arquivo>`, que prova o fato), ou uma lista de até 6 {fato, fonte}. `decisoes` (opcional, exige `card`): até 8 {texto, quem, fonte}, as decisões tomadas no trabalho, com quem decidiu e o arquivo que as aplica. `pendencias` (opcional): os ids (P12) das pendências registradas neste trabalho. Se o projeto liga a passada de documentação, fatos e decisões entram na fila dela e o registro (com ou sem `documentar`) dispara a passada; o resultado aparece em saude_da_documentacao. Senão a nota fica só no registro. Se há atividade viva do mesmo card, a resposta avisa: se ela precisa saber agora, o caminho é Mandar_Recado (esta ferramenta não manda recado). Antes de refazer uma verificação, leia trabalhos_rapidos: ela pode já estar registrada.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1609,9 +1613,36 @@ export function ferramentasDeEscrita({
             type: 'string',
             description: `De ${MIN_CONCLUSAO_DO_TRABALHO} a ${MAX_CONCLUSAO_DO_TRABALHO} caracteres: o que foi feito, o que ficou provado e como foi provado, em palavras simples.`
           },
+          decisoes: {
+            type: 'array',
+            maxItems: MAX_DECISOES_DO_TRABALHO,
+            items: {
+              type: 'object',
+              properties: {
+                texto: { type: 'string', description: 'A decisão, em frase completa.' },
+                quem: { type: 'string', description: 'Quem decidiu (o nome).' },
+                fonte: { type: 'string', description: '"<Repositório>/<caminho do arquivo onde o código a aplica>".' }
+              },
+              required: ['texto', 'quem', 'fonte'],
+              additionalProperties: false
+            },
+            description: 'Opcional, exige `card`. As decisões tomadas no trabalho: ficam no registro e cada uma vai à documentação com a origem (quem, card, data).'
+          },
           documentar: {
-            type: 'string',
-            description: `Opcional. UM fato sobre o código que vale virar documentação, até ${MAX_FATO_DO_TRABALHO} caracteres. Só vale junto com \`fonte\`.`
+            anyOf: [
+              { type: 'string' },
+              {
+                type: 'array',
+                maxItems: MAX_FATOS_DO_TRABALHO,
+                items: {
+                  type: 'object',
+                  properties: { fato: { type: 'string' }, fonte: { type: 'string' } },
+                  required: ['fato', 'fonte'],
+                  additionalProperties: false
+                }
+              }
+            ],
+            description: `Opcional. UM fato sobre o código que vale virar documentação, até ${MAX_FATO_DO_TRABALHO} caracteres, junto com \`fonte\`; ou uma lista de até ${MAX_FATOS_DO_TRABALHO} { "fato", "fonte" }, sem a \`fonte\` de fora.`
           },
           fonte: {
             type: 'string',
@@ -1622,18 +1653,33 @@ export function ferramentasDeEscrita({
             type: 'string',
             description: `Opcional, até ${MAX_GRAVADO_DO_TRABALHO} caracteres. O que o trabalho deixou gravado no ambiente de teste e continua lá, para a limpeza. Obrigatório na prática sempre que algo ficou.`
           },
+          pendencias: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Opcional. Os ids das pendências registradas neste trabalho (ex.: ["P12"]); têm de existir no projeto.'
+          },
           projeto: { type: 'string', description: 'Apelido do projeto (ex.: rein, dkt).' }
         },
         required: ['assunto', 'conclusao', 'projeto'],
         additionalProperties: false
       },
-      async executar({ projeto, assunto, card, conclusao, documentar, fonte, gravado } = {}) {
+      async executar({ projeto, assunto, card, conclusao, documentar, fonte, gravado, decisoes, pendencias } = {}) {
         const apelido = exigirProjeto(casa, projeto)
-        const campos = { assunto, card, conclusao, documentar, fonte, gravado }
-        // Primeiro o que não precisa de rede: a forma de cada campo e a dupla `documentar`/`fonte`. Só quem pede documentação paga a ida à web.
-        const previa = validarTrabalho(campos)
+        const campos = { assunto, card, conclusao, documentar, fonte, gravado, decisoes, pendencias }
+        // Lidas uma vez, e só quando o registro cita pendência.
+        let idsDoProjeto
+        const pendenciaExiste = (id) => {
+          if (!idsDoProjeto) {
+            const l = listarTasks({ home: casa, apelido })
+            if (!l.ok) throw new Error(`não consegui ler as pendências de ${apelido}: ${l.erro}. Nada foi gravado.`)
+            idsDoProjeto = new Set(l.tasks.map((t) => t.id))
+          }
+          return idsDoProjeto.has(id)
+        }
+        // Primeiro o que não precisa de rede: a forma de cada campo. Só quem leva algo à documentação paga a ida à web.
+        const previa = validarTrabalho(campos, { pendenciaExiste })
         let repositorios
-        if (previa.documentar) {
+        if (previa.documentar || previa.decisoes) {
           try {
             const cfg = await chamarAWeb(`/api/projetos/${apelido}/configuracao`, null, {
               metodo: 'GET',
@@ -1645,11 +1691,11 @@ export function ferramentasDeEscrita({
             // O nome do repositório é a última parte da pasta dele na ficha (o mesmo que configuracao_do_projeto mostra).
             repositorios = lista.map((r) => (ehTexto(r?.pasta) ? r.pasta.replace(/\/+$/, '').split('/').pop() : undefined)).filter(Boolean)
           } catch (e) {
-            throw new Error(`não consegui ler os repositórios de ${apelido} para conferir a \`fonte\` (${e.message}). Nada foi gravado. Tente de novo, ou registre sem \`documentar\`.`)
+            throw new Error(`não consegui ler os repositórios de ${apelido} para conferir a \`fonte\` (${e.message}). Nada foi gravado. Tente de novo, ou registre sem \`documentar\` e sem \`decisoes\`.`)
           }
         }
-        const v = validarTrabalho(campos, { repositorios })
-        const registro = await registrarTrabalho({ home: casa, apelido, via: viaDoTrabalho, repositorios, ...campos })
+        const v = validarTrabalho(campos, { repositorios, pendenciaExiste })
+        const registro = await registrarTrabalho({ home: casa, apelido, via: viaDoTrabalho, repositorios, pendenciaExiste, ...campos })
 
         // Lida uma vez só, e apenas quando alguém precisa dela.
         let ligadaLida
@@ -1657,31 +1703,52 @@ export function ferramentasDeEscrita({
 
         // A documentação: o registro JÁ está gravado e nada daqui o desfaz. O que falhar vira texto na resposta, com o motivo.
         let documentacaoPedida = { pedida: false }
-        if (v.documentar) {
+        const itens = itensADocumentar(v)
+        let naFila = 0
+        if (itens.length) {
           const nota = 'a nota ficou só no registro'
           try {
             if (!(await passadaLigada())) {
               documentacaoPedida = { pedida: false, motivo: `o projeto ${apelido} não liga a passada de documentação: ${nota} (trabalhos_rapidos a mostra)` }
             } else {
-              // O id do item é o do registro (R12): cabe no formato que a passada aceita e liga o item ao registro.
-              const f = await documentacao.enfileirar({
-                home: casa,
-                apelido,
-                origem: 'pedido',
-                so: v.documentar.repositorio,
-                pedido: {
-                  autor: 'chat',
-                  itens: [{ id: registro.id, tipo: 'acrescentar', fato: v.documentar.fato, prova: v.documentar.fonte.slice(v.documentar.repositorio.length + 1) }]
-                },
-                agora: new Date()
-              })
-              if (!f?.ok || !f.enfileirado) {
-                documentacaoPedida = { pedida: false, motivo: `a documentação NÃO foi pedida: ${f?.erro ?? f?.motivo ?? 'a fila não aceitou o item'}. O registro ficou gravado; ${nota}` }
-              } else {
-                registro.documentar = { ...registro.documentar, pedido: f.slug }
-                anotarPedidoDoTrabalho({ home: casa, apelido, id: registro.id, pedido: f.slug })
-                documentacaoPedida = { pedida: true, pedido: f.slug }
+              // O id do item é o do registro (R12), que cabe no formato da passada e liga o item ao registro; com mais de um item, R12-1, R12-2...
+              const numerados = itens.map((x, i) => ({ ...x, id: itens.length === 1 ? registro.id : `${registro.id}-${i + 1}` }))
+              const repos = [...new Set(numerados.map((x) => x.repositorio))]
+              const pedidos = []
+              const falhas = []
+              for (const repositorio of repos) {
+                const doRepo = numerados.filter((x) => x.repositorio === repositorio)
+                try {
+                  const f = await documentacao.enfileirar({
+                    home: casa,
+                    apelido,
+                    origem: 'pedido',
+                    so: repositorio,
+                    pedido: {
+                      autor: 'chat',
+                      itens: doRepo.map((x) => ({
+                        id: x.id,
+                        tipo: 'acrescentar',
+                        fato: x.de === 'decisao' ? fatoDaDecisao(x, registro.card, new Date(registro.em)) : x.fato,
+                        prova: x.fonte.slice(repositorio.length + 1)
+                      }))
+                    },
+                    agora: new Date()
+                  })
+                  if (!f?.ok || !f.enfileirado) falhas.push(f?.erro ?? f?.motivo ?? 'a fila não aceitou o item')
+                  else {
+                    anotarPedidoDoTrabalho({ home: casa, apelido, id: registro.id, pedido: f.slug, ...(repos.length > 1 ? { repositorio } : {}) })
+                    pedidos.push(f.slug)
+                    naFila += doRepo.length
+                  }
+                } catch (e) {
+                  falhas.push(e.message)
+                }
               }
+              const motivo = falhas.length ? `a documentação NÃO foi pedida${pedidos.length ? ' para todos os itens' : ''}: ${falhas.join('; ')}. O registro ficou gravado; ${nota}` : undefined
+              documentacaoPedida = pedidos.length
+                ? { pedida: true, pedido: pedidos[0], ...(pedidos.length > 1 ? { pedidos } : {}), ...(motivo ? { motivo } : {}) }
+                : { pedida: false, motivo }
             }
           } catch (e) {
             documentacaoPedida = { pedida: false, motivo: `a documentação NÃO foi pedida: ${e.message}. O registro ficou gravado; ${nota}` }
@@ -1710,10 +1777,12 @@ export function ferramentasDeEscrita({
           assunto: registro.assunto,
           ...(registro.card ? { card: registro.card } : {}),
           documentacao: documentacaoPedida,
+          ...(itens.length ? { itensNaDocumentacao: naFila } : {}),
+          ...(registro.pendencias ? { pendencias: registro.pendencias } : {}),
           ...(viva ? { atividadeViva: { assunto: viva.assunto } } : {}),
           oQueAconteceAgora:
             `O registro ${registro.id} ficou no projeto ${apelido}: as sessões o veem por trabalhos_rapidos${registro.card ? ` e, por ser do card ${registro.card}, em consultar_card e ver_task` : ''}.` +
-            (documentacaoPedida.pedida ? ` A nota entrou na fila da documentação; ${disparada ? 'a passada foi disparada' : 'a passada a pega na próxima rodada (em até uma hora)'} e o resultado aparece em saude_da_documentacao.` : v.documentar ? ` ${documentacaoPedida.motivo}.` : '') +
+            (documentacaoPedida.pedida ? ` ${documentacaoPedida.motivo ? `${documentacaoPedida.motivo}. ` : ''}${naFila > 1 ? `${naFila} itens entraram` : 'A nota entrou'} na fila da documentação; ${disparada ? 'a passada foi disparada' : 'a passada a pega na próxima rodada (em até uma hora)'} e o resultado aparece em saude_da_documentacao.` : itens.length ? ` ${documentacaoPedida.motivo}.` : '') +
             (disparo && !documentacaoPedida.pedida ? (disparada ? ' A passada da documentação foi disparada.' : ' Não consegui disparar a passada da documentação: ela fica para a de hora em hora.') : '') +
             (viva ? ` Há uma atividade viva neste card ("${viva.assunto}") e este registro ainda não chega a ela sozinho: se ela precisa saber agora, o caminho é Mandar_Recado.` : '')
         }
