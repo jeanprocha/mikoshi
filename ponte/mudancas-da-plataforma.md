@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-28 13:35
+`consultar_ambiente` (sql, MariaDB) agora recusa barra invertida fora de texto entre aspas: o cliente do banco a lia como comando dele. Dentro de aspas (`LIKE '\%'`, aspa escapada) continua valendo. Se uma consulta que passava for recusada por isso, reescreva sem a barra.
+
 ## 2026-12-24 18:00
 Passo novo na prova de tela: `confirmar` {nome}, para quando a tela pede usuário e senha de novo (modal "Confirme sua senha"). Só existe se o dono declarou a confirmação no login (a ficha da QA lista os nomes); sem declaração a chamada é recusada e a prova desse ponto continua indo para o dono. Você nunca digita senha.
 

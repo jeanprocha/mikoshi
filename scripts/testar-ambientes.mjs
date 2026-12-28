@@ -268,6 +268,22 @@ try {
         JSON.stringify(r).slice(0, 300)
       )
     }
+    // Barra invertida fora de aspas é comando do cliente `mariadb`, não SQL; dentro de aspas é texto.
+    for (const [query, esperadoOk] of [
+      ['SELECT 1 \\r SELECT 2 LIMIT 1', false],
+      ['SELECT 1 \\! true LIMIT 1', false],
+      ['SELECT 1 \\. arquivo LIMIT 1', false],
+      ['SELECT 1\\g SELECT 2 LIMIT 1', false],
+      // com NO_BACKSLASH_ESCAPES o texto fecha na segunda aspa e a barra fica fora
+      ["SELECT 'a\\' \\! true' LIMIT 1", false],
+      ['SELECT `a\\` \\! true LIMIT 1', false],
+      ["SELECT id FROM t WHERE nome = 'a\\\\b' LIMIT 1", true],
+      ["SELECT id FROM t WHERE nome = 'it\\'s' LIMIT 1", true],
+      ['SELECT "linha\\n" AS x LIMIT 1', true]
+    ]) {
+      const r = guardaSql(query, 'mariadb')
+      conferir(`guardaSql mariadb (barra): ${JSON.stringify(query)} -> ${esperadoOk ? 'aceita' : 'recusa'}`, r.ok === esperadoOk, JSON.stringify(r))
+    }
     conferir('guardaSql: sem dialeto continua SQL Server (TOP obrigatório)', guardaSql('SELECT id FROM t LIMIT 1').ok === false)
 
     // Cada recusa tem que vir com motivo específico, nunca genérico.
@@ -533,7 +549,7 @@ try {
       const opcoes = cnf ? readFileSync(cnf, 'utf8') : ''
       const senhaNoArgv = args.some((a) => a.includes('S3nh4-Fake'))
       const script = args[args.indexOf('-e') + 1] || ''
-      if (process.env.FAKE_LOG) appendFileSync(process.env.FAKE_LOG, 'mariadb base=' + args[args.length - 1] + ' senhaNoCnf=' + opcoes.includes('S3nh4-Fake') + ' senhaNoArgv=' + senhaNoArgv + ' defaultsFilePrimeiro=' + args[0].startsWith('--defaults-file=') + ' mysqlHome=' + (process.env.MYSQL_HOME ? 'fixado' : 'solto') + ' script=' + script + '\\n')
+      if (process.env.FAKE_LOG) appendFileSync(process.env.FAKE_LOG, 'mariadb base=' + args[args.length - 1] + ' senhaNoCnf=' + opcoes.includes('S3nh4-Fake') + ' senhaNoArgv=' + senhaNoArgv + ' defaultsFilePrimeiro=' + args[0].startsWith('--defaults-file=') + ' mysqlHome=' + (process.env.MYSQL_HOME ? 'fixado' : 'solto') + ' travas=' + (args.includes('--binary-mode') && args.includes('--skip-reconnect')) + ' script=' + script + '\\n')
       if (script.includes('FAKEMARIADB_FALHA')) { process.stderr.write("ERROR 1045 (28000): Access denied, eco da senha S3nh4-Fake'x\\n"); process.exit(1) }
       process.stdout.write('tipos_os\\tnome\\tvazio\\n4\\tcom\\\\ttab\\tNULL\\n'); process.exit(0)
       `
@@ -1330,7 +1346,7 @@ try {
         )
         conferir(
           'sql() pela ficha: o cliente não lê configuração do usuário (--defaults-file primeiro, MYSQL_HOME fixado)',
-          chamada.includes('defaultsFilePrimeiro=true') && chamada.includes('mysqlHome=fixado'),
+          chamada.includes('defaultsFilePrimeiro=true') && chamada.includes('mysqlHome=fixado') && chamada.includes('travas=true'),
           chamada
         )
         conferir(

@@ -2099,9 +2099,11 @@ async function consultaMariadb(cred, query) {
     // ao `~/.my.cnf`, e um agente que escrevesse ali um `init-command` o rodaria sem guarda nenhuma (inclusive antes do `START
     // TRANSACTION READ ONLY` abaixo). O ambiente também fecha as outras portas de configuração do cliente: `MYSQL_HOME` (procura
     // `my.cnf` ali), `MYSQL_TEST_LOGIN_FILE` (o `.mylogin.cnf` que o cliente MySQL lê mesmo com `--defaults-file`) e `MYSQL_PWD`.
+    // `--binary-mode` desliga os comandos do próprio cliente escritos no texto (shell, `source`, reconectar); `--skip-reconnect`
+    // impede que uma conexão refeita siga rodando o resto do script fora da transação de leitura.
     const ambienteDoProcesso = { ...process.env }
     delete ambienteDoProcesso.MYSQL_PWD
-    const r = await execFileP(MARIADB_CMD, [`--defaults-file=${arq}`, '-B', '-e', script, cred.base], {
+    const r = await execFileP(MARIADB_CMD, [`--defaults-file=${arq}`, '--binary-mode', '--skip-reconnect', '-B', '-e', script, cred.base], {
       timeout: TIMEOUT_COMANDO_MS,
       env: { ...ambienteDoProcesso, MYSQL_HOME: pasta, MYSQL_TEST_LOGIN_FILE: join(pasta, 'sem-mylogin.cnf') }
     })

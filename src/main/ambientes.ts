@@ -515,6 +515,27 @@ function indiceSelectFinal(q: string): number {
 }
 
 /**
+ * Barra invertida fora de aspas: o cliente `mariadb` a lê como comando DELE (shell, leitura de arquivo, reconexão), antes de o
+ * servidor ver a consulta, e nenhuma palavra proibida a pega. Lê dos dois jeitos (com e sem `NO_BACKSLASH_ESCAPES`) porque o
+ * cliente segue o modo do servidor, que a guarda não sabe qual é. Dentro de crases a barra nunca escapa. Comentário não entra na
+ * conta: a guarda já o recusou antes.
+ */
+function barraForaDeAspas(q: string): boolean {
+  return [true, false].some((barraEscapa) => {
+    let aspas = ''
+    for (let i = 0; i < q.length; i++) {
+      const c = q[i]
+      if (!aspas) {
+        if (c === '\\') return true
+        if (c === "'" || c === '"' || c === '`') aspas = c
+      } else if (c === '\\' && barraEscapa && aspas !== '`') i++
+      else if (c === aspas) aspas = ''
+    }
+    return false
+  })
+}
+
+/**
  * A guarda de consulta SQL da ferramenta `consultar_ambiente`: uma instrução
  * só, começando com `SELECT` ou `WITH`, sem `;`, sem comentário, sem `INTO`,
  * sem palavra de escrita/execução/administração, com limite de tamanho e com
@@ -601,6 +622,9 @@ export function guardaSql(
   }
   if (dialeto === 'mariadb' && q.includes('#')) {
     return { ok: false, motivo: 'usa "#" — no MariaDB/MySQL é comentário de linha, recusado como os outros comentários' }
+  }
+  if (dialeto === 'mariadb' && barraForaDeAspas(q)) {
+    return { ok: false, motivo: 'usa "\\" fora de texto entre aspas — o cliente do MariaDB/MySQL a lê como comando dele (roda shell, lê arquivo, reconecta); recusado' }
   }
   if (!/^(?:SELECT|WITH)\b/i.test(q)) {
     return { ok: false, motivo: 'só SELECT ou WITH — a consulta é sempre de leitura' }

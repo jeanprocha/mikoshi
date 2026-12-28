@@ -33,6 +33,7 @@ const fonte = readFileSync(new URL('../ponte/ambiente.mjs', import.meta.url), 'u
 const codigo = fonte.split('\n').filter((l) => !/^\s*(?:\/\/|\*|\/\*)/.test(l)).join('\n')
 conferir('ponte/ambiente.mjs: nenhuma chamada usa --defaults-extra-file', !/defaults-extra-file/.test(codigo))
 conferir('ponte/ambiente.mjs: o cliente recebe --defaults-file como PRIMEIRO argumento', /execFileP\(MARIADB_CMD, \[`--defaults-file=\$\{arq\}`,/.test(codigo))
+conferir('ponte/ambiente.mjs: o cliente recebe --binary-mode e --skip-reconnect', /execFileP\(MARIADB_CMD, \[[^\]]*'--binary-mode', '--skip-reconnect'/.test(codigo))
 conferir('ponte/ambiente.mjs: MYSQL_HOME e MYSQL_TEST_LOGIN_FILE fixados na pasta temporária', /MYSQL_HOME: pasta/.test(codigo) && /MYSQL_TEST_LOGIN_FILE/.test(codigo))
 
 // --- 2. O banco de verdade.
@@ -94,6 +95,13 @@ if (!temImagem) {
       ])
       conferir('COM --defaults-file a consulta funciona', r.status === 0 && /ok\n1/.test(r.stdout), r.stderr)
       conferir('COM --defaults-file o init-command do ~/.my.cnf NÃO roda', marca() === '', `marca=${marca()}`)
+
+      // As travas contra comando do cliente no texto: a consulta normal (com barra dentro de aspas) passa, o `\!` não é obedecido.
+      const travado = (sql) => cliente(['--defaults-file=/casa-falsa/cliente.cnf', '--binary-mode', '--skip-reconnect'], sql)
+      const legitima = travado("SELECT 'a\\\\b'")
+      conferir('COM as travas a consulta com barra dentro de aspas funciona', legitima.status === 0, legitima.stderr)
+      const comando = travado('SELECT 1 \\! true')
+      conferir('COM as travas o cliente não obedece a barra invertida: o texto vai ao servidor, que recusa', comando.status !== 0, comando.stdout + comando.stderr)
 
       // E o `.my.cnf` falso estava mesmo ao alcance do cliente (senão a prova acima não provaria nada).
       const mostra = docker(['exec', '-e', 'HOME=/casa-falsa', nome, 'mariadb', '--print-defaults'])
