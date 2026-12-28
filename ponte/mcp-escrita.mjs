@@ -58,6 +58,7 @@ import {
   semMarcaDaRecomendada,
   situacaoDe
 } from './mcp-leitura.mjs'
+import { dispararPassadaPeloServico } from './disparo-da-passada.mjs'
 import { criarChamadaAWeb } from './mcp-web.mjs'
 import { cartaoFoiLido, identidadeDaSessao, pastaDeLidosPadrao } from './mcp-lidos.mjs'
 import { executorDe } from './chave-da-sessao.mjs'
@@ -653,15 +654,16 @@ function atividadeDaChamada(casa, protocolo, assunto, situacoes, quais, nada) {
 /**
  * A passada de documentação, como o `Registrar_Trabalho` a usa (24/12/2026). O módulo da passada traz o SDK de agentes, então ele só é importado na hora
  * de usar (quem só lista as ferramentas não paga esse carregamento) e a suíte troca as duas funções por outras, sem carregar o SDK.
- * `ligada`: o projeto liga a passada? `enfileirar`: põe o item na fila.
+ * `ligada`: o projeto liga a passada? `enfileirar`: põe o item na fila. `disparar`: pede a passada ao systemd.
  *
- * Só ENFILEIRA, nunca dispara o corredor (24/12/2026): o processo do MCP, numa sessão da VPS, carrega no ambiente as variáveis da sessão do Claude Code
+ * Nunca roda o corredor de dentro deste processo (24/12/2026): o processo do MCP, numa sessão da VPS, carrega no ambiente as variáveis da sessão do Claude Code
  * (CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, CLAUDE_CODE_SESSION_ID e o token de mensagens dela), e `dispararCorredor` sobe o SDK de agentes com `env: { ...process.env }`:
- * o corredor herdaria tudo isso. Quem roda a fila é a própria passada: o temporizador `mikoshi-base-andou-da-documentacao` (de hora em hora) ou o corredor
- * da próxima atividade que terminar.
+ * o corredor herdaria tudo isso. Desde 28/12 o registro PEDE a passada ao systemd (`disparo-da-passada.mjs`), que roda o serviço com o ambiente dele: o merge
+ * que a sessão acabou de fazer não espera o temporizador de hora em hora, que fica de rede de segurança para o disparo que falhar.
  */
 const FILA_SEM_SLUG_REPETIDO = 5
 export const documentacaoPadrao = {
+  disparar: () => dispararPassadaPeloServico(),
   ligada: async ({ home, apelido }) => (await import('./passada-de-documentacao.mjs')).documentacaoPorPassada(home, apelido, null),
   // O slug do pedido da passada é `pedido-<AAAAMMDDHHMMSS>` (sem mais nada), e o mesmo slug só REESCREVE o arquivo: dois pedidos no mesmo segundo
   // perderiam o primeiro. Sem mexer na passada, soma-se 1 segundo ao `agora` até o arquivo do slug não existir (a mesma conta de nome dela).
@@ -1590,7 +1592,7 @@ export function ferramentasDeEscrita({
       title: 'Registrar Trabalho',
       grava: true,
       description:
-        'GRAVA no projeto o registro de um trabalho rápido que o Jean pediu direto na conversa: tarefa pequena, verificação ou análise curta, com ou sem atividade rodando. Não é atividade nem task: é o RESULTADO, guardado onde toda sessão e a documentação do projeto o leem (trabalhos_rapidos, consultar_card, ver_task), em vez de morrer na memória desta conversa. Registre DEPOIS de fazer e de provar o que vai dizer, nunca antes. Mudança de código que vai para merge continua sendo atividade (Iniciar_Atividade). Na mesma fala, escreva o registro inteiro para o Jean conferir e chame. `assunto`: o que foi o trabalho, numa linha. `card`: o card do Azure ou a task de que trata, só se houver; nunca invente. `conclusao`: o que foi feito, o que ficou provado e como foi provado, em palavras simples. `gravado`: tudo que o trabalho deixou gravado no ambiente de teste e continua lá (tabela, linha, arquivo), com o que basta para limpar depois; na prática é obrigatório sempre que algo ficou. `documentar` (opcional): UM fato sobre o código que vale virar documentação, com `fonte` (`<Repositório>/<arquivo>`, que prova o fato). Se o projeto liga a passada de documentação, o fato entra na fila dela, a passada o pega na próxima rodada (em até uma hora) e o resultado aparece em saude_da_documentacao; senão a nota fica só no registro. Se há atividade viva do mesmo card, a resposta avisa: se ela precisa saber agora, o caminho é Mandar_Recado (esta ferramenta não manda recado). Antes de refazer uma verificação, leia trabalhos_rapidos: ela pode já estar registrada.',
+        'GRAVA no projeto o registro de um trabalho rápido que o Jean pediu direto na conversa: tarefa pequena, verificação ou análise curta, com ou sem atividade rodando. Não é atividade nem task: é o RESULTADO, guardado onde toda sessão e a documentação do projeto o leem (trabalhos_rapidos, consultar_card, ver_task), em vez de morrer na memória desta conversa. Registre DEPOIS de fazer e de provar o que vai dizer, nunca antes. Mudança de código que vai para merge continua sendo atividade (Iniciar_Atividade). Na mesma fala, escreva o registro inteiro para o Jean conferir e chame. `assunto`: o que foi o trabalho, numa linha. `card`: o card do Azure ou a task de que trata, só se houver; nunca invente. `conclusao`: o que foi feito, o que ficou provado e como foi provado, em palavras simples. `gravado`: tudo que o trabalho deixou gravado no ambiente de teste e continua lá (tabela, linha, arquivo), com o que basta para limpar depois; na prática é obrigatório sempre que algo ficou. `documentar` (opcional): UM fato sobre o código que vale virar documentação, com `fonte` (`<Repositório>/<arquivo>`, que prova o fato). Se o projeto liga a passada de documentação, o fato entra na fila dela e o registro (com ou sem `documentar`) dispara a passada; o resultado aparece em saude_da_documentacao. Senão a nota fica só no registro. Se há atividade viva do mesmo card, a resposta avisa: se ela precisa saber agora, o caminho é Mandar_Recado (esta ferramenta não manda recado). Antes de refazer uma verificação, leia trabalhos_rapidos: ela pode já estar registrada.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1649,12 +1651,16 @@ export function ferramentasDeEscrita({
         const v = validarTrabalho(campos, { repositorios })
         const registro = await registrarTrabalho({ home: casa, apelido, via: viaDoTrabalho, repositorios, ...campos })
 
+        // Lida uma vez só, e apenas quando alguém precisa dela.
+        let ligadaLida
+        const passadaLigada = async () => (ligadaLida ??= await documentacao.ligada({ home: casa, apelido }))
+
         // A documentação: o registro JÁ está gravado e nada daqui o desfaz. O que falhar vira texto na resposta, com o motivo.
         let documentacaoPedida = { pedida: false }
         if (v.documentar) {
           const nota = 'a nota ficou só no registro'
           try {
-            if (!(await documentacao.ligada({ home: casa, apelido }))) {
+            if (!(await passadaLigada())) {
               documentacaoPedida = { pedida: false, motivo: `o projeto ${apelido} não liga a passada de documentação: ${nota} (trabalhos_rapidos a mostra)` }
             } else {
               // O id do item é o do registro (R12): cabe no formato que a passada aceita e liga o item ao registro.
@@ -1682,6 +1688,20 @@ export function ferramentasDeEscrita({
           }
         }
 
+        // 28/12: vale com ou sem `documentar`, porque é o merge que precisa ser documentado. Depois de enfileirar, para o pedido já estar na fila.
+        const semDisparo = (motivo) => ({ passada: 'fica para a de hora em hora', motivoDaPassada: motivo })
+        let disparo = null
+        try {
+          if (await passadaLigada()) {
+            const d = await documentacao.disparar()
+            disparo = d?.ok ? { passada: 'disparada' } : semDisparo(d?.motivo ?? 'o disparo não respondeu')
+          }
+        } catch (e) {
+          disparo = semDisparo(e.message)
+        }
+        if (disparo) documentacaoPedida = { ...documentacaoPedida, ...disparo }
+        const disparada = disparo?.passada === 'disparada'
+
         const viva = registro.card ? atividadeVivaDoCard(casa, apelido, registro.card) : null
         return {
           gravado: true,
@@ -1693,7 +1713,8 @@ export function ferramentasDeEscrita({
           ...(viva ? { atividadeViva: { assunto: viva.assunto } } : {}),
           oQueAconteceAgora:
             `O registro ${registro.id} ficou no projeto ${apelido}: as sessões o veem por trabalhos_rapidos${registro.card ? ` e, por ser do card ${registro.card}, em consultar_card e ver_task` : ''}.` +
-            (documentacaoPedida.pedida ? ' A nota entrou na fila da documentação; a passada a pega na próxima rodada (em até uma hora) e o resultado aparece em saude_da_documentacao.' : v.documentar ? ` ${documentacaoPedida.motivo}.` : '') +
+            (documentacaoPedida.pedida ? ` A nota entrou na fila da documentação; ${disparada ? 'a passada foi disparada' : 'a passada a pega na próxima rodada (em até uma hora)'} e o resultado aparece em saude_da_documentacao.` : v.documentar ? ` ${documentacaoPedida.motivo}.` : '') +
+            (disparo && !documentacaoPedida.pedida ? (disparada ? ' A passada da documentação foi disparada.' : ' Não consegui disparar a passada da documentação: ela fica para a de hora em hora.') : '') +
             (viva ? ` Há uma atividade viva neste card ("${viva.assunto}") e este registro ainda não chega a ela sozinho: se ela precisa saber agora, o caminho é Mandar_Recado.` : '')
         }
       }

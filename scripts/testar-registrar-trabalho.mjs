@@ -59,6 +59,9 @@ const linhas = (casa) =>
     : []
 
 const enfileiradas = []
+const disparos = []
+let respostaDoDisparo = { ok: true }
+let passadaLigada = true
 const deps = {
   chaveDaConversa: () => 'c0de'.repeat(16),
   fetchFn: async () =>
@@ -66,7 +69,11 @@ const deps = {
       status: 200
     }),
   documentacao: {
-    ligada: async () => true,
+    ligada: async () => passadaLigada,
+    disparar: async () => {
+      disparos.push(enfileiradas.length)
+      return respostaDoDisparo
+    },
     enfileirar: async (a) => {
       enfileiradas.push(a)
       return { ok: true, enfileirado: true, slug: 'pedido-20261228100000' }
@@ -132,12 +139,118 @@ ok(
   j([s2, daFerramenta])
 )
 
+// 2b. o disparo da passada
+disparos.length = 0
+const s7 = await R.registrarPorConta({ home: novaCasa(), entrada: base, ...deps })
+ok(
+  'passada ligada, sem documentar: dispara UMA vez e a saída diz "disparada"',
+  disparos.length === 1 &&
+    s7.documentacao?.passada === 'disparada' &&
+    s7.documentacao.pedida === false,
+  j([s7, disparos])
+)
+passadaLigada = false
+const s8 = await R.registrarPorConta({ home: novaCasa(), entrada: base, ...deps })
+ok(
+  'passada desligada: não dispara e a saída não muda',
+  disparos.length === 1 && j(s8.documentacao) === j({ pedida: false }),
+  j(s8)
+)
+passadaLigada = true
+respostaDoDisparo = { ok: false, motivo: 'Failed to connect to bus' }
+const c9 = novaCasa()
+const s9 = await R.registrarPorConta({ home: c9, entrada: base, ...deps })
+const s10 = await R.registrarPorConta({
+  home: c9,
+  entrada: base,
+  ...deps,
+  documentacao: {
+    ...deps.documentacao,
+    disparar: async () => {
+      throw new Error('boom')
+    }
+  }
+})
+ok(
+  'disparo que falha (ou lança) não derruba o registro: fica para a de hora em hora, com o motivo',
+  s9.ok === true &&
+    s10.ok === true &&
+    linhas(c9).length === 2 &&
+    s9.documentacao.passada === 'fica para a de hora em hora' &&
+    s9.documentacao.motivoDaPassada === 'Failed to connect to bus' &&
+    s10.documentacao.motivoDaPassada === 'boom',
+  j([s9, s10])
+)
+respostaDoDisparo = { ok: true }
+
+// 2c. o comando montado para o systemd (execFile de mentira)
+const D = await importar('ponte/disparo-da-passada.mjs')
+const chamadas = []
+const falso = (erro) => (cmd, args, opcoes, cb) => {
+  chamadas.push({ cmd, args, opcoes })
+  cb(erro, '', erro?.stderr ?? '')
+}
+const d1 = await D.dispararPassadaPeloServico({
+  execFileFn: falso(null),
+  env: { PATH: '/bin', HOME: '/h', CLAUDE_CODE_SESSION_ID: 'x' }
+})
+ok(
+  'disparo: systemctl --user start --no-block da unidade, prazo de 5 s, XDG_RUNTIME_DIR posto e nada da sessão herdado',
+  d1.ok === true &&
+    chamadas[0].cmd === 'systemctl' &&
+    j(chamadas[0].args) === j(['--user', 'start', '--no-block', D.UNIDADE_DA_PASSADA]) &&
+    D.UNIDADE_DA_PASSADA === 'mikoshi-base-andou-da-documentacao.service' &&
+    chamadas[0].opcoes.timeout === 5000 &&
+    j(chamadas[0].opcoes.env) ===
+      j({ PATH: '/bin', HOME: '/h', XDG_RUNTIME_DIR: `/run/user/${process.getuid?.()}` }),
+  j(chamadas)
+)
+await D.dispararPassadaPeloServico({ execFileFn: falso(null), env: { XDG_RUNTIME_DIR: '/x' } })
+ok(
+  'disparo: o XDG_RUNTIME_DIR que já existe é mantido',
+  chamadas[1].opcoes.env.XDG_RUNTIME_DIR === '/x'
+)
+const d2 = await D.dispararPassadaPeloServico({
+  execFileFn: falso(Object.assign(new Error('falhou'), { stderr: 'Unit not found.\n' })),
+  env: {}
+})
+const d3 = await D.dispararPassadaPeloServico({
+  execFileFn: falso(Object.assign(new Error('morto'), { killed: true })),
+  env: {}
+})
+const d4 = await D.dispararPassadaPeloServico({
+  execFileFn: () => {
+    throw new Error('sem execFile')
+  },
+  env: {}
+})
+ok(
+  'disparo: erro, prazo estourado e exceção viram { ok: false, motivo }, sem lançar',
+  d2.ok === false &&
+    d2.motivo === 'Unit not found.' &&
+    d3.ok === false &&
+    /5 s/.test(d3.motivo) &&
+    d4.ok === false &&
+    d4.motivo === 'sem execFile',
+  j([d2, d3, d4])
+)
+
 // 3. recusas da CLI, como processo (código de saída e nada gravado)
-const rodar = (casa, entrada, argumentos = ['--home', casa]) => {
+// Os processos filhos usam o padrão da ferramenta: um `systemctl` de mentira na frente do PATH garante que o de verdade nunca é chamado.
+const binFalso = join(raiz, 'bin')
+mkdirSync(binFalso)
+const logDoSystemctl = join(raiz, 'systemctl.log')
+writeFileSync(join(binFalso, 'systemctl'), `#!/bin/sh\necho "$@" >> "${logDoSystemctl}"\n`, {
+  mode: 0o755
+})
+const ambiente = { ...process.env, PATH: `${binFalso}:${process.env.PATH}` }
+delete ambiente.MIKOSHI_DOCUMENTACAO_POR_PASSADA
+const rodar = (casa, entrada, argumentos = ['--home', casa], env = ambiente) => {
   const r = spawnSync(process.execPath, [CLI, ...argumentos], {
     input: entrada,
     encoding: 'utf8',
-    timeout: 30_000
+    timeout: 30_000,
+    env
   })
   const saida = r.stdout.split('\n').filter(Boolean)
   let dados = null
@@ -220,6 +333,23 @@ ok(
     linhas(c6)[0]?.via === 'por-conta',
   j(r6)
 )
+// 6b. a fiação de verdade: com a passada ligada, o comando chama o systemctl (o de mentira) uma vez
+if (process.platform !== 'win32') {
+  ok('CLI com a passada desligada não chama o systemctl', !existsSync(logDoSystemctl))
+  const c11 = novaCasa()
+  const r11 = rodar(c11, j(base), ['--home', c11], {
+    ...ambiente,
+    MIKOSHI_DOCUMENTACAO_POR_PASSADA: 'rein'
+  })
+  ok(
+    'CLI com a passada ligada: uma chamada ao systemctl e "disparada" na saída',
+    r11.codigo === 0 &&
+      r11.dados?.documentacao?.passada === 'disparada' &&
+      readFileSync(logDoSystemctl, 'utf8') ===
+        '--user start --no-block mikoshi-base-andou-da-documentacao.service\n',
+    j(r11)
+  )
+}
 const lista = await servidor.atender({ jsonrpc: '2.0', id: 2, method: 'tools/list' })
 ok(
   'a ferramenta MCP Registrar_Trabalho segue anunciada com o cartão de permissão',

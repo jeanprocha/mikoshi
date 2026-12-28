@@ -316,13 +316,16 @@ documentação: o executor escreve código, testes e comentários, e relata no f
 `concluir_atividade`): decisões e o porquê, contrato que mudou, o que o review achou sobre documento.
 
 **Gatilhos.**
-1. A base andou: merge nosso ou commit de outra equipe. Um temporizador confere de hora em hora.
+1. A base andou: merge nosso ou commit de outra equipe. O registro de um trabalho dispara a conferência na hora; um temporizador confere de hora em hora.
 2. O Jean pediu no chat a leitura de um card (comentário que chegou depois da conclusão).
 3. Atividade encerrada sem código, com nota: verificação ou cancelada. O teste entra com o que viu (os critérios que falharam), não só com a nota.
 4. Vistoria semanal (§16).
 5. Pedido de documentação: uma atividade do tipo documentação, em que uma pessoa pede que algo vire documentação ou que um documento errado seja corrigido. A análise pergunta: o
    fato é verdade no código de hoje? O código ou um comentário já não diz isso? Já está escrito em outro lugar? Recusado, diz o porquê em uma linha. Em projeto com `documentacaoPorPassada`
    o pedido entra pela passada (comando `pedir`), em itens `retirar`, `corrigir` ou `acrescentar`: quem pede traz a prova, o escritor confere no código e pode recusar, o conferente julga cada item.
+
+A passada do fim de cada tarefa escreve o que entrou. A revisão de hora em hora confere a página inteira do que se mexeu desde a anterior, e que cada regra ou
+comportamento que os nossos commits dizem ter mudado está em alguma página.
 
 **Passos.**
 1. **Atualiza.** Puxa o código e a documentação. Sem conseguir atualizar, o repositório fica para a próxima passada e a marca não anda.
@@ -366,18 +369,18 @@ O merge da atividade não aprova a base da verdade, porque a documentação vem 
 - **Há um resumo do que entrou sozinho,** para o Jean revisar depois. O git permite desfazer cada passada.
 - O que espera ok fica na fila e não entra na base até a resposta. Recusado, o item é descartado e o porquê fica no registro de decisões. A base de conhecimento não pede ok.
 
-## 15. A trava
+## 15. A documentação em dia
 - A documentação de um repositório está **em dia** quando a marca é a ponta da base e não há decisão a documentar para ele.
-- **Atividade nova:** a PO só começa a SPEC com a documentação em dia nos repositórios dela. Espera até 15 minutos. Passou disso, começa com a lista do que está atrasado, e o
-  atraso vira pendência.
-- **Não trava** a entrega, nem as atividades em andamento. Estas recebem o aviso do passo 7 da passada.
+- **Atividade nova:** a PO não espera (28/12/2026). Com a documentação fora do dia, começa a SPEC na hora, com a lista do que está atrasado, e confere no código o que a base
+  disser sobre o que mudou há pouco.
+- **Não trava** abertura, entrega, nem as atividades em andamento. Estas recebem o aviso do passo 7 da passada.
 
 ## 16. Vistorias e conferências automáticas
 | Quando | O que confere | Saída |
 |---|---|---|
 | No fim da atividade e a pedido do Jean | Os comentários do card ainda não classificados: classifica e grava no registro | Decisão na fila da passada |
 | A cada passada | Fato contra o código, decisão contra a citação, conferência mecânica | Publica ou devolve ao escritor |
-| Abertura da atividade | Documentação em dia; decisões da área entregues à PO | Trava ou aviso (§15) |
+| Abertura da atividade | Documentação em dia; decisões da área entregues à PO | Aviso (§15) |
 | SPEC, plano e review final | Decisões citadas e respeitadas (§5) | Recusa ou cartão de conflito |
 | Fim da atividade, também a cancelada | O card da atividade, lido na hora | Passada de documentação |
 | Semanal | Toda página contra o código; toda decisão do registro com destino, e o destino ainda dizendo aquilo; decisão aceita cujo código sumiu; índice completo; tetos; regra sem origem | Correções pela passada; o resto num cartão só |

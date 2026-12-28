@@ -3630,7 +3630,8 @@ await verificar(
         semMarca: [],
         falhas: [],
         enfileirado: false,
-        ...(filaParada ? { filaParada: true } : {}),
+        // O corredor de verdade esvazia a fila: depois dele ela não está mais parada.
+        ...(filaParada && !rodados.length ? { filaParada: true } : {}),
         motivo: 'a base não andou'
       }),
       rodar: async ({ apelido }) => {
@@ -3647,6 +3648,79 @@ await verificar(
     await B.rodarBaseAndou({ home: '/x', aplicar: true }, deps(false))
     await B.rodarBaseAndou({ home: '/x', aplicar: false }, deps(true))
     assert(rodados.join() === 'a', `rodou sem fila parada ou em ensaio: ${rodados.join()}`)
+  }
+)
+
+await verificar(
+  '(51b) baseAndou: fila só com `pedido`/`podar` e base andada enfileira `base-andou`; com item que processa o intervalo, não',
+  () => {
+    const c = montar()
+    try {
+      conhecer(c)
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      empurrar(c.repo, { 'src/outra.ts': 'export const algumaCoisa = 1\n' })
+      const fila = join(c.doc, 'fila')
+      mkdirSync(fila, { recursive: true })
+      for (const [slug, origem] of [
+        ['pedido-1', 'pedido'],
+        ['podar-1', 'podar']
+      ])
+        writeFileSync(join(fila, `${slug}.json`), JSON.stringify({ slug, origem, em: 'x' }))
+      const r = olhar(c)
+      assert(
+        r.enfileirado === true && r.filaParada === true && P.lerFila(c.home, APELIDO).length === 3,
+        JSON.stringify(r)
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(51c) o condutor olha de novo depois do corredor: segunda volta quando a base anda durante a primeira, para em 3 e não repete a mesma ponta',
+  async () => {
+    const B = await import(url('ponte/base-andou-da-documentacao.mjs'))
+    const rodar = async (pontaDe, extra = {}) => {
+      let voltas = 0
+      const checagens = []
+      const r = await B.rodarBaseAndou(
+        { home: '/x', aplicar: true },
+        {
+          projetos: () => [{ apelido: 'a', pasta: null }],
+          ligada: () => true,
+          conferir: ({ aplicar }) => {
+            checagens.push(aplicar)
+            return {
+              ok: true,
+              andou: [{ repositorio: 'Repo', ponta: pontaDe(voltas) }],
+              enfileirado: aplicar
+            }
+          },
+          rodar: async () => {
+            voltas++
+            return { ok: true, passadas: 1, custoUsd: 1.5, ...extra }
+          },
+          escrever: () => {}
+        }
+      )
+      return { voltas, checagens, linha: r.projetos[0], ok: r.ok }
+    }
+    const duas = await rodar((v) => (v === 0 ? 'p1' : 'p2'))
+    assert(
+      duas.voltas === 2 &&
+        duas.linha.corredor.voltas === 2 &&
+        duas.linha.corredor.passadas === 2 &&
+        duas.linha.corredor.custoUsd === 3 &&
+        duas.linha.andou.join() === 'Repo',
+      JSON.stringify(duas)
+    )
+    const teto = await rodar((v) => `p${v}`)
+    assert(teto.voltas === 3 && teto.linha.corredor.voltas === 3, JSON.stringify(teto))
+    const parada = await rodar(() => 'p1')
+    assert(parada.voltas === 1 && parada.checagens.join() === 'true,false', JSON.stringify(parada))
+    const falhou = await rodar((v) => `p${v}`, { ok: false })
+    assert(falhou.voltas === 1 && falhou.ok === false, JSON.stringify(falhou))
   }
 )
 
@@ -8240,6 +8314,602 @@ await verificar('(ENV-5) o registro: idempotente, cada validação recusa sem gr
     rmSync(home, { recursive: true, force: true })
   }
 })
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 28/12/2026: a REVISÃO de hora em hora (item `revisao`): o que se mexeu desde a marca própria, página inteira e cobertura.
+// ---------------------------------------------------------------------------------------------------------------------
+
+const DEPOIS = (min) => () => new Date(AGORA().getTime() + min * 60_000)
+const lerRev = (c) => JSON.parse(readFileSync(join(c.doc, 'revisao.json'), 'utf8'))
+const gravarRev = (c, x) => writeFileSync(join(c.doc, 'revisao.json'), JSON.stringify(x), 'utf8')
+const docArgs = (c) => ({ home: c.home, apelido: APELIDO, repositorio: 'Repo', pastaIA: c.ia })
+const pedirRevisao = (c, agora = AGORA) =>
+  P.enfileirarRevisao({ home: c.home, apelido: APELIDO, agora, env: CHAVE_LIGADA })
+const escreverPagina = (c, rel, texto) => {
+  mkdirSync(join(c.ia, rel, '..'), { recursive: true })
+  writeFileSync(join(c.ia, rel), texto, 'utf8')
+}
+const CITA = 'A função buscarPecaPorCodigo recebe o código.'
+const nomeDaPagina = (i) => `verdade/p${String(i).padStart(2, '0')}.md`
+
+/** Base conhecida e marcada para a revisão: `citam` páginas que citam o código (p01..), `soltas` que não citam nada (s01..). */
+function cenarioRevisao({ citam = 1, soltas = 0 } = {}) {
+  const c = montar()
+  conhecer(c)
+  for (let i = 1; i <= citam; i++) escreverPagina(c, nomeDaPagina(i), `# P${i}\n\n${CITA}\n`)
+  for (let i = 1; i <= soltas; i++)
+    escreverPagina(c, `verdade/s0${i}.md`, `# S${i}\n\nNada de código aqui.\n`)
+  gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+  const r = pedirRevisao(c, DEPOIS(-120))
+  assert(r.ok && !r.enfileirado, JSON.stringify(r))
+  return c
+}
+const paginasDoPrompt = (prompt) =>
+  [
+    ...prompt
+      .split('## Páginas do lote')[1]
+      .split('## Cards')[0]
+      .matchAll(/^- `(docs\/\.IA\/[^`]+)`/gm)
+  ].map((m) => m[1])
+const NADA = () =>
+  bloco({ paginas: [], decisoes: [], conferidas: [], precisaDePessoa: [], cobertura: [] })
+const idsDaCobertura = (prompt) => [...prompt.matchAll(/^- id `([^`]+)`/gm)].map((m) => m[1])
+const CONFERE_TUDO = (a) =>
+  bloco({
+    afirmacoes: [],
+    decisoes: [],
+    cobertura: idsDaCobertura(a.prompt).map((id) => ({ id, ok: true }))
+  })
+
+async function correrRevisao(
+  c,
+  {
+    escritor = NADA,
+    conferente = CONFERE_TUDO,
+    agora = AGORA,
+    tetoUsd,
+    ensaio,
+    enfileirar = true
+  } = {}
+) {
+  const chamadas = []
+  const rodarSessao = async (a) => {
+    chamadas.push(a)
+    const n = chamadas.filter((x) => x.papel === a.papel).length
+    const r = await (a.papel === 'escritor' ? escritor : conferente)(a, n)
+    return typeof r === 'string' ? { resultado: r, custoUsd: 0.5 } : r
+  }
+  const base = {
+    home: c.home,
+    apelido: APELIDO,
+    agora,
+    rodarSessao,
+    decisoes: registroDe(),
+    env: CHAVE_LIGADA
+  }
+  const r = enfileirar ? await P.revisar({ ...base, ensaio, tetoUsd }) : await P.rodarCorredor(base)
+  const passadas = join(c.doc, 'passadas')
+  const resumo = ensaio
+    ? JSON.parse(readFileSync(join(ensaio, 'resumo.json'), 'utf8'))
+    : existsSync(passadas)
+      ? JSON.parse(readFileSync(join(passadas, readdirSync(passadas).sort().at(-1)), 'utf8'))
+      : null
+  return { r, resumo, chamadas }
+}
+
+await verificar(
+  '(REV-1) primeira vez: só grava as marcas, não enfileira e não abre sessão; nada mudou desde então não enfileira',
+  () => {
+    const c = montar()
+    try {
+      conhecer(c)
+      const r = pedirRevisao(c)
+      assert(r.ok && !r.enfileirado && !P.lerFila(c.home, APELIDO).length, JSON.stringify(r))
+      const m = lerRev(c).repositorios.Repo
+      assert(
+        m.codigo === g(c.repo.clone, ['rev-parse', 'HEAD']) &&
+          m.documentacao === G.cabeca(docArgs(c)) &&
+          m.documentacao,
+        JSON.stringify(m)
+      )
+      const de = pedirRevisao(c, DEPOIS(90))
+      assert(
+        de.ok &&
+          !de.enfileirado &&
+          /nada mudou/.test(de.motivo) &&
+          !P.lerFila(c.home, APELIDO).length,
+        JSON.stringify(de)
+      )
+      assert(!existsSync(join(c.doc, 'passadas')), 'rodou passada')
+      assert(
+        P.retratoDaDocumentacao({ home: c.home, apelido: APELIDO }).revisao.repositorios.Repo
+          .codigo === m.codigo,
+        'estado sem a marca'
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(REV-2) menos de 50 minutos da última não enfileira mesmo com mudança; depois enfileira um só',
+  () => {
+    const c = cenarioRevisao()
+    try {
+      gravarRev(c, { ...lerRev(c), ultima: AGORA().toISOString() })
+      empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+      const cedo = pedirRevisao(c, DEPOIS(49))
+      assert(
+        !cedo.enfileirado && /50 minutos/.test(cedo.motivo) && !P.lerFila(c.home, APELIDO).length,
+        JSON.stringify(cedo)
+      )
+      const trava = P.pegarTrava({ home: c.home, apelido: APELIDO, agora: DEPOIS(51) })
+      assert(/rodando/.test(pedirRevisao(c, DEPOIS(51)).motivo), 'com trava enfileirou')
+      trava.soltar()
+      const ok = pedirRevisao(c, DEPOIS(51))
+      assert(
+        ok.enfileirado && P.lerFila(c.home, APELIDO)[0].origem === 'revisao',
+        JSON.stringify(ok)
+      )
+      assert(/já há uma revisão/.test(pedirRevisao(c, DEPOIS(52)).motivo), 'duplicou')
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(REV-3) páginas na ordem certa (nas duas, só do código, só da documentação); a 13ª vira pendente e é a primeira da seguinte; a marca da documentação fica depois do commit',
+  async () => {
+    const c = cenarioRevisao({ citam: 11, soltas: 1 })
+    try {
+      // p05 mudou nas duas pontas, s01 só na documentação; a api.md e as p cita o código que mudou.
+      appendFileSync(join(c.ia, nomeDaPagina(5)), 'Linha escrita pelo fluxo.\n')
+      appendFileSync(join(c.ia, 'verdade/s01.md'), 'Linha escrita pelo fluxo.\n')
+      G.commitar({ ...docArgs(c), mensagem: 'fluxo normal' })
+      empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+      const antes = G.cabeca(docArgs(c))
+      const { r, resumo, chamadas } = await correrRevisao(c, {
+        escritor: (a, n) => {
+          if (n === 1)
+            appendFileSync(
+              join(a.cwd, 'docs/.IA', nomeDaPagina(5)),
+              'Recebe também a filial (`src/rota.ts`).\n'
+            )
+          return NADA()
+        }
+      })
+      assert(r.ok, JSON.stringify(resumo.falhas))
+      const lotes = chamadas
+        .filter((x) => x.papel === 'escritor')
+        .map((x) => paginasDoPrompt(x.prompt))
+      const todas = lotes.flat()
+      assert(lotes.length === 2 && todas.length === 12, JSON.stringify(lotes))
+      assert(
+        todas[0].endsWith('p05.md') && !todas.some((x) => x.endsWith('s01.md')),
+        JSON.stringify(todas)
+      )
+      const rv = resumo.repositorios[0].revisao
+      assert(
+        resumo.origem === 'revisao' &&
+          rv.paginasRevisadas.length === 12 &&
+          rv.paginasMudadas.join() === `docs/.IA/${nomeDaPagina(5)}` &&
+          rv.pendentes.join() === 'docs/.IA/verdade/s01.md',
+        JSON.stringify(rv)
+      )
+      const m = lerRev(c).repositorios.Repo
+      assert(
+        m.codigo === g(c.repo.clone, ['rev-parse', 'HEAD']) &&
+          m.documentacao !== antes &&
+          m.documentacao === G.cabeca(docArgs(c)),
+        JSON.stringify(m)
+      )
+      assert(commitsDaDoc(c)[0].assunto.startsWith('revisão: '), commitsDaDoc(c)[0].assunto)
+      assert(lerMarca(c).Repo.commit !== m.codigo, 'a revisão moveu a marca da passada comum')
+      // A seguinte: só a pendente, sem rever o que a própria revisão escreveu.
+      assert(pedirRevisao(c, DEPOIS(60)).enfileirado, 'não enfileirou pela pendente')
+      const seg = await correrRevisao(c, { agora: DEPOIS(61), enfileirar: false })
+      assert(
+        paginasDoPrompt(seg.chamadas[0].prompt).join() === 'docs/.IA/verdade/s01.md',
+        seg.chamadas[0].prompt
+      )
+      assert(lerRev(c).repositorios.Repo.pendentes.length === 0, 'pendente ficou')
+      const fim = pedirRevisao(c, DEPOIS(180))
+      assert(
+        !fim.enfileirado && /nada mudou/.test(fim.motivo),
+        `a revisão se revisou: ${JSON.stringify(fim)}`
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(REV-3b) a ordem pura: pendentes, nas duas, só do código, só da documentação; já vista não volta',
+  () => {
+    const r = P.paginasDaRevisao({
+      pendentes: ['z'],
+      daDocumentacao: ['a', 'b', 'v'],
+      doCodigo: [
+        { arquivo: 'c', motivos: [] },
+        { arquivo: 'b', motivos: [] }
+      ],
+      jaVistas: ['v'],
+      teto: 3
+    })
+    assert(
+      r.paginas.map((x) => x.arquivo).join() === 'z,b,c' && r.sobra.join() === 'a',
+      JSON.stringify(r)
+    )
+  }
+)
+
+await verificar(
+  '(REV-4) missão, período (stat, nossos x de fora) e cobertura: falta vira escrita, "está em" não confirmado volta para correção; modelos e esforços da revisão',
+  async () => {
+    const c = cenarioRevisao()
+    try {
+      const nosso = empurrar(
+        c.repo,
+        { 'src/rota.ts': CODIGO_V2 },
+        'feat: a busca passa a exigir a filial'
+      )
+      const daAtividade = empurrar(
+        c.repo,
+        { 'src/frete.ts': 'export const frete = 1\n' },
+        'feat: frete passa a ser somado'
+      )
+      const fora = empurrar(c.repo, { 'src/deFora.ts': 'export const x = 1\n' }, 'de outra equipe')
+      E.declararEnvio({
+        home: c.home,
+        apelido: APELIDO,
+        repositorio: 'Repo',
+        commit: nosso,
+        agora: AGORA
+      })
+      // A atividade do período, como uma passada a deixou registrada.
+      const cab = {
+        slug: SLUG,
+        titulo: 't',
+        repositorios: [{ nome: 'Repo' }],
+        fases: [{ numero: 1, nome: 'f', arquivosTocados: ['src/frete.ts'] }]
+      }
+      writeFileSync(
+        join(c.pasta, 'observacoes', 'para-documentar.md'),
+        `# x\n\n\`\`\`json\n${JSON.stringify(cab)}\n\`\`\`\n`,
+        'utf8'
+      )
+      mkdirSync(join(c.doc, 'passadas'), { recursive: true })
+      writeFileSync(
+        join(c.doc, 'passadas', `${DEPOIS(-60)().toISOString()}.json`),
+        JSON.stringify({ itens: [{ slug: SLUG, origem: 'atividade' }] }),
+        'utf8'
+      )
+      const PAG = 'docs/.IA/verdade/p01.md'
+      const { r, resumo, chamadas } = await correrRevisao(c, {
+        escritor: (a, n) => {
+          const arquivo = join(a.cwd, PAG)
+          if (n === 1) {
+            appendFileSync(arquivo, 'A busca exige a filial (`src/rota.ts`).\n')
+            return bloco({
+              paginas: [],
+              decisoes: [],
+              conferidas: [],
+              precisaDePessoa: [],
+              cobertura: [
+                {
+                  commit: 'C1',
+                  comportamento: 'a busca exige a filial',
+                  estado: 'escrito',
+                  pagina: PAG,
+                  frase: 'A busca exige a filial (`src/rota.ts`).'
+                },
+                {
+                  commit: 'C2',
+                  comportamento: 'o frete é somado',
+                  estado: 'ja-estava',
+                  pagina: PAG,
+                  frase: CITA
+                }
+              ]
+            })
+          }
+          appendFileSync(arquivo, 'O frete é somado (`src/frete.ts`).\n')
+          return bloco({
+            cobertura: [
+              {
+                id: 'C2.1',
+                commit: 'C2',
+                comportamento: 'o frete é somado',
+                estado: 'escrito',
+                pagina: PAG,
+                frase: 'O frete é somado (`src/frete.ts`).'
+              }
+            ]
+          })
+        },
+        conferente: (a, n) =>
+          bloco({
+            afirmacoes: [],
+            decisoes: [],
+            cobertura: idsDaCobertura(a.prompt).map((id) => ({
+              id,
+              ok: !(n === 1 && id === 'C2.1'),
+              porque: 'a frase não fala de frete'
+            }))
+          })
+      })
+      assert(r.ok, JSON.stringify(resumo.falhas))
+      const e = chamadas.filter((x) => x.papel === 'escritor')
+      const conf = chamadas.filter((x) => x.papel === 'conferente')
+      assert(e.length === 2 && conf.length === 2, chamadas.map((x) => x.papel).join())
+      assert(
+        e[0].systemPrompt.includes('Missão desta passada: REVISÃO') &&
+          !e[0].systemPrompt.includes('VISTORIA') &&
+          conf[0].systemPrompt.includes('Missão desta conferência: REVISÃO'),
+        'missão'
+      )
+      const [deNos, deFora] = e[0].prompt.split('### Commits de FORA')
+      assert(
+        e[0].prompt.includes('git diff --stat') && /src\/rota\.ts\s+\|/.test(e[0].prompt),
+        'sem stat'
+      )
+      assert(
+        deNos.includes(`C1: commit \`${nosso.slice(0, 8)}\``) &&
+          deNos.includes(`C2: commit \`${daAtividade.slice(0, 8)}\``) &&
+          !deNos.includes(fora.slice(0, 8)) &&
+          deNos.includes('> feat: a busca passa a exigir a filial'),
+        deNos.slice(-900)
+      )
+      assert(
+        deFora.includes(fora.slice(0, 8)) && e[0].prompt.includes('## Lista de cobertura'),
+        deFora.slice(0, 600)
+      )
+      assert(e[1].prompt.includes('cobertura C2.1'), e[1].prompt)
+      assert(idsDaCobertura(conf[1].prompt).join() === 'C2.1', conf[1].prompt)
+      assert(
+        e.every((x) => x.modelo === 'claude-sonnet-5-6' && x.esforco === 'high'),
+        'escritor'
+      )
+      assert(
+        conf.every((x) => x.modelo === 'claude-opus-5-6' && x.esforco === 'medium'),
+        'conferente'
+      )
+      const k = resumo.repositorios[0].revisao.cobertura
+      assert(
+        k.total === 2 &&
+          k.escritos === 2 &&
+          k.jaEstavam === 0 &&
+          k.semVeredito === 0 &&
+          !resumo.precisaDePessoa.length,
+        JSON.stringify([k, resumo.precisaDePessoa])
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(REV-5) cobertura sem resposta ou que segue faltando vai a uma pessoa; silêncio do conferente conta como sem veredito',
+  async () => {
+    const c = cenarioRevisao()
+    try {
+      const um = empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 }, 'regra um')
+      const dois = empurrar(c.repo, { 'src/a.ts': 'export const a = 1\n' }, 'regra dois')
+      for (const commit of [um, dois])
+        E.declararEnvio({
+          home: c.home,
+          apelido: APELIDO,
+          repositorio: 'Repo',
+          commit,
+          agora: AGORA
+        })
+      const { resumo, chamadas } = await correrRevisao(c, {
+        escritor: () =>
+          bloco({
+            cobertura: [
+              {
+                commit: 'C1',
+                comportamento: 'regra um',
+                estado: 'ja-estava',
+                pagina: 'docs/.IA/verdade/p01.md',
+                frase: CITA
+              }
+            ]
+          }),
+        conferente: () => bloco({ afirmacoes: [] })
+      })
+      assert(chamadas.filter((x) => x.papel === 'escritor').length === 2, 'sem correção')
+      const k = resumo.repositorios[0].revisao.cobertura
+      assert(
+        k.total === 2 &&
+          k.semVeredito === 2 &&
+          resumo.precisaDePessoa.length === 1 &&
+          resumo.precisaDePessoa[0].includes(dois.slice(0, 8)),
+        JSON.stringify([k, resumo.precisaDePessoa])
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(REV-6) teto de custo: o que sobrou vai a pendentes e a marca não anda; a seguinte vê só o que faltou e fecha',
+  async () => {
+    const c = cenarioRevisao({ citam: 11 })
+    try {
+      empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+      const antes = lerRev(c).repositorios.Repo
+      const um = await correrRevisao(c, { tetoUsd: 0.4 })
+      const m = lerRev(c).repositorios.Repo
+      assert(
+        um.chamadas.filter((x) => x.papel === 'escritor').length === 1 &&
+          m.codigo === antes.codigo &&
+          m.documentacao === antes.documentacao &&
+          m.pendentes.length === 2,
+        JSON.stringify([m, um.resumo.avisos])
+      )
+      assert(
+        um.resumo.avisos.some((x) => /revisão parou no teto/.test(x)),
+        JSON.stringify(um.resumo.avisos)
+      )
+      const dois = await correrRevisao(c, { agora: DEPOIS(60) })
+      assert(paginasDoPrompt(dois.chamadas[0].prompt).length === 2, dois.chamadas[0].prompt)
+      const d = lerRev(c).repositorios.Repo
+      assert(
+        d.codigo === g(c.repo.clone, ['rev-parse', 'HEAD']) && !d.pendentes.length && !d.vistas,
+        JSON.stringify(d)
+      )
+      assert(P.TETO_DA_REVISAO_USD === 6, 'teto')
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(REV-7) revisão que não avança 3 vezes na mesma ponta para de ser enfileirada',
+  async () => {
+    const c = cenarioRevisao()
+    try {
+      empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+      for (let i = 0; i < 3; i++) {
+        assert(pedirRevisao(c, DEPOIS(60 * (i + 1))).enfileirado, `tentativa ${i + 1}`)
+        await correrRevisao(c, {
+          agora: DEPOIS(60 * (i + 1)),
+          enfileirar: false,
+          escritor: () => {
+            throw new Error('caiu')
+          }
+        })
+      }
+      const r = pedirRevisao(c, DEPOIS(600))
+      assert(!r.enfileirado, JSON.stringify(r))
+      assert(lerRev(c).repositorios.Repo.pendentes.length, 'sem pendentes')
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(REV-8) `revisao` na fila não impede o baseAndou, roda depois dos outros e não muda modelo nem esforço da passada comum; não aparece como documentação atrasada',
+  async () => {
+    const c = cenarioRevisao()
+    try {
+      empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+      assert(pedirRevisao(c, DEPOIS(-5)).enfileirado, 'sem revisão')
+      assert(
+        P.estadoDaDocumentacao(c.home, APELIDO, { agora: AGORA }).emDia,
+        'revisão contou como atraso'
+      )
+      const b = olhar(c)
+      assert(b.enfileirado && P.lerFila(c.home, APELIDO).length === 2, JSON.stringify(b))
+      const { chamadas } = await correrRevisao(c, {
+        enfileirar: false,
+        conferente: (a) =>
+          a.systemPrompt.includes('REVISÃO')
+            ? CONFERE_TUDO(a)
+            : bloco({ afirmacoes: [], decisoes: [], dirigidas: [] })
+      })
+      const e = chamadas.filter((x) => x.papel === 'escritor')
+      assert(
+        e.length === 2 &&
+          !e[0].systemPrompt.includes('REVISÃO') &&
+          e[1].systemPrompt.includes('REVISÃO'),
+        String(e.length)
+      )
+      assert(
+        chamadas
+          .filter((x) => !x.systemPrompt.includes('REVISÃO'))
+          .every((x) => x.modelo === 'claude-sonnet-5-5' && x.esforco === 'medium'),
+        'a comum mudou'
+      )
+      assert(!P.lerFila(c.home, APELIDO).length, 'fila sobrou')
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar('(REV-9) `--ensaio` não commita, não move marca e não mexe na fila', async () => {
+  const c = cenarioRevisao()
+  try {
+    empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+    const marca = readFileSync(join(c.doc, 'revisao.json'), 'utf8')
+    const head = G.cabeca(docArgs(c))
+    const pasta = join(c.raiz, 'ensaio')
+    const { resumo } = await correrRevisao(c, {
+      ensaio: pasta,
+      escritor: (a) => {
+        appendFileSync(join(a.cwd, 'docs/.IA/verdade/p01.md'), 'Recebe a filial (`src/rota.ts`).\n')
+        return NADA()
+      }
+    })
+    assert(
+      resumo.origem === 'revisao' &&
+        readFileSync(join(pasta, 'documentacao.diff'), 'utf8').includes('Recebe a filial'),
+      JSON.stringify(resumo.falhas)
+    )
+    assert(
+      readFileSync(join(c.doc, 'revisao.json'), 'utf8') === marca &&
+        G.cabeca(docArgs(c)) === head &&
+        !P.lerFila(c.home, APELIDO).length,
+      'mexeu'
+    )
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar(
+  '(REV-10) o condutor pede a revisão só com `--aplicar`, roda o corredor por ela, e só a execução do temporizador conta',
+  async () => {
+    const B = await import(url('ponte/base-andou-da-documentacao.mjs'))
+    const feitos = []
+    const deps = (enfileirado) => ({
+      projetos: () => [{ apelido: 'a', pasta: null }],
+      ligada: () => true,
+      conferir: () => ({ ok: true, andou: [] }),
+      revisar: () => (
+        feitos.push('revisar'),
+        { ok: true, enfileirado, motivo: enfileirado ? undefined : 'nada mudou' }
+      ),
+      rodar: async () => (feitos.push('rodar'), { ok: true, passadas: 1 }),
+      escrever: () => {}
+    })
+    await B.rodarBaseAndou({ home: '/x', aplicar: false }, deps(true))
+    assert(!feitos.length, feitos.join())
+    const n = await B.rodarBaseAndou({ home: '/x', aplicar: true }, deps(false))
+    assert(feitos.join() === 'revisar' && n.projetos[0].revisao === 'nada mudou', feitos.join())
+    const s = await B.rodarBaseAndou({ home: '/x', aplicar: true }, deps(true))
+    assert(
+      feitos.join() === 'revisar,revisar,rodar' && s.projetos[0].revisao === 'enfileirada',
+      feitos.join()
+    )
+    const inicio = Date.parse('2026-12-28T14:17:01Z')
+    const com = (saida) => B.disparadoPeloTemporizador({ inicio, execFn: () => saida })
+    assert(
+      com('Mon 2026-12-28 14:17:00 UTC\n') &&
+        !com('Mon 2026-12-28 13:17:00 UTC\n') &&
+        !com('n/a\n'),
+      'temporizador'
+    )
+    assert(
+      !B.disparadoPeloTemporizador({
+        inicio,
+        execFn: () => {
+          throw new Error('sem systemd')
+        }
+      }),
+      'sem systemd'
+    )
+  }
+)
 
 console.log(falhou ? `\n${falhou} falha(s)` : '\nTodos os cenários passaram.')
 process.exit(falhou ? 1 : 0)

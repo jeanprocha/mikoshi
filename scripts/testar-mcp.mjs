@@ -8642,9 +8642,13 @@ else {
       return new Response(j({ git: { repositorios: [{ pasta: '/proj/rein/Ctrle7Api' }, { pasta: '/proj/rein/Ctrle7Web/' }] } }), { status: 200 })
     return new Response(j({ erro: 'rota' }), { status: 404 })
   }
-  const passadaTR = { ligada: true, enfileiradas: [], falhaAoEnfileirar: null, retornoDoEnfileirar: null }
+  const passadaTR = { ligada: true, enfileiradas: [], falhaAoEnfileirar: null, retornoDoEnfileirar: null, disparos: 0, falhaAoDisparar: null }
   const documentacaoTR = {
     ligada: async () => passadaTR.ligada,
+    disparar: async () => {
+      passadaTR.disparos++
+      return passadaTR.falhaAoDisparar ? { ok: false, motivo: passadaTR.falhaAoDisparar } : { ok: true }
+    },
     enfileirar: async (argumentos) => {
       passadaTR.enfileiradas.push(argumentos)
       if (passadaTR.falhaAoEnfileirar) throw new Error(passadaTR.falhaAoEnfileirar)
@@ -8687,8 +8691,8 @@ else {
 
   const m1 = await chamarTR('Registrar_Trabalho', baseTR)
   ok(
-    'Registrar_Trabalho com o mínimo: grava R1, devolve a resposta no formato combinado e não fala com a web nem com a passada',
-    !m1.erro && m1.dados?.gravado === true && m1.dados.id === 'R1' && m1.dados.projeto === 'rein' && m1.dados.assunto === baseTR.assunto && !('card' in m1.dados) && m1.dados.documentacao?.pedida === false && !('atividadeViva' in m1.dados) && /trabalhos_rapidos/.test(m1.dados.oQueAconteceAgora) && chamadasWebTR.length === 0 && passadaTR.enfileiradas.length === 0 && linhasFerr().length === 1,
+    'Registrar_Trabalho com o mínimo: grava R1, não fala com a web, não enfileira e, com a passada ligada, a dispara uma vez',
+    !m1.erro && m1.dados?.gravado === true && m1.dados.id === 'R1' && m1.dados.projeto === 'rein' && m1.dados.assunto === baseTR.assunto && !('card' in m1.dados) && m1.dados.documentacao?.pedida === false && !('atividadeViva' in m1.dados) && /trabalhos_rapidos/.test(m1.dados.oQueAconteceAgora) && chamadasWebTR.length === 0 && passadaTR.enfileiradas.length === 0 && passadaTR.disparos === 1 && m1.dados.documentacao.passada === 'disparada' && linhasFerr().length === 1,
     m1.texto
   )
   const r1 = JSON.parse(linhasFerr()[0])
@@ -8697,8 +8701,8 @@ else {
   const m2 = await chamarTR('Registrar_Trabalho', { ...baseTR, assunto: 'Conferir de onde vem o campo cliente', card: 22460, gravado: 'Linha 5 de os_teste no teste05', documentar: 'A rota de ordens devolve cliente null quando a ordem não tem cliente.', fonte: 'Ctrle7Api/app/Http/OrdemController.php:88' })
   const enf = passadaTR.enfileiradas[0]
   ok(
-    'Registrar_Trabalho com tudo e a passada ligada: enfileira UM item de origem "pedido" no repositório da fonte, NÃO dispara o corredor (a ferramenta nem tem como) e a resposta diz que foi pedido e que a passada pega na próxima rodada',
-    !m2.erro && m2.dados?.id === 'R2' && m2.dados.card === '22460' && passadaTR.enfileiradas.length === 1 && enf.origem === 'pedido' && enf.so === 'Ctrle7Api' && enf.apelido === 'rein' && enf.home === casaFerr && m2.dados.documentacao?.pedida === true && m2.dados.documentacao.pedido === 'pedido-20261224100000' && j(Object.keys(m2.dados.documentacao).sort()) === j(['pedida', 'pedido']) && /saude_da_documentacao/.test(m2.dados.oQueAconteceAgora) && /próxima rodada \(em até uma hora\)/.test(m2.dados.oQueAconteceAgora) && chamadasWebTR.join() === 'GET /api/projetos/rein/configuracao',
+    'Registrar_Trabalho com tudo e a passada ligada: enfileira UM item de origem "pedido" no repositório da fonte, dispara a passada pelo serviço uma vez e a resposta diz que foi pedido e disparada',
+    !m2.erro && m2.dados?.id === 'R2' && m2.dados.card === '22460' && passadaTR.enfileiradas.length === 1 && enf.origem === 'pedido' && enf.so === 'Ctrle7Api' && enf.apelido === 'rein' && enf.home === casaFerr && m2.dados.documentacao?.pedida === true && m2.dados.documentacao.pedido === 'pedido-20261224100000' && j(Object.keys(m2.dados.documentacao).sort()) === j(['passada', 'pedida', 'pedido']) && passadaTR.disparos === 2 && /saude_da_documentacao/.test(m2.dados.oQueAconteceAgora) && /a passada foi disparada/.test(m2.dados.oQueAconteceAgora) && chamadasWebTR.join() === 'GET /api/projetos/rein/configuracao',
     m2.texto
   )
   const validado = TRPassada.validarPedido(enf.pedido)
@@ -8725,10 +8729,11 @@ else {
   const comDoc = { ...baseTR, assunto: 'Fato sobre a rota das ordens', documentar: 'A rota devolve cliente null.', fonte: 'Ctrle7Web/src/ordens.ts' }
   passadaTR.ligada = false
   const enfAntes = passadaTR.enfileiradas.length
+  const dispAntes = passadaTR.disparos
   const m4 = await chamarTR('Registrar_Trabalho', comDoc)
   ok(
     'Registrar_Trabalho sem a passada ligada: não enfileira, grava, e a resposta diz que a nota ficou só no registro',
-    !m4.erro && m4.dados?.gravado === true && m4.dados.documentacao?.pedida === false && /não liga a passada/.test(m4.dados.documentacao.motivo) && /só no registro/.test(m4.dados.oQueAconteceAgora) && passadaTR.enfileiradas.length === enfAntes && TRM.lerTrabalhos({ home: casaFerr, apelido: 'rein' }).find((t) => t.id === m4.dados.id)?.documentar?.fato === 'A rota devolve cliente null.',
+    !m4.erro && m4.dados?.gravado === true && m4.dados.documentacao?.pedida === false && /não liga a passada/.test(m4.dados.documentacao.motivo) && /só no registro/.test(m4.dados.oQueAconteceAgora) && passadaTR.enfileiradas.length === enfAntes && passadaTR.disparos === dispAntes && !('passada' in m4.dados.documentacao) && TRM.lerTrabalhos({ home: casaFerr, apelido: 'rein' }).find((t) => t.id === m4.dados.id)?.documentar?.fato === 'A rota devolve cliente null.',
     m4.texto
   )
   passadaTR.ligada = true
@@ -8744,7 +8749,11 @@ else {
   const m6 = await chamarTR('Registrar_Trabalho', comDoc)
   ok('Registrar_Trabalho com o enfileirar lançando erro: o registro fica e a resposta traz o motivo', !m6.erro && m6.dados?.gravado === true && m6.dados.documentacao?.pedida === false && /disco cheio/.test(m6.dados.documentacao.motivo), m6.texto)
   passadaTR.falhaAoEnfileirar = null
-  ok('o módulo das ferramentas de escrita não traz mais `disparar` na documentação padrão (só ligada e enfileirar)', j(Object.keys(E.documentacaoPadrao).sort()) === j(['enfileirar', 'ligada']))
+  passadaTR.falhaAoDisparar = 'Failed to connect to bus'
+  const m6b = await chamarTR('Registrar_Trabalho', comDoc)
+  ok('Registrar_Trabalho com o disparo falhando: o registro e o pedido ficam, e a resposta diz que fica para a de hora em hora', !m6b.erro && m6b.dados?.gravado === true && m6b.dados.documentacao.pedida === true && m6b.dados.documentacao.passada === 'fica para a de hora em hora' && m6b.dados.documentacao.motivoDaPassada === 'Failed to connect to bus' && /próxima rodada \(em até uma hora\)/.test(m6b.dados.oQueAconteceAgora), m6b.texto)
+  passadaTR.falhaAoDisparar = null
+  ok('o módulo das ferramentas de escrita na documentação padrão: disparar (pelo systemd), enfileirar e ligada', j(Object.keys(E.documentacaoPadrao).sort()) === j(['disparar', 'enfileirar', 'ligada']))
 
   // O enfileirar PADRÃO (o da passada de verdade): dois pedidos no mesmo `agora` ficam em dois arquivos, e não um por cima do outro.
   const casaFila = join(raiz, 'casa-trabalhos-rapidos-fila')

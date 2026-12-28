@@ -17,6 +17,7 @@
  * Importar este arquivo não faz nada (o implantador faz `import()` de verdade); o principal só roda quando ele é executado direto, e tudo o
  * que toca a máquina entra por `deps` para a suíte provar a regra sem modelo.
  */
+import { execFileSync } from 'node:child_process'
 import { readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { pathToFileURL } from 'node:url'
@@ -47,6 +48,41 @@ export function projetosDaPlataforma(home) {
   } catch {
     return []
   }
+}
+
+/** Quantas vezes, no máximo, o corredor roda por projeto numa execução: cobre o que chega durante a passada sem virar laço. */
+export const VOLTAS_DO_CONDUTOR = 3
+
+const pontas = (c) => (c?.andou ?? []).map((x) => `${x.repositorio}@${x.ponta}`)
+
+/**
+ * Roda o corredor e, antes de sair, olha de novo: merge (ou registro que pediu o disparo) que chega durante uma passada não dispara outra, porque a
+ * unidade já está rodando. Só há outra volta com novidade (ponta que nenhuma volta viu, ou item na fila): passada que falha também deixa a marca
+ * para trás, e repetir a mesma ponta gastaria o freio de 3 tentativas numa execução só. Devolve `{ corredor, checagens }`.
+ */
+async function rodarAteAlcancar({ home, apelido, primeira }, deps) {
+  const soma = { ok: true, voltas: 0, passadas: 0, custoUsd: 0 }
+  const vistas = new Set()
+  const checagens = [primeira]
+  let atual = primeira
+  for (;;) {
+    for (const p of pontas(atual)) vistas.add(p)
+    const r = await deps.rodar({ home, apelido })
+    soma.voltas++
+    soma.ok = r?.ok !== false
+    soma.passadas += r?.passadas ?? 0
+    soma.custoUsd = Math.round((soma.custoUsd + (r?.custoUsd ?? 0)) * 1e6) / 1e6
+    if (r?.ocupada) soma.ocupada = true
+    if (r?.erro) soma.erro = String(r.erro).slice(0, 300)
+    if (!soma.ok || soma.ocupada || soma.voltas >= VOLTAS_DO_CONDUTOR) break
+    // Em ensaio primeiro: não enfileira nem conta tentativa no freio.
+    const previa = deps.conferir({ home, apelido, aplicar: false })
+    if (!previa?.filaParada && !pontas(previa).some((p) => !vistas.has(p))) break
+    atual = deps.conferir({ home, apelido, aplicar: true })
+    checagens.push(atual)
+    if (!(atual?.enfileirado || atual?.filaParada)) break
+  }
+  return { corredor: soma, checagens }
 }
 
 /**
@@ -82,17 +118,31 @@ export async function rodarBaseAndou({ home, aplicar = false }, deps) {
         ...(c?.motivo ? { motivo: c.motivo } : {}),
         ...(c?.erro ? { erro: String(c.erro).slice(0, 300) } : {})
       }
-      // Também roda quando há item na fila sem passada rodando: é o que destrava a fila de um corredor que caiu.
-      if (aplicar && (c?.enfileirado || c?.filaParada)) {
-        const r = await deps.rodar({ home, apelido: p.apelido })
-        linha.corredor = {
-          ok: r?.ok !== false,
-          ...(r?.ocupada ? { ocupada: true } : {}),
-          passadas: r?.passadas ?? 0,
-          custoUsd: r?.custoUsd ?? 0,
-          ...(r?.erro ? { erro: String(r.erro).slice(0, 300) } : {})
+      // A revisão de hora em hora (28/12) é pedida só daqui, depois da conferência; quem diz se esta execução é a da hora é `deps.revisar`.
+      let revisao = null
+      if (aplicar && deps.revisar) {
+        try {
+          revisao = deps.revisar({ home, apelido: p.apelido })
+        } catch (e) {
+          revisao = { ok: false, enfileirado: false, erro: String(e?.message ?? e).slice(0, 300) }
         }
-        if (!linha.corredor.ok) linha.ok = false
+        linha.revisao = revisao?.enfileirado
+          ? 'enfileirada'
+          : (revisao?.motivo ?? revisao?.erro ?? null)
+        if (revisao?.ok === false) linha.ok = false
+      }
+      // Também roda quando há item na fila sem passada rodando: é o que destrava a fila de um corredor que caiu.
+      if (aplicar && (c?.enfileirado || c?.filaParada || revisao?.enfileirado)) {
+        const { corredor, checagens } = await rodarAteAlcancar(
+          { home, apelido: p.apelido, primeira: c },
+          deps
+        )
+        linha.corredor = corredor
+        linha.andou = [
+          ...new Set(checagens.flatMap((x) => (x?.andou ?? []).map((y) => y.repositorio)))
+        ]
+        linha.enfileirado = checagens.some((x) => x?.enfileirado === true)
+        if (!corredor.ok || checagens.some((x) => x?.ok === false)) linha.ok = false
       }
       if (!linha.ok) saida.ok = false
       registrar(linha)
@@ -104,6 +154,35 @@ export async function rodarBaseAndou({ home, aplicar = false }, deps) {
   return saida
 }
 
+export const TIMER_DA_HORA = 'mikoshi-base-andou-da-documentacao.timer'
+
+/**
+ * Esta execução é a de HORA EM HORA? O registro de um trabalho dispara a mesma unidade (`disparo-da-passada.mjs`), e a revisão é só da hora. Vale o
+ * último disparo do temporizador: a partir de 2 min antes de este processo começar (ou durante ele). `TZ=UTC` porque o `systemctl` escreve a data
+ * no fuso de quem pergunta. Sem resposta = não é (a revisão à mão é o comando `revisar`).
+ */
+export function disparadoPeloTemporizador({
+  inicio = Date.now() - process.uptime() * 1000,
+  execFn = execFileSync
+} = {}) {
+  try {
+    const saida = execFn(
+      'systemctl',
+      ['--user', 'show', TIMER_DA_HORA, '--property=LastTriggerUSec', '--value'],
+      {
+        encoding: 'utf8',
+        timeout: 5_000,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, TZ: 'UTC', LC_ALL: 'C' }
+      }
+    )
+    const m = /(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)(?:\.\d+)? UTC/.exec(String(saida))
+    return Boolean(m) && Date.parse(`${m[1]}T${m[2]}Z`) >= inicio - 120_000
+  } catch {
+    return false
+  }
+}
+
 /** As dependências de verdade. A passada (e o SDK dela) é carregada na hora: o `baseAndou` mora nela. */
 async function depsReais() {
   const passada = await import('./passada-de-documentacao.mjs')
@@ -113,6 +192,10 @@ async function depsReais() {
     conferir: ({ home, apelido, aplicar }) =>
       passada.baseAndou({ home, apelido, enfileirarSe: aplicar }),
     rodar: ({ home, apelido }) => passada.rodarCorredor({ home, apelido }),
+    revisar: ({ home, apelido }) =>
+      disparadoPeloTemporizador()
+        ? passada.enfileirarRevisao({ home, apelido })
+        : { ok: true, enfileirado: false, motivo: 'não foi o temporizador de hora em hora' },
     escrever: (linha) => console.log(JSON.stringify(linha))
   }
 }

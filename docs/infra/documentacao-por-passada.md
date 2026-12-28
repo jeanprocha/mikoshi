@@ -11,7 +11,7 @@ Como a passada de documentação roda, onde fica cada arquivo e como voltar atr�
 | Histórico das leituras do Azure | `~/tasks/<apelido>/.azure-leituras.jsonl` (cada leitura de um card e as mudanças de estado do ciclo) |
 | Quem responde pelo quê | `~/tasks/<apelido>/time.json`, escrito por pessoa |
 | Registro de decisões do time | `~/tasks/<apelido>/decisoes-do-time.jsonl`, só de acréscimo |
-| Fila, trava, marcas, resumos, saúde e conciliação | `~/tasks/<apelido>/documentacao/` (`fila/`, `.trava/`, `marca.json`, `passadas/`, `saude.json`, `conciliacao.json`) |
+| Fila, trava, marcas, resumos, saúde e conciliação | `~/tasks/<apelido>/documentacao/` (`fila/`, `.trava/`, `marca.json`, `revisao.json`, `passadas/`, `saude.json`, `conciliacao.json`) |
 | Envios feitos por conta (fora de atividade), que a passada trata como mudança nossa | `~/tasks/<apelido>/documentacao/envios-nossos.jsonl`, só de acréscimo |
 | Custo de cada peça | `~/tasks/<apelido>/.custo-da-documentacao.jsonl` (leitor, conciliador, escritor, conferente) |
 | Histórico da documentação que mora fora do git do repositório | `~/documentacao-git/<apelido>/<repositório>.git`: git separado, com a árvore de trabalho apontando para a `docs/.IA`. Nunca há `.git` dentro da pasta da documentação, porque os agentes a varrem e a copiam |
@@ -42,9 +42,10 @@ chave vale nas duas pistas.
 | Declarar um envio feito por conta (e `listar` os declarados) | `node envios-nossos.mjs declarar --projeto <apelido> --repositorio <Nome> --commit <sha> [--commit <sha>...] [--card <N>]` (todos os commits que subiram numa chamada só) |
 | Reconferir um intervalo que já passou | `node passada-de-documentacao.mjs redirigir --projeto <apelido> --desde <AAAA-MM-DD>` (`--contar` só conta; veja "Reconferir um intervalo") |
 | Enxugar uma página (poda) | `node passada-de-documentacao.mjs podar --projeto <apelido> --so <Repositório> [--pagina ARMADILHAS.md] [--alvo 200] [--ensaio <pasta>] [--teto-usd N]` (veja "Podar uma página") |
+| Revisar o que se mexeu desde a última revisão | `node passada-de-documentacao.mjs revisar --projeto <apelido> [--so <Repositório>] [--ensaio <pasta>] [--teto-usd N]` (veja "A revisão de hora em hora") |
 | Pedir uma correção da documentação | `node passada-de-documentacao.mjs pedir --projeto <apelido> --so <Repositório> --pedido <arquivo.json> [--ensaio <pasta>] [--teto-usd N]` (veja "Pedir uma correção") |
 
-`conciliar`, `varredura`, `podar`, `pedir` e `rodar` aceitam `--ensaio <pasta>`: trabalham numa cópia da documentação, não commitam, não
+`conciliar`, `varredura`, `revisar`, `podar`, `pedir` e `rodar` aceitam `--ensaio <pasta>`: trabalham numa cópia da documentação, não commitam, não
 movem marca e não mexem no registro. O diff e o resumo ficam na pasta. Com `--pendentes` o ensaio roda uma passada só (o registro não
 muda, então o laço repetiria as mesmas decisões), e `--so` não vale com `--pendentes`. Todos têm `--teto-usd`.
 
@@ -134,7 +135,17 @@ unidades estão em `ponte/`; a instalação é manual e está no cabeçalho do `
 `mikoshi-base-andou-da-documentacao.timer` (systemd de usuário, de hora em hora no minuto 17) roda
 `base-andou-da-documentacao.mjs --aplicar`. Em cada projeto com a chave ligada ele faz o `git fetch` dos repositórios que a
 passada documenta e compara `origin/<base>` com a marca. Se algum andou e não há fila nem passada rodando, enfileira um item
-`base-andou` e roda o corredor na própria execução. Repositório sem marca (primeira passada) não conta. Commit de fora que não
+`base-andou` e roda o corredor na própria execução. Item `pedido` ou `podar` na fila não conta como "há fila": eles rodam sem diff e não movem a
+marca, então o `base-andou` entra junto. Depois do corredor ele confere de novo e roda outra vez se chegou ponta nova ou item na fila, até 3 voltas
+por projeto (a linha traz `corredor.voltas`, com passadas e custo somados). Passada que falhou não repete a mesma ponta na mesma execução.
+
+**O registro de um trabalho dispara a passada** (28/12). `Registrar_Trabalho` e `registrar-trabalho.mjs`, em projeto com a chave, pedem
+`systemctl --user start --no-block mikoshi-base-andou-da-documentacao.service` (`disparo-da-passada.mjs`), com ou sem `documentar`; a resposta traz
+`documentacao.passada`: `disparada` ou `fica para a de hora em hora` (com `motivoDaPassada`). Com a unidade já rodando o pedido não faz nada: quem
+pega o que chegou é a volta seguinte do condutor, e o que chegar depois de o projeto dele terminar fica para a hora cheia. A abertura de atividade
+não espera a documentação: fora do dia, a PO segue na hora com o aviso.
+
+Repositório sem marca (primeira passada) não conta. Commit de fora que não
 toca página dá "sem trabalho" e só move a marca; com página que cita o que mudou, abre escritor e conferente. Se a base NÃO andou mas
 há linha em `dirigidas-pendentes.json` (a sobra do teto de 60, o que ficou sem veredito ou o que um `redirigir` pediu), ele enfileira um
 item `redirigir`, que se comporta como o `base-andou` (sem atividade, sem card).
@@ -155,6 +166,33 @@ O temporizador tem freio: se a mesma ponta foi enfileirada 3 vezes e a marca nã
 enfileirar para aquele repositório, e a saúde o lista em `baseParada`. A conta fica em `~/tasks/<apelido>/documentacao/base-andou.json`
 e zera sozinha com uma ponta nova ou quando a marca alcança a ponta. Item na fila sem passada rodando (corredor que caiu) também é
 rodado por ele.
+
+## A revisão de hora em hora
+
+A passada do fim de cada tarefa escreve o que entrou; a revisão (item de fila `revisao`, 28/12) é a rede de segurança: confere a **página
+inteira** do que se mexeu desde a última revisão e se o que os commits nossos dizem ter mudado está em alguma página.
+
+- **Quando roda.** Só a execução do temporizador a enfileira (o condutor pergunta ao `systemctl` quando o timer disparou; o registro de um
+  trabalho usa a mesma unidade e não conta; `base-andou-da-documentacao.mjs --aplicar` à mão também não). Depois de `baseAndou`, se não há
+  passada rodando nem revisão na fila, a última terminou há 50 minutos ou mais e algum repositório mudou no código (`origin/<base>`), no git
+  da documentação, ou tem páginas pendentes. Nada mudou: custo zero. Roda sozinha, depois dos outros itens, e não conta como "há fila" para
+  o `baseAndou` nem como documentação atrasada para a Arquiteta.
+- **Marca própria.** `revisao.json`: `ultima` e, por repositório, `codigo`, `documentacao`, `em`, `pendentes`. Não toca na `marca.json`.
+  Repositório sem marca só a ganha (nada é revisado de uma vez).
+- **O que entra.** Até 12 páginas por repositório, nesta ordem: pendentes; as que mudaram na documentação e o código do período afeta; só as
+  afetadas pelo código; só as que mudaram na documentação. O resto fica em `pendentes`. O escritor recebe ainda o `--stat`, os commits nossos
+  (envio declarado, ou arquivo medido por uma atividade do período) separados dos de fora, e responde a **lista de cobertura** por commit nosso
+  (`ja-estava`, `escrito` ou `sem-regra`). A plataforma confere a frase citada na página e o conferente confirma; o que não se confirma volta
+  uma vez e, persistindo, vai a uma pessoa.
+- **Modelos e teto.** Escritor `claude-sonnet-5-6` (esforço alto), conferente `claude-opus-5-6`; as outras passadas não mudam. Teto de
+  US$ 6 por revisão (`--teto-usd`), conferido entre lotes de 10 páginas. Estourou (ou lote caiu): o que faltou vai a `pendentes`, a marca não
+  anda e a seguinte não revê o que já passou na mesma ponta (`vistas`). Três revisões seguidas sem avançar nada na mesma ponta param o
+  enfileiramento até chegar ponta nova (`tentativas`; `revisar` à mão roda assim mesmo).
+- **Saída.** Resumo em `passadas/` com `origem: 'revisao'` (por repositório: páginas revisadas e mudadas, cobertura, pendentes, custo) e um
+  commit "revisão: ..." no git da documentação. `estado` mostra a marca, a última e as pendentes.
+- **À mão.** `revisar` (com `--ensaio` trabalha numa cópia e não mexe em fila nem marca; sem marca anterior não há o que ensaiar).
+- **Como desligar.** Não há chave só dela. Desligar o temporizador (veja "A base andou") acaba com a revisão e também com a conferência de hora
+  em hora; o registro de um trabalho e o fim de atividade continuam disparando a passada comum. Desligar `documentacaoPorPassada` desliga tudo.
 
 ## O que o escritor viu e não escreveu (`naoDocumentei`)
 
