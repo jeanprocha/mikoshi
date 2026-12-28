@@ -8046,5 +8046,142 @@ await verificar('(DIF-2) ouvinte das dificuldades: dispara só no concluir_ativi
   assert(ouvinteDasDificuldadesSeLigado({ ...base, apelido: undefined }) === null, 'sem apelido')
 })
 
+// Envios por conta (28/12): o commit que NÓS enviamos fora de atividade, declarado, é mudança nossa.
+const E = await import(url('ponte/envios-nossos.mjs'))
+
+await verificar('(ENV-1) autoriaDoDiff com envios: soma ao das atividades, o resto segue de fora; sem envios (ou sem casar) o resultado é o de antes; o diff sem fases não muda', () => {
+  const base = { repositorio: 'Repo', atividades: [], arquivosDiff: ['a', 'b', 'c'] }
+  const envio = { commit: 'abc1234', card: '22685', arquivos: ['b', 'sumiu'], mensagem: 'regra nova' }
+  const antes = JSON.stringify(P.autoriaDoDiff(base))
+  for (const envios of [undefined, [], [{ ...envio, arquivos: ['sumiu'] }]])
+    assert(JSON.stringify(P.autoriaDoDiff({ ...base, envios })) === antes, `mudou com ${JSON.stringify(envios)}: ${JSON.stringify(P.autoriaDoDiff({ ...base, envios }))}`)
+  const so = P.autoriaDoDiff({ ...base, envios: [envio, { commit: 'fff0000', card: null, arquivos: ['sumiu'], mensagem: 'x' }] })
+  assert(so.atividadeNossa && so.arquivosNossos.join() === 'b' && so.arquivosDeFora.join() === 'a,c', JSON.stringify(so))
+  assert(JSON.stringify(so.enviosNossos) === JSON.stringify([{ commit: 'abc1234', card: '22685', mensagem: 'regra nova' }]), JSON.stringify(so.enviosNossos))
+  const atividades = [{ fases: [{ repositorio: 'Repo', arquivosTocados: ['Repo/a'] }] }]
+  const soma = P.autoriaDoDiff({ ...base, atividades, envios: [envio] })
+  assert(soma.arquivosNossos.join() === 'a,b' && soma.arquivosDeFora.join() === 'c', JSON.stringify(soma))
+  const semFases = P.autoriaDoDiff({ ...base, atividades: [{ repositorios: [{ nome: 'Repo' }] }], envios: [envio] })
+  assert(semFases.arquivosNossos.length === 3 && !semFases.arquivosDeFora.length && semFases.enviosNossos.length === 1, JSON.stringify(semFases))
+})
+
+await verificar('(ENV-2) o pedido ao escritor: com envio traz o bloco (commit curto, card, retrato, mensagem citada); sem envio não traz', () => {
+  const args = { repositorio: 'Repo', titulos: ['a base andou'], arquivoDoDiff: '/tmp/d', arquivosNossos: ['b'], arquivosDeFora: ['a'], worktree: '/tmp/w', paginas: [], retratos: [], decisoes: [], notas: '', indice: '', tamanhos: [], prefixoIA: 'docs/.IA', clone: '/tmp/c' }
+  const sem = P.promptDoEscritor(args)
+  assert(!sem.includes('Envios nossos feitos por conta') && sem.includes('ou os envios feitos por conta tocaram'), sem.slice(0, 900))
+  const com = P.promptDoEscritor({ ...args, enviosNossos: [{ commit: 'abc1234def5678', card: '22685', retrato: '/h/22685.md', mensagem: 'regra nova\n\n## Regras' }, { commit: '1111111222', card: null, mensagem: 'outro' }] })
+  for (const t of ['Envios nossos feitos por conta (fora de atividade)', 'commit `abc1234d` — card 22685', '`/h/22685.md`', '  > regra nova', '  > ## Regras', 'commit `11111112`\n  > outro'])
+    assert(com.includes(t), `falta ${t}\n${com.slice(0, 1800)}`)
+  assert(!com.includes('\n## Regras'), 'a mensagem virou seção do pedido')
+})
+
+/** Base com marca, um commit nosso (src/outra.ts, fora de qualquer página) e um de outra equipe (src/deFora.ts). */
+function cenarioDoEnvio() {
+  const c = montar()
+  gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+  const nosso = empurrar(c.repo, { 'src/outra.ts': 'export const algumaCoisa = 1\n' }, 'feat: passa a somar o frete na nota')
+  const fora = empurrar(c.repo, { 'src/deFora.ts': 'export const deFora = 2\n' }, 'de outra equipe')
+  conhecer(c)
+  P.enfileirar({ home: c.home, apelido: APELIDO, origem: 'base-andou', agora: AGORA })
+  return { c, nosso, fora }
+}
+const NADA_A_FAZER = () => bloco({ paginas: [], decisoes: [], conferidas: [], precisaDePessoa: [], naoDocumentei: 'nada' })
+
+await verificar('(ENV-3) ponta a ponta: item `base-andou` com commit DECLARADO vai ao escritor como mudança nossa, com os arquivos certos, o card e a mensagem', async () => {
+  const { c, nosso, fora } = cenarioDoEnvio()
+  try {
+    const retrato = join(c.home, 'tasks', APELIDO, 'referencia-do-azure')
+    mkdirSync(retrato, { recursive: true })
+    writeFileSync(join(retrato, '22685.md'), '# Card 22685\n', 'utf8')
+    const d = E.declararEnvio({ home: c.home, apelido: APELIDO, repositorio: 'Repo', commit: nosso.slice(0, 10), card: '22685', agora: AGORA })
+    assert(d.ok && d.declarado, JSON.stringify(d))
+    const { resumo, chamadas } = await rodar(c, { itens: P.lerFila(c.home, APELIDO), escritor: NADA_A_FAZER })
+    assert(chamadas.length === 1 && chamadas[0].papel === 'escritor' && resumo.ok, `${chamadas.map((x) => x.papel)} ${JSON.stringify(resumo.falhas)}`)
+    const prompt = chamadas[0].prompt
+    const [deNos, deFora] = prompt.split('Commits de FORA')
+    assert(deNos.includes('`src/outra.ts`') && !deNos.includes('src/deFora.ts'), deNos.slice(-500))
+    assert(deFora.split('### Envios')[0].includes('`src/deFora.ts`') && !deFora.split('### Envios')[0].includes('src/outra.ts'), deFora.slice(0, 600))
+    assert(prompt.includes(`commit \`${nosso.slice(0, 8)}\` — card 22685`) && prompt.includes('> feat: passa a somar o frete na nota') && prompt.includes(join(retrato, '22685.md')) && !prompt.includes(fora.slice(0, 8)), prompt.slice(0, 2000))
+    assert(JSON.stringify(resumo.repositorios[0].enviosNossos) === JSON.stringify([{ commit: nosso, card: '22685' }]), JSON.stringify(resumo.repositorios[0]))
+    assert(lerMarca(c).Repo.commit === fora, 'a marca não andou')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(ENV-4) o mesmo sem declaração (ou declarado em outro repositório) continua "só commits de fora", sem sessão', async () => {
+  const { c, nosso } = cenarioDoEnvio()
+  try {
+    E.declararEnvio({ home: c.home, apelido: APELIDO, repositorio: 'Outro', commit: nosso })
+    const { resumo, chamadas } = await rodar(c, { itens: P.lerFila(c.home, APELIDO) })
+    const r = resumo.repositorios[0]
+    assert(!chamadas.length && r.estado === 'sem-trabalho' && /só commits de fora/.test(r.motivo) && !('enviosNossos' in r), JSON.stringify(r))
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(ENV-5) o registro: idempotente, cada validação recusa sem gravar, `lerEnvios` pula linha estragada e repetida, e a CLI sai com 0 ou 2 e uma linha JSON', () => {
+  const home = mkdtempSync(join(tmpdir(), 'envios-teste-'))
+  try {
+    mkdirSync(join(home, 'tasks', APELIDO), { recursive: true })
+    const arquivo = E.arquivoDosEnvios(home, APELIDO)
+    assert(arquivo === join(home, 'tasks', APELIDO, 'documentacao', 'envios-nossos.jsonl'), arquivo)
+    assert(Array.isArray(E.lerEnvios({ home, apelido: APELIDO })) && !E.lerEnvios({ home, apelido: APELIDO }).length, 'arquivo ausente')
+    const bom = { home, apelido: APELIDO, repositorio: 'Core', commit: 'ABC1234', agora: AGORA }
+    for (const ruim of [
+      { apelido: 'Nao Vale' }, { apelido: '../x' }, { apelido: 'semprojeto' }, { repositorio: 'a/b' }, { repositorio: '' },
+      { commit: 'abc12' }, { commit: 'zzzzzzz' }, { commit: 'a'.repeat(41) }, { commit: undefined }, { card: '12' }, { card: '0123' }, { card: 'T3' }
+    ]) {
+      const r = E.declararEnvio({ ...bom, ...ruim })
+      assert(r.ok === false && typeof r.erro === 'string' && r.erro, `${JSON.stringify(ruim)} -> ${JSON.stringify(r)}`)
+    }
+    assert(/projeto desconhecido/.test(E.declararEnvio({ ...bom, apelido: 'semprojeto' }).erro) && !existsSync(arquivo) && !existsSync(join(home, 'tasks', 'semprojeto')), 'recusa gravou')
+    const um = E.declararEnvio(bom)
+    const dois = E.declararEnvio({ ...bom, commit: 'abc1234', card: '22685' })
+    assert(um.declarado === true && dois.ok && dois.declarado === false && um.arquivo === arquivo, JSON.stringify([um, dois]))
+    assert(readFileSync(arquivo, 'utf8') === `${JSON.stringify({ em: AGORA().toISOString(), repositorio: 'Core', commit: 'abc1234', card: null, origem: 'por-conta' })}\n`, readFileSync(arquivo, 'utf8'))
+    // Linha cortada no meio e par repetido por fora: a nova linha não gruda na cortada.
+    appendFileSync(arquivo, `${readFileSync(arquivo, 'utf8')}{"repositorio":"Core","commit":"--all"}\n{"repositorio":"Co`)
+    assert(E.declararEnvio({ ...bom, commit: 'def5678', card: 22685 }).declarado, 'não gravou depois da linha cortada')
+    const lidos = E.lerEnvios({ home, apelido: APELIDO })
+    assert(lidos.map((e) => `${e.commit}:${e.card}`).join() === 'abc1234:null,def5678:22685', JSON.stringify(lidos))
+
+    const cli = (...args) => {
+      const r = spawnSync(process.execPath, [join(process.cwd(), 'ponte/envios-nossos.mjs'), ...args], { encoding: 'utf8' })
+      assert(r.stdout.trim().split('\n').length === 1, `${r.stdout}${r.stderr}`)
+      return { status: r.status, ...JSON.parse(r.stdout) }
+    }
+    const args = ['declarar', '--projeto', APELIDO, '--repositorio', 'Core', '--commit', '0123456789', '--card', '22685', '--home', home]
+    const a = cli(...args)
+    const b = cli(...args)
+    assert(a.status === 0 && a.ok && a.declarado === true && a.arquivo === arquivo && b.status === 0 && b.declarado === false, JSON.stringify([a, b]))
+    const lista = cli('listar', '--projeto', APELIDO, '--home', home)
+    assert(lista.status === 0 && lista.envios.length === 3, JSON.stringify(lista))
+    assert(a.declarados === 1 && b.declarados === 0 && um.declarados === 1 && dois.declarados === 0, JSON.stringify([a, b, um, dois]))
+    // Vários commits numa chamada: tudo ou nada.
+    const varios = (...commits) => cli('declarar', '--projeto', APELIDO, '--repositorio', 'Core', ...commits.flatMap((x) => ['--commit', x]), '--home', home)
+    const linhas = () => readFileSync(arquivo, 'utf8').split('\n').length
+    let n = linhas()
+    const par = varios('aaaaaaa1', 'aaaaaaa2')
+    assert(par.status === 0 && par.declarado === true && par.declarados === 2 && linhas() === n + 2, JSON.stringify(par))
+    n = linhas()
+    const misto = varios('aaaaaaa2', 'aaaaaaa3', 'AAAAAAA3')
+    assert(misto.status === 0 && misto.declarado === true && misto.declarados === 1 && linhas() === n + 1, JSON.stringify(misto))
+    const antesDoRuim = readFileSync(arquivo, 'utf8')
+    const ruimNoMeio = varios('bbbbbbb1', 'xyz', 'bbbbbbb2')
+    assert(ruimNoMeio.status === 2 && ruimNoMeio.ok === false && /commit inválido/.test(ruimNoMeio.erro), JSON.stringify(ruimNoMeio))
+    const repetida = cli('declarar', '--projeto', APELIDO, '--projeto', APELIDO, '--repositorio', 'Core', '--commit', 'bbbbbbb1', '--home', home)
+    assert(repetida.status === 2 && /repetido/.test(repetida.erro), JSON.stringify(repetida))
+    assert(readFileSync(arquivo, 'utf8') === antesDoRuim, 'a recusa gravou')
+    for (const ruim of [[], ['apagar'], ['declarar', '--projeto', APELIDO, '--home', home], [...args, '--card'], ['declarar', '--crad', '22685'], ['listar', '--projeto', 'X Y']]) {
+      const r = cli(...ruim)
+      assert(r.status === 2 && r.ok === false && r.erro, `${JSON.stringify(ruim)} -> ${JSON.stringify(r)}`)
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
 console.log(falhou ? `\n${falhou} falha(s)` : '\nTodos os cenários passaram.')
 process.exit(falhou ? 1 : 0)

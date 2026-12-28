@@ -12,6 +12,7 @@ Como a passada de documentação roda, onde fica cada arquivo e como voltar atr�
 | Quem responde pelo quê | `~/tasks/<apelido>/time.json`, escrito por pessoa |
 | Registro de decisões do time | `~/tasks/<apelido>/decisoes-do-time.jsonl`, só de acréscimo |
 | Fila, trava, marcas, resumos, saúde e conciliação | `~/tasks/<apelido>/documentacao/` (`fila/`, `.trava/`, `marca.json`, `passadas/`, `saude.json`, `conciliacao.json`) |
+| Envios feitos por conta (fora de atividade), que a passada trata como mudança nossa | `~/tasks/<apelido>/documentacao/envios-nossos.jsonl`, só de acréscimo |
 | Custo de cada peça | `~/tasks/<apelido>/.custo-da-documentacao.jsonl` (leitor, conciliador, escritor, conferente) |
 | Histórico da documentação que mora fora do git do repositório | `~/documentacao-git/<apelido>/<repositório>.git`: git separado, com a árvore de trabalho apontando para a `docs/.IA`. Nunca há `.git` dentro da pasta da documentação, porque os agentes a varrem e a copiam |
 | O padrão que o escritor e o conferente leem | `~/mikoshi-ponte/PADRAO-IA.md`, levado pelo implantador a partir de `docs/PADRAO-IA.md` |
@@ -38,6 +39,7 @@ chave vale nas duas pistas.
 | Conferir todas as páginas contra o código | `node passada-de-documentacao.mjs varredura --projeto <apelido>` (`--so <repositório>` para um só) |
 | Documentar as decisões que faltam | `node passada-de-documentacao.mjs rodar --projeto <apelido> --pendentes` |
 | Pedir a passada de um card ou de uma atividade | `node passada-de-documentacao.mjs enfileirar --projeto <apelido> --card <N>` (ou `--atividade <slug>`) e depois `rodar` |
+| Declarar um envio feito por conta (e `listar` os declarados) | `node envios-nossos.mjs declarar --projeto <apelido> --repositorio <Nome> --commit <sha> [--commit <sha>...] [--card <N>]` (todos os commits que subiram numa chamada só) |
 | Reconferir um intervalo que já passou | `node passada-de-documentacao.mjs redirigir --projeto <apelido> --desde <AAAA-MM-DD>` (`--contar` só conta; veja "Reconferir um intervalo") |
 | Enxugar uma página (poda) | `node passada-de-documentacao.mjs podar --projeto <apelido> --so <Repositório> [--pagina ARMADILHAS.md] [--alvo 200] [--ensaio <pasta>] [--teto-usd N]` (veja "Podar uma página") |
 | Pedir uma correção da documentação | `node passada-de-documentacao.mjs pedir --projeto <apelido> --so <Repositório> --pedido <arquivo.json> [--ensaio <pasta>] [--teto-usd N]` (veja "Pedir uma correção") |

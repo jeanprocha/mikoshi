@@ -348,6 +348,8 @@ documentação: o executor escreve código, testes e comentários, e relata no f
   concluído que não está em nenhum repositório. Essa vai a uma pessoa, com o que o código faz e o que foi procurado.
 - Atividade nossa com código sempre passa pelo escritor: pode haver regra nova que nenhuma página cita ainda. Commit de outra equipe que não toca nenhuma página, sem decisão nova e
   sem nota, faz a marca andar sem abrir sessão de modelo.
+- O merge feito por uma sessão por conta (fora de atividade) vale como mudança nossa quando o envio foi declarado, e passa pelo escritor como a atividade com código, com o card e a mensagem do commit como
+  origem. Sem a declaração é tratado como commit de outra equipe.
 - Regra nova ou mudada sempre entra na base da verdade. "Nada a documentar" é a resposta padrão só para a base de conhecimento: na maioria das atividades, o código e os
   comentários bastam.
 - **Documento desatualizado sobre o produto** (regra falsa, contrato que não vale mais, comando que não funciona) é defeito e se corrige pela passada. Documento que só ficou
