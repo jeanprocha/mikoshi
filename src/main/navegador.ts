@@ -34,8 +34,43 @@ import { ehAmbienteDeProducao } from './escritasNaVps'
 export * from './arquivoBaixado'
 
 /** Um passo é uma das ações simples abaixo. A lista é fechada de propósito: o que não está aqui não existe. */
-export const ACOES_DE_TELA = ['abrir', 'clicar', 'digitar', 'escolher', 'teclar', 'esperar', 'ler', 'foto', 'conferir', 'resposta', 'janela', 'medir', 'confirmar'] as const
+export const ACOES_DE_TELA = ['abrir', 'clicar', 'digitar', 'escolher', 'teclar', 'esperar', 'ler', 'foto', 'conferir', 'resposta', 'janela', 'medir', 'confirmar', 'mapa'] as const
 export type AcaoDeTela = (typeof ACOES_DE_TELA)[number]
+
+export const LIMITE_PADRAO_DO_MAPA = 80
+const MIN_LIMITE_DO_MAPA = 20
+const MAX_LIMITE_DO_MAPA = 200
+export const MAX_TEXTO_DO_MAPA = 6000
+
+/** Um elemento do `mapa`, já mascarado pelo filho: `linha` sem o alvo, e o `alvo` pronto para copiar num passo. */
+export type ItemDoMapa = { linha: string; alvo: string; janela?: string | null }
+
+/**
+ * O texto do `mapa`: uma linha por elemento, com o alvo no FIM (copia-se até o fim da linha). `total` é quantos há na tela; o que o `limite`
+ * ou o teto de texto deixou fora vira a última linha, para o agente saber que o mapa não é a tela inteira.
+ */
+export function montarMapaDaTela(itens: readonly ItemDoMapa[], total: number, teto: number = MAX_TEXTO_DO_MAPA): { texto: string; listados: number } {
+  if (total === 0) return { texto: '(nenhum campo, botão ou link visível aqui)', listados: 0 }
+  const linhas: string[] = []
+  let tamanho = 0
+  let listados = 0
+  let janela: string | null = null
+  // A sobra da linha de "não listados", para ela caber dentro do teto.
+  const reserva = 100
+  for (const item of itens) {
+    const novas: string[] = []
+    if ((item.janela ?? null) !== janela) novas.push(item.janela ? `[na janela interna ${item.janela}]` : '[no documento principal]')
+    novas.push(`- ${item.linha} | alvo: ${item.alvo}`)
+    const custo = novas.join('\n').length + 1
+    if (tamanho + custo > teto - reserva) break
+    linhas.push(...novas)
+    tamanho += custo
+    janela = item.janela ?? null
+    listados++
+  }
+  if (total > listados) linhas.push(`(+${total - listados} elementos não listados; use \`alvo\` para olhar uma região)`)
+  return { texto: linhas.join('\n'), listados }
+}
 
 export type PassoDeTela = {
   acao: AcaoDeTela
@@ -51,6 +86,8 @@ export type PassoDeTela = {
    * prova de tela não lia estilo — a QA mede os dois botões e compara.
    */
   propriedades?: string[]
+  /** `mapa`: quantos elementos listar, no máximo (padrão `LIMITE_PADRAO_DO_MAPA`). */
+  limite?: number
   /** `ler` com `alvo`: lê o valor do campo mesmo oculto (`input type="hidden"`). Padrão: só o visível. */
   oculto?: boolean
   /**
@@ -451,6 +488,23 @@ export function validarPassos(entrada: unknown, opcoes: { max?: number; permitir
           if (typeof p.semRolagem !== 'boolean') return { ok: false, motivo: `passo ${n} (medir): \`semRolagem\` precisa ser true ou false` }
           if (limpo.propriedades && p.semRolagem) return { ok: false, motivo: `passo ${n} (medir): \`semRolagem\` mede a rolagem, \`propriedades\` o estilo — meça cada um num passo` }
           if (p.semRolagem) limpo.semRolagem = true
+        }
+        break
+      }
+      case 'mapa': {
+        // Recusa o que sobra: um `seletor` ou `regiao` ignorado calado devolveria o mapa da tela inteira como se fosse o da região.
+        const sobra = Object.keys(p).filter((k) => p[k] !== undefined && !['acao', 'alvo', 'limite'].includes(k))
+        if (sobra.length) return { ok: false, motivo: `passo ${n} (mapa): \`${sobra[0]}\` não existe neste passo — o mapa aceita só \`alvo\` (a região) e \`limite\`` }
+        if (p.alvo !== undefined) {
+          const alvo = texto('alvo', 300)
+          if (!alvo) return { ok: false, motivo: `passo ${n} (mapa): \`alvo\` é a região a olhar, um texto de 1 a 300 caracteres` }
+          limpo.alvo = alvo
+        }
+        if (p.limite !== undefined) {
+          if (typeof p.limite !== 'number' || !Number.isInteger(p.limite) || p.limite < MIN_LIMITE_DO_MAPA || p.limite > MAX_LIMITE_DO_MAPA) {
+            return { ok: false, motivo: `passo ${n} (mapa): \`limite\` precisa ser um inteiro de ${MIN_LIMITE_DO_MAPA} a ${MAX_LIMITE_DO_MAPA}` }
+          }
+          limpo.limite = p.limite
         }
         break
       }
@@ -1006,6 +1060,8 @@ export function montarResumo(r: ResultadoDeTela): string {
     linhas.push(`${rotuloFase(p)} · ${p.descricao} → ${marca}${p.detalhe ? ` — ${p.detalhe}` : ''}`)
     // Arquivo baixado: as linhas ficam (a coluna do PDF e a tag do XML são a informação), com o teto próprio do documento.
     if (p.lido && p.emLinhas) linhas.push('    texto do arquivo:', ...p.lido.slice(0, MAX_TEXTO_DE_DOCUMENTO + 600).split('\n').map((l) => `    | ${l}`))
+    // O mapa é uma lista: juntar as linhas (como no `ler`) esconderia onde um alvo acaba e o outro começa.
+    else if (p.lido && p.acao === 'mapa') linhas.push('    mapa da tela:', ...p.lido.split('\n').map((l) => `    | ${l}`))
     else if (p.lido) linhas.push(`    texto lido: ${p.lido.replace(/\s+/g, ' ').slice(0, MAX_TEXTO_LIDO)}`)
     // D3: o resumo diz quanto veio da camada sobreposta — é como a Arquiteta/QA sabe que a doca foi lida (ou que não havia nenhuma).
     if (p.camada !== undefined) linhas.push(`    camada sobreposta: ${p.camada} caracteres`)
@@ -2132,15 +2188,22 @@ async function executarPelaVps(c: ChamadaDeTela, a: { pasta: string; passos: Pas
 // ------------------------------------------------------------------------------------------------ a fila do navegador (22/12)
 
 /**
- * UM navegador por vez na máquina, em ordem de chegada, entre processos diferentes: a prova de tela roda na pista da VPS (o filho é lançado pela
- * ponte da atividade) e a das atividades em instância (o executor chama `ponte/tela-pela-vps.mjs`), e a VPS tem 2 núcleos e 8 GB — cinco
- * Chromium juntos derrubariam a máquina e todas as provas. Sem servidor: a fila é uma PASTA, e cada espera é um arquivo (a "senha").
+ * DUAS vagas de navegador na máquina, em ordem de chegada, entre processos diferentes: a prova de tela roda na pista da VPS (o filho é lançado
+ * pela ponte da atividade) e a das atividades em instância (o executor chama `ponte/tela-pela-vps.mjs`), e a VPS tem 2 núcleos e 8 GB — cinco
+ * Chromium juntos derrubariam a máquina e todas as provas. Com UMA vaga só (até 28/12/2026) três sessões provando juntas esperaram 39 min na fila
+ * para 37 min rodando, com 4,7 GB livres, pressão de memória zero e nenhuma morte por falta de memória em 3 dias: o Jean decidiu duas.
+ * NUNCA duas provas do mesmo dono (o `quem` da senha) juntas: a sessão de login guardada é uma por atividade ou card
+ * (`sessoes-tela/<sessao>--<login>.json`), e dois navegadores na mesma sessão do sistema do cliente se atrapalham.
+ * Sem servidor: a fila é uma PASTA, e cada espera é um arquivo (a "senha").
  *
- * A senha se chama `<epoch ms com zeros>-<pid>-<aleatório>.json`: a ordem alfabética é a ordem de chegada. A vez é da senha mais antiga cujo
- * dono está vivo; senha de dono morto (o processo caiu sem passar pelo `finally`) ou velha demais é lixo e QUALQUER um a remove, senão uma
- * queda travaria a fila para sempre. Nada aqui é segredo: `quem` é só o nome da atividade, para a mensagem.
+ * A senha se chama `<epoch ms com zeros>-<pid>-<aleatório>.json`: a ordem alfabética é a ordem de chegada. A vez sai de `ganhaVaga`, sobre as
+ * senhas de dono vivo; senha de dono morto (o processo caiu sem passar pelo `finally`) ou velha demais é lixo e QUALQUER um a remove, senão uma
+ * queda travaria a fila para sempre. Nada aqui é segredo: `quem` é só o nome da atividade ou do card.
  */
 export const ESPERA_MAXIMA_NA_FILA_DE_TELA_MS = 8 * 60_000
+export const VAGAS_DA_FILA_DE_TELA = 2
+/** Teto do que a variável de ambiente e a opção aceitam: acima disso a VPS não aguenta, e um dígito trocado não pode derrubá-la. */
+const MAXIMO_DE_VAGAS_DA_FILA_DE_TELA = 4
 /** Senha com mais que isto é lixo mesmo com o pid vivo (pid reaproveitado, processo pendurado): uma prova inteira não passa de poucos minutos. */
 export const VALIDADE_DA_SENHA_DE_TELA_MS = 30 * 60_000
 /** Acima disto a espera aparece no resumo que o agente lê (abaixo é ruído de quem pegou a vez de imediato). */
@@ -2153,6 +2216,8 @@ const RE_SENHA_DE_TELA = /^(\d{15})-(\d+)-[0-9a-f]+\.json$/
 export type OpcoesDaFilaDeTela = {
   /** O padrão: `MIKOSHI_FILA_DE_TELA_DIR`, senão `~/.cache/mikoshi/fila-de-tela`. */
   pasta?: string
+  /** Só o teste troca (ou `MIKOSHI_FILA_DE_TELA_VAGAS`, inteiro de 1 a 4; o padrão é `VAGAS_DA_FILA_DE_TELA`). */
+  vagas?: number
   /** Só o teste troca (ou `MIKOSHI_FILA_DE_TELA_ESPERA_MS`, para a suíte que lança o roteador como processo). */
   esperaMaximaMs?: number
   /** Só o teste troca (ou `MIKOSHI_FILA_DE_TELA_PASSO_MS`). */
@@ -2162,7 +2227,7 @@ export type OpcoesDaFilaDeTela = {
   assentamentoMs?: number
   /** Só o teste: roda depois do assentamento e antes da segunda leitura (para pôr na pasta, de forma determinística, quem chegou no meio). */
   aoAssentar?: () => void
-  /** O nome da atividade, só para a mensagem de quem espera. */
+  /** O dono da prova (atividade ou card): duas senhas do mesmo dono nunca rodam juntas. */
   quem?: string
   /** Só o teste troca o relógio. */
   agora?: () => number
@@ -2216,6 +2281,40 @@ function senhasVivasDaFila(pasta: string, agora: number, validadeMs: number): st
   return vivas
 }
 
+/** Inteiro de 1 a 4 ou nada: valor inválido (opção ou variável) vale o padrão, nunca uma fila travada em zero. */
+const vagasValidas = (v: unknown): number | undefined => {
+  const n = Number(v)
+  return Number.isInteger(n) && n >= 1 && n <= MAXIMO_DE_VAGAS_DA_FILA_DE_TELA ? n : undefined
+}
+
+/** O `quem` de uma senha; senha ilegível (saiu entre a leitura da pasta e esta) vira '' e conta como dono único. */
+function donoDaSenha(pasta: string, nome: string): string {
+  try {
+    const quem = (JSON.parse(readFileSync(join(pasta, nome), 'utf8')) as { quem?: unknown }).quem
+    return typeof quem === 'string' ? quem : ''
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * A minha senha ganha vaga? Simula as concessões na ordem de chegada: cada uma ganha se ainda há vaga e nenhuma que já ganhou é do mesmo dono.
+ * Quem é pulado por causa do dono não segura a vaga, então o de outro dono que chegou depois passa na frente.
+ */
+function ganhaVaga(pasta: string, vivas: readonly string[], minha: string, vagas: number): boolean {
+  const donos = new Set<string>()
+  let ocupadas = 0
+  for (const nome of vivas) {
+    if (ocupadas >= vagas) return false
+    const dono = donoDaSenha(pasta, nome)
+    if (dono && donos.has(dono)) continue
+    if (nome === minha) return true
+    if (dono) donos.add(dono)
+    ocupadas++
+  }
+  return false
+}
+
 /** As senhas que este processo ainda tem na pasta: a saída do processo (SIGTERM tratado, `process.exit`) as tira mesmo sem o `finally`. */
 const senhasDesteProcesso = new Set<string>()
 let saidaRegistrada = false
@@ -2246,17 +2345,21 @@ export async function entrarNaFilaDeTela(o: OpcoesDaFilaDeTela = {}): Promise<Ve
   const passoMs = o.passoMs ?? numeroDoAmbiente('MIKOSHI_FILA_DE_TELA_PASSO_MS') ?? PASSO_DA_FILA_DE_TELA_MS
   const validadeMs = o.validadeMs ?? VALIDADE_DA_SENHA_DE_TELA_MS
   const assentamentoMs = o.assentamentoMs ?? numeroDoAmbiente('MIKOSHI_FILA_DE_TELA_ASSENTAMENTO_MS') ?? ASSENTAMENTO_DA_FILA_DE_TELA_MS
+  const vagas = vagasValidas(o.vagas) ?? vagasValidas(process.env.MIKOSHI_FILA_DE_TELA_VAGAS) ?? VAGAS_DA_FILA_DE_TELA
   const inicio = agora()
   const nome = `${String(inicio).padStart(15, '0')}-${process.pid}-${randomBytes(4).toString('hex')}.json`
   const caminho = join(pasta, nome)
+  // Atômica: quem lê a pasta nunca vê uma senha pela metade (o `quem` dela decide quem pode rodar junto).
+  const gravarASenha = (): void => {
+    const tmp = join(pasta, `.${nome}.tmp`)
+    writeFileSync(tmp, JSON.stringify({ pid: process.pid, em: new Date(inicio).toISOString(), quem: o.quem ?? '' }), { encoding: 'utf8', mode: 0o600 })
+    renameSync(tmp, caminho)
+  }
   try {
     mkdirSync(pasta, { recursive: true, mode: 0o700 })
     // `mode` do mkdir passa pela umask e não vale para pastas já existentes: a fila é só do dono.
     chmodSync(pasta, 0o700)
-    // Atômica: quem lê a pasta nunca vê uma senha pela metade.
-    const tmp = join(pasta, `.${nome}.tmp`)
-    writeFileSync(tmp, JSON.stringify({ pid: process.pid, em: new Date(inicio).toISOString(), quem: o.quem ?? '' }), { encoding: 'utf8', mode: 0o600 })
-    renameSync(tmp, caminho)
+    gravarASenha()
   } catch (e) {
     return { ok: false, esperaMs: 0, naFrente: 0, motivo: `não consegui entrar na fila do navegador da VPS (${e instanceof Error ? e.message : String(e)})` }
   }
@@ -2277,19 +2380,19 @@ export async function entrarNaFilaDeTela(o: OpcoesDaFilaDeTela = {}): Promise<Ve
     for (;;) {
       let vivas = senhasVivasDaFila(pasta, agora(), validadeMs)
       let posicao = vivas.indexOf(nome)
-      if (posicao === 0) {
+      if (ganhaVaga(pasta, vivas, nome, vagas)) {
         // A corrida: a hora (`inicio`) é tirada ANTES do rename da senha. B tira 1000, A tira 1001; A renomeia primeiro, lê a pasta, só vê a si
         // mesmo e pega a vez; B renomeia depois, lê e, como 1000 vem antes de 1001, também se vê na frente: dois navegadores juntos. Por isso só
-        // ganha a vez quem continua na frente numa SEGUNDA leitura, depois de um pequeno assentamento (quem tirou a hora antes já renomeou).
+        // ganha a vez quem continua ganhando vaga numa SEGUNDA leitura, depois de um pequeno assentamento (quem tirou a hora antes já renomeou).
         // Isto encolhe a janela, não a zera: um processo parado por mais que o assentamento entre tirar a hora e renomear ainda passaria.
         await new Promise<void>((r) => setTimeout(r, assentamentoMs))
         o.aoAssentar?.()
         vivas = senhasVivasDaFila(pasta, agora(), validadeMs)
         posicao = vivas.indexOf(nome)
-        if (posicao === 0) return { ok: true, esperaMs: Math.max(0, agora() - inicio), sair }
+        if (ganhaVaga(pasta, vivas, nome, vagas)) return { ok: true, esperaMs: Math.max(0, agora() - inicio), sair }
       }
       // Alguém a apagou (limpeza da pasta): volta com o MESMO nome, que guarda a ordem de chegada.
-      if (posicao === -1) writeFileSync(caminho, JSON.stringify({ pid: process.pid, em: new Date(inicio).toISOString(), quem: o.quem ?? '' }), { encoding: 'utf8', mode: 0o600 })
+      if (posicao === -1) gravarASenha()
       const esperou = agora() - inicio
       if (esperou >= esperaMaximaMs) {
         sair()

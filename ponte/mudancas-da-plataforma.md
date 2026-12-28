@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-28 13:36
+Passo novo na prova de tela: `mapa` {alvo?} lista os campos, botões e links visíveis com o `alvo` pronto; rode-o antes de montar passos numa tela que não conhece. E a VPS agora roda duas provas de tela ao mesmo tempo (nunca duas da mesma atividade): a espera na fila cai.
+
 ## 2026-12-28 13:35
 `consultar_ambiente` (sql, MariaDB) agora recusa barra invertida fora de texto entre aspas: o cliente do banco a lia como comando dele. Dentro de aspas (`LIKE '\%'`, aspa escapada) continua valendo. Se uma consulta que passava for recusada por isso, reescreva sem a barra.
 

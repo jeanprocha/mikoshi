@@ -57,6 +57,8 @@ import {
   MAX_BYTES_DA_RESPOSTA_NA_TELA,
   MAX_RESPOSTAS_DA_API,
   MAX_TEXTO_LIDO,
+  LIMITE_PADRAO_DO_MAPA,
+  montarMapaDaTela,
   MAX_JANELAS_INTERNAS,
   MAX_NIVEIS_DE_JANELA_INTERNA,
   caminhoDeJanelaInterna,
@@ -119,6 +121,8 @@ function descrever(p) {
     case 'medir':
       if (p.alvo && p.semRolagem) return `medir a rolagem horizontal só dentro de${alvo} (exige nenhuma)`
       return p.alvo ? `medir o estilo de${alvo}` : `medir a rolagem horizontal${p.semRolagem ? ' (exige nenhuma)' : ''}`
+    case 'mapa':
+      return p.alvo ? `mapa de${alvo}` : 'mapa da tela'
     case 'resposta':
       return `ler a resposta da Api em ${JSON.stringify(p.url)}${p.texto ? ` e conferir que contém ${JSON.stringify(p.texto)}` : ''}`
     default:
@@ -798,6 +802,192 @@ async function lerATelaPorCamadas(pagina) {
 const textoDe = async (pagina, alvo) => (await lerDe(pagina, alvo)).texto
 
 /**
+ * O passo `mapa` (28/12/2026): 16% a 30% das provas falhavam com alvo que não existe ou está oculto, porque o agente montava os passos às cegas.
+ * Roda NO NAVEGADOR (não usa nada de fora): os elementos VISÍVEIS com que se interage dentro de `raiz` (ou do documento), o conteúdo antes do
+ * menu (senão 40 links de navegação tomam a vaga do formulário). `itens[i]` descreve `els[i]`. Valor de senha nunca sai daqui, e `hidden`
+ * nem entra; `href`, cookie e armazenamento também não são lidos.
+ */
+function mapearNoNavegador(raiz) {
+  const SELETOR = 'input, select, textarea, button, a, summary, [onclick], [role=button], [role=link], [role=tab], [role=menuitem], [role=option], [role=checkbox], [role=radio], [role=switch], [role=combobox]'
+  const limpo = (x, n = 60) => String(x ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
+  // A mesma noção de "visível" dos outros passos (tem caixa e não está `visibility: hidden`): o que o mapa lista o alvo acha.
+  const visivel = (el) => {
+    const r = el.getBoundingClientRect()
+    return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'
+  }
+  const textoSemCampos = (no) => {
+    const copia = no.cloneNode(true)
+    for (const c of copia.querySelectorAll('input, select, textarea, script, style')) c.remove()
+    return limpo(copia.textContent)
+  }
+  const base = raiz ?? document.body
+  if (!base) return { itens: [], els: [] }
+  const todos = [...(base.matches(SELETOR) ? [base] : []), ...base.querySelectorAll(SELETOR)]
+  const usaveis = todos.filter((el) => {
+    if (el.tagName === 'INPUT' && el.type === 'hidden') return false
+    if (el === document.body || el.tagName === 'FORM') return false
+    // Um contêiner com `onclick` que só embrulha outros controles não é o alvo: os de dentro são.
+    if (!el.matches('input, select, textarea, button, a') && el.querySelector('input, select, textarea, button, a')) return false
+    return visivel(el)
+  })
+  const noMenu = (el) => !!el.closest('nav, header, aside, [role=navigation], [role=menu], [role=menubar]')
+  const ordenados = [...usaveis.filter((el) => !noMenu(el)), ...usaveis.filter(noMenu)]
+  const itens = ordenados.map((el) => {
+    const tag = el.tagName
+    const tipoDoInput = tag === 'INPUT' ? String(el.type || 'text').toLowerCase() : ''
+    const autocompletar = String(el.getAttribute('autocomplete') ?? '')
+    // Olho de "mostrar senha" troca o type para text: o `autocomplete` continua dizendo que é senha.
+    const senha = tipoDoInput === 'password' || /(current|new)-password/.test(autocompletar)
+    const ehBotaoDeInput = ['submit', 'button', 'reset', 'image'].includes(tipoDoInput)
+    const ehCampo = tag === 'SELECT' || tag === 'TEXTAREA' || (tag === 'INPUT' && !ehBotaoDeInput)
+    const papel = el.getAttribute('role')
+    let tipo
+    if (senha) tipo = 'campo de senha'
+    else if (tag === 'SELECT') tipo = 'select'
+    else if (tag === 'TEXTAREA') tipo = 'textarea'
+    else if (ehBotaoDeInput || tag === 'BUTTON' || papel === 'button') tipo = 'botão'
+    else if (tipoDoInput === 'checkbox' || papel === 'checkbox' || papel === 'switch') tipo = 'caixa de seleção'
+    else if (tipoDoInput === 'radio' || papel === 'radio') tipo = 'opção (radio)'
+    else if (tipoDoInput === 'number') tipo = 'campo de número'
+    else if (['date', 'datetime-local', 'month', 'week', 'time'].includes(tipoDoInput)) tipo = 'campo de data'
+    else if (tipoDoInput === 'file') tipo = 'campo de arquivo'
+    else if (tag === 'INPUT') tipo = 'campo de texto'
+    else if (tag === 'A' || papel === 'link') tipo = 'link'
+    else if (papel === 'tab') tipo = 'aba'
+    else tipo = 'clicável'
+    const porIds = String(el.getAttribute('aria-labelledby') ?? '').split(/\s+/).map((id) => (id ? document.getElementById(id)?.textContent ?? '' : '')).join(' ')
+    const rotulo = ehCampo ? limpo(el.getAttribute('aria-label') || porIds) || (el.labels?.[0] ? textoSemCampos(el.labels[0]) : '') : ''
+    // `textContent`, não `innerText`: `texto-exato=` compara o texto do DOM, sem o `text-transform` do CSS.
+    const texto = ehBotaoDeInput ? limpo(el.value) : ehCampo ? '' : textoSemCampos(el)
+    const nomeAcessivel = limpo(el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('alt'))
+    const item = { tipo, ehCampo, rotulo, texto, nomeAcessivel, name: limpo(el.getAttribute('name')), id: limpo(el.id, 80), testid: limpo(el.getAttribute('data-testid'), 80) }
+    if (ehCampo) {
+      item.placeholder = limpo(el.getAttribute('placeholder'))
+      item.desabilitado = !!el.disabled
+      item.somenteLeitura = !!el.readOnly
+      if (tag === 'SELECT') {
+        const opcoes = [...el.options].map((o) => limpo(o.textContent, 40))
+        item.escolhida = [...el.selectedOptions].map((o) => limpo(o.textContent, 40)).join(', ')
+        item.opcoes = opcoes.slice(0, 8)
+        item.maisOpcoes = Math.max(0, opcoes.length - 8)
+      } else if (tipoDoInput === 'checkbox' || tipoDoInput === 'radio') item.marcado = el.checked
+      else if (!senha && tipoDoInput !== 'file') item.valor = limpo(el.value)
+    } else item.desabilitado = !!el.disabled || el.getAttribute('aria-disabled') === 'true'
+    // O último recurso do alvo: o caminho CSS até o elemento, quando nem texto, rótulo, id ou name o separam dos outros.
+    const passos = []
+    for (let n = el; n && n !== document.body; n = n.parentElement) {
+      if (n.id && document.querySelectorAll(`#${CSS.escape(n.id)}`).length === 1) {
+        passos.unshift(`#${CSS.escape(n.id)}`)
+        break
+      }
+      const irmaos = n.parentElement ? [...n.parentElement.children].filter((x) => x.tagName === n.tagName) : [n]
+      passos.unshift(irmaos.length > 1 ? `${n.tagName.toLowerCase()}:nth-of-type(${irmaos.indexOf(n) + 1})` : n.tagName.toLowerCase())
+    }
+    item.caminho = passos[0]?.startsWith('#') ? passos.join(' > ') : ['body', ...passos].join(' > ')
+    return item
+  })
+  return { itens, els: ordenados }
+}
+
+/** `css=[attr=valor]`, com aspas só quando o valor não é um identificador simples (`a[0]`, espaço). */
+const porAtributo = (atributo, valor) => `css=[${atributo}=${/^[A-Za-z_][\w-]*$/.test(valor) ? valor : JSON.stringify(valor)}]`
+
+/** Os alvos possíveis de um elemento do mapa, do mais estável e legível ao mais frágil. */
+function candidatosDeAlvo(item) {
+  const lista = []
+  if (item.rotulo) lista.push(`rotulo=${item.rotulo}`)
+  if (item.texto) lista.push(`texto-exato=${item.texto}`)
+  if (item.placeholder) lista.push(`placeholder=${item.placeholder}`)
+  if (item.id) lista.push(/^[A-Za-z_][\w-]*$/.test(item.id) ? `css=#${item.id}` : porAtributo('id', item.id))
+  if (item.name) lista.push(porAtributo('name', item.name))
+  if (item.testid) lista.push(porAtributo('data-testid', item.testid))
+  return lista.filter((a) => a.length <= 300 && !a.includes('{{'))
+}
+
+/**
+ * O alvo leva a ESTE elemento? Confere pelo mesmo caminho dos outros passos (`interpretarAlvo` + a ordem dos quadros), em vez de imitar no
+ * navegador as regras do Playwright: o primeiro quadro com achado visível tem de ser o dele, e nele só pode haver um.
+ */
+async function alvoServe(quadros, quadro, alvo, els, indice) {
+  const a = interpretarAlvo(alvo)
+  if (!a.ok) return false
+  for (const q of quadros) {
+    const loc = localizador(q.quadro, a).filter({ visible: true })
+    const n = await loc.count().catch(() => 0)
+    if (q.quadro !== quadro) {
+      if (n > 0) return false
+      continue
+    }
+    if (n !== 1) return false
+    return loc.evaluate((achado, [lista, i]) => lista[i] === achado || lista[i].contains(achado), [els, indice]).catch(() => false)
+  }
+  return false
+}
+
+const linhaDoMapa = (i) => {
+  const partes = [i.tipo, JSON.stringify(i.rotulo || i.texto || i.nomeAcessivel || i.placeholder || i.name || i.id || '')]
+  if (i.name) partes.push(`name=${i.name}`)
+  if (i.id) partes.push(`id=${i.id}`)
+  if (i.valor !== undefined) partes.push(`valor=${JSON.stringify(i.valor)}`)
+  if (i.marcado !== undefined) partes.push(i.marcado ? 'marcado' : 'desmarcado')
+  if (i.escolhida !== undefined) partes.push(`escolhida=${JSON.stringify(i.escolhida)} opções=[${i.opcoes.map((o) => JSON.stringify(o)).join(', ')}${i.maisOpcoes ? `, +${i.maisOpcoes}` : ''}]`)
+  if (i.placeholder) partes.push(`placeholder=${JSON.stringify(i.placeholder)}`)
+  if (i.desabilitado) partes.push('(desabilitado)')
+  if (i.somenteLeitura) partes.push('(só leitura)')
+  return partes.join(' ')
+}
+
+/** O passo `mapa`: os mesmos quadros que os outros passos leem (janela modal primeiro), ou só a região do `alvo`. Não toca na página. */
+async function mapearATela(ctx, pagina, p, prazoMs) {
+  const limite = p.limite ?? LIMITE_PADRAO_DO_MAPA
+  const quadros = await quadrosDeBusca(pagina)
+  let regiao = null
+  if (p.alvo) {
+    const { alvo, gasto } = await alvoNaTela(pagina, p.alvo, prazoMs)
+    await alvo.first().waitFor({ state: 'attached', timeout: Math.max(250, prazoMs - gasto) })
+    const i = escolherCandidato(await camadasDosCandidatos(alvo)) ?? 0
+    const elemento = await alvo.nth(i).elementHandle()
+    regiao = { elemento, quadro: await elemento.ownerFrame() }
+  }
+  // A região pode embrulhar a janela interna (o `div.janela` do Ctrl-e): o iframe de dentro dela entra inteiro.
+  const dentroDaRegiao = async (quadro) => {
+    for (let f = quadro; f && f.parentFrame(); f = f.parentFrame()) {
+      if (f.parentFrame() !== regiao.quadro) continue
+      const el = await f.frameElement().catch(() => null)
+      return !!el && (await regiao.elemento.evaluate((r, x) => r === x || r.contains(x), el).catch(() => false))
+    }
+    return false
+  }
+  const itens = []
+  let total = 0
+  for (const q of quadros) {
+    let raiz = null
+    if (regiao) {
+      if (q.quadro === regiao.quadro) raiz = regiao.elemento
+      else if (!(await dentroDaRegiao(q.quadro))) continue
+    }
+    const coleta = await q.quadro.evaluateHandle(mapearNoNavegador, raiz).catch(() => null)
+    if (!coleta) continue
+    const achados = await (await coleta.getProperty('itens')).jsonValue()
+    const els = await coleta.getProperty('els')
+    total += achados.length
+    for (let k = 0; k < achados.length && itens.length < limite && ctx.restante() > 0; k++) {
+      let alvo = null
+      for (const c of candidatosDeAlvo(achados[k])) {
+        if (await alvoServe(quadros, q.quadro, c, els, k)) {
+          alvo = c
+          break
+        }
+      }
+      itens.push({ linha: mascararTexto(linhaDoMapa(achados[k]), ctx.segredos), alvo: mascararTexto(alvo ?? `css=${achados[k].caminho}`, ctx.segredos), janela: q.janela })
+    }
+    await coleta.dispose()
+  }
+  const { texto, listados } = montarMapaDaTela(itens, total)
+  return { lido: texto, detalhe: `${listados} de ${total} elemento(s) listado(s)` }
+}
+
+/**
  * Roda NO NAVEGADOR (serializada ao `evaluate`: não usa nada de fora). 15/11 (avaliação de 14/11, itens 4.5 e 4.6): os campos de
  * formulário dentro de `raiz` com o valor atual (rótulo, valor, tipo) e os textos de `aria-label`/`title` de `raiz` e do que há dentro.
  * Senha, hidden, file e botões ficam de fora; só o que está visível.
@@ -1094,6 +1284,8 @@ async function executarPasso(ctx, p) {
       const texto = lido.slice(0, Math.max(500, MAX_TEXTO_LIDO - doForm.length - 1))
       return { lido: [texto || '(vazio)', doForm].filter(Boolean).join('\n'), ...(camada !== undefined ? { camada } : {}), ...(ondeLeu ? { detalhe: mascararTexto(ondeLeu, ctx.segredos) } : {}) }
     }
+    case 'mapa':
+      return mapearATela(ctx, pagina, p, t)
     case 'janela': {
       // 10/11: vale para os passos seguintes, na mesma página (o layout responde ao resize como no navegador de verdade).
       const atual = pagina.viewportSize()

@@ -3546,6 +3546,13 @@ console.log('\n(R) Regra do teste: decidir_teste antes de executar_fase, o coman
       const dezesseis = await LR.chamarCompleto('testar_na_tela', { url_inicial: `${raizDoPreview}os?id=17`, passos: [{ acao: 'ler' }] })
       ok('(B) testar_na_tela (QA): a 16ª prova da rodada é recusada — "15 provas nesta rodada: feche o veredito com o que tem"', dezesseis.erro && dezesseis.texto.includes('15 provas nesta rodada: feche o veredito com o que tem'), dezesseis.texto)
       rmSync(join(LR.pastaAtiva(), 'provas', 'limites-de-tela.json'), { force: true })
+      // 28/12: o esquema é `z.object`, que DESCARTA campo não declarado; sem `limite` nele, o mapa rodava sempre com 80 e sem recusa.
+      const esquemaDosPassos = LR.servidor.instance._registeredTools.testar_na_tela.inputSchema.shape.passos
+      const navDoMapa = await import(bundlar('src/main/navegador.ts', 'nav-mapa'))
+      const doEsquema = (limite) => navDoMapa.validarPassos(esquemaDosPassos.parse([{ acao: 'mapa', limite }]))
+      const trinta = doEsquema(30)
+      const fora = doEsquema(500)
+      ok('(28/12) testar_na_tela: `mapa` com `limite` passa pelo esquema e chega à validação; fora da faixa, a validação recusa', trinta.ok === true && trinta.passos[0].limite === 30 && fora.ok === false && fora.motivo.includes('`limite` precisa ser um inteiro de 20 a 200'), JSON.stringify([trinta, fora]))
       ok('(B) o teto vive em TETOS_DOS_AGENTES (15 provas, 3 falhas no mesmo passo) e a descrição da ferramenta fala de escolher e do limite', descricoes.TETOS_DOS_AGENTES.provasDeTelaPorRodada === 15 && descricoes.TETOS_DOS_AGENTES.falhasNoMesmoPassoDeTela === 3 && LR.servidor.instance._registeredTools.testar_na_tela.description.includes('`escolher`') && LR.servidor.instance._registeredTools.testar_na_tela.description.includes('LIMITE DA RODADA') && !!LR.servidor.instance._registeredTools.testar_na_tela.inputSchema?.shape?.passos)
     }
     // `verTela` por dentro (sem Chromium): numa URL do preview o login é `preview`, sintético, sem segredos, com o host com porta e prefixo.

@@ -592,7 +592,7 @@ console.log('\n(F) a fila do navegador: um por vez na máquina, em ordem de cheg
     const registro = join(casa, 'registro-tres.log')
     const lancados = []
     for (const [i, slug] of ['lab-fila-a', 'lab-fila-b', 'lab-fila-c'].entries()) {
-      lancados.push(rodarRoteadorAsync({ passos: PASSOS_BONS }, { slug, dir, registro, env: { DUBLE_DORME_MS: '1000' } }))
+      lancados.push(rodarRoteadorAsync({ passos: PASSOS_BONS }, { slug, dir, registro, env: { DUBLE_DORME_MS: '1000', MIKOSHI_FILA_DE_TELA_VAGAS: '1' } }))
       if (i < 2) await dormir(450) // o suficiente para a senha de quem chegou antes estar na pasta, e a vez dele ainda não ter acabado
     }
     const rs = await Promise.all(lancados)
@@ -622,7 +622,7 @@ console.log('\n(F) a fila do navegador: um por vez na máquina, em ordem de cheg
     const dir = pastaFila('longa')
     const bloqueio = gravarSenha(dir, process.pid, Date.now() - 100)
     setTimeout(() => rmSync(join(dir, bloqueio), { force: true }), 5600)
-    const r = await rodarRoteadorAsync({ passos: PASSOS_BONS }, { slug: 'lab-fila-longa', dir, registro: join(casa, 'registro-longa.log') })
+    const r = await rodarRoteadorAsync({ passos: PASSOS_BONS }, { slug: 'lab-fila-longa', dir, registro: join(casa, 'registro-longa.log'), env: { MIKOSHI_FILA_DE_TELA_VAGAS: '1' } })
     const res = JSON.parse(readFileSync(join(r.saida, 'resultado.json'), 'utf8'))
     ok('espera de mais de 5 s: a `saida` do roteador diz quanto esperou e o resultado.json leva esperaNaFilaMs', r.status === 0 && /Esperou \d+ s na fila do navegador da VPS/.test(r.json?.saida) && res.esperaNaFilaMs >= 5000, `${r.status} ${r.json?.saida} ${res.esperaNaFilaMs}`)
   }
@@ -641,7 +641,7 @@ console.log('\n(F) a fila do navegador: um por vez na máquina, em ordem de cheg
     const dir2 = pastaFila('bloqueada')
     const registro2 = join(casa, 'registro-bloqueada.log')
     const vivo = gravarSenha(dir2, process.pid, Date.now() - 500)
-    const b = await rodarRoteadorAsync({ passos: PASSOS_BONS }, { slug: 'lab-fila-bloq', dir: dir2, registro: registro2, env: { MIKOSHI_FILA_DE_TELA_ESPERA_MS: '700' } })
+    const b = await rodarRoteadorAsync({ passos: PASSOS_BONS }, { slug: 'lab-fila-bloq', dir: dir2, registro: registro2, env: { MIKOSHI_FILA_DE_TELA_ESPERA_MS: '700', MIKOSHI_FILA_DE_TELA_VAGAS: '1' } })
     ok('teto de espera: recusa clara, "N pedido(s) na frente", sem abrir o navegador (o dublê não registrou entrada) e sem pasta de saída', b.status === 1 && b.json?.ok === false && /^recusado: a fila do navegador da VPS não andou em 1 s; 1 pedido\(s\) na frente/.test(b.json.saida) && !existsSync(registro2) && !existsSync(b.saida), `${b.status} ${b.json?.saida}`)
     ok('...e a senha de quem desistiu sai da pasta (só fica a do bloqueador)', JSON.stringify(senhasEm(dir2)) === JSON.stringify([vivo]), senhasEm(dir2).join(','))
   }
@@ -666,14 +666,14 @@ console.log('\n(F) a fila do navegador: um por vez na máquina, em ordem de cheg
     setTimeout(() => rmSync(join(dir, bloqueio), { force: true }), 1800)
     process.env.DUBLE_DORME_MS = '500'
     const t0 = Date.now()
-    const r = await nav.executarNaTela(chamada({ tetoMs: 1000, margemDoPaiMs: 300, fila: { pasta: dir, passoMs: 40 } }))
+    const r = await nav.executarNaTela(chamada({ tetoMs: 1000, margemDoPaiMs: 300, fila: { pasta: dir, passoMs: 40, vagas: 1 } }))
     const total = Date.now() - t0
     ok('o prazo do filho conta DEPOIS da vez: esperou ~1,8 s na fila e a prova de 0,5 s (teto do pai 1,3 s) passou', r.ok === true && total > 1700 && total > 1000 + 300 && r.resultado?.esperaNaFilaMs > 1500, `${r.ok} ${total} ms ${r.texto?.slice(0, 200)}`)
     ok('executarNaTela grava esperaNaFilaMs no resultado.json e no resumo.md (espera < 5 s: o texto fica calado)', JSON.parse(readFileSync(join(r.pasta, 'resultado.json'), 'utf8')).esperaNaFilaMs === r.resultado.esperaNaFilaMs && !/Esperou/.test(readFileSync(join(r.pasta, 'resumo.md'), 'utf8')))
 
     // o contraponto: dublê mais lento que o prazo do pai, sem fila nenhuma — morre no prazo (prova que o prazo existe)
     process.env.DUBLE_DORME_MS = '2500'
-    const lento = await nav.executarNaTela(chamada({ tetoMs: 1000, margemDoPaiMs: 300, fila: { pasta: dir, passoMs: 40 } }))
+    const lento = await nav.executarNaTela(chamada({ tetoMs: 1000, margemDoPaiMs: 300, fila: { pasta: dir, passoMs: 40, vagas: 1 } }))
     ok('o contraponto: sem fila, um navegador que passa do prazo (1,3 s) é encerrado à força e a falha diz isso', lento.ok === false && /não terminou em 1 s e foi encerrado à força/.test(lento.texto), lento.texto)
     delete process.env.DUBLE_DORME_MS
     ok('a senha sai depois de rodar e depois de a prova morrer no prazo', senhasEm(dir).length === 0, senhasEm(dir).join(','))
@@ -683,7 +683,7 @@ console.log('\n(F) a fila do navegador: um por vez na máquina, em ordem de cheg
     const bloq2 = gravarSenha(dir, process.pid, Date.now() - 50)
     const registroP = join(casa, 'registro-pista.log')
     process.env.DUBLE_REGISTRO = registroP
-    const e = await nav.executarNaTela(chamada({ fila: { pasta: dir, passoMs: 40, esperaMaximaMs: 500 } }))
+    const e = await nav.executarNaTela(chamada({ fila: { pasta: dir, passoMs: 40, esperaMaximaMs: 500, vagas: 1 } }))
     delete process.env.DUBLE_REGISTRO
     ok('pista da VPS, fila que não andou: "Recusado, nada foi aberto", N na frente, sem navegador e sem pasta tela-* nova', e.recusada === true && e.ok === false && /^Recusado, nada foi aberto: a fila do navegador da VPS não andou em 1 s; 1 pedido\(s\) na frente/.test(e.texto) && !existsSync(registroP) && pastasDeTela().length === antes, e.texto)
     ok('...e a senha de quem desistiu sai (só fica a do bloqueador)', JSON.stringify(senhasEm(dir)) === JSON.stringify([bloq2]), senhasEm(dir).join(','))
@@ -712,6 +712,7 @@ console.log('\n(F) a fila do navegador: um por vez na máquina, em ordem de cheg
     let intruso = null
     const v = nav.entrarNaFilaDeTela({
       pasta: dir,
+      vagas: 1,
       passoMs: 30,
       assentamentoMs: 20,
       esperaMaximaMs: 5000,
@@ -728,6 +729,88 @@ console.log('\n(F) a fila do navegador: um por vez na máquina, em ordem de cheg
     ok('...e pega a vez quando a senha da frente sai (e só então)', vez.ok === true && vez.esperaMs >= 400, JSON.stringify(vez))
     vez.sair()
     ok('o assentamento padrão é de 150 ms e a senha sai no fim', nav.ASSENTAMENTO_DA_FILA_DE_TELA_MS === 150 && senhasEm(dir).length === 0)
+  }
+
+  // --- duas vagas (28/12): donos diferentes juntos, o mesmo dono nunca
+  {
+    const curta = { passoMs: 20, assentamentoMs: 10, esperaMaximaMs: 5000 }
+    const pedir = (dir, quem, extra = {}) => {
+      const p = { estado: null }
+      p.vez = nav.entrarNaFilaDeTela({ pasta: dir, quem, ...curta, ...extra }).then((v) => (p.estado = v))
+      return p
+    }
+    const limpo = async (p) => {
+      const v = await p.vez
+      v.sair?.()
+    }
+    ok('o padrão são duas vagas', nav.VAGAS_DA_FILA_DE_TELA === 2)
+
+    const dir = pastaFila('vagas')
+    const a = pedir(dir, 'card-1')
+    await dormir(5)
+    const b = pedir(dir, 'card-2')
+    await dormir(5)
+    const c = pedir(dir, 'card-3')
+    await dormir(200)
+    ok('dois donos diferentes pegam a vez na hora; o terceiro espera', a.estado?.ok === true && b.estado?.ok === true && c.estado === null, JSON.stringify([a.estado, b.estado, c.estado]))
+    b.estado.sair()
+    await dormir(200)
+    ok('...e entra quando um dos dois sai', c.estado?.ok === true, JSON.stringify(c.estado))
+    await limpo(a)
+    await limpo(c)
+
+    const dir2 = pastaFila('mesmo-dono')
+    const d1 = pedir(dir2, 'card-1')
+    await dormir(5)
+    const d2 = pedir(dir2, 'card-1')
+    await dormir(200)
+    ok('mesmo dono duas vezes: o segundo espera mesmo com vaga livre', d1.estado?.ok === true && d2.estado === null, JSON.stringify([d1.estado, d2.estado]))
+    const d3 = pedir(dir2, 'card-2')
+    await dormir(200)
+    ok('...e o terceiro, de outro dono, passa na frente dele', d3.estado?.ok === true && d2.estado === null, JSON.stringify([d2.estado, d3.estado]))
+    d1.estado.sair()
+    await dormir(200)
+    ok('...quando o primeiro sai, o segundo do mesmo dono entra', d2.estado?.ok === true, JSON.stringify(d2.estado))
+    await limpo(d2)
+    await limpo(d3)
+
+    const dir3 = pastaFila('sem-dono')
+    const s1 = pedir(dir3, '')
+    await dormir(5)
+    const s2 = pedir(dir3, '')
+    await dormir(200)
+    ok('senha sem `quem` conta como dono único: duas rodam juntas', s1.estado?.ok === true && s2.estado?.ok === true, JSON.stringify([s1.estado, s2.estado]))
+    await limpo(s1)
+    await limpo(s2)
+
+    const dir4 = pastaFila('uma-vaga')
+    const u1 = pedir(dir4, 'card-1', { vagas: 1 })
+    await dormir(5)
+    const u2 = pedir(dir4, 'card-2', { vagas: 1 })
+    await dormir(200)
+    ok('com 1 vaga, como antes: o segundo espera mesmo sendo de outro dono', u1.estado?.ok === true && u2.estado === null, JSON.stringify([u1.estado, u2.estado]))
+    u1.estado.sair()
+    await limpo(u2)
+
+    // a variável: '1' vale; inválida (0, 5, texto, fração) vale o padrão de duas
+    const comVariavel = async (valor) => {
+      process.env.MIKOSHI_FILA_DE_TELA_VAGAS = valor
+      const d = pastaFila(`variavel-${valor}`)
+      const x = pedir(d, 'card-1')
+      await dormir(5)
+      const y = pedir(d, 'card-2')
+      await dormir(5)
+      const z = pedir(d, 'card-3')
+      await dormir(200)
+      const dentro = [x, y, z].filter((p) => p.estado?.ok === true).length
+      delete process.env.MIKOSHI_FILA_DE_TELA_VAGAS
+      for (const p of [x, y, z]) await limpo(p)
+      return dentro
+    }
+    ok('MIKOSHI_FILA_DE_TELA_VAGAS=1 deixa uma só, =3 deixa três', (await comVariavel('1')) === 1 && (await comVariavel('3')) === 3)
+    const invalidas = []
+    for (const v of ['0', '5', 'duas', '1.5']) invalidas.push(await comVariavel(v))
+    ok('variável inválida (0, 5, texto, fração) vale o padrão de duas', invalidas.every((n) => n === 2), invalidas.join(','))
   }
 
   // --- os números da cadeia

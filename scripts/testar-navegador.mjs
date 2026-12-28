@@ -137,6 +137,14 @@ if (!NA_VPS) {
   ok('passos: cada ação exige o seu campo', recusa([{ acao: 'abrir' }], 'falta `url`') && recusa([{ acao: 'clicar' }], 'falta `alvo`') && recusa([{ acao: 'digitar', alvo: 'a' }], 'falta `texto`') && recusa([{ acao: 'teclar' }], '`tecla`') && recusa([{ acao: 'esperar' }], 'esperar') && recusa([{ acao: 'conferir' }], 'falta `texto`'))
   ok('passos: tecla com símbolo, foto com nome ruim e ms fora da faixa são recusados', recusa([{ acao: 'teclar', tecla: 'a;b' }], 'tecla') && recusa([{ acao: 'foto', nome: '../x' }], 'nome') && recusa([{ acao: 'esperar', ms: 99999 }], 'ms') && recusa([{ acao: 'esperar', ms: -1 }], 'ms'))
   ok('passos: placeholder {{senha}} é recusado nos passos da Arquiteta, e aceito no login da ficha', recusa([{ acao: 'digitar', alvo: 'a', texto: '{{senha}}' }], '{{') && N.validarPassos([{ acao: 'digitar', alvo: 'a', texto: '{{senha}}' }], { permitirPlaceholders: true }).ok)
+  // --- o passo mapa (28/12)
+  const mapaOk = N.validarPassos([{ acao: 'mapa' }, { acao: 'mapa', alvo: 'css=#form', limite: 20 }, { acao: 'mapa', limite: 200 }])
+  ok('mapa: sem nada, com alvo e com limite de 20 a 200 passa', mapaOk.ok && mapaOk.passos[1].alvo === 'css=#form' && mapaOk.passos[1].limite === 20, JSON.stringify(mapaOk))
+  ok('mapa: limite fora da faixa, quebrado ou texto é recusado', [19, 201, 30.5, '40'].every((limite) => recusa([{ acao: 'mapa', limite }], 'passo 1 (mapa): `limite` precisa ser um inteiro de 20 a 200')))
+  ok('mapa: parâmetro desconhecido e alvo que não é texto são recusados', recusa([{ acao: 'mapa', seletor: 'x' }], '`seletor` não existe neste passo') && recusa([{ acao: 'mapa', ms: 5 }], '`ms` não existe') && recusa([{ acao: 'mapa', alvo: 3 }], '`alvo` é a região') && recusa([{ acao: 'mapa', alvo: 'papel=banana:x' }], 'papel "banana"'))
+  const itens = Array.from({ length: 200 }, (_, i) => ({ linha: `campo de texto "Campo numero ${i}" name=campo${i}`, alvo: `css=#campo${i}` }))
+  const grande = N.montarMapaDaTela(itens, 200)
+  ok('mapa: o texto respeita o teto de 6000 caracteres e diz quantos ficaram de fora', grande.texto.length <= N.MAX_TEXTO_DO_MAPA && grande.listados < 200 && grande.texto.endsWith(`(+${200 - grande.listados} elementos não listados; use \`alvo\` para olhar uma região)`), `${grande.texto.length} ${grande.listados}`)
   ok('passos: alvo com papel inexistente é recusado na validação, não no navegador', recusa([{ acao: 'clicar', alvo: 'papel=banana:x' }], 'papel "banana"'))
   // BT (AVALIACAO-FECHAMENTO-REIN): "o Ver mais sumiu" se prova com conferir ausente, não com um clique que falha
   const ausente = N.validarPassos([{ acao: 'conferir', texto: 'Ver mais', ausente: true, ms: 3000 }])
@@ -787,6 +795,22 @@ function servidor() {
     const html = (corpo, extra = {}) => (res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...extra }), res.end(corpo))
     const logado = /sessao=ok/.test(req.headers.cookie ?? '')
     if (url.pathname === '/') return html(HOME)
+    if (url.pathname === '/mapa-janela') return html('<h1>Fundo</h1><div style="position:fixed;inset:40px;z-index:9;background:#fff"><iframe src="/mapa" style="width:100%;height:100%"></iframe></div>')
+    if (url.pathname === '/mapa') {
+      const muitos = url.searchParams.has('muitos') ? Array.from({ length: 60 }, (_, i) => `<button>Ação ${i}</button>`).join('') : ''
+      return html(`<nav><a href="/x?token=abc">Ajuda</a></nav>
+<label for="razao">Razão social</label><input id="razao" name="razao" value="ACME">
+<label>Natureza <select name="natureza"><option value="ven">Venda</option><option value="dev">Devolução</option>${Array.from({ length: 8 }, (_, i) => `<option>Outra ${i}</option>`).join('')}</select></label>
+<label for="s">Senha</label><input id="s" type="password" value="segredo-da-tela">
+<input type="hidden" name="codinterno" value="valor-escondido">
+<input name="item[0]">
+<textarea aria-label="Observação"></textarea>
+<input placeholder="Travado" disabled><input placeholder="Fixo" readonly value="1">
+<button style="display:none">Botão invisível</button><button style="visibility:hidden">Também invisível</button>
+<div><button name="primeiro">Excluir item</button><button name="segundo" onclick="document.getElementById('st').textContent='excluiu o segundo'">Excluir item</button></div>
+<div id="rodape"><button onclick="document.getElementById('st').textContent='gravado '+razao.value+'/'+document.getElementsByName('natureza')[0].value+'/'+document.getElementsByName('item[0]')[0].value">Gravar nota</button></div>
+<div id="st"></div>${muitos}`)
+    }
     // 14/12 (DANFE da 22577): a tela entrega ARQUIVO. `inline` é como o sistema PHP serve o PDF; o Chromium sem janela baixa do mesmo jeito.
     if (url.pathname === '/baixar/danfe.pdf') return (res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': 'inline; filename="DANFE 303.pdf"' }), res.end(PDF_DE_TESTE()))
     if (url.pathname === '/baixar/nota.xml') return (res.writeHead(200, { 'content-type': 'application/xml', 'content-disposition': 'attachment; filename="nota-303.xml"' }), res.end(XML_DE_TESTE))
@@ -1612,6 +1636,44 @@ ${valores(b)}`)
     const iv = await rodar('/iframe-invisivel', [{ acao: 'ler' }])
     const lidoIv = iv.passos[1]?.lido ?? ''
     ok('R23f: iframe invisível, de tamanho zero, escondido ou vazio não entra no texto', iv.ok === true && !lidoIv.includes('janela interna') && !lidoIv.includes('Ficha do produto') && lidoIv.includes('Página com iframes que não se veem'), lidoIv)
+  }
+  // R24 — 28/12: o passo `mapa` lista o que há de usável, com o alvo pronto para o passo seguinte.
+  {
+    const pasta = join(tmp, 'mapa')
+    mkdirSync(pasta)
+    let nRodada = 0
+    const rodar = (url, passos) => {
+      const d = join(pasta, String(++nRodada))
+      mkdirSync(d)
+      return executarTela({ apelido: 'x', pasta: d, passos: [{ acao: 'abrir', url: BASE + url }, ...passos], hosts: ['127.0.0.1'], tetoMs: 60_000 }, { playwright: PW }).then((r) => ({ r, d }))
+    }
+    const { r, d } = await rodar('/mapa', [{ acao: 'mapa' }])
+    const mapa = r.passos.at(-1)?.lido ?? ''
+    const alvoDe = (trecho) => mapa.split('\n').find((l) => l.includes(trecho))?.split(' | alvo: ')[1]
+    ok('R24: lista campo, select, textarea, botão e link visíveis, com o tipo e o valor', r.ok === true && mapa.includes('campo de texto "Razão social" name=razao id=razao valor="ACME"') && mapa.includes('select "Natureza" name=natureza escolhida="Venda" opções=["Venda", "Devolução"') && mapa.includes('+2]') && mapa.includes('textarea "Observação"') && mapa.includes('botão "Gravar nota"') && mapa.includes('link "Ajuda"') && mapa.includes('(desabilitado)') && mapa.includes('(só leitura)'), mapa || JSON.stringify(r.passos))
+    ok('R24: não mostra valor de senha, nem campo oculto, nem elemento invisível, nem href', !mapa.includes('segredo-da-tela') && !mapa.includes('valor-escondido') && !mapa.includes('codinterno') && !mapa.includes('Botão invisível') && !mapa.includes('Também invisível') && !mapa.includes('token=') && mapa.includes('campo de senha "Senha"'), mapa)
+    ok('R24: o resumo mostra o mapa em linhas, e o detalhe conta os elementos', readFileSync(join(d, 'resumo.md'), 'utf8').includes('mapa da tela:\n    | ') && /\d+ de \d+ elemento/.test(r.passos.at(-1)?.detalhe ?? ''), r.passos.at(-1)?.detalhe)
+    const usar = await rodar('/mapa', [
+      { acao: 'digitar', alvo: alvoDe('"Razão social"') ?? 'x', texto: 'Padaria' },
+      { acao: 'escolher', alvo: alvoDe('"Natureza"') ?? 'x', opcao: 'Devolução' },
+      { acao: 'digitar', alvo: alvoDe('name=item[0]') ?? 'x', texto: '7' },
+      { acao: 'clicar', alvo: alvoDe('"Gravar nota"') ?? 'x' },
+      { acao: 'conferir', texto: 'gravado Padaria/dev/7' },
+      { acao: 'clicar', alvo: alvoDe('"Excluir item" name=segundo') ?? 'x' },
+      { acao: 'conferir', texto: 'excluiu o segundo' }
+    ])
+    ok('R24: os alvos do mapa funcionam num passo seguinte, inclusive com nome repetido na tela', usar.r.ok === true, `${mapa}\n${JSON.stringify(usar.r.passos.map((x) => x.detalhe ?? x.estado))}`)
+    const regiao = await rodar('/mapa', [{ acao: 'mapa', alvo: 'css=#rodape' }])
+    const lidoR = regiao.r.passos.at(-1)?.lido ?? ''
+    ok('R24: `alvo` restringe o mapa à região', regiao.r.ok === true && lidoR.includes('Gravar nota') && !lidoR.includes('Razão social'), lidoR)
+    const sem = await rodar('/mapa', [{ acao: 'mapa', alvo: 'css=#nao-existe' }])
+    ok('R24: região que não existe falha o passo', sem.r.ok === false && sem.r.passos.at(-1)?.estado === 'falhou', JSON.stringify(sem.r.passos.at(-1)))
+    const muitos = await rodar('/mapa?muitos=1', [{ acao: 'mapa', limite: 20 }])
+    const lidoM = muitos.r.passos.at(-1)?.lido ?? ''
+    ok('R24: respeita o `limite` e diz quantos ficaram de fora', lidoM.split('\n').filter((l) => l.startsWith('- ')).length === 20 && /\(\+\d+ elementos não listados/.test(lidoM), lidoM)
+    const janela = await rodar('/mapa-janela', [{ acao: 'mapa' }])
+    const lidoJ = janela.r.passos.at(-1)?.lido ?? ''
+    ok('R24: a janela interna entra no mapa, dizendo onde', janela.r.ok === true && lidoJ.includes('[na janela interna /mapa') && lidoJ.includes('Razão social'), lidoJ)
   }
   // R13 — nada sobrou de pé.
   await new Promise((ok2) => setTimeout(ok2, 1500))
