@@ -59,6 +59,8 @@ publicação do Ctrl-e Campo, outro projeto na mesma VPS: não mexa nela.
   A sessão encerrada não se perde: quando chega uma mensagem nela, o servidor a sobe de novo no mesmo transcrito
   (provado em 20/12/2026). Sessão nova que não responde e mostra "Remote Control desconectado" é servidor cheio.
   Para ver o que ele fez: `systemctl --user list-timers` e `journalctl --user -u claude-sessoes-paradas`.
+  O controle remoto do notebook ("Notebook", `por-conta/servicos/claude-remoto-notebook.service`) tem o mesmo teto e o
+  mesmo zelador, instalado por cópia (unidades em `por-conta/servicos/`).
 - **Emergência** (chave perdida, SSH fora do ar): o terminal pelo navegador no painel da Hostinger.
 
 ## Túneis pelo SSH

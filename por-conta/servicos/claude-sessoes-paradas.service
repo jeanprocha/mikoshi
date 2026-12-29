@@ -1,0 +1,21 @@
+# O zelador das sessões paradas, versão do NOTEBOOK (a da VPS é `ponte/claude-sessoes-paradas.service`). Existe porque em
+# 29/12/2026 o controle remoto do notebook chegou a 32 de 32 sessões e não havia zelador aqui: sessão aberta não sai sozinha.
+#
+# Roda de uma CÓPIA em `~/.local/share/por-conta/`, para uma sessão editando o repositório não mexer num programa que
+# encerra processo. Mudou `ponte/encerrar-sessoes-paradas.mjs`, copie de novo.
+# O nome das unidades é o mesmo da VPS de propósito: ver é igual nas duas (journalctl --user -u claude-sessoes-paradas).
+#
+# Instalar, no notebook, a partir da raiz do repositório:
+#   cp ponte/encerrar-sessoes-paradas.mjs ~/.local/share/por-conta/
+#   cp por-conta/servicos/claude-sessoes-paradas.service por-conta/servicos/claude-sessoes-paradas.timer ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now claude-sessoes-paradas.timer
+# Ensaiar sem encerrar nada: node ~/.local/share/por-conta/encerrar-sessoes-paradas.mjs
+[Unit]
+Description=Claude Code — encerra as sessões do controle remoto paradas há 48 horas
+
+[Service]
+Type=oneshot
+# Pelo bash de login, como o `claude-remoto-notebook.service`: o mesmo PATH de um terminal (o `node` vem dele).
+ExecStart=/bin/bash -lc 'exec node /home/jean/.local/share/por-conta/encerrar-sessoes-paradas.mjs --aplicar'
+# Cada sessão tem até 40 s para sair; com várias no mesmo ciclo o teto de uma execução fica folgado.
+TimeoutStartSec=300

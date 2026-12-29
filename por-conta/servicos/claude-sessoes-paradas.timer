@@ -1,0 +1,21 @@
+# Dispara o zelador `claude-sessoes-paradas.service` do NOTEBOOK de hora em hora (29/12/2026: 32 de 32 no controle remoto,
+# sem zelador). O programa roda de uma cópia em `~/.local/share/por-conta/`, fora do alcance de quem edita o repositório.
+# O nome é o mesmo da VPS de propósito: ver é igual nas duas (journalctl --user -u claude-sessoes-paradas).
+#
+# Instalar, no notebook, a partir da raiz do repositório:
+#   cp ponte/encerrar-sessoes-paradas.mjs ~/.local/share/por-conta/
+#   cp por-conta/servicos/claude-sessoes-paradas.service por-conta/servicos/claude-sessoes-paradas.timer ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now claude-sessoes-paradas.timer
+# Ensaiar sem encerrar nada: node ~/.local/share/por-conta/encerrar-sessoes-paradas.mjs
+# Ver: systemctl --user list-timers
+[Unit]
+Description=Claude Code — zelador das sessões paradas, de hora em hora
+
+[Timer]
+OnCalendar=hourly
+# Se a máquina estava desligada na hora marcada, roda ao voltar.
+Persistent=true
+Unit=claude-sessoes-paradas.service
+
+[Install]
+WantedBy=timers.target

@@ -2,11 +2,13 @@
 /**
  * TESTE SECO do zelador das sessões do controle remoto (`ponte/encerrar-sessoes-paradas.mjs`): a regra das 48 h, o que
  * segura uma sessão e o que nunca pode acontecer (SIGKILL, ler `.key`, imprimir os argumentos de uma sessão). Nada toca a
- * máquina: processos, arquivos, sinais e relógio são injetados.
+ * máquina: processos, arquivos, sinais e relógio são injetados. Cobre também os filhos de uma sessão do notebook e as
+ * unidades do systemd de lá (`por-conta/servicos/`).
  *
  *   node scripts/testar-sessoes-paradas.mjs
  */
 import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { resolve } from 'node:path'
 
@@ -32,8 +34,18 @@ const H = 3_600_000
 const SEGREDO = 'https://exemplo.invalid/sessao?token=SEGREDO-DA-URL'
 const SERVIDOR = 1000
 
+// As linhas de comando dos filhos como aparecem no /proc; 'conector-ssh' e 'railway' são os dois de uma sessão do notebook.
+const FILHOS = {
+  conector: 'node /home/jean/mikoshi-ponte/mcp-da-mikoshi.mjs',
+  'conector-ssh':
+    'ssh mikoshi MIKOSHI_VIA_SSH=mikoshi node --no-warnings mikoshi-ponte/mcp-da-mikoshi.mjs',
+  railway: 'node /home/jean/.local/bin/railway mcp',
+  'bash-railway': '/bin/bash -c railway mcp',
+  bash: '/bin/bash -c sleep 100'
+}
+
 /**
- * Monta uma máquina de mentira. Cada sessão: { pid, status, idadeH, filhos: ['conector'|'bash'], json: false, procStart,
+ * Monta uma máquina de mentira. Cada sessão: { pid, status, idadeH, filhos: chaves de FILHOS, json: false, procStart,
  * procAtual, transcritoH, nome, saiNaHora }.
  */
 function maquina(sessoes, { relogio = null, servidorArgs = null, servidores = null } = {}) {
@@ -59,14 +71,9 @@ function maquina(sessoes, { relogio = null, servidorArgs = null, servidores = nu
     })
     vivos.add(s.pid)
     for (const f of s.filhos ?? []) {
-      processos.push({
-        pid: proximo++,
-        ppid: s.pid,
-        args:
-          f === 'conector'
-            ? 'node /home/jean/mikoshi-ponte/mcp-da-mikoshi.mjs'
-            : '/bin/bash -c sleep 100'
-      })
+      // Tipo desconhecido vira erro: um nome digitado errado não pode passar por prova.
+      if (!FILHOS[f]) throw new Error(`filho desconhecido: ${f}`)
+      processos.push({ pid: proximo++, ppid: s.pid, args: FILHOS[f] })
     }
     const inicio = s.procStart ?? `${s.pid}00`
     const stat = (t) => `${s.pid} (claude) S ${SERVIDOR} ${'0 '.repeat(17)}${t} 0 0`
@@ -567,6 +574,49 @@ console.log('achar o servidor')
   ok(
     'a sessão nunca é tomada por servidor, nem um comando que só cita o nome',
     achados(sessao).length === 0 && achados('grep claude remote-control').length === 0
+  )
+}
+
+console.log('notebook')
+{
+  const r = await rodar([{ pid: 80, idadeH: 49, filhos: ['railway', 'conector-ssh'] }])
+  ok(
+    '49 h com railway mcp e o conector por ssh: encerra',
+    encerrou(r, 80) && r.codigo === 0,
+    r.saida.join('\n')
+  )
+  const b = await rodar([{ pid: 81, idadeH: 49, filhos: ['railway', 'conector-ssh', 'bash'] }])
+  ok('com um bash junto dos conectores: não encerra', b.sinais.length === 0, b.saida.join('\n'))
+  const s = await rodar([{ pid: 82, idadeH: 49, filhos: ['bash-railway'] }])
+  ok(
+    'shell rodando railway mcp é trabalho: não encerra',
+    s.sinais.length === 0 && resumoDe(s).includes('com-trabalho=1'),
+    s.saida.join('\n')
+  )
+  // O caso de 29/12: 32 de 32, todas paradas há menos de 48 h; só a lotação abre vaga.
+  const l = await rodar(paradas(1800, escada(32), { filhos: ['railway', 'conector-ssh'] }))
+  ok(
+    'notebook cheio (32 de 32): saem 8 por lotação e ficam 24',
+    l.sinais.length === 8 &&
+      saiuPorLotacao(l).length === 8 &&
+      /tinha 32 de 32, saíram 8, ficaram 24/.test(resumoDe(l)),
+    l.saida.join('\n')
+  )
+}
+{
+  const servico = readFileSync('por-conta/servicos/claude-sessoes-paradas.service', 'utf8')
+  const timer = readFileSync('por-conta/servicos/claude-sessoes-paradas.timer', 'utf8')
+  ok(
+    'a unidade do notebook roda a cópia instalada, com --aplicar',
+    /^ExecStart=.*node \/home\/jean\/\.local\/share\/por-conta\/encerrar-sessoes-paradas\.mjs --aplicar'\r?$/m.test(
+      servico
+    ),
+    servico
+  )
+  ok(
+    'o timer do notebook é de hora em hora e recupera a hora perdida',
+    /^OnCalendar=hourly\r?$/m.test(timer) && /^Persistent=true\r?$/m.test(timer),
+    timer
   )
 }
 

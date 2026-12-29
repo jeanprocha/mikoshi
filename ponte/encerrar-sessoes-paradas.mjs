@@ -1,7 +1,11 @@
 #!/usr/bin/env node
 /**
- * O zelador das sessões do `claude remote-control` da VPS: encerra a sessão que está há 48 horas (ou o que `--horas` disser)
- * sem atividade.
+ * O zelador das sessões do `claude remote-control`: encerra a sessão que está há 48 horas (ou o que `--horas` disser) sem
+ * atividade.
+ *
+ * Vale para a VPS e para o notebook. Na VPS roda de `~/mikoshi-ponte` (vai com a ponte); no notebook roda de uma CÓPIA
+ * instalada em `~/.local/share/por-conta/encerrar-sessoes-paradas.mjs`, com as unidades em `por-conta/servicos/`. Mudou este
+ * arquivo, a cópia do notebook precisa ser refeita: ela fica fora do implantador.
  *
  * Por que existe: cada servidor `claude remote-control` aceita no máximo 32 sessões e sessão aberta nunca sai sozinha. Em
  * 20/12/2026 o servidor encheu e uma sessão nova não respondeu. A regra é do Jean: sessão com 48 h sem atividade pode ser
@@ -53,11 +57,18 @@ const ehServidor = (args) => /^(\S*\/)?claude(\.exe)? remote-control(\s|$)/.test
 /** Uma sessão é filha direta do servidor e leva `--sdk-url`. */
 const ehSessao = (args) => /(^|\s)--sdk-url(\s|=|$)/.test(args)
 /**
- * O conector da Mikoshi. Sessão parada mantém UM filho, e é ele: o Claude Code sobe o MCP registrado e o deixa de pé
- * enquanto a sessão vive, sem trabalho nenhum. Qualquer outro filho (`/bin/bash -c ...`) é comando em andamento, e esse
- * a gente não corta.
+ * Os conectores de MCP. O Claude Code sobe o MCP registrado e o deixa de pé enquanto a sessão vive, sem trabalho nenhum:
+ * numa sessão parada esses são os filhos esperados. Qualquer outro filho (`/bin/bash -c ...`) é comando em andamento, e
+ * esse a gente não corta.
+ *
+ * O do Railway entrou em 29/12/2026: no notebook a sessão parada tem dois filhos (o da Mikoshi, por ssh, e o
+ * `railway mcp`), e sem isso toda sessão de lá é lida como "com-trabalho" e o teto enche calado. A regra é estreita de
+ * propósito: o executável tem de ser o próprio `railway` e a linha tem de terminar em `mcp`, para um `bash -c railway mcp`
+ * lançado pelo agente continuar segurando a sessão. Conector novo de MCP que fique de pé com a sessão parada precisa entrar
+ * aqui.
  */
-const ehConector = (args) => args.includes('mcp-da-mikoshi.mjs')
+const ehConector = (args) =>
+  args.includes('mcp-da-mikoshi.mjs') || /(^|\/)railway mcp$/.test(args.trim())
 
 /**
  * `--horas N`, `--folga N` (0 a 31; 0 desliga a lotação), `--piso N` (horas, 1 a 720), cada um também como `--x=N`, e
