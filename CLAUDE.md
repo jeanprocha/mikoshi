@@ -11,6 +11,7 @@ A plataforma que conduz atividades de desenvolvimento com agentes (a Arquiteta e
 - Antes de commitar: `npm run typecheck` e `npm run teste:mudou`.
 - Implantar a ponte (na VPS, no clone `~/projetos/mikoshi`): `bash scripts/implantar-ponte.sh conferir` e depois `... implantar`, só com o ok do Jean.
 - Skills dos padrões (`docs/PADRAO-*.md` viram skills em `~/.claude/skills/`, fora do implantador): mudou um padrão, reinstale com `npm run instalar:padrao -- --vps`, só com o ok do Jean. `npm run instalar:padrao -- --conferir --vps` diz, sem gravar, se o instalado está igual.
+- Fluxo por conta (`por-conta/`): o comando `/por-conta` é `por-conta/SKILL.md`, instalado por cópia em `~/.claude/skills/por-conta/SKILL.md` no notebook e na VPS; a ferramenta do notebook é `por-conta/por-conta.mjs`, instalada em `~/.local/share/por-conta/` (os serviços dela em `por-conta/servicos/`). Ficam fora do implantador: mudou, copie de novo com o ok do Jean e confira o md5. Suíte: `npm run test:por-conta`.
 
 ## Regras de ouro
 - `src/main/*.ts` entra na ponte empacotado por esbuild em `ponte/*.bundle.mjs`. Os bundles são derivados e não vão para o git (`.gitignore`). Os `ponte/*.mjs` soltos só importam vizinhos, Node e o SDK. Mudou `src/main/`? Gere os bundles antes de testar, senão a suíte mede o bundle velho (`npm test` já gera).

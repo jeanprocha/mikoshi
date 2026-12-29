@@ -14,7 +14,7 @@ import { buildSync } from 'esbuild'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, posix, relative, resolve } from 'node:path'
 
-const PASTAS_DO_REPO = ['src', 'ponte', 'scripts', 'docs', 'skills', '.claude', 'web', 'fixtures']
+const PASTAS_DO_REPO = ['src', 'ponte', 'scripts', 'docs', 'skills', '.claude', 'web', 'fixtures', 'por-conta']
 const PASTAS_DE_NOME_SOLTO = ['ponte', 'src/main', 'src/main/agentes']
 const posixDe = (p) => p.split('\\').join('/')
 
@@ -47,7 +47,7 @@ export function caminhosCitados(texto, entradas) {
   const achados = new Set()
   const bundles = new Set()
   // 'src/main/x.ts', "ponte/navegador.mjs", `docs/x.md`
-  for (const m of texto.matchAll(/['"`]((?:src|ponte|scripts|docs|skills|\.claude|web|fixtures)\/[^'"`\s$]+?)['"`]/g)) achados.add(m[1])
+  for (const m of texto.matchAll(/['"`]((?:src|ponte|scripts|docs|skills|\.claude|web|fixtures|por-conta)\/[^'"`\s$]+?)['"`]/g)) achados.add(m[1])
   // join(RAIZ, 'src', 'main', 'arquiteta.ts') — a sequência de literais a partir da primeira pasta do repositório
   // (um nível de parênteses dentro: `join(process.cwd(), 'src', 'main', 'x.ts')`)
   for (const m of texto.matchAll(/join\(((?:[^()]|\([^()]*\))*)\)/g)) {

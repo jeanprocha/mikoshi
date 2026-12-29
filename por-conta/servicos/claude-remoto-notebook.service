@@ -1,0 +1,24 @@
+[Unit]
+Description=Claude Code — controle remoto no notebook, na pasta que contém os projetos (sessões por conta)
+After=network-online.target
+
+[Service]
+Type=simple
+# A mesma forma do serviço da VPS (`claude-remoto-vps.service`): a pasta-pai dos projetos, um ambiente só,
+# e o projeto é dito na conversa. Aqui o ambiente aparece como "Notebook" no "Executar em…".
+WorkingDirectory=/home/jean/projetos
+# Pelo bash de login, para as sessões nascerem com o PATH de um terminal (node, git, docker).
+# `--permission-mode auto`: igual à VPS; as ferramentas da Mikoshi que gravam continuam pedindo cartão.
+ExecStart=/bin/bash -lc 'exec claude remote-control --permission-mode auto --name "Notebook"'
+StandardOutput=null
+StandardError=journal
+# Sem login do Claude Code nesta máquina ou sem a confiança da pasta aceita, o comando sai na hora.
+# O intervalo é longo de propósito: o serviço fica tentando até o Jean fazer o login, e sobe sozinho
+# em até 2 minutos depois, sem ninguém precisar religar.
+Restart=on-failure
+RestartSec=120
+KillSignal=SIGINT
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=Por conta — memória das sessões da VPS montada no notebook (%i)
+After=network-online.target
+# A VPS fora do ar ou o notebook sem rede não podem desistir da montagem: tenta para sempre, de 20 em 20 s.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=%h/.local/share/por-conta/montar-memoria.sh %i
+Restart=always
+RestartSec=20
+
+[Install]
+WantedBy=default.target
