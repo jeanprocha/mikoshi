@@ -31,7 +31,7 @@ function pastaDoProjeto(casa, apelido) {
  * A `branchBase` declarada na base de conhecimento, só quando não há o que escolher: exatamente um ambiente fora de produção, com ela em texto.
  * A precedência das pastas é a de `src/main/pastaIA.ts`: `docs/.IA`; a `.IA` da raiz só quando a `docs/.IA` não existe.
  */
-function baseDeclarada(pasta) {
+export function baseDeclarada(pasta) {
   const nova = join(pasta, 'docs', '.IA')
   const relativa = existsSync(nova) ? 'docs/.IA' : '.IA'
   const arquivo = `${relativa}/environment/ambientes.json`

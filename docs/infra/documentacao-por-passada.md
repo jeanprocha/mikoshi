@@ -27,6 +27,8 @@ chave vale nas duas pistas.
   quem dispara é a ponte da atividade; na de instância, o `pos-fechamento.mjs`.
 - **Desligada:** tudo como antes, com o documentador de fundo.
 - A passada só trata repositório cuja `.IA` está fora do git dele. Os outros ficam de fora, com aviso no resumo.
+- Projeto de pasta única (a pasta do projeto é o próprio repositório, com `.IA/` ou `docs/.IA/` nela) é aceito. A base é o
+  `branchBase` do único ambiente fora de produção do `environment/ambientes.json`; sem ele fica de fora (`origin/HEAD` não vale).
 
 ## Comandos (a partir de `~/mikoshi-ponte`)
 
@@ -191,6 +193,9 @@ inteira** do que se mexeu desde a última revisão e se o que os commits nossos 
 - **Saída.** Resumo em `passadas/` com `origem: 'revisao'` (por repositório: páginas revisadas e mudadas, cobertura, pendentes, custo) e um
   commit "revisão: ..." no git da documentação. `estado` mostra a marca, a última e as pendentes.
 - **À mão.** `revisar` (com `--ensaio` trabalha numa cópia e não mexe em fila nem marca; sem marca anterior não há o que ensaiar).
+- **Pausa.** Numa migração por muitos `pedir`, `pausar-revisao --projeto <apelido> --horas <1 a 48> --motivo "<texto>"` impede o temporizador de
+  enfileirar a revisão (o resto da rodada segue; `revisar` à mão ignora). Ao terminar, `retomar-revisao --projeto <apelido> --revistas` tira a pausa e
+  move a marca para agora, para não reler o que os pedidos escreveram; as armadilhas sem marca seguem na fila. Sem `--revistas`, a marca não se mexe.
 - **Como desligar.** Não há chave só dela. Desligar o temporizador (veja "A base andou") acaba com a revisão e também com a conferência de hora
   em hora; o registro de um trabalho e o fim de atividade continuam disparando a passada comum. Desligar `documentacaoPorPassada` desliga tudo.
 

@@ -17,6 +17,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   statSync,
   utimesSync,
@@ -9662,6 +9663,372 @@ await verificar(
       )
     } finally {
       f.limpar()
+    }
+  }
+)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Projeto de pasta única: a pasta do projeto É o repositório, sem arquivo de regras e sem subpasta clone.
+// ---------------------------------------------------------------------------------------------------------------------
+/** `montar` virado do avesso: a base em `prefixo`, a ficha com `ambientes`, `origin/HEAD` em `master` (a armadilha) e nenhuma lista conhecida. */
+function montarPastaUnica(prefixo, ambientes) {
+  const c = montar()
+  const { clone } = c.repo
+  if (prefixo === '.IA') {
+    renameSync(join(clone, 'docs', '.IA'), join(clone, '.IA'))
+    rmSync(join(clone, 'docs'), { recursive: true, force: true })
+    writeFileSync(join(clone, '.git', 'info', 'exclude'), '.IA/\n', 'utf8')
+  }
+  if (ambientes) {
+    mkdirSync(join(clone, prefixo, 'environment'), { recursive: true })
+    writeFileSync(
+      join(clone, prefixo, 'environment', 'ambientes.json'),
+      JSON.stringify(ambientes),
+      'utf8'
+    )
+  }
+  g(clone, ['push', '-q', 'origin', 'HEAD:refs/heads/master'])
+  g(clone, ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/master'])
+  mkdirSync(join(c.home, 'mikoshi-web'), { recursive: true })
+  writeFileSync(
+    join(c.home, 'mikoshi-web', 'projetos.json'),
+    JSON.stringify([{ apelido: APELIDO, pasta: clone }]),
+    'utf8'
+  )
+  return c
+}
+const descobrir = (c, avisos) =>
+  P.descobrirRepositorios({ home: c.home, apelido: APELIDO, pastaProjeto: c.repo.clone, avisos })
+// Item sem pasta de atividade: a lista de repositórios tem de vir da descoberta, não de um `para-documentar.md`.
+const SEM_ATIVIDADE = [
+  { slug: 'proj-sem-pasta', origem: 'atividade', em: '2026-12-21T12:00:00.000Z' }
+]
+
+for (const prefixo of ['.IA', 'docs/.IA'])
+  await verificar(
+    `(PU) pasta única com ${prefixo}: descoberta pela base declarada, a passada escreve a página e commita no git da documentação`,
+    async () => {
+      const c = montarPastaUnica(prefixo, {
+        homologacao: { branchBase: 'develop', documentacaoPorPassada: true }
+      })
+      try {
+        const avisos = []
+        const d = descobrir(c, avisos)
+        assert(
+          d.lista.length === 1 &&
+            d.lista[0].nome === 'Repo' &&
+            d.lista[0].pasta === c.repo.clone &&
+            d.lista[0].base === 'develop' &&
+            d.lista[0].somenteLeitura === false &&
+            /próprio repositório/.test(d.origem) &&
+            !avisos.length,
+          JSON.stringify([d, avisos])
+        )
+        gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+        const novo = empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+        // A chave vem da ficha da raiz e o temporizador vê o mesmo repositório, sem `repositorios.json`.
+        const andou = olhar(c, { env: {}, enfileirarSe: false })
+        assert(
+          andou.andou[0]?.repositorio === 'Repo' && andou.andou[0].ponta === novo,
+          JSON.stringify(andou)
+        )
+        const pagina = `${prefixo}/verdade/api.md`
+        const { resumo } = await rodar(c, {
+          itens: SEM_ATIVIDADE,
+          escritor: (a) => {
+            writeFileSync(
+              join(a.cwd, pagina),
+              `${PAGINA}\nA função recebe a filial (veja \`src/rota.ts\`).\n`,
+              'utf8'
+            )
+            return `Atualizei.\n${bloco({ paginas: [{ arquivo: pagina, oQueMudou: 'a função recebe a filial', porQue: 'o código mudou', origem: 'diff' }], decisoes: [], conferidas: [{ arquivo: pagina, resultado: 'corrigida' }], precisaDePessoa: [], naoDocumentei: 'nada' })}`
+          },
+          conferente: (a) =>
+            conferenteDasDirigidas(a, () => ({}), [
+              { arquivo: pagina, trecho: 'x', veredito: 'confere', porque: 'ok' }
+            ])
+        })
+        const r = resumo.repositorios[0]
+        assert(r?.prefixoIA === prefixo && r.base === 'develop', JSON.stringify([r, resumo.falhas]))
+        assert(
+          /recebe a filial/.test(readFileSync(join(c.repo.clone, pagina), 'utf8')),
+          JSON.stringify([r, resumo.falhas])
+        )
+        const args = {
+          home: c.home,
+          apelido: APELIDO,
+          repositorio: 'Repo',
+          pastaIA: join(c.repo.clone, prefixo)
+        }
+        assert(
+          G.historico(args).length >= 2 && !G.mudadosDesde(args).length,
+          `sem commit da documentação: ${JSON.stringify([G.historico(args), resumo.falhas])}`
+        )
+        assert(lerMarca(c).Repo.commit === novo, 'a marca não andou')
+      } finally {
+        c.limpar()
+      }
+    }
+  )
+
+for (const [caso, ambientes] of [
+  ['sem base declarada', null],
+  [
+    'com dois ambientes fora de produção',
+    { homologacao: { branchBase: 'develop' }, teste: { branchBase: 'develop' } }
+  ]
+])
+  await verificar(
+    `(PU) pasta única ${caso}: fica de fora com o aviso, sem cair no origin/HEAD`,
+    async () => {
+      const c = montarPastaUnica('.IA', ambientes)
+      try {
+        const avisos = []
+        const d = descobrir(c, avisos)
+        assert(d.lista.length === 0, JSON.stringify(d))
+        assert(
+          avisos.length === 1 &&
+            /sem base declarada/.test(avisos[0]) &&
+            avisos[0].includes('.IA/environment/ambientes.json'),
+          JSON.stringify(avisos)
+        )
+      } finally {
+        c.limpar()
+      }
+    }
+  )
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 28/12/2026: a PAUSA da revisão por projeto (`pausar-revisao` e `retomar-revisao`).
+// ---------------------------------------------------------------------------------------------------------------------
+const pausar = (c, extra = {}) =>
+  P.pausarRevisao({
+    home: c.home,
+    apelido: APELIDO,
+    horas: 2,
+    motivo: 'migração da base',
+    agora: AGORA,
+    env: CHAVE_LIGADA,
+    ...extra
+  })
+const retomar = (c, extra = {}) =>
+  P.retomarRevisao({ home: c.home, apelido: APELIDO, agora: AGORA, env: CHAVE_LIGADA, ...extra })
+
+await verificar(
+  '(PAUSA-1) com a pausa valendo o temporizador não enfileira a revisão e enfileira o resto; vencida, não segura',
+  async () => {
+    const c = cenarioRevisao()
+    try {
+      const B = await import(url('ponte/base-andou-da-documentacao.mjs'))
+      const p = pausar(c)
+      assert(p.ok && p.pausadaAte === DEPOIS(120)().toISOString(), JSON.stringify(p))
+      empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+      const r = await B.rodarBaseAndou(
+        { home: c.home, aplicar: true },
+        {
+          projetos: () => [{ apelido: APELIDO, pasta: null }],
+          ligada: () => true,
+          conferir: ({ aplicar }) => olhar(c, { enfileirarSe: aplicar }),
+          revisar: () => pedirRevisao(c),
+          rodar: async () => ({ ok: true })
+        }
+      )
+      const origens = P.lerFila(c.home, APELIDO).map((x) => x.origem)
+      assert(
+        r.ok &&
+          /pausada até .*migração/.test(r.projetos[0].revisao) &&
+          String(origens) === 'base-andou',
+        JSON.stringify([r, origens])
+      )
+      const estado = P.retratoDaDocumentacao({ home: c.home, apelido: APELIDO, agora: AGORA })
+      assert(
+        estado.revisao.pausadaAte === p.pausadaAte &&
+          estado.revisao.pausadaPor === 'migração da base',
+        JSON.stringify(estado.revisao)
+      )
+      const saude = P.saudeDaDocumentacao(c.home, APELIDO, { agora: AGORA })
+      assert(saude.revisaoPausada?.pausadaAte === p.pausadaAte, JSON.stringify(saude))
+      const depois = P.retratoDaDocumentacao({ home: c.home, apelido: APELIDO, agora: DEPOIS(121) })
+      assert(!('pausadaAte' in depois.revisao), JSON.stringify(depois.revisao))
+      assert(
+        !('revisaoPausada' in P.saudeDaDocumentacao(c.home, APELIDO, { agora: DEPOIS(121) })),
+        'saúde'
+      )
+      const venceu = pedirRevisao(c, DEPOIS(121))
+      assert(venceu.ok && venceu.enfileirado, JSON.stringify(venceu))
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(PAUSA-2) recusa horas fora de 1 a 48, motivo vazio ou longo e projeto desconhecido, sem gravar; o CLI sai 2',
+  () => {
+    const c = cenarioRevisao()
+    try {
+      const antes = readFileSync(join(c.doc, 'revisao.json'), 'utf8')
+      for (const extra of [
+        { horas: 0 },
+        { horas: 49 },
+        { horas: 'duas' },
+        { horas: undefined },
+        { motivo: '  ' },
+        { motivo: undefined },
+        { motivo: 'x'.repeat(201) },
+        { apelido: 'outro' }
+      ]) {
+        const r = pausar(c, extra)
+        assert(r.ok === false && r.erro, `${JSON.stringify(extra)} -> ${JSON.stringify(r)}`)
+      }
+      const cli = (...args) =>
+        spawnSync(
+          process.execPath,
+          ['ponte/passada-de-documentacao.mjs', ...args, '--projeto', APELIDO, '--home', c.home],
+          { cwd: process.cwd(), encoding: 'utf8', env: { ...process.env, ...CHAVE_LIGADA } }
+        )
+      for (const ruim of [
+        ['pausar-revisao', '--horas', '49', '--motivo', 'x'],
+        ['pausar-revisao', '--horas', '2'],
+        ['retomar-revisao', '--ensaio', c.raiz],
+        ['estado', '--revistas']
+      ]) {
+        const r = cli(...ruim)
+        assert(r.status === 2 && JSON.parse(r.stdout).erro, `${ruim} ${r.status} ${r.stdout}`)
+      }
+      assert(readFileSync(join(c.doc, 'revisao.json'), 'utf8') === antes, 'a recusa gravou')
+      const ok = cli('pausar-revisao', '--horas', '48', '--motivo', 'migração')
+      assert(
+        ok.status === 0 && JSON.parse(ok.stdout).pausadaAte === lerRev(c).pausadaAte,
+        ok.stdout
+      )
+      const volta = cli('retomar-revisao', '--revistas')
+      assert(
+        volta.status === 0 &&
+          JSON.parse(volta.stdout).revistas.length === 1 &&
+          !lerRev(c).pausadaAte,
+        volta.stdout
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(PAUSA-3) `revisar` à mão ignora a pausa e a preserva no `revisao.json`',
+  async () => {
+    const c = cenarioRevisao()
+    try {
+      const p = pausar(c)
+      empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+      const { r, chamadas } = await correrRevisao(c)
+      assert(r.ok && chamadas.length, JSON.stringify(r))
+      assert(lerRev(c).pausadaAte === p.pausadaAte, JSON.stringify(lerRev(c)))
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(PAUSA-4) retomar tira a pausa sem mover marca; `--revistas` move as duas pontas de cada repositório e preserva as armadilhas',
+  () => {
+    const c = montar({ repos: ['Repo', 'Outro'] })
+    try {
+      conhecer(c)
+      pedirRevisao(c, DEPOIS(-120))
+      const rev = lerRev(c)
+      const armadilhas = { itens: { abc: 'def' }, falhas: { ghi: 2 } }
+      rev.repositorios.Repo.armadilhas = armadilhas
+      rev.repositorios.Repo.pendentes = ['verdade/api.md']
+      gravarRev(c, rev)
+      for (const repo of c.repos) {
+        empurrar(repo, { 'src/rota.ts': CODIGO_V2 })
+        writeFileSync(
+          join(repo.clone, 'docs', '.IA', 'verdade', 'api.md'),
+          `${PAGINA}\nDo pedido.\n`,
+          'utf8'
+        )
+        G.commitar({
+          home: c.home,
+          apelido: APELIDO,
+          repositorio: repo.nome,
+          pastaIA: join(repo.clone, 'docs', '.IA'),
+          mensagem: 'pedido: escrito na migração'
+        })
+      }
+      pausar(c)
+      const sem = retomar(c)
+      assert(sem.ok && !sem.revistas.length, JSON.stringify(sem))
+      const igual = lerRev(c)
+      assert(
+        !('pausadaAte' in igual) &&
+          !('pausadaPor' in igual) &&
+          JSON.stringify(igual.repositorios) === JSON.stringify(rev.repositorios),
+        JSON.stringify(igual)
+      )
+      pausar(c)
+      // Passada em curso: recusa e a pausa fica.
+      mkdirSync(join(c.doc, '.trava'))
+      writeFileSync(
+        join(c.doc, '.trava', 'dono.json'),
+        JSON.stringify({ pid: process.pid, em: AGORA().toISOString() }),
+        'utf8'
+      )
+      const ocupada = retomar(c, { revistas: true })
+      assert(
+        !ocupada.ok && /rodando/.test(ocupada.erro) && lerRev(c).pausadaAte,
+        JSON.stringify(ocupada)
+      )
+      rmSync(join(c.doc, '.trava'), { recursive: true, force: true })
+      const com = retomar(c, { revistas: true })
+      assert(com.ok && com.revistas.length === 2, JSON.stringify(com))
+      const novo = lerRev(c)
+      for (const repo of c.repos) {
+        const m = novo.repositorios[repo.nome]
+        const doc = G.cabeca({
+          home: c.home,
+          apelido: APELIDO,
+          repositorio: repo.nome,
+          pastaIA: join(repo.clone, 'docs', '.IA')
+        })
+        assert(
+          m.codigo === g(repo.clone, ['rev-parse', 'HEAD']) &&
+            m.documentacao === doc &&
+            m.codigo !== rev.repositorios[repo.nome].codigo &&
+            m.documentacao !== rev.repositorios[repo.nome].documentacao,
+          JSON.stringify([repo.nome, m])
+        )
+      }
+      assert(
+        JSON.stringify(novo.repositorios.Repo.armadilhas) === JSON.stringify(armadilhas) &&
+          String(novo.repositorios.Repo.pendentes) === 'verdade/api.md' &&
+          !('pausadaAte' in novo),
+        JSON.stringify(novo)
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(PAUSA-5) projeto de pasta única: pausa e `--revistas` marcam o próprio repositório',
+  () => {
+    const c = montarPastaUnica('.IA', {
+      homologacao: { branchBase: 'develop', documentacaoPorPassada: true }
+    })
+    try {
+      // A chave vem da ficha da raiz, sem a variável de ambiente.
+      assert(pausar(c, { env: {} }).ok, 'não pausou')
+      const novo = empurrar(c.repo, { 'src/rota.ts': CODIGO_V2 })
+      const r = retomar(c, { env: {}, revistas: true })
+      assert(r.ok && r.revistas.length === 1 && r.revistas[0].codigo === novo, JSON.stringify(r))
+      const m = lerRev(c).repositorios.Repo
+      assert(m.codigo === novo && m.documentacao && !lerRev(c).pausadaAte, JSON.stringify(m))
+    } finally {
+      c.limpar()
     }
   }
 )

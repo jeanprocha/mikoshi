@@ -20,6 +20,8 @@
  *   node passada-de-documentacao.mjs base-andou --projeto <apelido> [--home <pasta>]   (diz se a base andou desde a marca e, se sim e sem fila, enfileira; não roda)
  *   node passada-de-documentacao.mjs redirigir --projeto <apelido> --desde <AAAA-MM-DD> [--so <repositório>] [--contar] [--home <pasta>]   (reconfere um intervalo que já passou: as linhas dirigidas dele viram pendentes; não roda)
  *   node passada-de-documentacao.mjs pedir --projeto <apelido> --so <repositório> --pedido <arquivo.json> [--ensaio <pasta>] [--teto-usd <N>]   (o PEDIDO DE CORREÇÃO: retirar, corrigir ou acrescentar, item a item, conferido no código)
+ *   node passada-de-documentacao.mjs pausar-revisao --projeto <apelido> --horas <1 a 48> --motivo "<texto>" [--home <pasta>]   (o temporizador não enfileira a revisão até lá; `revisar` à mão ignora a pausa)
+ *   node passada-de-documentacao.mjs retomar-revisao --projeto <apelido> [--revistas] [--home <pasta>]   (tira a pausa; `--revistas` move a marca da revisão para agora, sem tocar nas armadilhas)
  * Uma linha JSON no fim; saída 0 se deu certo, 1 se falhou, 2 se faltou argumento.
  */
 import { spawn, execFileSync } from 'node:child_process'
@@ -81,6 +83,7 @@ import {
 import { MAX_PEDIDO, MAX_TITULO, registrarSobras, tasksAtivas } from './tasks.mjs'
 import * as docGit from './documentacao-git.mjs'
 import { chaveDaSessao, chaveDoProjeto } from './chave-da-sessao.mjs'
+import { baseDeclarada } from './repositorios-do-projeto.mjs'
 import { lerEnvios } from './envios-nossos.mjs'
 import { lerTrabalhos, trabalhosDoCard } from './trabalhos-rapidos.mjs'
 import {
@@ -2992,7 +2995,7 @@ async function rodarSessaoComOSdk({
           ? { behavior: 'allow', updatedInput: input }
           : {
               behavior: 'deny',
-              message: `Fora do permitido: a passada só escreve página .md em docs/.IA/** (fora de environment/, state/, rascunho/), e não cria arquivo temporário, cópia ou rascunho ao lado da página (edite a página direto). ${alvo} não vale.`
+              message: `Fora do permitido: a passada só escreve página .md na base de conhecimento do repositório, a do pedido (fora de environment/, state/, rascunho/), e não cria arquivo temporário, cópia ou rascunho ao lado da página (edite a página direto). ${alvo} não vale.`
             }
       }
       return {
@@ -3020,7 +3023,8 @@ async function rodarSessaoComOSdk({
 
 /**
  * Os repositórios de um projeto que nenhuma passada conheceu ainda. Ordem: (1) o arquivo de regras por repositório que a web grava
- * (`sessoes/arq-<apelido>.repositorios.json`, `{ em, repositorios: [{ nome, pasta, branchBase, somenteLeitura, escritaSoEm }] }`); (2) as subpastas
+ * (`sessoes/arq-<apelido>.repositorios.json`, `{ em, repositorios: [{ nome, pasta, branchBase, somenteLeitura, escritaSoEm }] }`); (2) a própria pasta
+ * do projeto, quando ela É o repositório (`.git` e base de documentação nela): um só, com a base DECLARADA (`baseDeclarada`) ou fora; (3) as subpastas
  * DIRETAS da pasta do projeto que são clone git e têm base de documentação, com a base (branch) do `branchBase` do primeiro ambiente da ficha ou,
  * na falta, de `origin/HEAD`; sem nenhum dos dois o repositório fica de fora, com aviso. `{ origem, lista }`, `lista` no formato da passada
  * (`nome, pasta, base, somenteLeitura, escritaSoEm`). Só lê.
@@ -3047,6 +3051,22 @@ export function descobrirRepositorios({ home, apelido, pastaProjeto, avisos = []
         origem: 'arquivo de regras por repositório (sessoes/arq-<projeto>.repositorios.json)',
         lista
       }
+  }
+  // Projeto de pasta única: a web não grava o arquivo de regras e nenhuma subpasta é clone. Aqui NÃO vale a reserva de `origin/HEAD` das
+  // subpastas: num projeto assim ela pode apontar para a produção, e a documentação passaria a descrever o que está publicado lá.
+  if (
+    pastaProjeto &&
+    existsSync(join(pastaProjeto, '.git')) &&
+    existsSync(join(pastaProjeto, prefixoDaIA(pastaProjeto)))
+  ) {
+    const origem = 'a pasta do projeto é o próprio repositório'
+    const nome = basename(pastaProjeto)
+    const { arquivo, base } = baseDeclarada(pastaProjeto)
+    if (base) return { origem, lista: [{ nome, pasta: pastaProjeto, base, somenteLeitura: false }] }
+    avisos.push(
+      `${nome}: ficou de fora, sem base declarada: em ${arquivo}, deixe um único ambiente fora de produção (nome sem "prod") com \`branchBase\`; o origin/HEAD não vale aqui porque pode ser a produção`
+    )
+    return { origem, lista: [] }
   }
   const lista = []
   if (pastaProjeto) {
@@ -8167,8 +8187,10 @@ export function estadoDaDocumentacao(home, apelido, { agora } = {}) {
 }
 
 /** O retrato para a CLI `estado` (o que o corredor e a fila têm no disco, sem interpretar). */
-export function retratoDaDocumentacao({ home, apelido }) {
+export function retratoDaDocumentacao({ home, apelido, agora }) {
   const doc = pastaDaDocumentacao(home, apelido)
+  // Só a pausa que ainda vale aparece: a vencida no arquivo leria como revisão parada.
+  const { pausadaAte, pausadaPor, ...revisao } = lerRevisao(home, apelido)
   return {
     ok: true,
     chaveLigada: documentacaoPorPassada(home, apelido, null),
@@ -8177,7 +8199,7 @@ export function retratoDaDocumentacao({ home, apelido }) {
       ? (lerJson(join(doc, '.trava', 'dono.json')) ?? { pid: null })
       : null,
     marcas: lerJson(join(doc, 'marca.json')) ?? {},
-    revisao: lerRevisao(home, apelido),
+    revisao: { ...revisao, ...pausaDaRevisao({ pausadaAte, pausadaPor }, agora) },
     armadilhasSemMarca: armadilhasSemMarca(home, apelido),
     saude: lerJson(join(doc, 'saude.json'))
   }
@@ -8262,7 +8284,10 @@ const origemDoResumo = (r) => {
  */
 export function saudeDaDocumentacao(home, apelido, opcoes = {}) {
   try {
-    return montarSaude(home, apelido, opcoes)
+    const saude = montarSaude(home, apelido, opcoes)
+    // Só quando há pausa valendo: sem ela a resposta é a de sempre.
+    const pausa = pausaDaRevisao(lerRevisao(home, apelido), opcoes.agora)
+    return pausa ? { ...saude, revisaoPausada: pausa } : saude
   } catch (e) {
     return {
       projeto: apelido,
@@ -8820,6 +8845,10 @@ function lerArgumentos(argv) {
       o.pendentes = true
       continue
     }
+    if (nome === '--revistas') {
+      o.revistas = true
+      continue
+    }
     if (nome === '--contar') {
       o.contar = true
       continue
@@ -8827,7 +8856,23 @@ function lerArgumentos(argv) {
     if (!nome?.startsWith('--') || resto[i + 1] === undefined)
       return { erro: `argumento torto: ${nome}` }
     const k = nome.slice(2)
-    if (!['projeto', 'home', 'ensaio', 'atividade', 'card', 'so', 'teto-usd', 'desde', 'pagina', 'alvo', 'pedido'].includes(k))
+    if (
+      ![
+        'projeto',
+        'home',
+        'ensaio',
+        'atividade',
+        'card',
+        'so',
+        'teto-usd',
+        'desde',
+        'pagina',
+        'alvo',
+        'pedido',
+        'horas',
+        'motivo'
+      ].includes(k)
+    )
       return { erro: `argumento desconhecido: ${nome}` }
     o[k === 'projeto' ? 'apelido' : k === 'teto-usd' ? 'tetoUsd' : k] = resto[++i]
   }
@@ -8842,16 +8887,25 @@ function lerArgumentos(argv) {
       'redirigir',
       'podar',
       'pedir',
-      'revisar'
+      'revisar',
+      'pausar-revisao',
+      'retomar-revisao'
     ].includes(comando)
   )
     return {
-      erro: 'uso: passada-de-documentacao.mjs rodar|enfileirar|estado|varredura|conciliar|base-andou|redirigir|podar|pedir|revisar --projeto <apelido> [--home <pasta>] [--ensaio <pasta>] [--atividade <slug> | --card <N>] [--so <repositório>] [--teto-usd <N>] [--pendentes] [--desde <AAAA-MM-DD>] [--contar] [--pagina <página.md>] [--alvo <linhas>] [--pedido <arquivo.json>]'
+      erro: 'uso: passada-de-documentacao.mjs rodar|enfileirar|estado|varredura|conciliar|base-andou|redirigir|podar|pedir|revisar|pausar-revisao|retomar-revisao --projeto <apelido> [--home <pasta>] [--ensaio <pasta>] [--atividade <slug> | --card <N>] [--so <repositório>] [--teto-usd <N>] [--pendentes] [--desde <AAAA-MM-DD>] [--contar] [--pagina <página.md>] [--alvo <linhas>] [--pedido <arquivo.json>] [--horas <N>] [--motivo <texto>] [--revistas]'
     }
   if (!o.apelido) return { erro: '--projeto: falta o apelido' }
   if (o.tetoUsd !== undefined && !(Number(o.tetoUsd) > 0))
     return { erro: '--teto-usd: diga um valor em dólares maior que zero' }
   if (o.pendentes && comando !== 'rodar') return { erro: '--pendentes só vale com `rodar`' }
+  if ((o.horas !== undefined || o.motivo !== undefined) && comando !== 'pausar-revisao')
+    return { erro: '--horas e --motivo só valem com `pausar-revisao`' }
+  if (o.revistas && comando !== 'retomar-revisao')
+    return { erro: '--revistas só vale com `retomar-revisao`' }
+  // Sem ensaio nestes dois: aceito e ignorado, gravaria de verdade.
+  if (o.ensaio !== undefined && ['pausar-revisao', 'retomar-revisao'].includes(comando))
+    return { erro: `--ensaio não vale com \`${comando}\`` }
   if (o.contar && comando !== 'redirigir') return { erro: '--contar só vale com `redirigir`' }
   if (o.desde !== undefined && comando !== 'redirigir')
     return { erro: '--desde só vale com `redirigir`' }
@@ -8972,10 +9026,114 @@ const arquivoDaRevisao = (home, apelido) => join(pastaDaDocumentacao(home, apeli
 /** A árvore vazia do git: documentação que ainda não tinha commit quando foi marcada. */
 const ARVORE_VAZIA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 
-/** `{ ultima, repositorios: { <nome>: { codigo, documentacao, em, pendentes, vistas?, tentativas? } } }`. Ausente ou ruim = vazia. */
+/** `{ ultima, pausadaAte?, pausadaPor?, repositorios: { <nome>: { codigo, documentacao, em, pendentes, vistas?, tentativas? } } }`. Ausente ou ruim = vazia. */
 export function lerRevisao(home, apelido) {
   const x = lerJson(arquivoDaRevisao(home, apelido))
   return { ...(x ?? {}), repositorios: { ...(x?.repositorios ?? {}) } }
+}
+
+// ---- A PAUSA da revisão, por projeto (28/12/2026). Numa migração da base por dezenas de `pedir` (cada um já escrito e conferido), a revisão de hora
+// em hora releria o que eles acabaram de escrever: custo em dobro e a trava do projeto ocupada. Só o temporizador a respeita; `revisar` à mão não.
+export const TETO_DA_PAUSA_HORAS = 48
+export const TETO_DO_MOTIVO_DA_PAUSA = 200
+
+/** `{ pausadaAte, pausadaPor }` se a pausa ainda vale, senão `null`: vencida vale como sem pausa, para ninguém a esquecer ligada. */
+function pausaDaRevisao(revisao, agora) {
+  const ate = Date.parse(revisao?.pausadaAte ?? '')
+  return Number.isFinite(ate) && hora(agora).getTime() < ate
+    ? { pausadaAte: revisao.pausadaAte, pausadaPor: revisao.pausadaPor ?? '' }
+    : null
+}
+
+/** O apelido torto ou de projeto sem a chave recusa: um erro de digitação "pausaria" uma pasta nova e o projeto de verdade seguiria sendo revisto. */
+function recusaDaPausa(home, apelido, env) {
+  if (!APELIDO.test(String(apelido ?? ''))) return 'apelido inválido'
+  if (!documentacaoPorPassada(home, apelido, null, env))
+    return 'o projeto não ligou documentacaoPorPassada'
+  return null
+}
+
+/** `pausar-revisao`: grava `pausadaAte` e `pausadaPor` no `revisao.json` (pausar de novo substitui). `{ ok, pausadaAte, pausadaPor }` ou `{ ok: false, erro }`. */
+export function pausarRevisao({ home, apelido, horas, motivo, agora, env = process.env }) {
+  try {
+    const recusa = recusaDaPausa(home, apelido, env)
+    if (recusa) return { ok: false, erro: recusa }
+    const n = Number(horas)
+    if (!(n >= 1 && n <= TETO_DA_PAUSA_HORAS))
+      return { ok: false, erro: `--horas: de 1 a ${TETO_DA_PAUSA_HORAS}` }
+    const texto = String(motivo ?? '').trim()
+    if (!texto || texto.length > TETO_DO_MOTIVO_DA_PAUSA)
+      return { ok: false, erro: `--motivo: obrigatório, até ${TETO_DO_MOTIVO_DA_PAUSA} caracteres` }
+    const atual = lerRevisao(home, apelido)
+    atual.pausadaAte = new Date(hora(agora).getTime() + n * 3_600_000).toISOString()
+    atual.pausadaPor = texto
+    gravarJson(arquivoDaRevisao(home, apelido), atual)
+    return { ok: true, projeto: apelido, pausadaAte: atual.pausadaAte, pausadaPor: texto }
+  } catch (e) {
+    return { ok: false, erro: msg(e) }
+  }
+}
+
+/**
+ * `retomar-revisao`: tira a pausa. Com `revistas`, move também a marca de cada repositório documentado para a ponta de agora (documentação e
+ * `origin/<base>`, as duas de uma revisão completa), para a próxima não reler o que os pedidos escreveram. `armadilhas` (marca por item) e
+ * `pendentes` (dívida de antes) ficam. Ou move todos ou nenhum. `{ ok, pausadaAte: null, revistas }` ou `{ ok: false, erro }`.
+ */
+export function retomarRevisao({ home, apelido, revistas = false, agora, env = process.env }) {
+  try {
+    const recusa = recusaDaPausa(home, apelido, env)
+    if (recusa) return { ok: false, erro: recusa }
+    const movidas = []
+    // O que a passada em curso ainda vai commitar ficaria DEPOIS da marca e seria relido; e uma revisão em curso regravaria a marca antiga.
+    if (revistas && travaViva(pastaDaDocumentacao(home, apelido), agora))
+      return { ok: false, erro: 'há uma passada rodando: repita o --revistas quando ela terminar' }
+    const atual = lerRevisao(home, apelido)
+    if (revistas) {
+      const pastaProjeto = pastaDoProjetoPeloHome(home, apelido)
+      const { lista, conhecidos } = listarRepositoriosDoProjeto({
+        home,
+        apelido,
+        pastaProjeto,
+        daAtividade: null,
+        avisos: []
+      })
+      for (const r of lista) {
+        const clone = acharClone(r, { conhecidos, pastaProjeto })
+        const pode = podeDocumentar(r, clone)
+        if (!pode.ok) continue
+        const ponta = gitDe(clone, ['rev-parse', '--verify', '-q', `origin/${r.base}^{commit}`])
+        if (!ponta.ok || !ponta.saida)
+          return { ok: false, erro: `${r.nome}: não achei origin/${r.base}; nada foi mudado` }
+        const antes = atual.repositorios[r.nome] ?? {}
+        const marca = {
+          codigo: ponta.saida,
+          documentacao: pontaDaDocumentacao({
+            home,
+            apelido,
+            repositorio: r.nome,
+            pastaIA: join(clone, pode.prefixoIA)
+          }),
+          em: hora(agora).toISOString(),
+          pendentes: antes.pendentes ?? [],
+          ...(antes.armadilhas ? { armadilhas: antes.armadilhas } : {})
+        }
+        atual.repositorios[r.nome] = marca
+        movidas.push({
+          repositorio: r.nome,
+          codigo: marca.codigo,
+          documentacao: marca.documentacao
+        })
+      }
+      if (!movidas.length)
+        return { ok: false, erro: 'nenhum repositório documentado foi achado; nada foi mudado' }
+    }
+    delete atual.pausadaAte
+    delete atual.pausadaPor
+    gravarJson(arquivoDaRevisao(home, apelido), atual)
+    return { ok: true, projeto: apelido, pausadaAte: null, revistas: movidas }
+  } catch (e) {
+    return { ok: false, erro: msg(e) }
+  }
 }
 
 /** Por repositório com `ARMADILHAS.md`, quantos itens da página estão sem marca da revisão (para o `estado`). */
@@ -9206,6 +9364,8 @@ export function enfileirarRevisao({ home, apelido, agora, env = process.env }) {
     const nao = (motivo) => ({ ok: true, enfileirado: false, motivo })
     if (!documentacaoPorPassada(home, apelido, null, env))
       return nao('o projeto não ligou documentacaoPorPassada')
+    const pausa = pausaDaRevisao(lerRevisao(home, apelido), agora)
+    if (pausa) return nao(`revisão pausada até ${pausa.pausadaAte}: ${pausa.pausadaPor}`)
     if (travaViva(pastaDaDocumentacao(home, apelido), agora)) return nao('há uma passada rodando')
     if (lerFila(home, apelido).some((x) => x.origem === 'revisao'))
       return nao('já há uma revisão na fila')
@@ -10168,6 +10328,15 @@ async function principal() {
   if (o.erro) {
     console.log(JSON.stringify({ ok: false, erro: o.erro }))
     process.exit(2)
+  }
+  if (o.comando === 'pausar-revisao' || o.comando === 'retomar-revisao') {
+    const base = { home: o.home, apelido: o.apelido }
+    const feito =
+      o.comando === 'pausar-revisao'
+        ? pausarRevisao({ ...base, horas: o.horas, motivo: o.motivo })
+        : retomarRevisao({ ...base, revistas: o.revistas === true })
+    console.log(JSON.stringify(feito))
+    process.exit(feito.ok ? 0 : 2)
   }
   let r
   if (o.comando === 'enfileirar')
