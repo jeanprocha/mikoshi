@@ -3355,13 +3355,13 @@ await verificar(
 )
 
 await verificar(
-  '(49c) baseAndou: repositório sem marca não conta como "andou"; projeto sem a chave não faz nada; fetch que falha vai para `falhas` sem lançar',
+  '(49c) baseAndou: repositório sem marca não entra em `andou`; projeto sem a chave não faz nada; fetch que falha vai para `falhas` sem lançar',
   () => {
     const c = montar()
     try {
       conhecer(c)
       empurrar(c.repo, { 'src/outra.ts': 'export const algumaCoisa = 1\n' })
-      const semMarca = olhar(c)
+      const semMarca = olhar(c, { enfileirarSe: false })
       assert(
         semMarca.ok &&
           semMarca.andou.length === 0 &&
@@ -3389,6 +3389,19 @@ await verificar(
           /git fetch falhou/.test(semRede.falhas[0].motivo) &&
           !semRede.enfileirado,
         JSON.stringify(semRede)
+      )
+      // Sem marca e sem como pô-la (não há `origin/<base>`): é falha, não `semMarca`, e não se enfileira por ele.
+      g(c.repo.clone, ['remote', 'set-url', 'origin', c.repo.remoto])
+      rmSync(join(c.doc, 'marca.json'))
+      conhecer({ ...c, repos: [{ ...c.repo, base: 'nao-existe' }] })
+      const semBase = olhar(c)
+      assert(
+        semBase.ok &&
+          semBase.semMarca.length === 0 &&
+          /não existe origin/.test(semBase.falhas[0]?.motivo) &&
+          !semBase.enfileirado &&
+          P.lerFila(c.home, APELIDO).length === 0,
+        JSON.stringify(semBase)
       )
       assert(
         P.baseAndou({ home: c.home, apelido: '../torto' }).ok === false,
@@ -3426,6 +3439,108 @@ await verificar(
         estado.pendentes[0].origem === 'base-andou' && !('titulo' in estado.pendentes[0]),
         JSON.stringify(estado.pendentes)
       )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(49g) baseAndou sem marca: enfileira UM `base-andou` com o motivo "primeira marca"; trava viva, item que processa e ensaio não gravam; a passada só grava a marca, sem modelo, e depois nada se enfileira',
+  async () => {
+    const c = montar()
+    try {
+      conhecer(c)
+      const fila = () => P.lerFila(c.home, APELIDO)
+      const ensaio = olhar(c, { enfileirarSe: false })
+      assert(
+        !ensaio.enfileirado && /^primeira marca: ensaio/.test(ensaio.motivo) && fila().length === 0,
+        JSON.stringify(ensaio)
+      )
+      const trava = P.pegarTrava({ home: c.home, apelido: APELIDO, agora: AGORA })
+      const comTrava = olhar(c)
+      assert(
+        !comTrava.enfileirado && /rodando/.test(comTrava.motivo) && fila().length === 0,
+        JSON.stringify(comTrava)
+      )
+      trava.soltar()
+      P.enfileirar({
+        home: c.home,
+        apelido: APELIDO,
+        slug: SLUG,
+        origem: 'atividade',
+        agora: AGORA
+      })
+      const comFila = olhar(c)
+      assert(
+        !comFila.enfileirado && /fila/.test(comFila.motivo) && fila().length === 1,
+        JSON.stringify(comFila)
+      )
+      for (const i of fila()) rmSync(i.arquivo)
+      const r = olhar(c)
+      assert(
+        r.ok &&
+          r.enfileirado === true &&
+          r.motivo === 'primeira marca' &&
+          r.andou.length === 0 &&
+          r.semMarca.join() === 'Repo' &&
+          fila().length === 1 &&
+          fila()[0].origem === 'base-andou',
+        JSON.stringify(r)
+      )
+      const { resumo, chamadas } = await rodar(c, { itens: fila() })
+      assert(chamadas.length === 0, 'abriu sessão')
+      assert(
+        resumo.ok &&
+          resumo.repositorios[0].estado === 'sem-trabalho' &&
+          /primeira passada/.test(resumo.repositorios[0].motivo),
+        JSON.stringify(resumo.repositorios[0])
+      )
+      assert(
+        lerMarca(c).Repo.commit === g(c.repo.clone, ['rev-parse', 'origin/develop']),
+        'a marca não foi gravada'
+      )
+      for (const i of fila()) rmSync(i.arquivo)
+      const depois = olhar(c)
+      assert(
+        depois.semMarca.length === 0 && !depois.enfileirado && fila().length === 0,
+        JSON.stringify(depois)
+      )
+    } finally {
+      c.limpar()
+    }
+  }
+)
+
+await verificar(
+  '(49h) baseAndou: um repositório parado na marca e outro sem marca enfileira pela falta de marca; o freio para a primeira marca que nunca nasce e a saúde a lista',
+  () => {
+    const c = montar({ repos: ['Repo', 'Outro'] })
+    try {
+      conhecer(c)
+      gravarMarca(c, c.repo, g(c.repo.clone, ['rev-parse', 'HEAD']))
+      for (let n = 1; n <= P.TENTATIVAS_DA_BASE_ANDOU; n++) {
+        const r = olhar(c)
+        assert(
+          r.enfileirado === true &&
+            r.motivo === 'primeira marca' &&
+            r.andou.length === 0 &&
+            r.semMarca.join() === 'Outro',
+          `tentativa ${n}: ${JSON.stringify(r)}`
+        )
+        // A passada "falha": o item some da fila e a marca não nasce.
+        for (const i of P.lerFila(c.home, APELIDO)) rmSync(i.arquivo)
+      }
+      const parado = olhar(c)
+      assert(
+        !parado.enfileirado &&
+          parado.parados[0]?.repositorio === 'Outro' &&
+          /^primeira marca: .*precisa de uma pessoa/.test(parado.motivo) &&
+          P.lerFila(c.home, APELIDO).length === 0,
+        JSON.stringify(parado)
+      )
+      const saude = P.saudeDaDocumentacao(c.home, APELIDO, { agora: AGORA })
+      assert(saude.baseParada[0]?.repositorio === 'Outro', JSON.stringify(saude.baseParada))
     } finally {
       c.limpar()
     }

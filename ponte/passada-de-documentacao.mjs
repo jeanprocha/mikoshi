@@ -17,7 +17,7 @@
  *   node passada-de-documentacao.mjs rodar --projeto <apelido> [--home <pasta>] [--ensaio <pasta de saída>]
  *   node passada-de-documentacao.mjs enfileirar --projeto <apelido> (--atividade <slug> | --card <N>) [--home <pasta>]
  *   node passada-de-documentacao.mjs estado --projeto <apelido> [--home <pasta>]
- *   node passada-de-documentacao.mjs base-andou --projeto <apelido> [--home <pasta>]   (diz se a base andou desde a marca e, se sim e sem fila, enfileira; não roda)
+ *   node passada-de-documentacao.mjs base-andou --projeto <apelido> [--home <pasta>]   (diz se a base andou desde a marca e, se sim, ou se há repositório sem marca, e sem fila, enfileira; não roda)
  *   node passada-de-documentacao.mjs redirigir --projeto <apelido> --desde <AAAA-MM-DD> [--so <repositório>] [--contar] [--home <pasta>]   (reconfere um intervalo que já passou: as linhas dirigidas dele viram pendentes; não roda)
  *   node passada-de-documentacao.mjs pedir --projeto <apelido> --so <repositório> --pedido <arquivo.json> [--ensaio <pasta>] [--teto-usd <N>]   (o PEDIDO DE CORREÇÃO: retirar, corrigir ou acrescentar, item a item, conferido no código)
  *   node passada-de-documentacao.mjs pausar-revisao --projeto <apelido> --horas <1 a 48> --motivo "<texto>" [--home <pasta>]   (o temporizador não enfileira a revisão até lá; `revisar` à mão ignora a pausa)
@@ -9473,8 +9473,10 @@ export async function revisar({
  * (`ponte/base-andou-da-documentacao.mjs`) e o comando `base-andou`.
  *
  * Olha só os repositórios que a passada DOCUMENTA (a mesma lista e o mesmo critério de `corpoDaPassada`: `listarRepositoriosDoProjeto` e
- * `podeDocumentar`), faz o `git fetch` (com as tentativas) e compara `origin/<base>` com a marca. Repositório SEM marca (primeira passada) não
- * conta como "andou": a primeira passada só põe a marca, e disparar o corredor por isso gastaria uma passada sem ter o que ler. Se algo andou e
+ * `podeDocumentar`), faz o `git fetch` (com as tentativas) e compara `origin/<base>` com a marca. Repositório SEM marca não entra em `andou`
+ * (não há intervalo), mas JUSTIFICA o mesmo item `base-andou`: a marca só nasce numa passada, e num projeto que só recebe trabalho por conta
+ * (sem atividade, que é quem enfileirava a primeira) ela nunca nascia e nenhum commit futuro era visto (28/12). Essa primeira passada, sem
+ * decisão, nota ou atividade, não abre sessão de modelo: só grava a marca. O freio abaixo vale também para ela. Se algo andou ou falta marca e
  * não há corredor rodando nem item na fila que processe o intervalo (`pedido` e `podar` não processam), enfileira UM item `base-andou`; com um que
  * processe, ou com trava, o que já está lá vai pegar o intervalo (a passada em curso
  * só fecha a marca até a ponta que ela viu, e a hora seguinte vê o resto). `enfileirarSe: false` é o ensaio: diz o que faria e não grava item.
@@ -9505,6 +9507,8 @@ export function baseAndou({ home, apelido, agora, tetos, enfileirarSe = true, en
       avisos: []
     })
     const marcas = lerJson(join(pastaDaDocumentacao(home, apelido), 'marca.json')) ?? {}
+    // `semMarca` devolve só os nomes; o freio precisa também da ponta em que cada um estava.
+    const aMarcar = []
     for (const r of lista) {
       const clone = acharClone(r, { conhecidos, pastaProjeto })
       if (!podeDocumentar(r, clone).ok) continue
@@ -9528,8 +9532,10 @@ export function baseAndou({ home, apelido, agora, tetos, enfileirarSe = true, en
         continue
       }
       const marca = marcas[r.nome]?.commit
-      if (!marca) saida.semMarca.push(r.nome)
-      else if (marca !== ponta.saida)
+      if (!marca) {
+        saida.semMarca.push(r.nome)
+        aMarcar.push({ repositorio: r.nome, ponta: ponta.saida })
+      } else if (marca !== ponta.saida)
         saida.andou.push({ repositorio: r.nome, marca, ponta: ponta.saida })
     }
     const doc = pastaDaDocumentacao(home, apelido)
@@ -9546,11 +9552,13 @@ export function baseAndou({ home, apelido, agora, tetos, enfileirarSe = true, en
     const freio = { ...(lerJson(arquivoDoFreio) ?? {}) }
     const tentativasDe = (x) =>
       freio[x.repositorio]?.ponta === x.ponta ? Number(freio[x.repositorio].tentativas) || 0 : 0
-    saida.parados = saida.andou
+    // O que pede uma passada: quem andou e quem ainda não tem marca.
+    const candidatos = [...saida.andou, ...aMarcar]
+    saida.parados = candidatos
       .filter((x) => tentativasDe(x) >= TENTATIVAS_DA_BASE_ANDOU)
       .map((x) => ({ repositorio: x.repositorio, ponta: x.ponta, tentativas: tentativasDe(x) }))
-    const livres = saida.andou.filter((x) => tentativasDe(x) < TENTATIVAS_DA_BASE_ANDOU)
-    if (!saida.andou.length) {
+    const livres = candidatos.filter((x) => tentativasDe(x) < TENTATIVAS_DA_BASE_ANDOU)
+    if (!saida.andou.length && !livres.length) {
       // Base parada na marca: as linhas dirigidas pendentes (sobra do teto de 60, sem veredito, ou pedidas por `redirigir`) seguem esperando, e
       // sem este olhar só sairiam junto de um commit novo. O freio delas é outro: o que importa é o número DIMINUIR a cada passada que isto pede.
       const chaveP = (nome) => `${nome}#pendentes`
@@ -9570,15 +9578,23 @@ export function baseAndou({ home, apelido, agora, tetos, enfileirarSe = true, en
             /* sem o arquivo o freio só demora mais */
           }
         }
-        return { ...saida, motivo: 'a base não andou' }
+        return {
+          ...saida,
+          motivo: saida.parados.length
+            ? `primeira marca: ${TENTATIVAS_DA_BASE_ANDOU} passadas seguidas não a puseram: precisa de uma pessoa (veja as falhas da última passada)`
+            : 'a base não andou'
+        }
       }
-      saida.parados = saida.pendentes
-        .filter((x) => semDiminuir(x) >= TENTATIVAS_DA_BASE_ANDOU)
-        .map((x) => ({
-          repositorio: x.repositorio,
-          pendentes: x.linhas,
-          tentativas: semDiminuir(x)
-        }))
+      // Somados aos sem marca parados, se houver: um freio não esconde o outro.
+      saida.parados = saida.parados.concat(
+        saida.pendentes
+          .filter((x) => semDiminuir(x) >= TENTATIVAS_DA_BASE_ANDOU)
+          .map((x) => ({
+            repositorio: x.repositorio,
+            pendentes: x.linhas,
+            tentativas: semDiminuir(x)
+          }))
+      )
       const livresP = saida.pendentes.filter((x) => semDiminuir(x) < TENTATIVAS_DA_BASE_ANDOU)
       const aviso = `há ${livresP.reduce((n, x) => n + x.linhas, 0)} linha(s) dirigida(s) pendente(s)`
       if (!livresP.length)
@@ -9618,11 +9634,12 @@ export function baseAndou({ home, apelido, agora, tetos, enfileirarSe = true, en
         ...saida,
         motivo: `a base andou, mas ${TENTATIVAS_DA_BASE_ANDOU} passadas seguidas não fecharam esta ponta: precisa de uma pessoa (veja as falhas da última passada)`
       }
-    if (temQuemPegueOIntervalo)
-      return { ...saida, motivo: 'já há item na fila: ele pega o intervalo' }
-    if (rodando)
-      return { ...saida, motivo: 'há uma passada rodando: a próxima conferência vê o que sobrar' }
-    if (!enfileirarSe) return { ...saida, motivo: 'ensaio: enfileiraria um item base-andou' }
+    // Quando só a falta de marca pede a passada, o motivo diz: "a base andou" seria falso.
+    const soMarca = !livres.some((x) => saida.andou.includes(x))
+    const dizer = (t) => ({ ...saida, motivo: soMarca ? `primeira marca: ${t}` : t })
+    if (temQuemPegueOIntervalo) return dizer('já há item na fila: ele pega o intervalo')
+    if (rodando) return dizer('há uma passada rodando: a próxima conferência vê o que sobrar')
+    if (!enfileirarSe) return dizer('ensaio: enfileiraria um item base-andou')
     const f = enfileirar({ home, apelido, origem: 'base-andou', agora })
     if (!f.ok) return { ...saida, ok: false, erro: f.erro }
     if (f.enfileirado) {
@@ -9632,20 +9649,25 @@ export function baseAndou({ home, apelido, agora, tetos, enfileirarSe = true, en
           saida.pendentes.some((x) => `${x.repositorio}#pendentes` === k)
         )
       )
-      for (const x of saida.andou)
+      for (const x of candidatos)
         novo[x.repositorio] = {
           ponta: x.ponta,
           tentativas: tentativasDe(x) + (livres.includes(x) ? 1 : 0),
           em: hora(agora).toISOString()
         }
-      // Quem não está em `andou` chegou à ponta (ou saiu do projeto): a conta dele zera por sair do arquivo.
+      // Quem não é candidato chegou à ponta (ou saiu do projeto): a conta dele zera por sair do arquivo.
       try {
         gravarJson(arquivoDoFreio, novo)
       } catch {
         /* sem o arquivo o freio só demora mais: nunca derruba a conferência */
       }
     }
-    return { ...saida, enfileirado: f.enfileirado, slug: f.slug }
+    return {
+      ...saida,
+      enfileirado: f.enfileirado,
+      slug: f.slug,
+      ...(soMarca ? { motivo: 'primeira marca' } : {})
+    }
   } catch (e) {
     return { ...saida, ok: false, erro: msg(e) }
   }

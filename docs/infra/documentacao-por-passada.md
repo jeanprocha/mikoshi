@@ -26,6 +26,8 @@ chave vale nas duas pistas.
 - **Ligada:** o documentador de fundo fica inerte e a passada roda depois de cada atividade concluída. Na pista da VPS
   quem dispara é a ponte da atividade; na de instância, o `pos-fechamento.mjs`.
 - **Desligada:** tudo como antes, com o documentador de fundo.
+- Ao ligar, a primeira rodada do temporizador só põe a marca: o que já estava na base antes dela não é documentado. Havendo
+  trabalho recente a documentar, enfileire antes (`enfileirar --card` ou `--atividade`).
 - A passada só trata repositório cuja `.IA` está fora do git dele. Os outros ficam de fora, com aviso no resumo.
 - Projeto de pasta única (a pasta do projeto é o próprio repositório, com `.IA/` ou `docs/.IA/` nela) é aceito. A base é o
   `branchBase` do único ambiente fora de produção do `environment/ambientes.json`; sem ele fica de fora (`origin/HEAD` não vale).
@@ -147,7 +149,8 @@ por projeto (a linha traz `corredor.voltas`, com passadas e custo somados). Pass
 pega o que chegou é a volta seguinte do condutor, e o que chegar depois de o projeto dele terminar fica para a hora cheia. A abertura de atividade
 não espera a documentação: fora do dia, a PO segue na hora com o aviso.
 
-Repositório sem marca (primeira passada) não conta. Commit de fora que não
+Repositório sem marca também justifica o item `base-andou` (motivo "primeira marca"): a primeira passada só a grava, sem
+modelo quando não há decisão, nota ou atividade. Commit de fora que não
 toca página dá "sem trabalho" e só move a marca; com página que cita o que mudou, abre escritor e conferente. Se a base NÃO andou mas
 há linha em `dirigidas-pendentes.json` (a sobra do teto de 60, o que ficou sem veredito ou o que um `redirigir` pediu), ele enfileira um
 item `redirigir`, que se comporta como o `base-andou` (sem atividade, sem card).
@@ -164,7 +167,7 @@ Repositório só de leitura com fetch falho não derruba a passada: o resumo avi
 As notas da Arquiteta só chegam pelo item da fila, que some no fim da passada: a falha diz de qual atividade elas não chegaram, e
 para refazer basta `passada-de-documentacao.mjs enfileirar --projeto <apelido> --atividade <slug>` quando o fetch voltar.
 
-O temporizador tem freio: se a mesma ponta foi enfileirada 3 vezes e a marca não chegou nela (a passada falha sempre), ele para de
+O temporizador tem freio: se a mesma ponta foi enfileirada 3 vezes e a marca não chegou nela, ou não nasceu (a passada falha sempre), ele para de
 enfileirar para aquele repositório, e a saúde o lista em `baseParada`. A conta fica em `~/tasks/<apelido>/documentacao/base-andou.json`
 e zera sozinha com uma ponta nova ou quando a marca alcança a ponta. Item na fila sem passada rodando (corredor que caiu) também é
 rodado por ele.
