@@ -96,8 +96,8 @@ No sistema, `caddy-campo` e `docker` são do Ctrl-e Campo: não são da Mikoshi.
 - **Implantar copiando arquivo.** A ponte só vai por `scripts/implantar-ponte.sh`, rodado no clone `~/projetos/mikoshi`,
   e a web por `npm run implantar` no repositório `mikoshi-web` de uma máquina de trabalho. As duas só com o ok do Jean.
 - **Dar push da VPS.** O clone lê o GitHub com uma chave de deploy somente leitura, de propósito. Commit feito lá sobe
-  por uma máquina de trabalho: `git fetch mikoshi:projetos/mikoshi g29-agentes`, `git merge --ff-only FETCH_HEAD` e
-  `git push origin g29-agentes`. Depois, na VPS, `git pull --ff-only origin g29-agentes`.
+  por uma máquina de trabalho: `git fetch mikoshi:projetos/mikoshi main`, `git merge --ff-only FETCH_HEAD` e
+  `git push origin main`. Depois, na VPS, `git pull --ff-only origin main`.
 - **Mostrar segredo.** O que está em `~/acessos` se lê dentro de um subshell (`set -a; . <arquivo>; set +a`) e nunca
   vai para a tela, para o log ou para o chat.
 - **Abrir porta ou mexer no Caddy.** As portas 80 e 443 são do Caddy do Ctrl-e Campo. A web da Mikoshi não precisa

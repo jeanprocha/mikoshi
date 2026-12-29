@@ -136,7 +136,7 @@ atividade, e a resposta vai por `POST .../conversa/responder` → `cp-<apelido>.
 ## 7. O projeto `mikoshi` na VPS
 
 1. `git clone https://github.com/jeanprocha/mikoshi.git ~/projetos/mikoshi` (helper de credencial já existe em `~/acessos/bin`),
-   `npm ci`, branch `g29-agentes`. Entrada em `~/mikoshi-web/projetos.json`: `{ apelido: 'mikoshi', pasta: '/home/jean/projetos/mikoshi',
+   `npm ci`, branch `main`. Entrada em `~/mikoshi-web/projetos.json`: `{ apelido: 'mikoshi', pasta: '/home/jean/projetos/mikoshi',
    nome: 'Mikoshi', notas: 'A plataforma. A ponte viva é ~/mikoshi-ponte; implantar pela receita do repositório.' }`.
 2. **Receita local** `scripts/implantar-ponte.sh` no repositório (hoje é um script de scratchpad do PC): backup em
    `~/mikoshi-ponte/backup-<data>-<tag>`, `npx esbuild` dos bundles, `node --check`, cópia, `import()` real com restauração,

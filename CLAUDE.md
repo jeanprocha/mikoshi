@@ -9,6 +9,7 @@ A plataforma que conduz atividades de desenvolvimento com agentes (a Arquiteta e
 - Bundles da ponte: `npm run build:ponte` (um `build:ponte:*` por bundle). `npm test` já os refaz antes de rodar.
 - Simulação do fluxo inteiro (pedido, SPEC, plano, dev, QA, review, fechamento): `npm run test:simulacao`.
 - Antes de commitar: `npm run typecheck` e `npm run teste:mudou`.
+- Git: o trabalho é direto na `main` (a `g29-agentes` foi aposentada em 29/12/2026; documento antigo que a cita está velho). Depois de `git push origin main`, mande também para o espelho da VPS: `git push mikoshi:projetos/.mikoshi-espelho.git main`.
 - Implantar a ponte (na VPS, no clone `~/projetos/mikoshi`): `bash scripts/implantar-ponte.sh conferir` e depois `... implantar`, só com o ok do Jean.
 - Skills dos padrões (`docs/PADRAO-*.md` viram skills em `~/.claude/skills/`, fora do implantador): mudou um padrão, reinstale com `npm run instalar:padrao -- --vps`, só com o ok do Jean. `npm run instalar:padrao -- --conferir --vps` diz, sem gravar, se o instalado está igual.
 - Fluxo por conta (`por-conta/`): o comando `/por-conta` é `por-conta/SKILL.md`, instalado por cópia em `~/.claude/skills/por-conta/SKILL.md` no notebook e na VPS; a ferramenta do notebook é `por-conta/por-conta.mjs`, instalada em `~/.local/share/por-conta/` (os serviços dela em `por-conta/servicos/`). Ficam fora do implantador: mudou, copie de novo com o ok do Jean e confira o md5. Suíte: `npm run test:por-conta`.
